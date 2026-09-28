@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ParamField } from '../types';
-import { CARD_INVENTORY, planCards, summarizeCard } from './card-inventory';
+import { CARD_INVENTORY, claimCardFields, planCards, summarizeCard } from './card-inventory';
 
 const field = (name: string, extra: Partial<ParamField> = {}): ParamField =>
   ({ name, label: name, type: 'string', ...extra }) as ParamField;
@@ -61,6 +61,44 @@ describe('planCards', () => {
       const claimed = specs.flatMap((spec) => spec.fields ?? []);
       expect(new Set(claimed).size, `${name} names a field twice`).toBe(claimed.length);
     }
+  });
+});
+
+describe('claimCardFields — a gated field a card names is the card\'s', () => {
+  const gated = (name: string, on: Record<string, unknown[]>) =>
+    field(name, { display_options: { show: on } });
+
+  it('puts a Cloud Function step\'s gated fields on its cards, not under Advanced', () => {
+    /* The bug: Inputs, Region, Body, Timeout and Calls at once each show only
+       under a condition, so `paramGroup` sent them to Advanced and the step's
+       own cards never saw them — Inputs was under Error handling & retries. */
+    const grouped = claimCardFields('tamtree.cloud_function', {
+      setup: [field('provider'), field('function'), field('mode'), field('wait_for')],
+      advanced: [
+        gated('region', { provider: ['aws_lambda'] }),
+        gated('input_data', { mode: ['envelope'] }),
+        gated('timeout_s', { wait_for: ['result'] }),
+        gated('unlisted', { mode: ['envelope'] }),
+      ],
+    });
+    expect(grouped.advanced.map((f) => f.name)).toEqual(['unlisted']);
+
+    const plan = planCards('tamtree.cloud_function', grouped.setup);
+    const card = (title: string) =>
+      plan.cards.find((c) => c.spec.title === title)?.fields.map((f) => f.name);
+    expect(card('Function')).toEqual(['provider', 'region', 'function']);
+    expect(card('What it sends')).toEqual(['mode', 'input_data']);
+    expect(card('Waiting & limits')).toEqual(['wait_for', 'timeout_s']);
+  });
+
+  it('leaves Advanced alone for a step with no entry, and honours an explicit group', () => {
+    const plugin = { setup: [field('a')], advanced: [gated('b', { a: ['x'] })] };
+    expect(claimCardFields('acme.whatever', plugin)).toEqual(plugin);
+
+    const pinned = gated('region', { provider: ['aws_lambda'] });
+    pinned.group = 'advanced';
+    const grouped = claimCardFields('tamtree.cloud_function', { setup: [], advanced: [pinned] });
+    expect(grouped.advanced).toEqual([pinned]);
   });
 });
 

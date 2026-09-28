@@ -60,7 +60,7 @@ import { StepPanelShell } from './StepPanelShell';
 import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
-import { planCards, summarizeCard } from './steppanel/card-inventory';
+import { claimCardFields, planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
@@ -1914,7 +1914,8 @@ export function ParamPanel({
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
-  const { setup, advanced } = groupParams(visible);
+  // A gated field a card names is the card's, not Advanced's (§17.13 CF panel).
+  const { setup, advanced } = claimCardFields(manifest.name, groupParams(visible));
   const { primary: advancedPrimary, settings: advancedSettings } = partitionSettingsFields(
     advanced,
     manifest.name,

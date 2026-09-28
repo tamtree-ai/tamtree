@@ -312,6 +312,30 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
 }
 
 /**
+ * Hand the fields this step's cards name back to Setup, out of Advanced.
+ *
+ * `param-groups.ts` sends a `display_options`-gated field to Advanced, because
+ * without a card it is a refinement of a choice made elsewhere. A card that
+ * names the field says where it belongs — Cloud Function's Inputs on "What it
+ * sends", its Region on "Function" — and planning cards over Setup alone would
+ * bury it under Error handling & retries instead. An explicit `group` on the
+ * field still wins, as it does in `paramGroup`.
+ */
+export function claimCardFields(
+  manifestName: string,
+  grouped: { setup: ParamField[]; advanced: ParamField[] },
+): { setup: ParamField[]; advanced: ParamField[] } {
+  const named = new Set(
+    (CARD_INVENTORY[manifestName] ?? []).flatMap((spec) => spec.fields ?? []),
+  );
+  const claims = (field: ParamField) => named.has(field.name) && !field.group;
+  return {
+    setup: [...grouped.setup, ...grouped.advanced.filter(claims)],
+    advanced: grouped.advanced.filter((field) => !claims(field)),
+  };
+}
+
+/**
  * C-B4 — what a card's header says about itself while it is shut.
  *
  * **The whole mechanism of "shorten the panel without tabs".** A collapsed card

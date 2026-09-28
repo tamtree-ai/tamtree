@@ -492,7 +492,7 @@ describe('step_waiting (§17.13)', () => {
       { event: 'step_complete', step_id: 'fn', status: 'succeeded', duration_ms: 5, output_ref: null },
     ]);
     expect(progress.nodes.fn.status).toBe('succeeded');
-    expect(progress.nodes.fn.waiting).toBeNull();
+    expect(progress.nodes.fn.waiting).toBeUndefined();
   });
 
   it('says how long is left in the unit a person wants', () => {

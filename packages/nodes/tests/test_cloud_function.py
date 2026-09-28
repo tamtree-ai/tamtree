@@ -355,7 +355,7 @@ async def test_a_callback_the_function_reports_as_an_error_fails_the_step() -> N
 
     kit = _kit(httpx.Response(202)).params(wait_for="callback")
     suspended = await kit.run_until_suspended()
-    body = json.dumps({"items": [], "error": "out of memory"}).encode()
+    body = json.dumps({"items": [], "error": {"message": "out of memory"}}).encode()
     with pytest.raises(StepExecutionError, match="out of memory"):
         await kit.state(suspended.state).resume(
             ResumeEvent(body=body, content_type="application/json", received_at=datetime.now(UTC))

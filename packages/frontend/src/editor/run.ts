@@ -28,7 +28,8 @@ export interface NodeRunState {
   startedAt: number | null;
   /** §17.13: the step handed its work off and is waiting — for a callback to
    *  its resume URL, or on a poll schedule — until `deadline` (ISO). Set by
-   *  `step_waiting`, cleared by the step's next `step_start`/`step_complete`.
+   *  `step_waiting`; the step's next `step_start`/`step_complete` builds a fresh
+   *  state without it.
    *  The run stays `running`; this is what turns a spinner into "Waiting for
    *  callback · 58 min left". */
   waiting?: RunWaiting | null;
@@ -577,7 +578,6 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             stepStatus: null,
             error: null,
             startedAt: now(),
-            waiting: null,
           },
         },
       };
@@ -612,7 +612,6 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             stepStatus: data.status,
             error: null,
             startedAt: null,
-            waiting: null,
           },
         },
       };

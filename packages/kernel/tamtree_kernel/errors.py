@@ -70,6 +70,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # node already wrote the sentence, and `workflow` is what stops it being
     # sanitized into an apology for an outage that did not happen
     "workflow.step_failed": ErrorCategory.WORKFLOW,
+    # §17.13: a suspended step's callback or poll did not finish before the
+    # step's own `max_wait` — the author's deadline, so theirs to read
+    "workflow.wait_timeout": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

@@ -192,6 +192,15 @@ const CODE_COPY: Record<string, Partial<FailureCopy>> = {
       'The workflow tried to reach an address this instance does not allow. Check the' +
       ' address, or ask an administrator to allow it.',
   },
+  // §17.13: nothing in the workflow is wrong to "fix". The step handed its work
+  // off and the other side never answered, so the next move is on that side —
+  // or a longer wait.
+  'workflow.wait_timeout': {
+    title: 'This run failed because a step stopped waiting',
+    lead: () =>
+      'A step waited for a callback or a job to finish, and it did not arrive in time. Check' +
+      ' that the function calls back, or give the step a longer wait.',
+  },
 };
 
 export interface ResolvedFailureCopy extends Omit<FailureCopy, 'lead'> {

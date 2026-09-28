@@ -7,6 +7,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 
 import asyncio
 import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -26,6 +27,7 @@ from tamtree_kernel.events import (
     RunFailedEvent,
     StepCompleteEvent,
     StepStartEvent,
+    StepWaitingEvent,
     TokenEvent,
 )
 from tamtree_kernel.guardrails import DEFAULT_DETECTOR_TIMEOUT_S, GuardrailEventRecord
@@ -48,7 +50,17 @@ from tamtree_plugin_sdk.http_client import (
     check_egress_host,
     credential_auth_headers,
 )
-from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle, raise_suspended
+from tamtree_plugin_sdk.suspension import (
+    CallbackWait,
+    PollOutcome,
+    PollWait,
+    ResumeEvent,
+    ResumeHandle,
+    StepSuspended,
+    can_poll,
+    can_resume,
+    raise_suspended,
+)
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -96,6 +108,7 @@ from tamtree_engine.models import (
     PublishedFlow,
     RecordPollErrorInput,
     ResumeFromApprovalInput,
+    ResumeStepInput,
     ResumeTokenRequest,
     RunInput,
     RunOutput,
@@ -106,9 +119,11 @@ from tamtree_engine.models import (
     StepRecord,
     StepResult,
     SubflowStage,
+    SuspensionInfo,
     TraceRetentionInput,
     TraceRetentionResult,
     TriggeredRun,
+    WaitingStepInput,
     WorkflowPlan,
     capped_logs,
     capped_variables,
@@ -133,6 +148,7 @@ from tamtree_engine.stores import (
     step_output_key,
     trigger_input_key,
 )
+from tamtree_engine.suspension import poll_state_key, resume_event_from_doc
 
 if TYPE_CHECKING:
     from tamtree_kernel.events import RunEvent
@@ -263,6 +279,16 @@ async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
             await task
 
 
+# §17.13 (D-CF11): the node attempt this step activity is running, when it is
+# not Temporal's own counter — a step the workflow re-dispatched after a
+# resumed half failed (`attempt_base`), or the `finish_node`/`poll_node` half of
+# a suspended step, which belongs to the attempt that suspended. Set per step
+# activity; each activity runs in its own task, so it never leaks between them.
+_STEP_ATTEMPT: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "tamtree_step_attempt", default=None
+)
+
+
 def _attempt() -> int:
     """Decision 5: which try of this step is running, from Temporal itself.
 
@@ -278,7 +304,49 @@ def _attempt() -> int:
     context. Outside an activity — a direct store call in a test, a store used
     from the server — there is no attempt to read and 1 is the honest answer.
     """
+    override = _STEP_ATTEMPT.get()
+    if override is not None:
+        return override
     return activity.info().attempt if activity.in_activity() else 1
+
+
+def _duration(seconds: float) -> str:
+    """`90 s`, `45 min`, `1 h`, `2 d` — the wait in a timeout sentence, in the
+    largest unit it is a whole number of."""
+    whole = round(seconds)
+    for unit, size in (("d", 86_400), ("h", 3600), ("min", 60)):
+        if whole >= size and whole % size == 0:
+            return f"{whole // size} {unit}"
+    return f"{round(whole / 60)} min" if whole >= 600 else f"{whole} s"
+
+
+async def _call_resume(
+    impl: Any, ctx: "_NodeExecutionContext", event: ResumeEvent
+) -> dict[str, list[Item]]:
+    """§17.13: the node's optional `resume`. It finishes the step; suspending
+    again from here is a plugin fault, not a second wait."""
+    if not can_resume(impl):
+        raise NodeConfigurationError("This node has no resume method to finish its callback.")
+    try:
+        result: dict[str, list[Item]] = await impl.resume(ctx, event)
+    except StepSuspended:
+        raise NodeConfigurationError(
+            "This node suspended again while finishing a callback."
+        ) from None
+    return result
+
+
+async def _call_poll(impl: Any, ctx: "_NodeExecutionContext") -> PollOutcome:
+    """§17.13: one call to the node's optional `poll`."""
+    if not can_poll(impl):
+        raise NodeConfigurationError("This node has no poll method.")
+    try:
+        outcome = await impl.poll(ctx)
+    except StepSuspended:
+        raise NodeConfigurationError("This node suspended from inside poll.") from None
+    if not isinstance(outcome, PollOutcome):
+        raise NodeConfigurationError("This node's poll did not return a PollOutcome.")
+    return outcome
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -1307,6 +1375,189 @@ class PipelineActivities:
         )
         return await self._execute_step(inp, guard=guard)
 
+    @activity.defn
+    @run_error_boundary
+    async def finish_node(self, inp: ResumeStepInput) -> StepResult:
+        """§17.13: the second half of a step that suspended for a callback. The
+        workflow was signalled; this runs the node's `resume` over the stored
+        body on the node's own queue. Safe to retry: `resume` reads what was
+        stored and never calls out again."""
+        return await self._execute_step(inp)
+
+    @activity.defn
+    @run_error_boundary
+    async def poll_node(self, inp: ResumeStepInput) -> StepResult:
+        """§17.13: one poll tick of a suspended step — `succeeded` when the
+        node's `poll` reports done, `suspended` again while it is pending."""
+        return await self._execute_step(inp)
+
+    @activity.defn
+    @run_error_boundary
+    async def settle_waiting_step(self, inp: WaitingStepInput) -> None:
+        """§17.13: a suspended step that will not be resumed. Its token is
+        revoked either way, so a late callback finds nothing. On a timeout the
+        step fails with `workflow.wait_timeout` — recorded, published, and
+        raised typed, so the workflow's on_error handling is the ordinary one.
+        On a cancel there is nothing more to say: the run's own cancel does."""
+        if inp.token_id is not None:
+            await self._revoke_tokens(inp.run.workspace_id, [inp.token_id])
+        if inp.reason == "cancelled":
+            return
+        _STEP_ATTEMPT.set(inp.attempt)
+        what = "call back" if inp.kind == "callback" else "finish"
+        message = f"`{inp.node_id}` did not {what} within {_duration(inp.wait_s)}."
+        error = RunError.of("workflow.wait_timeout", message, node_id=inp.node_id)
+        step_path = self._step_id(inp.run, inp.node_id)
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=step_path,
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="failed",
+                items_out=0,
+                ports={},
+                variables=_state_snapshot(inp.variables),
+                error={"code": error.code, "message": message},
+            )
+        )
+        await self._publish(
+            _step_complete_event(
+                inp.run.run_id,
+                inp.node_id,
+                "failed",
+                int(inp.wait_s * 1000),
+                output_ref=None,
+                tokens_in=0,
+                tokens_out=0,
+                cost_usd=0.0,
+                step_path=step_path,
+                items_in=None,
+                items_out=0,
+                ports={},
+                variables=_state_snapshot(inp.variables),
+            ),
+            workspace_id=inp.run.workspace_id,
+        )
+        raise ApplicationError(message, error, type=error.code, non_retryable=True)
+
+    async def _resume_material(
+        self, inp: ResumeStepInput
+    ) -> tuple[dict[str, Any], ResumeEvent | None]:
+        """What the resumed half runs on: the `state` the node suspended with
+        and, for a callback, the stored body. Missing either is our fault —
+        the workflow only gets here after the route stored the body and the
+        activity stored the state — so it fails as platform, never retried."""
+        ws = inp.run.workspace_id
+        if inp.kind == "poll":
+            key = poll_state_key(
+                ws, inp.run.run_id, self._step_id(inp.run, inp.node_id), inp.attempt
+            )
+            doc = await self._store().get_json(key)
+            return (dict(doc) if isinstance(doc, dict) else {}), None
+        if self._ctx.resume_tokens is None:
+            raise worker_misconfigured("a resume-token store")
+        record = (
+            None if inp.token_id is None else await self._ctx.resume_tokens.load(ws, inp.token_id)
+        )
+        body = None if inp.event_ref is None else await self._store().get_json(inp.event_ref)
+        if record is None or not isinstance(body, dict):
+            raise TamtreeRunError.of(
+                "platform.unexpected",
+                f"resume material missing for token {inp.token_id} (event {inp.event_ref})",
+            )
+        return dict(record.state or {}), resume_event_from_doc(body)
+
+    async def _suspend(
+        self,
+        run: RunInput,
+        node_id: str,
+        impl: Any,
+        exec_ctx: "_NodeExecutionContext",
+        signal: StepSuspended,
+        *,
+        attempt: int,
+    ) -> SuspensionInfo:
+        """§17.13 (§5.2 step 3): turn a node's `ctx.suspend` into a suspended
+        step — the token marked `suspended` with the node's state (callback) or
+        the state parked in the object store (poll), the wait announced, and
+        every other token this step prepared revoked. Raises into the step's
+        failure envelope when the node cannot finish what it started."""
+        how = signal.how
+        ws = run.workspace_id
+        step_path = self._step_id(run, node_id)
+        if isinstance(how, CallbackWait):
+            if not can_resume(impl):
+                raise NodeConfigurationError(
+                    "This node waits for a callback but cannot finish one (it has no"
+                    " resume method). This is a fault in the node's plugin."
+                )
+            token_id = how.handle.token_id
+            if token_id not in exec_ctx.prepared_tokens or self._ctx.resume_tokens is None:
+                raise NodeConfigurationError(
+                    "This node waited on a resume URL this step did not prepare."
+                )
+            status = await self._ctx.resume_tokens.mark_suspended(ws, token_id, signal.state)
+            if status is None:
+                raise StepExecutionError("The resume URL for this step is no longer valid.")
+            await self._revoke_tokens(
+                ws, [other for other in exec_ctx.prepared_tokens if other != token_id]
+            )
+            info = SuspensionInfo(
+                kind="callback",
+                deadline=how.handle.expires_at,
+                attempt=attempt,
+                token_id=token_id,
+                max_wait_s=float(
+                    max(0, round((how.handle.expires_at - datetime.now(UTC)).total_seconds()))
+                ),
+            )
+        else:
+            if not can_poll(impl):
+                raise NodeConfigurationError(
+                    "This node waits on a poll schedule but cannot poll (it has no poll"
+                    " method). This is a fault in the node's plugin."
+                )
+            await self._revoke_tokens(ws, exec_ctx.prepared_tokens)
+            wait_s = min(how.max_wait_s, self._ctx.settings.max_suspend_s)
+            await self._store().put_json(
+                poll_state_key(ws, run.run_id, step_path, attempt), signal.state
+            )
+            info = SuspensionInfo(
+                kind="poll",
+                deadline=datetime.now(UTC) + timedelta(seconds=wait_s),
+                attempt=attempt,
+                first_after_s=how.first_after_s,
+                max_wait_s=wait_s,
+            )
+        await self._publish(
+            StepWaitingEvent(
+                run_id=run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                step_id=node_id,
+                kind=info.kind,
+                deadline=info.deadline,
+                step_path=step_path,
+            ),
+            workspace_id=ws,
+        )
+        return info
+
+    async def _revoke_tokens(self, workspace_id: str, token_ids: Sequence[str]) -> None:
+        """Best effort: a revoke that fails leaves a token the §5.2 sweeper
+        and its own expiry still retire, and must not mask the step's outcome."""
+        if self._ctx.resume_tokens is None:
+            return
+        for token_id in token_ids:
+            try:
+                await self._ctx.resume_tokens.revoke(workspace_id, token_id)
+            except Exception:
+                activity.logger.warning("could not revoke resume token %s", token_id, exc_info=True)
+
     async def _ensure_plugin_enabled(self, workspace_id: str, node_type: str) -> None:
         """Refuse a step whose owning plugin was disabled for the workspace
         after the run started (§17.8). One indexed read per step, only when a
@@ -1325,9 +1576,41 @@ class PipelineActivities:
             )
 
     async def _execute_step(
-        self, inp: NodeStepInput, guard: "StepGuard | None" = None
+        self, inp: NodeStepInput | ResumeStepInput, guard: "StepGuard | None" = None
     ) -> StepResult:
+        """One step activity, in one of three phases (§17.13):
+
+        - `execute` (`run_node`/`run_agent_step`, a `NodeStepInput`): the node's
+          `execute`. It may suspend, which returns a `suspended` result.
+        - `callback` (`finish_node`): the node's `resume` over the stored
+          callback, once the workflow was signalled.
+        - `poll` (`poll_node`): one call to the node's `poll`; pending returns
+          `suspended` again, done finishes the step.
+
+        All three share the loading, the failure envelope and the persistence
+        below, so a resumed step's row, ledger entry and events are exactly an
+        ordinary step's.
+        """
         activity.heartbeat()
+        if isinstance(inp, NodeStepInput):
+            phase: Literal["execute", "callback", "poll"] = "execute"
+            attempt = activity.info().attempt + inp.attempt_base
+        else:
+            phase, attempt = inp.kind, inp.attempt
+        attempt_token = _STEP_ATTEMPT.set(attempt)
+        try:
+            return await self._execute_step_phase(inp, guard, phase=phase, attempt=attempt)
+        finally:
+            _STEP_ATTEMPT.reset(attempt_token)
+
+    async def _execute_step_phase(
+        self,
+        inp: NodeStepInput | ResumeStepInput,
+        guard: "StepGuard | None",
+        *,
+        phase: Literal["execute", "callback", "poll"],
+        attempt: int,
+    ) -> StepResult:
         definition = await self._definition(inp.run)
         manifests = await self._manifests(inp.run.workspace_id)
         node = next(n for n in definition.nodes if n.id == inp.node_id)
@@ -1358,6 +1641,10 @@ class PipelineActivities:
         # forged cross-tenant `storage_key` before dereference (§10.3-style
         # wrapper; 01-current-state.md §6).
         ws_store = WorkspaceObjectStore(self._store(), inp.run.workspace_id)
+        resume_state: dict[str, Any] = {}
+        event: ResumeEvent | None = None
+        if isinstance(inp, ResumeStepInput):
+            resume_state, event = await self._resume_material(inp)
         exec_ctx = _NodeExecutionContext(
             run=inp.run,
             node=node,
@@ -1405,6 +1692,8 @@ class PipelineActivities:
             # it caps a wait at.
             resume_tokens=self._ctx.resume_tokens,
             max_suspend_s=self._ctx.settings.max_suspend_s,
+            # §17.13: what `ctx.state()` answers in `resume`/`poll`.
+            state=resume_state,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -1414,46 +1703,82 @@ class PipelineActivities:
         # output half arrives with the terminal write; `record_step` coalesces,
         # so neither erases the other.
         items_in = _items_in(inputs)
-        await self._record_step(
-            StepRecord(
-                run_id=inp.run.run_id,
-                workspace_id=inp.run.workspace_id,
-                node_id=step_path,
-                node_type=node.type,
-                step_index=step_index,
-                status="running",
-                items_in=items_in,
+        # A resumed half (§17.13) is the same step, already opened: its row is
+        # `running` and its start event went out when it was dispatched.
+        if phase == "execute":
+            await self._record_step(
+                StepRecord(
+                    run_id=inp.run.run_id,
+                    workspace_id=inp.run.workspace_id,
+                    node_id=step_path,
+                    node_type=node.type,
+                    step_index=step_index,
+                    status="running",
+                    items_in=items_in,
+                )
             )
-        )
-        await self._publish(
-            StepStartEvent(
-                run_id=inp.run.run_id,
-                seq=0,
-                ts=datetime.now(UTC),
-                step_id=inp.node_id,
-                node_id=inp.node_id,
-                node_type=node.type,
-                iteration=None,
-                step_path=step_path,
-            ),
-            workspace_id=inp.run.workspace_id,
-        )
+            await self._publish(
+                StepStartEvent(
+                    run_id=inp.run.run_id,
+                    seq=0,
+                    ts=datetime.now(UTC),
+                    step_id=inp.node_id,
+                    node_id=inp.node_id,
+                    node_type=node.type,
+                    iteration=None,
+                    step_path=step_path,
+                ),
+                workspace_id=inp.run.workspace_id,
+            )
+        suspension: SuspensionInfo | None = None
+        pending: PollOutcome | None = None
         try:
             # Heartbeat in the background for as long as the node runs: the
             # 30 s heartbeat timeout is worker-crash detection, not a duration
             # ceiling (see `_heartbeating`). Covers the guardrail passes too —
             # a detector calling out to a gateway is just as slow as a node.
             async with _heartbeating(_STEP_HEARTBEAT_S):
-                if guard is not None:
-                    # WS4 in-pass inside the failure envelope: a guardrail block
-                    # records/publishes its decision, then fails the step through
-                    # the same path as any node error (ledger + failed StepRecord).
-                    exec_ctx.replace_inputs(await guard.check_inputs(inputs))
-                outputs = await impl.execute(exec_ctx)
-                if guard is not None:
-                    outputs = await guard.check_outputs(
-                        outputs, regenerate=lambda: impl.execute(exec_ctx)
-                    )
+                if phase == "execute":
+                    if guard is not None:
+                        # WS4 in-pass inside the failure envelope: a guardrail
+                        # block records/publishes its decision, then fails the
+                        # step through the same path as any node error (ledger +
+                        # failed StepRecord).
+                        exec_ctx.replace_inputs(await guard.check_inputs(inputs))
+                    try:
+                        outputs = await impl.execute(exec_ctx)
+                    except StepSuspended as signal:
+                        # §17.13: not an error — the node handed its work off.
+                        # Anything wrong with *how* it suspended raises from
+                        # here into the failure envelope below.
+                        suspension = await self._suspend(
+                            inp.run, node.id, impl, exec_ctx, signal, attempt=attempt
+                        )
+                        outputs = {}
+                    except BaseExceptionGroup as group:
+                        # Raised inside an `asyncio.TaskGroup`, the signal comes
+                        # wrapped — and a `BaseExceptionGroup` is not an
+                        # `Exception`, so unhandled it would escape the envelope
+                        # entirely. One suspension belongs to one step.
+                        if group.subgroup(StepSuspended) is None:
+                            raise
+                        raise NodeConfigurationError(
+                            "This node suspended from inside a group of concurrent tasks."
+                            " A step suspends once, after its tasks have finished."
+                        ) from None
+                    if guard is not None and suspension is None:
+                        outputs = await guard.check_outputs(
+                            outputs, regenerate=lambda: impl.execute(exec_ctx)
+                        )
+                elif phase == "callback":
+                    assert event is not None  # loaded with the phase
+                    outputs = await _call_resume(impl, exec_ctx, event)
+                else:
+                    outcome = await _call_poll(impl, exec_ctx)
+                    if outcome.done:
+                        outputs = outcome.output or {}
+                    else:
+                        pending, outputs = outcome, {}
             # §6.7 `$vars`: check what the step wrote against the flow's
             # declarations, inside the failure envelope — a variable written
             # with the wrong type fails the step like any other node error,
@@ -1463,6 +1788,9 @@ class PipelineActivities:
                     definition.variables, exec_ctx.variable_updates
                 )
         except Exception as error:
+            # §17.13 (§5.2 step 4): a step that failed after preparing a resume
+            # token revokes it, so a late callback finds nothing to resume.
+            await self._revoke_tokens(inp.run.workspace_id, exec_ctx.prepared_tokens)
             duration_ms = int((time.monotonic() - started) * 1000)
             # Tokens burned by the failing attempt are real spend: price and
             # ledger them on the failed step too (P4.9).
@@ -1565,10 +1893,34 @@ class PipelineActivities:
                 # though it is classified above: it says whose failure this is,
                 # not whether repeating it could help, and a step that ran and
                 # went wrong keeps the retry budget it has always had.
-                non_retryable=isinstance(error, NodeConfigurationError | ExpressionError),
+                #
+                # §17.13: the same holds for a node's `resume`, which reads a
+                # stored callback — it will fail the same way every time. The
+                # workflow's re-dispatch (D-CF11) is how that step is retried.
+                non_retryable=(
+                    isinstance(error, NodeConfigurationError | ExpressionError)
+                    or phase == "callback"
+                ),
             ) from error
         finally:
             await exec_ctx.aclose()
+        if suspension is not None:
+            return StepResult(step_id=inp.node_id, status="suspended", suspension=suspension)
+        if pending is not None:
+            assert isinstance(inp, ResumeStepInput) and inp.deadline is not None
+            return StepResult(
+                step_id=inp.node_id,
+                status="suspended",
+                suspension=SuspensionInfo(
+                    kind="poll",
+                    deadline=inp.deadline,
+                    attempt=attempt,
+                    retry_after_s=pending.retry_after_s,
+                ),
+            )
+        # A token the node prepared and then did not wait on (it finished after
+        # all) must not stay resumable.
+        await self._revoke_tokens(inp.run.workspace_id, exec_ctx.prepared_tokens)
         activity.heartbeat()
         ref = self._output_key(inp.run, inp.node_id)
         await self._store().put_json(
@@ -3182,7 +3534,7 @@ class _NodeExecutionContext:
                 workflow_id=(info.workflow_id or "") if info is not None else "",
                 node_id=self.node_id,
                 step_prefix=self._run.step_prefix,
-                attempt=info.attempt if info is not None else 1,
+                attempt=_attempt(),
                 purpose="node_callback",
                 expires_at=datetime.now(UTC) + timedelta(seconds=wait_s),
             )

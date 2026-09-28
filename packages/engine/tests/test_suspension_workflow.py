@@ -1,0 +1,482 @@
+"""§17.13 step suspension through the real workflow (cloud-functions F2.2).
+
+Time-skipping workflow tests: a node prepares a resume token and suspends,
+`PipelineWorkflow` waits without holding an activity, and the step finishes
+through `finish_node` (callback) or `poll_node` (poll). The resume route is
+played by the test — it stores the body where the route would and sends
+`resume_step` — because the route itself is F2.3.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, ClassVar
+
+import pytest
+from tamtree_engine import (
+    TQ_DEFAULT,
+    EngineSettings,
+    InMemoryFlowProvider,
+    InMemoryObjectStore,
+    InMemoryResumeTokenStore,
+    PipelineWorkflow,
+    RunInput,
+    RuntimeContext,
+    StepRecord,
+    UsageTotals,
+    step_output_key,
+)
+from tamtree_engine.lifecycle import RunLifecycleStatus, validate_transition
+from tamtree_engine.models import ResumeSignal
+from tamtree_engine.suspension import next_poll_interval, resume_event_key, resume_event_to_doc
+from tamtree_engine.temporal import create_worker
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.events import RunEvent, StepWaitingEvent
+from tamtree_plugin_sdk import (
+    CallbackWait,
+    ExecutionContext,
+    Item,
+    NodeManifest,
+    PollOutcome,
+    PollWait,
+    ResumeEvent,
+    StepExecutionError,
+)
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.exceptions import CancelledError
+from temporalio.testing import WorkflowEnvironment
+
+from .poll_store_stubs import PollStoreStubs
+
+WS = "ws-1"
+
+
+class RecordingRunStore(PollStoreStubs):
+    def __init__(self) -> None:
+        self.status: RunLifecycleStatus = "queued"
+        self.transitions: list[RunLifecycleStatus] = []
+        self.steps: list[StepRecord] = []
+
+    async def transition_run(
+        self,
+        workspace_id: str,
+        run_id: str,
+        status: RunLifecycleStatus,
+        *,
+        error: dict[str, str] | None = None,
+    ) -> None:
+        if validate_transition(self.status, status):
+            self.status = status
+            self.transitions.append(status)
+
+    async def record_step(self, record: StepRecord) -> None:
+        self.steps.append(record)
+
+    async def budget_exceeded(self, workspace_id: str) -> bool:
+        return False
+
+    async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
+        return UsageTotals(total_cost_usd=Decimal(0), tokens_in=0, tokens_out=0)
+
+    async def clear_conversation(
+        self, workspace_id: str, conversation_id: str, *, workflow_id: str
+    ) -> None:
+        return None
+
+    async def create_triggered_run(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def create_error_run(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+class RecordingEvents:
+    def __init__(self) -> None:
+        self.published: list[RunEvent] = []
+
+    async def publish(self, event: RunEvent, *, workspace_id: str) -> str:
+        self.published.append(event)
+        return "0-0"
+
+    async def publish_token(self, event: Any) -> None:
+        return None
+
+    async def close_run(self, run_id: str) -> None:
+        return None
+
+
+def _manifest(name: str) -> NodeManifest:
+    return NodeManifest.model_validate(
+        {
+            "name": name,
+            "display_name": name,
+            "description": "test node",
+            "category": "test",
+            "kind": "action",
+            "inputs": [{"name": "main"}],
+            "outputs": [{"name": "main"}],
+            "params": [],
+        }
+    )
+
+
+class SourceNode:
+    manifest: ClassVar[NodeManifest] = _manifest("test.source")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": [Item(json={"n": 1})]}
+
+
+class CallbackNode:
+    """Suspends for a callback. `gate`, when set, holds the activity open after
+    preparing — so a test can deliver the callback before the step suspends."""
+
+    manifest: ClassVar[NodeManifest] = _manifest("test.callback")
+    gate: ClassVar[asyncio.Event | None] = None
+    resumes: ClassVar[list[dict[str, Any]]] = []
+    fail_resumes: ClassVar[int] = 0
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        handle = await ctx.prepare_resume(max_wait_s=float(ctx.param("max_wait_s") or 3600))
+        if CallbackNode.gate is not None:
+            await CallbackNode.gate.wait()
+        ctx.suspend(CallbackWait(handle=handle), state={"job": f"job-{len(ctx.input_items())}"})
+
+    async def resume(self, ctx: ExecutionContext, event: ResumeEvent) -> dict[str, list[Item]]:
+        CallbackNode.resumes.append({"state": ctx.state(), "body": event.body.decode()})
+        if CallbackNode.fail_resumes > 0:
+            CallbackNode.fail_resumes -= 1
+            raise StepExecutionError("the function reported a failure")
+        return {"main": [Item(json={"body": event.body.decode(), **ctx.state()})]}
+
+
+class PollNode:
+    manifest: ClassVar[NodeManifest] = _manifest("test.poll")
+    ticks: ClassVar[int] = 0
+    done_after: ClassVar[int] = 3
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        ctx.suspend(PollWait(first_after_s=5, max_wait_s=3600), state={"status_url": "s/1"})
+
+    async def poll(self, ctx: ExecutionContext) -> PollOutcome:
+        PollNode.ticks += 1
+        if PollNode.ticks < PollNode.done_after:
+            return PollOutcome(done=False, retry_after_s=20)
+        return PollOutcome(done=True, output={"main": [Item(json={"ticks": PollNode.ticks})]})
+
+
+class NoResumeNode:
+    manifest: ClassVar[NodeManifest] = _manifest("test.no_resume")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        handle = await ctx.prepare_resume(max_wait_s=60)
+        ctx.suspend(CallbackWait(handle=handle), state={})
+
+
+class TaskGroupNode:
+    manifest: ClassVar[NodeManifest] = _manifest("test.task_group")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        handle = await ctx.prepare_resume(max_wait_s=60)
+
+        async def one() -> None:
+            ctx.suspend(CallbackWait(handle=handle), state={})
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(one())
+        return {"main": []}
+
+    async def resume(self, ctx: ExecutionContext, event: ResumeEvent) -> dict[str, list[Item]]:
+        return {"main": []}
+
+
+def _registry() -> PluginRegistry:
+    registry = PluginRegistry()
+    for impl in (SourceNode(), CallbackNode(), PollNode(), NoResumeNode(), TaskGroupNode()):
+        registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
+    return registry
+
+
+def _flow(
+    node_type: str, *, params: dict[str, Any] | None = None, **settings: Any
+) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "src", "type": "test.source", "position": (0.0, 0.0)},
+                {
+                    "id": "fn",
+                    "type": node_type,
+                    "position": (1.0, 0.0),
+                    "params": params or {},
+                    "settings": settings,
+                },
+            ],
+            "connections": [
+                {"from_node": "src", "from_port": "main", "to_node": "fn", "to_port": "main"}
+            ],
+            "nodes_in_order": ["src", "fn"],
+        }
+    )
+
+
+class _Run:
+    def __init__(self, flow: FlowDefinition) -> None:
+        self.runs = RecordingRunStore()
+        self.store = InMemoryObjectStore()
+        self.events = RecordingEvents()
+        self.tokens = InMemoryResumeTokenStore(base_url="https://tamtree.test")
+        self.ctx = RuntimeContext(
+            registry=_registry(),
+            settings=EngineSettings(),
+            object_store=self.store,
+            flows=InMemoryFlowProvider({("flow-1", 1): flow}),
+            runs=self.runs,
+            events=self.events,
+            resume_tokens=self.tokens,
+        )
+
+    def token_ids(self) -> list[str]:
+        return list(self.tokens.records)
+
+    async def until(self, predicate: Any, what: str) -> None:
+        for _ in range(400):
+            if predicate():
+                return
+            await asyncio.sleep(0.025)
+        raise AssertionError(f"timed out waiting until {what}")
+
+    async def deliver(
+        self, handle: WorkflowHandle[Any, Any], run_id: str, token_id: str, body: bytes
+    ) -> None:
+        """What the resume route does (§5.6 steps 5-6): store, spend, signal."""
+        key = resume_event_key(WS, run_id, token_id)
+        await self.store.put_json(
+            key, resume_event_to_doc(ResumeEvent(body=body, received_at=datetime.now(UTC)))
+        )
+        record = self.tokens.records[token_id]
+        self.tokens.records[token_id] = record.model_copy(
+            update={"status": "spent", "event_ref": key}
+        )
+        await handle.signal(
+            PipelineWorkflow.resume_step, ResumeSignal(token_id=token_id, event_ref=key)
+        )
+
+
+def _run_input(run_id: str) -> RunInput:
+    return RunInput(run_id=run_id, flow_id="flow-1", flow_version=1, workspace_id=WS)
+
+
+@pytest.fixture(scope="module")
+async def env() -> AsyncIterator[WorkflowEnvironment]:
+    environment = await WorkflowEnvironment.start_time_skipping(
+        data_converter=pydantic_data_converter
+    )
+    try:
+        yield environment
+    finally:
+        await environment.shutdown()
+
+
+@pytest.fixture
+def client(env: WorkflowEnvironment) -> Client:
+    return env.client
+
+
+@pytest.fixture(autouse=True)
+def _reset() -> Iterator[None]:
+    CallbackNode.gate = None
+    CallbackNode.resumes = []
+    CallbackNode.fail_resumes = 0
+    PollNode.ticks = 0
+    PollNode.done_after = 3
+    yield
+
+
+async def _start(client: Client, run_id: str) -> WorkflowHandle[Any, Any]:
+    return await client.start_workflow(
+        PipelineWorkflow.run, _run_input(run_id), id=f"run-{run_id}", task_queue=TQ_DEFAULT
+    )
+
+
+async def _output(doubles: _Run, run_id: str) -> Any:
+    return await doubles.store.get_json(step_output_key(WS, run_id, "fn"))
+
+
+async def test_a_callback_after_the_step_suspended_finishes_it(client: Client) -> None:
+    doubles = _Run(_flow("test.callback"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-cb")
+        await doubles.until(
+            lambda: any(r.status == "suspended" for r in doubles.tokens.records.values()),
+            "the step suspended",
+        )
+        [token_id] = doubles.token_ids()
+        record = doubles.tokens.records[token_id]
+        assert record.workflow_id == "run-s-cb"
+        assert record.state == {"job": "job-1"}
+        await doubles.deliver(handle, "s-cb", token_id, b"hello")
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert (await _output(doubles, "s-cb"))["main"][0]["json"] == {"body": "hello", "job": "job-1"}
+    waiting = [e for e in doubles.events.published if isinstance(e, StepWaitingEvent)]
+    assert [(e.step_id, e.kind) for e in waiting] == [("fn", "callback")]
+    fn_rows = [s for s in doubles.runs.steps if s.node_id == "fn"]
+    assert [s.status for s in fn_rows] == ["running", "succeeded"]
+    assert {s.attempt for s in fn_rows} == {1}
+
+
+async def test_a_callback_that_beats_the_activity_is_not_lost(client: Client) -> None:
+    # The function can answer before `invoke` returns. The token already names
+    # its workflow (R5), and the workflow keeps a signal it is not yet waiting on.
+    CallbackNode.gate = asyncio.Event()
+    doubles = _Run(_flow("test.callback"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-early")
+        await doubles.until(lambda: doubles.token_ids(), "a token was prepared")
+        [token_id] = doubles.token_ids()
+        await doubles.deliver(handle, "s-early", token_id, b"early")
+        CallbackNode.gate.set()
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert CallbackNode.resumes == [{"state": {"job": "job-1"}, "body": "early"}]
+    # Spent before the activity got to it, and it stays spent.
+    assert doubles.tokens.records[token_id].status == "spent"
+
+
+async def test_a_callback_that_never_comes_times_the_step_out(client: Client) -> None:
+    doubles = _Run(_flow("test.callback", params={"max_wait_s": 3600}))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-timeout")
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+
+    [token_id] = doubles.token_ids()
+    assert doubles.tokens.records[token_id].status == "revoked"
+    failed = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "failed"]
+    assert failed and failed[-1].error is not None
+    assert failed[-1].error["code"] == "workflow.wait_timeout"
+    assert failed[-1].error["message"] == "`fn` did not call back within 1 h."
+    assert doubles.runs.transitions[-1] == "failed"
+
+
+async def test_a_failed_resume_is_retried_as_a_new_attempt_with_a_new_token(
+    client: Client,
+) -> None:
+    CallbackNode.fail_resumes = 1
+    doubles = _Run(_flow("test.callback", retry_on_fail=True, max_retries=1))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-retry")
+        await doubles.until(
+            lambda: any(r.status == "suspended" for r in doubles.tokens.records.values()),
+            "attempt 1 suspended",
+        )
+        [first] = doubles.token_ids()
+        await doubles.deliver(handle, "s-retry", first, b"one")
+        await doubles.until(
+            lambda: (
+                len(doubles.token_ids()) == 2
+                and doubles.tokens.records[doubles.token_ids()[1]].status == "suspended"
+            ),
+            "attempt 2 suspended",
+        )
+        second = doubles.token_ids()[1]
+        await doubles.deliver(handle, "s-retry", second, b"two")
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert [doubles.tokens.records[t].attempt for t in (first, second)] == [1, 2]
+    # One failed resume, one good one; `finish_node` did not retry the
+    # deterministic failure on its own.
+    assert [r["body"] for r in CallbackNode.resumes] == ["one", "two"]
+    succeeded = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "succeeded"]
+    assert [s.attempt for s in succeeded] == [2]
+
+
+async def test_a_failed_resume_with_no_retries_left_fails_the_step(client: Client) -> None:
+    CallbackNode.fail_resumes = 5
+    doubles = _Run(_flow("test.callback"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-noretry")
+        await doubles.until(
+            lambda: any(r.status == "suspended" for r in doubles.tokens.records.values()),
+            "the step suspended",
+        )
+        await doubles.deliver(handle, "s-noretry", doubles.token_ids()[0], b"x")
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+    assert len(CallbackNode.resumes) == 1
+    assert len(doubles.token_ids()) == 1
+
+
+async def test_cancelling_a_waiting_run_revokes_its_token(client: Client) -> None:
+    doubles = _Run(_flow("test.callback"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "s-cancel")
+        await doubles.until(
+            lambda: any(r.status == "suspended" for r in doubles.tokens.records.values()),
+            "the step suspended",
+        )
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await handle.result()
+        assert isinstance(excinfo.value.cause, CancelledError)
+    [token_id] = doubles.token_ids()
+    assert doubles.tokens.records[token_id].status == "revoked"
+    assert doubles.runs.transitions[-1] == "cancelled"
+
+
+async def test_a_poll_step_ticks_until_done(client: Client) -> None:
+    doubles = _Run(_flow("test.poll"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        output = await client.execute_workflow(
+            PipelineWorkflow.run, _run_input("s-poll"), id="run-s-poll", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "succeeded"
+    assert PollNode.ticks == 3
+    assert (await _output(doubles, "s-poll"))["main"][0]["json"] == {"ticks": 3}
+    assert doubles.token_ids() == []  # a poll wait needs no token
+
+
+async def test_a_suspend_without_resume_fails_the_step_as_the_plugins_fault(
+    client: Client,
+) -> None:
+    doubles = _Run(_flow("test.no_resume"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError):
+            await client.execute_workflow(
+                PipelineWorkflow.run, _run_input("s-nores"), id="run-s-nores", task_queue=TQ_DEFAULT
+            )
+    [token_id] = doubles.token_ids()
+    assert doubles.tokens.records[token_id].status == "revoked"
+    failed = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "failed"]
+    assert failed and "no resume method" in (failed[-1].error or {}).get("message", "")
+
+
+async def test_a_suspend_inside_a_task_group_fails_rather_than_hangs(client: Client) -> None:
+    doubles = _Run(_flow("test.task_group"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        with pytest.raises(WorkflowFailureError):
+            await asyncio.wait_for(
+                client.execute_workflow(
+                    PipelineWorkflow.run, _run_input("s-tg"), id="run-s-tg", task_queue=TQ_DEFAULT
+                ),
+                timeout=30,
+            )
+    failed = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "failed"]
+    assert failed and "concurrent tasks" in (failed[-1].error or {}).get("message", "")
+    [token_id] = doubles.token_ids()
+    assert doubles.tokens.records[token_id].status == "revoked"
+
+
+def test_the_poll_interval_grows_caps_and_honours_retry_after() -> None:
+    assert next_poll_interval(5, max_wait_s=3600) == 7.5
+    assert next_poll_interval(50, max_wait_s=3600) == 60  # the 60 s floor of the cap
+    assert next_poll_interval(700, max_wait_s=7 * 86_400) == 604.8  # max_wait / 1000
+    assert next_poll_interval(5, max_wait_s=3600, retry_after_s=30) == 30

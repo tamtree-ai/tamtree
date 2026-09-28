@@ -84,6 +84,8 @@ __all__ = [
     "RecordPollErrorInput",
     "ResumeFromApprovalInput",
     "ResumePurpose",
+    "ResumeSignal",
+    "ResumeStepInput",
     "ResumeTokenRecord",
     "ResumeTokenRequest",
     "ResumeTokenStatus",
@@ -102,8 +104,10 @@ __all__ = [
     "StepRecord",
     "StepResult",
     "SubflowStage",
+    "SuspensionInfo",
     "TriggeredRun",
     "UsageTotals",
+    "WaitingStepInput",
     "WorkflowPlan",
     "capped_variables",
 ]
@@ -376,13 +380,35 @@ class SegmentResult(BaseModel):
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
+class SuspensionInfo(BaseModel):
+    """§17.13: what a suspended step tells its workflow — what to wait for and
+    until when. `deadline` is computed in the activity, so the workflow reads
+    it from history and replays it exactly. `attempt` is the node attempt that
+    suspended (absolute, across re-dispatches), so a retry after a reported
+    failure knows which attempt comes next."""
+
+    kind: Literal["callback", "poll"]
+    deadline: datetime
+    attempt: int = 1
+    # callback: the token the `resume_step` signal names.
+    token_id: str | None = None
+    # poll: the schedule (`PollWait`), and a provider's `Retry-After` floor on
+    # the next interval when a tick came back pending.
+    first_after_s: float = 5.0
+    max_wait_s: float = 0.0
+    retry_after_s: float | None = None
+
+
 class StepResult(BaseModel):
     """§6.2: the small per-node result through history. `emitted_ports`
     feeds `plan.should_run` branch pruning (§6.3); `step_id` is the node id
     (deterministic, so at-least-once retries write idempotently, §6.5)."""
 
     step_id: str
-    status: Literal["succeeded", "failed"]
+    # `suspended` (§17.13): the step handed its work off; `suspension` says what
+    # the workflow waits for. Engine-internal, never an SDK contract.
+    status: Literal["succeeded", "failed", "suspended"]
+    suspension: SuspensionInfo | None = None
     output_ref: str | None = None
     items_count: int = 0
     tokens: int = 0
@@ -427,6 +453,52 @@ class NodeStepInput(BaseModel):
     # *input* is what makes a retry idempotent (D-V5) — a second attempt of
     # `{{ $vars['n'] + 1 }}` resolves against the same snapshot as the first.
     variables: dict[str, Any] = Field(default_factory=dict)
+    # §17.13 (D-CF11): attempts already spent before this dispatch. A node's
+    # retry budget is normally the activity retry policy, so Temporal's own
+    # attempt counter is the node attempt; when a suspended step's resume or
+    # poll reports a failure, the *workflow* re-dispatches the step, Temporal's
+    # counter restarts at 1, and this carries the difference.
+    attempt_base: int = 0
+
+
+class ResumeStepInput(BaseModel):
+    """§17.13: `finish_node` / `poll_node` — the second half of a suspended
+    step, run against the same inputs and variables it was dispatched with.
+    `attempt` is the one that suspended, so the step row and the ledger see one
+    attempt, not two."""
+
+    run: RunInput
+    node_id: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+    attempt: int = 1
+    kind: Literal["callback", "poll"]
+    token_id: str | None = None
+    event_ref: str | None = None
+    # poll: the moment the step's wait ends, for the timeout sentence.
+    deadline: datetime | None = None
+
+
+class ResumeSignal(BaseModel):
+    """§17.13 `resume_step`: the resume route stored a callback body at
+    `event_ref` and spent `token_id`. Idempotent by `token_id` (review R6)."""
+
+    token_id: str
+    event_ref: str
+
+
+class WaitingStepInput(BaseModel):
+    """§17.13 housekeeping for a suspended step that will not resume: its wait
+    ran out (`reason="timeout"`, which fails the step) or its run was cancelled
+    (`"cancelled"`, which only revokes the token)."""
+
+    run: RunInput
+    node_id: str
+    reason: Literal["timeout", "cancelled"]
+    kind: Literal["callback", "poll"]
+    token_id: str | None = None
+    wait_s: float = 0.0
+    variables: dict[str, Any] = Field(default_factory=dict)
+    attempt: int = 1
 
 
 class AsyncGuardrailInput(BaseModel):

@@ -126,6 +126,8 @@ with workflow.unsafe.imports_passed_through():
         RecordPollErrorInput,
         ResumeCrewFromHumanInput,
         ResumeFromApprovalInput,
+        ResumeSignal,
+        ResumeStepInput,
         RunInput,
         RunOutput,
         RunStatus,
@@ -143,8 +145,10 @@ with workflow.unsafe.imports_passed_through():
         StageLoopIterationInput,
         StageSubflowInput,
         StepResult,
+        SuspensionInfo,
         TraceRetentionInput,
         TraceRetentionResult,
+        WaitingStepInput,
         WorkflowPlan,
     )
 
@@ -153,6 +157,7 @@ with workflow.unsafe.imports_passed_through():
     # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
     # to decide and nothing to carry through history.
     from tamtree_engine.runtime import TQ_HEAVY
+    from tamtree_engine.suspension import next_poll_interval
 
 __all__ = [
     "AppBuildSweepWorkflow",
@@ -356,6 +361,37 @@ def _node_step_heartbeat(dev_mode: bool) -> timedelta | None:
 
 def _node_step_retry(node: PlanNode, dev_mode: bool) -> RetryPolicy:
     return RetryPolicy(maximum_attempts=1) if dev_mode else _retry_policy_for(node)
+
+
+def _redispatch_retry(node: PlanNode, dev_mode: bool, *, used: int) -> RetryPolicy:
+    """§17.13 (D-CF11): the policy for a step the workflow dispatches again
+    after its resumed half failed — the same shape as the node's own, holding
+    only the attempts `used` has not spent."""
+    budget = _node_step_retry(node, dev_mode)
+    return RetryPolicy(
+        initial_interval=budget.initial_interval,
+        backoff_coefficient=budget.backoff_coefficient,
+        maximum_attempts=max(1, budget.maximum_attempts - used),
+    )
+
+
+# Failures of a resumed half that another attempt of the whole step cannot fix:
+# the author's own configuration (the activity marks these by exception name,
+# the same way `_error_code` reads them) and a wait that ran out.
+_NOT_REDISPATCHED = frozenset(
+    {"NodeConfigurationError", "ExpressionError", "workflow.wait_timeout"}
+)
+
+
+def _redispatchable(error: ActivityError) -> bool:
+    cause = error.cause
+    return not (isinstance(cause, ApplicationError) and cause.type in _NOT_REDISPATCHED)
+
+
+def _redispatch_backoff(attempt: int) -> timedelta:
+    """The pause before attempt `attempt + 1`, as `_retry_policy_for` would
+    have paused between those two activity attempts (2 s, doubling)."""
+    return timedelta(seconds=2 * 2 ** (attempt - 1))
 
 
 def _error_code(error: ActivityError) -> str:
@@ -634,10 +670,21 @@ class PipelineWorkflow:
         # Engine API E1: from the plan. False until it loads, so a run that
         # fails before it has a plan delivers nothing.
         self._callbacks = False
+        # §17.13: token_id -> event_ref for every `resume_step` received. Kept
+        # even for a token this workflow is not waiting on yet — a callback can
+        # beat the activity that prepared it — and dropped with the workflow.
+        self._resumed: dict[str, str] = {}
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
         self._inbox.append(msg)
+
+    @workflow.signal
+    def resume_step(self, signal: ResumeSignal) -> None:
+        """§17.13: the resume route spent a token and stored its callback.
+        Idempotent by `token_id`, which is what lets the route re-send after a
+        lost acknowledgement (review R6)."""
+        self._resumed.setdefault(signal.token_id, signal.event_ref)
 
     async def _finalize(self, fin: FinalizeRunInput) -> RunOutput:
         """The single terminal-bookkeeping call site (§6.2). Every path that
@@ -937,12 +984,8 @@ class PipelineWorkflow:
                 else PipelineActivities.run_node
             )
             try:
-                results[node.id] = await workflow.execute_activity_method(
-                    step_activity,
-                    NodeStepInput(run=inp, node_id=node.id, variables=dict(variables)),
-                    start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
-                    heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
-                    retry_policy=_node_step_retry(node, plan.dev_mode),
+                results[node.id] = await self._run_step(
+                    inp, plan, node, step_activity, dict(variables)
                 )
             except ActivityError as error:
                 if node.on_error == "stop":
@@ -997,6 +1040,142 @@ class PipelineWorkflow:
                 # dispatching any further activity.
                 return await self._finalize_budget_cancel(inp)
         return await self._finalize(FinalizeRunInput(run=inp, status="succeeded"))
+
+    async def _run_step(
+        self,
+        inp: RunInput,
+        plan: WorkflowPlan,
+        node: PlanNode,
+        step_activity: Any,
+        variables: dict[str, Any],
+    ) -> StepResult:
+        """One node step (§6.5), and — only when it suspends — its wait
+        (§17.13). The first dispatch is scheduled exactly as it always was, so
+        a history with no suspended step replays unchanged; everything after
+        is reached only through `status == "suspended"`, which no earlier
+        history contains, so no `workflow.patched` marker is needed.
+
+        A resumed half that reports a failure is retried the explicit way
+        (D-CF11): the step is dispatched again as the next attempt, after the
+        node's own backoff, with a fresh token. A wait that ran out is not
+        retried — the author's `max_wait` is the deadline."""
+        result: StepResult = await workflow.execute_activity_method(
+            step_activity,
+            NodeStepInput(run=inp, node_id=node.id, variables=variables),
+            start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
+            heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
+            retry_policy=_node_step_retry(node, plan.dev_mode),
+        )
+        budget = _node_step_retry(node, plan.dev_mode).maximum_attempts
+        while result.status == "suspended":
+            info = result.suspension
+            if info is None:
+                raise ApplicationError(
+                    "a suspended step reported no suspension", non_retryable=True
+                )
+            try:
+                return await self._await_suspended(inp, plan, node, info, variables)
+            except ActivityError as error:
+                if info.attempt >= budget or not _redispatchable(error):
+                    raise
+            await workflow.sleep(_redispatch_backoff(info.attempt))
+            result = await workflow.execute_activity_method(
+                step_activity,
+                NodeStepInput(
+                    run=inp, node_id=node.id, variables=variables, attempt_base=info.attempt
+                ),
+                start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
+                heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
+                retry_policy=_redispatch_retry(node, plan.dev_mode, used=info.attempt),
+            )
+        return result
+
+    async def _await_suspended(
+        self,
+        inp: RunInput,
+        plan: WorkflowPlan,
+        node: PlanNode,
+        info: SuspensionInfo,
+        variables: dict[str, Any],
+    ) -> StepResult:
+        """§17.13 (§5.3): wait for the callback, or poll, until `deadline`.
+        The wait itself holds no activity and no worker slot. A cancel revokes
+        the token on the way out; a timeout fails the step through
+        `settle_waiting_step`, which raises it typed, so the caller's on_error
+        handling treats it like any failed step."""
+
+        def settle(reason: str) -> WaitingStepInput:
+            return WaitingStepInput(
+                run=inp,
+                node_id=node.id,
+                reason="timeout" if reason == "timeout" else "cancelled",
+                kind=info.kind,
+                token_id=info.token_id,
+                wait_s=info.max_wait_s,
+                variables=variables,
+                attempt=info.attempt,
+            )
+
+        async def settle_waiting(reason: str) -> None:
+            await workflow.execute_activity_method(
+                PipelineActivities.settle_waiting_step,
+                settle(reason),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+
+        def resumed_half(**fields: Any) -> ResumeStepInput:
+            return ResumeStepInput(
+                run=inp, node_id=node.id, variables=variables, attempt=info.attempt, **fields
+            )
+
+        try:
+            if info.kind == "callback":
+                token_id = info.token_id or ""
+                if token_id not in self._resumed:
+                    remaining = (info.deadline - workflow.now()).total_seconds()
+                    try:
+                        if remaining <= 0:
+                            raise TimeoutError
+                        await workflow.wait_condition(
+                            lambda: token_id in self._resumed,
+                            timeout=timedelta(seconds=remaining),
+                        )
+                    except TimeoutError:
+                        await settle_waiting("timeout")  # raises the step's failure
+                        raise
+                return await workflow.execute_activity_method(
+                    PipelineActivities.finish_node,
+                    resumed_half(
+                        kind="callback", token_id=token_id, event_ref=self._resumed[token_id]
+                    ),
+                    start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
+                    heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
+                    retry_policy=_TRANSIENT_RETRY,
+                )
+            interval = info.first_after_s
+            while True:
+                remaining = (info.deadline - workflow.now()).total_seconds()
+                if remaining <= 0:
+                    await settle_waiting("timeout")  # raises the step's failure
+                await workflow.sleep(min(interval, remaining))
+                tick: StepResult = await workflow.execute_activity_method(
+                    PipelineActivities.poll_node,
+                    resumed_half(kind="poll", deadline=info.deadline),
+                    start_to_close_timeout=_node_step_timeout(node, plan.dev_mode),
+                    heartbeat_timeout=_node_step_heartbeat(plan.dev_mode),
+                    retry_policy=_TRANSIENT_RETRY,
+                )
+                if tick.status != "suspended":
+                    return tick
+                interval = next_poll_interval(
+                    interval,
+                    max_wait_s=info.max_wait_s,
+                    retry_after_s=tick.suspension.retry_after_s if tick.suspension else None,
+                )
+        except (asyncio.CancelledError, CancelledError):
+            await asyncio.shield(settle_waiting("cancelled"))
+            raise
 
     async def _finalize_budget_cancel(self, inp: RunInput) -> RunOutput:
         """P4.9/P4.10 kill-switch: cancel the run at a boundary. For a nested

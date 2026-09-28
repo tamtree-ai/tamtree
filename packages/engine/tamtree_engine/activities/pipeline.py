@@ -3134,6 +3134,13 @@ class _NodeExecutionContext:
     def function_provider(self, name: str) -> FunctionProvider | None:
         return self._function_providers.get(name)
 
+    def run_mode(self) -> Literal["live", "test"]:
+        """§17.13: `"test"` for an editor draft run (`flow_version` 0, the
+        test-run route's marker) or a simulated one, else `"live"`. A published
+        child flow nested in a draft run answers `"live"`: it is the published
+        version running, and the flag follows the definition, not the trigger."""
+        return "test" if self._run.flow_version == 0 or self._run.simulate else "live"
+
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`
         writes it onto the `run_steps` row — like `report_usage`, deliberately

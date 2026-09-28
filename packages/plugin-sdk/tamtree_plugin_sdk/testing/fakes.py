@@ -7,7 +7,7 @@ import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
@@ -412,6 +412,7 @@ class FakeExecutionContext:
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
         function_providers: dict[str, FunctionProvider] | None = None,
+        run_mode: Literal["live", "test"] = "live",
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -444,6 +445,7 @@ class FakeExecutionContext:
         self._chunks = chunks or {}
         self._detectors = detectors or {}
         self._function_providers = function_providers or {}
+        self._run_mode: Literal["live", "test"] = run_mode
         self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
         self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
@@ -525,6 +527,9 @@ class FakeExecutionContext:
 
     def function_provider(self, name: str) -> FunctionProvider | None:
         return self._function_providers.get(name)
+
+    def run_mode(self) -> Literal["live", "test"]:
+        return self._run_mode
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what the step printed. Uncapped here — the

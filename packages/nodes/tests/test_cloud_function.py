@@ -51,6 +51,15 @@ async def test_sends_the_envelope_and_returns_the_reply_items() -> None:
     assert [item.json_ for item in outputs["main"]] == [{"total": 3}]
 
 
+async def test_the_envelope_says_whether_the_run_is_a_test() -> None:
+    live = _kit(httpx.Response(200, json=[]))
+    await live.run()
+    trial = _kit(httpx.Response(200, json=[])).run_mode("test")
+    await trial.run()
+    assert json.loads(live.requests[0].content)["run"]["mode"] == "live"
+    assert json.loads(trial.requests[0].content)["run"]["mode"] == "test"
+
+
 async def test_a_blank_function_calls_the_connection_url_itself() -> None:
     kit = _kit(httpx.Response(200, json=[]))
     await kit.run()

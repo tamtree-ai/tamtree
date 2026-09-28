@@ -10,7 +10,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import httpx
 
@@ -179,6 +179,7 @@ class NodeTestKit:
         self._egress_block_private = False
         self._egress_allowlist: list[str] = []
         self._function_providers: dict[str, FunctionProvider] = {}
+        self._run_mode: Literal["live", "test"] = "live"
         self._responses: list[httpx.Response] = []
         self._cassette_path: Path | None = None
         self._expected_cassette: Cassette | None = None
@@ -220,6 +221,12 @@ class NodeTestKit:
         self._function_providers = {provider.name: provider for provider in providers}
         return self
 
+    def run_mode(self, mode: Literal["live", "test"]) -> Self:
+        """What `ctx.run_mode()` answers (§17.13): `"test"` stands for a run
+        started from the editor."""
+        self._run_mode = mode
+        return self
+
     def responses(self, responses: list[httpx.Response]) -> Self:
         self._responses = list(responses)
         self._recording = RecordingTransport(self._responses)
@@ -234,6 +241,7 @@ class NodeTestKit:
             egress_block_private=self._egress_block_private,
             egress_allowlist=self._egress_allowlist,
             function_providers=self._function_providers,
+            run_mode=self._run_mode,
         )
 
     async def run(self) -> dict[str, list[Item]]:

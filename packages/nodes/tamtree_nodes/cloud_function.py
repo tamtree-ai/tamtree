@@ -384,7 +384,7 @@ def _envelope_body(ctx: ExecutionContext, batch: list[Item], key: str) -> bytes:
             run_id=ctx.run_id,
             step_id=ctx.node_id,
             attempt=1,
-            mode="live",
+            mode=ctx.run_mode(),
             workspace_id=ctx.workspace_id,
         ),
         idempotency_key=key,

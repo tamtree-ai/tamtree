@@ -228,6 +228,15 @@ class ExecutionContext(Protocol):
     # Handed over the way `check` reaches detectors: the host passes the family
     # map in, and the node never touches the registry.
 
+    def run_mode(self) -> Literal["live", "test"]: ...
+
+    # §17.13 whether this step is running for real or being tried out: `"test"`
+    # for a run started from the editor (a draft test-run, "Run from here") or a
+    # simulated one, `"live"` for a published version's run. A node that calls
+    # something outside Tamtree passes it on — the Cloud Function envelope's
+    # `run.mode` — so the far side can skip what a trial should not do (send the
+    # email, charge the card). A method, not an attribute, like `variables()`.
+
 
 class NodeConfigurationError(ValueError):
     """The node cannot run as configured, and no retry will change that.

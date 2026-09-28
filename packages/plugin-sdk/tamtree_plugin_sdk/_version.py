@@ -598,8 +598,11 @@ from typing import Final
 # (`FunctionConnection`, `Invocation`, `FunctionReply`/`Accepted`/`PollHandle`,
 # `ProviderLimits`, the `Function*` errors), envelope v1 (`EnvelopeRequest`,
 # `EnvelopeResponse`), `registry.function_providers()`, and in `testing`
-# `FunctionProviderContract` and `FakeFunctionConnection`. A new group and new
-# names only — no existing Protocol gained a member and no signature changed,
-# so `^2.0` pins load unchanged. The step-suspension surface (§17.13) joins this
-# same minor before the branch merges; it is additive in the same way.
+# `FunctionProviderContract` and `FakeFunctionConnection`. `ExecutionContext`
+# gains two members, `function_provider(name)` and `run_mode()` (`"test"` for
+# an editor or simulated run) — the 1.15.0 precedent: a plugin's own context
+# double adds them to stay `isinstance`-true; the in-tree fakes already have.
+# No signature changed, so `^2.0` pins load unchanged. The step-suspension
+# surface (§17.13) joins this same minor before the branch merges; it is
+# additive in the same way.
 CONTRACTS_VERSION: Final = "2.1.0"

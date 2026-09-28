@@ -193,6 +193,21 @@ def test_the_node_context_still_satisfies_the_protocol() -> None:
     assert isinstance(_context(), ExecutionContext)
 
 
+def test_run_mode_is_test_for_an_editor_draft_or_a_simulated_run() -> None:
+    """§17.13: `flow_version` 0 is the test-run route's draft marker."""
+
+    def mode(**changes: Any) -> str:
+        run = RUN.model_copy(update=changes)
+        context = _NodeExecutionContext(
+            run=run, node=NODE, inputs={}, node_items={}, store=InMemoryObjectStore()
+        )
+        return context.run_mode()
+
+    assert mode(flow_version=3) == "live"
+    assert mode(flow_version=0) == "test"
+    assert mode(flow_version=3, simulate=True) == "test"
+
+
 async def test_knowledge_search_delegates_bound_to_this_runs_workspace() -> None:
     """A node names a KB; it never names a tenant. The workspace comes from the
     run, so a node cannot search another workspace's knowledge base even by

@@ -245,6 +245,11 @@ class Settings(BaseSettings):
     max_suspend_s: float = Field(
         default=7 * 24 * 3600, gt=0, validation_alias="TAMTREE_MAX_SUSPEND_S"
     )
+    # §17.13: the largest callback `POST /webhook/resume/{token}` accepts.
+    # Bigger results go to the object store (the envelope's `data_urls.out`).
+    resume_max_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, validation_alias="TAMTREE_RESUME_MAX_BYTES"
+    )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).

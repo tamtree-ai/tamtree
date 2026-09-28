@@ -75,6 +75,7 @@ from tamtree_server.plugin_set_api import plugin_set_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
+from tamtree_server.resume_route import resume_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
@@ -481,6 +482,7 @@ def create_app(
     # session authz matrix, which answers 'Sign in required' to a Bearer key.
     app.include_router(apps_v1_router)  # D16/D-RT9 — SEC-A5 scopes, not a session
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
+    app.include_router(resume_router)  # §17.13 suspended-step callbacks (F2.3)
     app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 
     # Every studio router mounts behind the P9.3 role x endpoint authz matrix
@@ -646,6 +648,9 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(webhook_router)
+    # §17.13: the one other public, unauthenticated ingress — a suspended
+    # step's resume URL. The token is the credential.
+    app.include_router(resume_router)
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:

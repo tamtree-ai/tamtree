@@ -2098,6 +2098,29 @@ What this section will specify, in brief:
   `tamtree_engine` inserts and may update `status`/`state`/`workflow_id`; `tamtree_app` reads and
   may update only `status`/`spent_at`/`spent_webhook_id`/`event_ref`.
 - **The ceiling** is `TAMTREE_MAX_SUSPEND_S` (default 7 days). `prepare_resume` caps a longer ask.
+- **The wait (F2.2).** A suspended step returns `StepResult(status="suspended")`, and the workflow
+  waits: for a `resume_step(ResumeSignal)` signal (bounded `wait_condition`), or on a poll loop of
+  durable timers (growth 1.5, capped at `max(60 s, max_wait/1000)`, `Retry-After` as a floor).
+  `finish_node` then runs the node's `resume`, and `poll_node` its `poll`. A wait that runs out
+  fails the step with `workflow.wait_timeout`, and a cancel revokes the token. The run stays
+  `running`; the step emits `step_waiting` (§17.4). If a resumed half reports a failure and the node
+  has retries left, the step is dispatched again as the next attempt, with a fresh token.
+- **The resume route (F2.3), `POST /webhook/resume/{token}`.** It is served by the webhook role,
+  not `/v1`, and the token is the credential. The steps, in order:
+  1. a size cap (`TAMTREE_RESUME_MAX_BYTES`) → 413;
+  2. a lookup by hash → 404;
+  3. revoked, expired, or spent by another delivery → 410; spent by the *same* `webhook-id` → the
+     signal is re-sent, then 200 `duplicate`;
+  4. Standard Webhooks verification against the token's connection → 401, with the token left
+     unspent. A signature is required when the connection sets `require_signed_callbacks`, and a
+     wrong signature is always refused;
+  5. store the callback, then spend the token;
+  6. signal the `workflow_id` recorded at prepare. A closed run → 410 (the token expires);
+     Temporal unreachable → 503;
+  7. answer 202.
+
+  It is rate-limited per token (10/min). Each outcome is audited as `run.resume` with the token id,
+  never the token.
 
 ---
 
@@ -2125,6 +2148,7 @@ console script, not by `Settings`, so it never reaches the test suite.
 | `TAMTREE_JWT_SECRET` | auto-generated in dev | Session + visitor-token signing; ≥ 32 bytes; prod boot-refusal per SEC-A3 |
 | `TAMTREE_PUBLIC_URL` | `http://localhost:3000` | Absolute URLs (OAuth callbacks, widget embeds, webhooks); the sole allowed CORS origin for `/api` (SEC-A4) |
 | `TAMTREE_MAX_SUSPEND_S` | `604800` (7 days) | The longest a suspended step may wait for a callback or a poll (§17.13). Refused at save above it; `prepare_resume` caps a longer ask |
+| `TAMTREE_RESUME_MAX_BYTES` | `10485760` (10 MiB) | The largest callback `POST /webhook/resume/{token}` accepts (§17.13); larger results go to the object store |
 | `TAMTREE_SYNC_TIMEOUT_MS` | `60000` | Sync-run bound |
 | `TAMTREE_EVENT_STREAM_MAXLEN` | `4096` | Lifecycle-stream cap per run (`XADD MAXLEN ~`, §6.10) |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `true` in prod, `false` in dev/Compose | SSRF private-range blocking in `SafeHttpClient` (SEC-C1) |

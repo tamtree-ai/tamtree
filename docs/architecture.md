@@ -2092,8 +2092,8 @@ What this section will specify, in brief:
   payload). The optional node methods are `resume(ctx, event: ResumeEvent)` and
   `poll(ctx) -> PollOutcome`. A node suspends outside any `asyncio.TaskGroup`.
 - **`resume_tokens`** (migration `1790560000`): one row per wait. The token is `rt_` + 32 random
-  bytes; only `sha256(token)` finds a row, and the token itself is kept only sealed under the
-  workspace DEK. `workflow_id` (the signal target) is recorded at `prepared`. RLS is the tenant
+  bytes; only `sha256(token)` finds a row. Only a Wait node's token is also kept, sealed under the
+  workspace DEK, for `$execution.resume_url`; no other token is stored recoverably. `workflow_id` (the signal target) is recorded at `prepared`. RLS is the tenant
   template plus a hash escape hatch (`app.resume_token_hash`, hex) for the public route.
   `tamtree_engine` inserts and may update `status`/`state`/`workflow_id`; `tamtree_app` reads and
   may update only `status`/`spent_at`/`spent_webhook_id`/`event_ref`.

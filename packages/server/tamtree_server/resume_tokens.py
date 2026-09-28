@@ -10,9 +10,11 @@ capability** — whoever holds the URL can resume the step once. So:
 
 - only `sha256(token)` is a lookup key, and a database read cannot be turned
   into a resume;
-- the token is also stored sealed under the workspace DEK (`token_enc`), bound
-  to its row by AAD, solely so `$execution.resume_url` can show the same URL
-  twice in one run;
+- a Wait node's token (`wait_webhook`) is also stored sealed under the
+  workspace DEK (`token_enc`), bound to its row by AAD, solely so
+  `$execution.resume_url` can show the same URL twice in one run. No other
+  token is kept recoverably — and sealing none also spares the worker from
+  minting a workspace's first DEK, which the engine role may not do;
 - after `prepare` returns the handle, the worker names a row by its id and
   never touches the token again.
 """
@@ -106,8 +108,12 @@ class DbResumeTokenStore:
         token_id = str(uuid7())
         token = new_token()
         async with _tenant(self._db, request.workspace_id) as conn:
-            sealed = await self._crypto.encrypt(
-                conn, request.workspace_id, token, aad=_aad(request.workspace_id, token_id)
+            sealed = (
+                await self._crypto.encrypt(
+                    conn, request.workspace_id, token, aad=_aad(request.workspace_id, token_id)
+                )
+                if request.purpose == "wait_webhook"
+                else None
             )
             await conn.execute(
                 text(

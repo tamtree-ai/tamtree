@@ -10,8 +10,11 @@ the `2026-09-28-cloud-functions` changes folder.
 **The token is a bearer capability** (`rt_` + 32 random bytes). Only its
 sha256 is a lookup key (`token_hash`), so a database read cannot be turned into
 a resume. `token_enc` holds the token sealed under the workspace DEK solely so
-`$execution.resume_url` can show the same URL twice in one run; nothing
-matches on it.
+`$execution.resume_url` can show the same URL twice in one run, which only a
+Wait node's token (`wait_webhook`) needs; nothing matches on it. Every other
+token is never stored recoverably, which also keeps the worker from having to
+mint a workspace's first DEK — `workspace_keys` INSERT is not the engine
+role's (0006).
 
 **`workflow_id` is set at `prepared`, and `NOT NULL`.** A step inside a loop or
 sub-flow runs in a child workflow (`run-{run_id}-{prefix}`), and a callback can
@@ -58,7 +61,7 @@ def upgrade() -> None:
           purpose          text NOT NULL
             CHECK (purpose IN ('node_callback', 'wait_webhook', 'test_capture')),
           token_hash       bytea NOT NULL UNIQUE,
-          token_enc        bytea NOT NULL,
+          token_enc        bytea,
           connection_id    uuid,
           status           text NOT NULL
             CHECK (status IN ('prepared', 'suspended', 'spent', 'revoked', 'expired')),
@@ -67,7 +70,8 @@ def upgrade() -> None:
           spent_at         timestamptz,
           spent_webhook_id text,
           event_ref        text,
-          created_at       timestamptz NOT NULL DEFAULT now()
+          created_at       timestamptz NOT NULL DEFAULT now(),
+          CHECK (purpose <> 'wait_webhook' OR token_enc IS NOT NULL)
         )
         """
     )

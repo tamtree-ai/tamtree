@@ -101,15 +101,11 @@ async def test_the_worker_mints_suspends_and_revokes_as_the_engine_role(
                 {"id": handle.token_id},
             )
         ).one()
-    # Only the hash finds the row; the sealed copy opens under its own row's AAD.
+    # Only the hash finds the row, and a node's callback token is not kept
+    # recoverably at all — which is also what lets a workspace with no DEK yet
+    # (nothing sealed so far) suspend: the engine role may not mint one.
     assert bytes(row.token_hash) == hashlib.sha256(token.encode()).digest()
-    assert token.encode() not in bytes(row.token_enc)
-    async with admin_engine.begin() as conn:
-        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws_id})
-        opened = await crypto.decrypt(
-            conn, ws_id, bytes(row.token_enc), aad=_aad(ws_id, handle.token_id)
-        )
-    assert opened == token
+    assert row.token_enc is None
     # Fixed at prepare, so a callback that beats the activity's return still
     # reaches the child workflow that will wait for it (review R5).
     assert row.workflow_id == f"run-{run_id}-loop.1."
@@ -222,3 +218,37 @@ async def test_the_engine_role_cannot_spend_a_token(
                 text("UPDATE resume_tokens SET spent_at = now() WHERE id = :id"),
                 {"id": handle.token_id},
             )
+
+
+@pytest.mark.asyncio
+async def test_a_wait_token_is_kept_sealed_to_its_row(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    # `$execution.resume_url` shows a Wait node's URL again later in the run,
+    # so that one token is sealed under the workspace DEK, bound by AAD.
+    ws_id, run_id = await _seed_run(admin_engine)
+    crypto = EnvelopeCrypto(ROOT_KEY)
+    async with admin_engine.begin() as conn:  # the API mints a DEK on first seal
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws_id})
+        await crypto.encrypt(conn, ws_id, "first secret")
+    store = DbResumeTokenStore(engine_role_engine, crypto, public_url="https://t.example")
+
+    handle = await store.prepare(
+        _request(ws_id, run_id).model_copy(update={"purpose": "wait_webhook"})
+    )
+    token = _token_of(handle.url)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws_id})
+        sealed = (
+            await conn.execute(
+                text("SELECT token_enc FROM resume_tokens WHERE id = :id"), {"id": handle.token_id}
+            )
+        ).scalar_one()
+        assert token.encode() not in bytes(sealed)
+        assert (
+            await crypto.decrypt(conn, ws_id, bytes(sealed), aad=_aad(ws_id, handle.token_id))
+            == token
+        )
+        with pytest.raises(Exception):  # noqa: B017 — any AEAD failure will do
+            await crypto.decrypt(conn, ws_id, bytes(sealed), aad=_aad(ws_id, str(uuid7())))

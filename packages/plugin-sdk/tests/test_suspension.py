@@ -126,7 +126,7 @@ async def test_the_kit_drives_a_callback_node_end_to_end() -> None:
     assert handle.url.startswith("https://")
 
     out = await kit.state(suspended.state).resume(_event(b"hello"))
-    assert out["main"][0].json == {"job": "j-1", "body": "hello"}
+    assert out["main"][0].json_ == {"job": "j-1", "body": "hello"}
 
 
 async def test_the_kit_drives_a_poll_node() -> None:
@@ -135,7 +135,7 @@ async def test_the_kit_drives_a_poll_node() -> None:
     outcome = await kit.state(suspended.state).poll()
     assert outcome.done
     assert outcome.output is not None
-    assert outcome.output["main"][0].json == {"status_url": "https://x.test/s/1"}
+    assert outcome.output["main"][0].json_ == {"status_url": "https://x.test/s/1"}
 
 
 async def test_the_kit_refuses_a_callback_suspend_without_resume() -> None:

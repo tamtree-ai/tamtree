@@ -125,3 +125,20 @@ async def test_poll_wait_needs_no_token() -> None:
     with pytest.raises(StepSuspended) as caught:
         ctx.suspend(PollWait(max_wait_s=600), state={"url": "https://x.test/s"})
     assert caught.value.how.kind == "poll"
+
+
+def test_execution_resume_url_resolves_one_and_names_the_rest() -> None:
+    from tamtree_engine.expressions import ExpressionError, ExpressionScope, evaluate
+
+    one = ExpressionScope(resume_urls={"approval": "https://t/webhook/resume/rt_a"})
+    assert evaluate("$execution.resume_url", one) == "https://t/webhook/resume/rt_a"
+    assert evaluate('$execution.resume_url_for("approval")', one).endswith("rt_a")
+
+    two = ExpressionScope(resume_urls={"a": "u1", "b": "u2"})
+    with pytest.raises(ExpressionError, match="ambiguous"):
+        evaluate("$execution.resume_url", two)
+    assert evaluate('$execution.resume_url_for("b")', two) == "u2"
+    with pytest.raises(ExpressionError, match="reachable"):
+        evaluate('$execution.resume_url_for("c")', two)
+    with pytest.raises(ExpressionError, match="Until a webhook is called"):
+        evaluate("$execution.resume_url", ExpressionScope())

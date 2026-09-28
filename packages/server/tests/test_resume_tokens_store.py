@@ -252,3 +252,42 @@ async def test_a_wait_token_is_kept_sealed_to_its_row(
         )
         with pytest.raises(Exception):  # noqa: B017 — any AEAD failure will do
             await crypto.decrypt(conn, ws_id, bytes(sealed), aad=_aad(ws_id, str(uuid7())))
+
+
+@pytest.mark.asyncio
+async def test_a_wait_token_is_minted_once_and_can_mint_the_first_dek(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    # D-CF12: a workspace that has never sealed anything has no DEK, and the
+    # worker must be able to create it (migration 1790570000).
+    ws_id, run_id = await _seed_run(admin_engine)
+    store = DbResumeTokenStore(
+        engine_role_engine, EnvelopeCrypto(ROOT_KEY), public_url="https://t.example"
+    )
+    request = _request(ws_id, run_id).model_copy(update={"purpose": "wait_webhook"})
+
+    first = await store.prepare_wait(request)
+    again = await store.prepare_wait(request)
+    assert (again.token_id, again.url) == (first.token_id, first.url)
+    async with admin_engine.begin() as conn:
+        keys = (
+            await conn.execute(
+                text("SELECT count(*) FROM workspace_keys WHERE workspace_id = :ws"), {"ws": ws_id}
+            )
+        ).scalar_one()
+    assert keys == 1
+
+    # An early callback spent it: the Wait must still find it, not mint another.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE resume_tokens SET status = 'spent' WHERE id = :id"), {"id": first.token_id}
+        )
+    assert (await store.prepare_wait(request)).token_id == first.token_id
+
+    # Revoked is dead: the next ask mints a fresh one.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE resume_tokens SET status = 'revoked' WHERE id = :id"),
+            {"id": first.token_id},
+        )
+    assert (await store.prepare_wait(request)).token_id != first.token_id

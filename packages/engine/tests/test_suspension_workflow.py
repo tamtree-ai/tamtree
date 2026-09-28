@@ -479,3 +479,206 @@ def test_the_poll_interval_grows_caps_and_honours_retry_after() -> None:
     assert next_poll_interval(50, max_wait_s=3600) == 60  # the 60 s floor of the cap
     assert next_poll_interval(700, max_wait_s=7 * 86_400) == 604.8  # max_wait / 1000
     assert next_poll_interval(5, max_wait_s=3600, retry_after_s=30) == 30
+
+
+# -- F2.4: a Wait "until a webhook is called", and $execution.resume_url ---------------
+
+
+class SenderNode:
+    """Stands in for the step that sends the resume URL somewhere (an email,
+    a Slack message): it resolves its `url` param and remembers it."""
+
+    manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
+        {
+            "name": "test.sender",
+            "display_name": "sender",
+            "description": "test node",
+            "category": "test",
+            "kind": "action",
+            "inputs": [{"name": "main"}],
+            "outputs": [{"name": "main"}],
+            "params": [{"name": "url", "label": "URL", "type": "string"}],
+        }
+    )
+    sent: ClassVar[list[str]] = []
+    gate: ClassVar[asyncio.Event | None] = None
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        SenderNode.sent.append(str(ctx.param("url")))
+        if SenderNode.gate is not None:
+            await SenderNode.gate.wait()
+        return {"main": ctx.input_items()}
+
+
+class ProbeNode:
+    manifest: ClassVar[NodeManifest] = _manifest("test.probe")
+    received: ClassVar[list[dict[str, Any]]] = []
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        ProbeNode.received.extend(item.json_ for item in ctx.input_items())
+        return {"main": ctx.input_items()}
+
+
+def _wait_registry() -> PluginRegistry:
+    from tamtree_nodes.utility import WaitNode
+
+    registry = _registry()
+    for impl in (SenderNode(), ProbeNode(), WaitNode()):
+        registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
+    return registry
+
+
+def _wait_flow(
+    *, sender_url: str | None = None, waits: int = 1, **wait_params: Any
+) -> FlowDefinition:
+    nodes: list[dict[str, Any]] = [{"id": "src", "type": "test.source", "position": (0.0, 0.0)}]
+    connections: list[dict[str, Any]] = []
+    head = "src"
+    if sender_url is not None:
+        nodes.append(
+            {
+                "id": "send",
+                "type": "test.sender",
+                "position": (1.0, 0.0),
+                "params": {"url": sender_url},
+            }
+        )
+        connections.append(
+            {"from_node": "src", "from_port": "main", "to_node": "send", "to_port": "main"}
+        )
+        head = "send"
+    for index in range(waits):
+        wait_id = "approval" if index == 0 else f"approval-{index + 1}"
+        nodes.append(
+            {
+                "id": wait_id,
+                "type": "tamtree.wait",
+                "position": (2.0, float(index)),
+                "params": {"mode": "webhook", **wait_params},
+            }
+        )
+        connections.append(
+            {"from_node": head, "from_port": "main", "to_node": wait_id, "to_port": "main"}
+        )
+    nodes.append({"id": "probe", "type": "test.probe", "position": (3.0, 0.0)})
+    connections.append(
+        {"from_node": "approval", "from_port": "main", "to_node": "probe", "to_port": "main"}
+    )
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": nodes,
+            "connections": connections,
+            "nodes_in_order": [node["id"] for node in nodes],
+        }
+    )
+
+
+def _wait_run(flow: FlowDefinition) -> _Run:
+    doubles = _Run(flow)
+    doubles.ctx = RuntimeContext(
+        registry=_wait_registry(),
+        settings=EngineSettings(),
+        object_store=doubles.store,
+        flows=InMemoryFlowProvider({("flow-1", 1): flow}),
+        runs=doubles.runs,
+        events=doubles.events,
+        resume_tokens=doubles.tokens,
+    )
+    return doubles
+
+
+@pytest.fixture(autouse=True)
+def _reset_wait_nodes() -> Iterator[None]:
+    SenderNode.sent = []
+    SenderNode.gate = None
+    ProbeNode.received = []
+    yield
+
+
+def _waiting(doubles: _Run) -> bool:
+    return any(
+        r.purpose == "wait_webhook" and r.status == "suspended"
+        for r in doubles.tokens.records.values()
+    )
+
+
+async def test_a_webhook_wait_resumes_with_the_callback_as_its_item(client: Client) -> None:
+    doubles = _wait_run(_wait_flow())
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "w-cb")
+        await doubles.until(lambda: _waiting(doubles), "the Wait is waiting")
+        [token_id] = doubles.token_ids()
+        await doubles.deliver(handle, "w-cb", token_id, b'{"approved": true}')
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert len(ProbeNode.received) == 1
+    assert ProbeNode.received[0]["approved"] is True
+    assert "_headers" in ProbeNode.received[0]
+    rows = [s for s in doubles.runs.steps if s.node_id == "approval"]
+    assert [s.status for s in rows] == ["running", "succeeded"]
+
+
+async def test_resume_url_is_the_url_the_wait_waits_on(client: Client) -> None:
+    doubles = _wait_run(_wait_flow(sender_url="{{ $execution.resume_url }}"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "w-url")
+        await doubles.until(lambda: _waiting(doubles), "the Wait is waiting")
+        [token_id] = doubles.token_ids()  # one token, shared by both steps
+        assert SenderNode.sent == [
+            f"https://tamtree.test/webhook/resume/{doubles.tokens.token_for(token_id)}"
+        ]
+        await doubles.deliver(handle, "w-url", token_id, b"not json")
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert ProbeNode.received[0]["body"] == "not json"
+
+
+async def test_a_callback_before_the_wait_is_reached_is_kept(client: Client) -> None:
+    SenderNode.gate = asyncio.Event()
+    doubles = _wait_run(_wait_flow(sender_url="{{ $execution.resume_url }}"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        handle = await _start(client, "w-early")
+        await doubles.until(lambda: SenderNode.sent, "the URL was sent")
+        [token_id] = doubles.token_ids()
+        await doubles.deliver(handle, "w-early", token_id, b'{"early": 1}')
+        SenderNode.gate.set()
+        output = await handle.result()
+
+    assert output.status == "succeeded"
+    assert ProbeNode.received[0]["early"] == 1
+    assert doubles.token_ids() == [token_id]  # the Wait found the spent token
+
+
+async def test_a_webhook_wait_that_times_out_fails_by_default(client: Client) -> None:
+    doubles = _wait_run(_wait_flow(max_wait_s=600))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        output = await (await _start(client, "w-fail")).result()
+    assert output.status == "failed"
+    failed = [s for s in doubles.runs.steps if s.node_id == "approval" and s.status == "failed"]
+    assert failed and failed[-1].error is not None
+    assert failed[-1].error["message"] == "`approval` did not call back within 10 min."
+    assert ProbeNode.received == []
+
+
+async def test_a_webhook_wait_set_to_continue_passes_its_items_through(client: Client) -> None:
+    doubles = _wait_run(_wait_flow(max_wait_s=600, on_timeout="continue"))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        output = await (await _start(client, "w-cont")).result()
+    assert output.status == "succeeded"
+    assert ProbeNode.received == [{"n": 1}]
+    [token_id] = doubles.token_ids()
+    assert doubles.tokens.records[token_id].status == "revoked"
+    rows = [s for s in doubles.runs.steps if s.node_id == "approval"]
+    assert [s.status for s in rows] == ["running", "succeeded"]
+
+
+async def test_resume_url_with_two_waits_ahead_asks_which(client: Client) -> None:
+    doubles = _wait_run(_wait_flow(sender_url="{{ $execution.resume_url }}", waits=2))
+    async with create_worker(client, doubles.ctx, TQ_DEFAULT):
+        output = await (await _start(client, "w-two")).result()
+    assert output.status == "failed"
+    failed = [s for s in doubles.runs.steps if s.node_id == "send" and s.status == "failed"]
+    assert failed and "resume_url_for" in (failed[-1].error or {}).get("message", "")

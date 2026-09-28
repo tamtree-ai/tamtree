@@ -14,7 +14,7 @@ the boundary.
 import asyncio
 import contextlib
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
@@ -120,6 +120,7 @@ with workflow.unsafe.imports_passed_through():
         PlanNode,
         PollFireInput,
         PreparePipelineCallInput,
+        PrepareWaitInput,
         PrivacyEraseInput,
         PromotionInput,
         PromotionOutcome,
@@ -798,7 +799,7 @@ class PipelineWorkflow:
         for node in plan.nodes:  # explicit, stored order — deterministic (§6.3)
             if not plan.should_run(node.id, results):
                 continue  # branch pruning from If/Switch port routing
-            if node.role == "wait":
+            if node.role == "wait" and not node.wait_webhook:
                 if node.wait_until:
                     # `workflow.now()` is replay-safe, so the delay is measured
                     # from when the Wait is *reached* — not from run start — and
@@ -984,9 +985,17 @@ class PipelineWorkflow:
                 else PipelineActivities.run_node
             )
             try:
-                results[node.id] = await self._run_step(
-                    inp, plan, node, step_activity, dict(variables)
-                )
+                if node.role == "wait":
+                    # §17.13 "until a webhook is called" — the only Wait that
+                    # reaches here. It can fail (a timeout set to fail), so it
+                    # takes the ordinary step path and its on_error handling.
+                    results[node.id] = await self._run_webhook_wait(
+                        inp, plan, node, dict(variables)
+                    )
+                else:
+                    results[node.id] = await self._run_step(
+                        inp, plan, node, step_activity, dict(variables)
+                    )
             except ActivityError as error:
                 if node.on_error == "stop":
                     await self._finalize(
@@ -1090,6 +1099,30 @@ class PipelineWorkflow:
             )
         return result
 
+    async def _run_webhook_wait(
+        self, inp: RunInput, plan: WorkflowPlan, node: PlanNode, variables: dict[str, Any]
+    ) -> StepResult:
+        """§17.13 (§5.5): a Wait "until a webhook is called". The token is
+        found or minted by a housekeeping activity — an earlier step's
+        `$execution.resume_url` may already have minted it — and then the Wait
+        waits exactly as a suspended step does. A timeout fails the step or,
+        with `on_timeout: continue`, lets the items through."""
+        info: SuspensionInfo = await workflow.execute_activity_method(
+            PipelineActivities.prepare_wait_resume,
+            PrepareWaitInput(run=inp, node_id=node.id, variables=variables),
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        return await self._await_suspended(
+            inp,
+            plan,
+            node,
+            info,
+            variables,
+            wait=True,
+            release_on_timeout=node.wait_on_timeout == "continue",
+        )
+
     async def _await_suspended(
         self,
         inp: RunInput,
@@ -1097,18 +1130,25 @@ class PipelineWorkflow:
         node: PlanNode,
         info: SuspensionInfo,
         variables: dict[str, Any],
+        *,
+        wait: bool = False,
+        release_on_timeout: bool = False,
     ) -> StepResult:
         """§17.13 (§5.3): wait for the callback, or poll, until `deadline`.
+        `wait` marks a webhook Wait node, whose callback is finished by
+        `finish_wait` (no node method) instead of `finish_node`; with
+        `release_on_timeout` its timeout lets the items through instead of
+        failing the step.
         The wait itself holds no activity and no worker slot. A cancel revokes
         the token on the way out; a timeout fails the step through
         `settle_waiting_step`, which raises it typed, so the caller's on_error
         handling treats it like any failed step."""
 
-        def settle(reason: str) -> WaitingStepInput:
+        def settle(reason: Literal["timeout", "cancelled", "released"]) -> WaitingStepInput:
             return WaitingStepInput(
                 run=inp,
                 node_id=node.id,
-                reason="timeout" if reason == "timeout" else "cancelled",
+                reason=reason,
                 kind=info.kind,
                 token_id=info.token_id,
                 wait_s=info.max_wait_s,
@@ -1116,7 +1156,7 @@ class PipelineWorkflow:
                 attempt=info.attempt,
             )
 
-        async def settle_waiting(reason: str) -> None:
+        async def settle_waiting(reason: Literal["timeout", "cancelled", "released"]) -> None:
             await workflow.execute_activity_method(
                 PipelineActivities.settle_waiting_step,
                 settle(reason),
@@ -1142,10 +1182,15 @@ class PipelineWorkflow:
                             timeout=timedelta(seconds=remaining),
                         )
                     except TimeoutError:
+                        if release_on_timeout:
+                            await settle_waiting("released")
+                            return StepResult(
+                                step_id=node.id, status="succeeded", emitted_ports=["main"]
+                            )
                         await settle_waiting("timeout")  # raises the step's failure
                         raise
                 return await workflow.execute_activity_method(
-                    PipelineActivities.finish_node,
+                    PipelineActivities.finish_wait if wait else PipelineActivities.finish_node,
                     resumed_half(
                         kind="callback", token_id=token_id, event_ref=self._resumed[token_id]
                     ),

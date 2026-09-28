@@ -458,7 +458,7 @@ All activities are `async def`, live in `packages/engine/tamtree_engine/activiti
 ### 6.7 Expression language (normative spec)
 
 - **Syntax:** `{{ expr }}` inside any string parameter. If the entire parameter is a single expression, the result keeps its native type (list/dict/number/bool); otherwise results are stringified and interpolated.
-- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name"[, "port"])` → object with `.json` (first output item of that node's port) and `.items` (all); the port defaults to `main` and names one of the outputs the node's manifest declares, so an If is read as `$node("Check", "true")` and a Switch as `$node("Route", "0")`. A declared port that received nothing is `[]`; a node with no `main` output addressed without a port, or a port the manifest does not declare, is an error naming the ports that exist, `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`), `$params` (this node's already-resolved params), `$vars` (the run's workflow variables — declared on `FlowDefinition.variables`, seeded from their defaults at run start, updated by `Set Variable`).
+- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name"[, "port"])` → object with `.json` (first output item of that node's port) and `.items` (all); the port defaults to `main` and names one of the outputs the node's manifest declares, so an If is read as `$node("Check", "true")` and a Switch as `$node("Route", "0")`. A declared port that received nothing is `[]`; a node with no `main` output addressed without a port, or a port the manifest does not declare, is an error naming the ports that exist, `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`, and §17.13's `.resume_url` / `.resume_url_for("wait")`), `$params` (this node's already-resolved params), `$vars` (the run's workflow variables — declared on `FlowDefinition.variables`, seeded from their defaults at run start, updated by `Set Variable`).
 - **`$vars` access is subscript**, like every other mapping in this language: `{{ $vars["draft_ready"] }}`, never `{{ $vars.draft_ready }}` (attribute access on a wrapped mapping reaches only its whitelisted methods, so the dotted form raises).
 - **`$vars` scope and lifetime (normative):** one pipeline run. The snapshot an activity resolves against is fixed when that activity is **dispatched**, so a retried attempt sees exactly what the first attempt saw and `{{ $vars['n'] + 1 }}` is idempotent. A write becomes visible to the **next** node — never to the node that wrote it, nor to any node already run. A step that fails writes nothing. Children (`Run Sub-workflow`, `Crew`, and every pass of a `Loop` body) get their **own** scope from their own declarations, and neither inherit nor write back — which is why a loop's stop signal must travel on the loop-carried item, not in a variable. `$vars` is read-only in expressions by construction: the allowlist has no assignment form.
 - **Allowed AST nodes:** constants, names (whitelist above), attribute access **on wrapper objects only**, subscripts, unary/binary arithmetic (`+ - * / // % **`), comparisons, boolean ops, conditional expressions (`a if c else b`), calls to whitelisted functions/methods.
@@ -2121,6 +2121,18 @@ What this section will specify, in brief:
 
   It is rate-limited per token (10/min). Each outcome is audited as `run.resume` with the token id,
   never the token.
+- **The Wait node (F2.4)** gains `mode="webhook"` ("Until a webhook is called"), with `max_wait_s`
+  (default 24 h) and `on_timeout` (`fail` | `continue`).
+  - The workflow runs the housekeeping activity `prepare_wait_resume`, then waits as for any
+    suspended step. The token is sealed, and it is minted once per `(run_id, step_prefix,
+    node_id)`, whether the Wait or an earlier step asked for it first.
+  - When called, the Wait's output is one item: the JSON body (anything that is not an object goes
+    under `body`), with the kept headers under `_headers`.
+  - `{{ $execution.resume_url }}` resolves to the URL of the webhook Wait reachable after the
+    evaluating step. If more than one is reachable it is an error, and `resume_url_for("wait")`
+    names one.
+  - The worker may create a workspace's first DEK to seal the token (`tamtree_engine` INSERT on
+    `workspace_keys`).
 
 ---
 

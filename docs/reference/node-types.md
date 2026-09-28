@@ -644,7 +644,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.wait`
 
-**Wait** — Pauses the flow for a duration or until a moment, then passes items through.
+**Wait** — Pauses the flow for a duration, until a moment, or until a webhook is called, then carries on.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
@@ -653,6 +653,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `mode` | `options` | no | `duration` |  |
 | `seconds` | `number` | no | `0` |  |
 | `until` | `string` | no | — | An ISO-8601 moment, e.g. 2026-08-01T09:00:00Z; no zone is read as UTC. A moment already past does not wait. Like Seconds, this reads the stored value — {{ }} expressions do not resolve here, so the delay cannot depend on upstream data. |
+| `max_wait_s` | `number` | no | `86400` | How long to wait for the call. Send the URL from an earlier step with {{ $execution.resume_url }}; the JSON it is called with becomes this step's output. |
+| `on_timeout` | `options` | no | `fail` |  |
 
 ## Triggers
 

@@ -105,6 +105,7 @@ from tamtree_engine.models import (
     PolledRunSpec,
     PolledTrigger,
     PollFireInput,
+    PrepareWaitInput,
     PublishedFlow,
     RecordPollErrorInput,
     ResumeFromApprovalInput,
@@ -495,6 +496,62 @@ def _wait_until(node: NodeInstance) -> str:
     if target.tzinfo is None:
         target = target.replace(tzinfo=UTC)  # a naive moment is read as UTC
     return target.astimezone(UTC).isoformat()
+
+
+# §17.13: a webhook Wait's wait when the author set none, and the ceiling the
+# param allows (a deployment's TAMTREE_MAX_SUSPEND_S may be lower still).
+WAIT_WEBHOOK_DEFAULT_S = 24 * 3600.0
+
+
+def _wait_webhook(node: NodeInstance) -> tuple[bool, float, Literal["fail", "continue"]]:
+    """The Wait node's "until a webhook is called" settings: whether it is in
+    that mode, how long it waits, and what a timeout does. Read from the stored
+    params like `seconds` and `until` — a non-number is the author's to fix,
+    once, non-retryably."""
+    if node.type not in WAIT_NODE_TYPES or node.params.get("mode") != "webhook":
+        return False, 0.0, "fail"
+    raw = node.params.get("max_wait_s", WAIT_WEBHOOK_DEFAULT_S)
+    try:
+        max_wait_s = float(raw)
+    except (TypeError, ValueError) as error:
+        raise ApplicationError(
+            f"wait node {node.id!r} has a non-numeric 'max_wait_s' param: {raw!r}",
+            non_retryable=True,
+        ) from error
+    if max_wait_s <= 0:
+        raise ApplicationError(
+            f"wait node {node.id!r} must wait for longer than zero seconds", non_retryable=True
+        )
+    on_timeout: Literal["fail", "continue"] = (
+        "continue" if node.params.get("on_timeout") == "continue" else "fail"
+    )
+    return True, max_wait_s, on_timeout
+
+
+def _reachable_webhook_waits(definition: FlowDefinition, node_id: str) -> list[NodeInstance]:
+    """§17.13 `$execution.resume_url`: every webhook-mode Wait downstream of
+    `node_id`, following connections forward."""
+    nodes = {node.id: node for node in definition.nodes}
+    onward: dict[str, list[str]] = {}
+    for edge in definition.connections:
+        onward.setdefault(edge.from_node, []).append(edge.to_node)
+    seen: set[str] = set()
+    frontier = list(onward.get(node_id, []))
+    waits: list[NodeInstance] = []
+    while frontier:
+        current = frontier.pop()
+        if current in seen or current not in nodes:
+            continue
+        seen.add(current)
+        if _wait_webhook(nodes[current])[0]:
+            waits.append(nodes[current])
+        frontier.extend(onward.get(current, []))
+    return sorted(waits, key=lambda wait: wait.id)
+
+
+def _mentions_resume_url(params: Mapping[str, Any]) -> bool:
+    text = json.dumps(params, default=str)
+    return "$execution" in text and "resume_url" in text
 
 
 def _loop_mode(node: NodeInstance) -> str:
@@ -1316,12 +1373,16 @@ class PipelineActivities:
             )
             loop_flow_version = published.version
             loop_task_queue = published.task_queue
+        webhook, webhook_max_s, webhook_on_timeout = _wait_webhook(node)
         return PlanNode(
             id=node.id,
             type=node.type,
             role=role,
             wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
             wait_until=_wait_until(node) if node.type in WAIT_NODE_TYPES else "",
+            wait_webhook=webhook,
+            wait_max_s=webhook_max_s,
+            wait_on_timeout=webhook_on_timeout,
             timeout_s=node.settings.timeout_s,
             retry_on_fail=node.settings.retry_on_fail,
             max_retries=node.settings.max_retries,
@@ -1404,6 +1465,11 @@ class PipelineActivities:
         if inp.reason == "cancelled":
             return
         _STEP_ATTEMPT.set(inp.attempt)
+        if inp.reason == "released":
+            # A webhook Wait set to carry on: its items pass through, exactly as
+            # a timer Wait's do — no output doc, so downstream reads upstream.
+            await self._close_wait_step(inp.run, inp.node_id, inp.variables, output_ref=None)
+            return
         what = "call back" if inp.kind == "callback" else "finish"
         message = f"`{inp.node_id}` did not {what} within {_duration(inp.wait_s)}."
         error = RunError.of("workflow.wait_timeout", message, node_id=inp.node_id)
@@ -1443,6 +1509,165 @@ class PipelineActivities:
             workspace_id=inp.run.workspace_id,
         )
         raise ApplicationError(message, error, type=error.code, non_retryable=True)
+
+    @activity.defn
+    @run_error_boundary
+    async def prepare_wait_resume(self, inp: PrepareWaitInput) -> SuspensionInfo:
+        """§17.13 a Wait "until a webhook is called" is reached: find or mint
+        its token (an earlier `$execution.resume_url` may have minted it, and an
+        early callback may even have spent it), mark it suspended, open the step
+        and announce the wait. The workflow then waits exactly as it does for
+        any suspended step."""
+        definition = await self._definition(inp.run)
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        handle = await self._wait_handle(inp.run, node)
+        if self._ctx.resume_tokens is None:
+            raise worker_misconfigured("a resume-token store")
+        await self._ctx.resume_tokens.mark_suspended(inp.run.workspace_id, handle.token_id, {})
+        step_path = self._step_id(inp.run, node.id)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=step_path,
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(node.id),
+                status="running",
+            )
+        )
+        await self._publish(
+            StepStartEvent(
+                run_id=inp.run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                step_id=node.id,
+                node_id=node.id,
+                node_type=node.type,
+                iteration=None,
+                step_path=step_path,
+            ),
+            workspace_id=inp.run.workspace_id,
+        )
+        await self._publish(
+            StepWaitingEvent(
+                run_id=inp.run.run_id,
+                seq=0,
+                ts=datetime.now(UTC),
+                step_id=node.id,
+                kind="callback",
+                deadline=handle.expires_at,
+                step_path=step_path,
+            ),
+            workspace_id=inp.run.workspace_id,
+        )
+        return SuspensionInfo(
+            kind="callback",
+            deadline=handle.expires_at,
+            token_id=handle.token_id,
+            max_wait_s=float(
+                max(0, round((handle.expires_at - datetime.now(UTC)).total_seconds()))
+            ),
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def finish_wait(self, inp: ResumeStepInput) -> StepResult:
+        """§17.13 a webhook Wait was called: its output is **one item**, the
+        callback's JSON body (an object as is, anything else under `body`, and
+        text that is not JSON as `{"body": text}`), with the kept headers under
+        `_headers`. No node method runs — the Wait has no activity of its own
+        and this keeps it that way, apart from reading the stored body."""
+        _, event = await self._resume_material(inp)
+        assert event is not None
+        text = event.body.decode("utf-8", errors="replace")
+        try:
+            parsed: Any = json.loads(text) if text.strip() else None
+        except ValueError:
+            parsed = text
+        payload = dict(parsed) if isinstance(parsed, dict) else {"body": parsed}
+        payload["_headers"] = dict(event.headers)
+        ref = self._output_key(inp.run, inp.node_id)
+        await self._store().put_json(
+            ref, {"main": [Item(json=payload).model_dump(mode="json", by_alias=True)]}
+        )
+        await self._close_wait_step(inp.run, inp.node_id, inp.variables, output_ref=ref)
+        return StepResult(
+            step_id=inp.node_id,
+            status="succeeded",
+            output_ref=ref,
+            items_count=1,
+            emitted_ports=["main"],
+        )
+
+    async def _close_wait_step(
+        self, run: RunInput, node_id: str, variables: dict[str, Any], *, output_ref: str | None
+    ) -> None:
+        definition = await self._definition(run)
+        node = next(n for n in definition.nodes if n.id == node_id)
+        step_path = self._step_id(run, node_id)
+        items_out = 1 if output_ref is not None else None
+        ports = {"main": 1} if output_ref is not None else None
+        await self._record_step(
+            StepRecord(
+                run_id=run.run_id,
+                workspace_id=run.workspace_id,
+                node_id=step_path,
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(node_id),
+                status="succeeded",
+                output_ref=output_ref,
+                items_out=items_out,
+                ports=ports,
+                variables=_state_snapshot(variables),
+            )
+        )
+        await self._publish(
+            _step_complete_event(
+                run.run_id,
+                node_id,
+                "succeeded",
+                0,
+                output_ref=output_ref,
+                step_path=step_path,
+                items_out=items_out,
+                ports=ports,
+                variables=_state_snapshot(variables),
+            ),
+            workspace_id=run.workspace_id,
+        )
+
+    async def _wait_handle(self, run: RunInput, node: NodeInstance) -> ResumeHandle:
+        """Find or mint the webhook Wait `node`'s token in this run. The
+        signal target is this activity's workflow, which is the Wait's: an
+        expression step and the Wait it names share a definition, so they run
+        in the same (possibly child) workflow."""
+        if self._ctx.resume_tokens is None:
+            raise worker_misconfigured("a resume-token store")
+        _, max_wait_s, _ = _wait_webhook(node)
+        wait_s = min(max_wait_s, self._ctx.settings.max_suspend_s)
+        info = activity.info() if activity.in_activity() else None
+        return await self._ctx.resume_tokens.prepare_wait(
+            ResumeTokenRequest(
+                workspace_id=run.workspace_id,
+                run_id=run.run_id,
+                workflow_id=(info.workflow_id or "") if info is not None else "",
+                node_id=node.id,
+                step_prefix=run.step_prefix,
+                purpose="wait_webhook",
+                expires_at=datetime.now(UTC) + timedelta(seconds=wait_s),
+            )
+        )
+
+    async def _wait_urls(
+        self, run: RunInput, definition: FlowDefinition, node_id: str
+    ) -> dict[str, str]:
+        """§17.13 `$execution.resume_url`'s map: node id → URL for each
+        webhook Wait after `node_id`. Empty when there is none — the
+        expression then says so, which is the author's to fix."""
+        return {
+            wait.id: (await self._wait_handle(run, wait)).url
+            for wait in _reachable_webhook_waits(definition, node_id)
+        }
 
     async def _resume_material(
         self, inp: ResumeStepInput
@@ -1641,6 +1866,13 @@ class PipelineActivities:
         # forged cross-tenant `storage_key` before dereference (§10.3-style
         # wrapper; 01-current-state.md §6).
         ws_store = WorkspaceObjectStore(self._store(), inp.run.workspace_id)
+        # §17.13 `$execution.resume_url`: minted now, because minting is I/O and
+        # evaluating an expression is not. Only for a step that mentions it.
+        resume_urls = (
+            await self._wait_urls(inp.run, definition, node.id)
+            if _mentions_resume_url(node.params)
+            else {}
+        )
         resume_state: dict[str, Any] = {}
         event: ResumeEvent | None = None
         if isinstance(inp, ResumeStepInput):
@@ -1694,6 +1926,7 @@ class PipelineActivities:
             max_suspend_s=self._ctx.settings.max_suspend_s,
             # §17.13: what `ctx.state()` answers in `resume`/`poll`.
             state=resume_state,
+            resume_urls=resume_urls,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -3288,6 +3521,7 @@ class _NodeExecutionContext:
         resume_tokens: "ResumeTokenStore | None" = None,
         max_suspend_s: float = 7 * 24 * 3600,
         state: dict[str, Any] | None = None,
+        resume_urls: Mapping[str, str] | None = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -3330,6 +3564,7 @@ class _NodeExecutionContext:
         self._resume_tokens = resume_tokens
         self._max_suspend_s = max_suspend_s
         self._state = dict(state or {})
+        self._resume_urls = dict(resume_urls or {})
         self.prepared_tokens: list[str] = []
         self._http: SafeHttpClient | None = None
         # Monotonic across this node's whole batch, so two identical
@@ -3367,6 +3602,7 @@ class _NodeExecutionContext:
             node_items=self._node_items,
             workflow_id=self._run.flow_id,
             execution_id=self._run.run_id,
+            resume_urls=self._resume_urls,
             params=self._node.params,
             variables=self._variables,
         )

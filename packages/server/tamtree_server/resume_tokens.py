@@ -30,6 +30,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import ResumeTokenRecord, ResumeTokenRequest
 from tamtree_kernel.ids import uuid7
@@ -142,6 +143,50 @@ class DbResumeTokenStore:
             token_id=token_id,
             url=resume_url(self._public_url, token),
             expires_at=request.expires_at,
+        )
+
+    async def prepare_wait(self, request: ResumeTokenRequest) -> ResumeHandle:
+        """Idempotent per `(run_id, step_prefix, node_id)` (migration
+        1790570000's partial unique index): the existing live-or-spent row's
+        URL when there is one, a fresh sealed token otherwise. A race between
+        two first callers collapses onto the row that won."""
+        existing = await self._find_wait(request)
+        if existing is not None:
+            return existing
+        try:
+            return await self.prepare(request)
+        except IntegrityError:
+            found = await self._find_wait(request)
+            if found is None:
+                raise
+            return found
+
+    async def _find_wait(self, request: ResumeTokenRequest) -> ResumeHandle | None:
+        ws = request.workspace_id
+        async with _tenant(self._db, ws) as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT id, token_enc, expires_at FROM resume_tokens"
+                        " WHERE workspace_id = :ws AND run_id = :run AND step_prefix = :prefix"
+                        " AND node_id = :node AND purpose = 'wait_webhook'"
+                        " AND status IN ('prepared', 'suspended', 'spent')"
+                    ),
+                    {
+                        "ws": ws,
+                        "run": request.run_id,
+                        "prefix": request.step_prefix,
+                        "node": request.node_id,
+                    },
+                )
+            ).first()
+            if row is None:
+                return None
+            token = await self._crypto.decrypt(
+                conn, ws, bytes(row.token_enc), aad=_aad(ws, str(row.id))
+            )
+        return ResumeHandle(
+            token_id=str(row.id), url=resume_url(self._public_url, token), expires_at=row.expires_at
         )
 
     async def mark_suspended(

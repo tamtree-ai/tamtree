@@ -72,7 +72,7 @@ Two more behaviours worth knowing:
 | `$vars` | workflow variables set earlier in the run |
 | `$params` | this node's own resolved parameters |
 | `$workflow` | `.id`, `.name` |
-| `$execution` | `.id` |
+| `$execution` | `.id`; `.resume_url` — the URL that resumes the Wait ("Until a webhook is called") after this step, or `.resume_url_for("wait step")` when there is more than one |
 | `$now`, `$today` | the instant the run reached this node |
 | `$env("KEY")` | an allowlisted environment variable |
 

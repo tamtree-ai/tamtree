@@ -285,6 +285,8 @@ def worker_activities(
         pipeline.finish_node,
         pipeline.poll_node,
         pipeline.settle_waiting_step,
+        pipeline.prepare_wait_resume,
+        pipeline.finish_wait,
         pipeline.persist_error_output,
         pipeline.persist_crew_node_output,
         pipeline.stage_crew_input,

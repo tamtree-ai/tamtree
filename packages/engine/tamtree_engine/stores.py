@@ -265,6 +265,14 @@ class ResumeTokenStore(Protocol):
 
     async def prepare(self, request: "ResumeTokenRequest") -> ResumeHandle: ...
 
+    async def prepare_wait(self, request: "ResumeTokenRequest") -> ResumeHandle:
+        """A Wait node's token (`purpose="wait_webhook"`), minted at most once
+        per `(run_id, step_prefix, node_id)`: the step evaluating
+        `$execution.resume_url` and the Wait itself both call this, and the
+        second finds the first's — including one already spent by an early
+        callback. It is sealed, so the same URL can be shown again."""
+        ...
+
     async def mark_suspended(
         self, workspace_id: str, token_id: str, state: dict[str, Any]
     ) -> "str | None":
@@ -1159,6 +1167,21 @@ class InMemoryResumeTokenStore:
             url=f"{self._base_url}/webhook/resume/{token}",
             expires_at=request.expires_at,
         )
+
+    async def prepare_wait(self, request: "ResumeTokenRequest") -> ResumeHandle:
+        for token_id, record in self.records.items():
+            if (
+                record.purpose == "wait_webhook"
+                and (record.run_id, record.step_prefix, record.node_id)
+                == (request.run_id, request.step_prefix, request.node_id)
+                and record.status in ("prepared", "suspended", "spent")
+            ):
+                return ResumeHandle(
+                    token_id=token_id,
+                    url=f"{self._base_url}/webhook/resume/{self._tokens[token_id]}",
+                    expires_at=record.expires_at,
+                )
+        return await self.prepare(request)
 
     async def mark_suspended(
         self, workspace_id: str, token_id: str, state: dict[str, Any]

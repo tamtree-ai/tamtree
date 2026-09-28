@@ -79,6 +79,7 @@ __all__ = [
     "PolledRunSpec",
     "PolledTrigger",
     "PreparePipelineCallInput",
+    "PrepareWaitInput",
     "PrivacyEraseInput",
     "PublishedFlow",
     "RecordPollErrorInput",
@@ -478,6 +479,15 @@ class ResumeStepInput(BaseModel):
     deadline: datetime | None = None
 
 
+class PrepareWaitInput(BaseModel):
+    """§17.13 `prepare_wait_resume`: mint (or find) a webhook Wait's token and
+    open its step. `variables` rides along for the step row's snapshot."""
+
+    run: RunInput
+    node_id: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
 class ResumeSignal(BaseModel):
     """§17.13 `resume_step`: the resume route stored a callback body at
     `event_ref` and spent `token_id`. Idempotent by `token_id` (review R6)."""
@@ -493,7 +503,9 @@ class WaitingStepInput(BaseModel):
 
     run: RunInput
     node_id: str
-    reason: Literal["timeout", "cancelled"]
+    # `released`: a Wait whose `on_timeout` is `continue` — the token is
+    # revoked and the step succeeds, passing its input items through.
+    reason: Literal["timeout", "cancelled", "released"]
     kind: Literal["callback", "poll"]
     token_id: str | None = None
     wait_s: float = 0.0
@@ -1099,6 +1111,13 @@ class PlanNode(BaseModel):
     # §6.6's second Wait shape: an ISO-8601 moment, already normalised to UTC by
     # the activity. Set only in `until` mode, and it wins over `wait_seconds`.
     wait_until: str = ""
+    # §17.13 the third Wait shape, "until a webhook is called": the step waits
+    # for a POST to its resume URL, up to `wait_max_s`, then fails or passes its
+    # items through (`wait_on_timeout`). Defaults describe every older plan, so
+    # a replayed history reads a duration/until Wait exactly as before.
+    wait_webhook: bool = False
+    wait_max_s: float = 0.0
+    wait_on_timeout: Literal["fail", "continue"] = "fail"
     timeout_s: int | None = None
     retry_on_fail: bool = False
     max_retries: int = 3

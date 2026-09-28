@@ -535,7 +535,10 @@ class WaitNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.wait",
         display_name="Wait",
-        description="Pauses the flow for a duration or until a moment, then passes items through.",
+        description=(
+            "Pauses the flow for a duration, until a moment, or until a webhook is called,"
+            " then carries on."
+        ),
         category="Logic",
         params=[
             {
@@ -546,6 +549,7 @@ class WaitNode:
                 "options": [
                     {"value": "duration", "label": "For a duration"},
                     {"value": "until", "label": "Until a moment"},
+                    {"value": "webhook", "label": "Until a webhook is called"},
                 ],
             },
             {
@@ -567,6 +571,34 @@ class WaitNode:
                     "the stored value — {{ }} expressions do not resolve here, so the "
                     "delay cannot depend on upstream data."
                 ),
+            },
+            # §17.13: the flow stops here until something calls this step's
+            # resume URL — send it from an earlier step with
+            # {{ $execution.resume_url }}. The callback's JSON body becomes this
+            # step's one output item.
+            {
+                "name": "max_wait_s",
+                "label": "Give up after (seconds)",
+                "type": "number",
+                "default": 86400,
+                "max_value": 7 * 24 * 3600,
+                "display_options": {"show": {"mode": ["webhook"]}},
+                "description": (
+                    "How long to wait for the call. Send the URL from an earlier step with"
+                    " {{ $execution.resume_url }}; the JSON it is called with becomes this"
+                    " step's output."
+                ),
+            },
+            {
+                "name": "on_timeout",
+                "label": "If nobody calls",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the step"},
+                    {"value": "continue", "label": "Carry on with the items it received"},
+                ],
+                "display_options": {"show": {"mode": ["webhook"]}},
             },
         ],
     )

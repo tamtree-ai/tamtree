@@ -175,6 +175,9 @@ class ExpressionScope:
     workflow_id: str = ""
     workflow_name: str = ""
     execution_id: str = ""
+    # §17.13 `$execution.resume_url`: node id → resume URL of each webhook Wait
+    # reachable after the evaluating step, minted before it ran.
+    resume_urls: Mapping[str, str] = field(default_factory=dict)
     params: Mapping[str, Any] = field(default_factory=dict)
     # §6.7 `$vars`: the run's variable snapshot, fixed when the activity was
     # dispatched. Read-only here by construction — the evaluator's allowlist
@@ -522,7 +525,7 @@ def _dollar_values(scope: ExpressionScope, now: datetime) -> dict[str, Any]:
         "today": now.date(),
         "env": EnvAccessor(scope.env, scope.env_allowlist),
         "workflow": WorkflowInfo(id=scope.workflow_id, name=scope.workflow_name),
-        "execution": ExecutionInfo(id=scope.execution_id),
+        "execution": ExecutionInfo(id=scope.execution_id, resume_urls=scope.resume_urls),
         "params": wrap(scope.params),
         # `wrap`, not the raw dict: it is what makes `$vars['a']['b']` a safe walk
         # rather than an attribute reach into a live Python object.

@@ -104,8 +104,10 @@ async def aws_credentials_for(
     if credential_type == "aws_role":
         role_arn = fields.get("role_arn", "").strip()
         external_id = fields.get("external_id", "").strip()
-        if not role_arn or not external_id:
-            raise IdentityUnavailable("this AWS role connection has no role ARN or External ID")
+        if not role_arn:
+            raise IdentityUnavailable(NO_ROLE_ARN)
+        if not external_id:
+            raise IdentityUnavailable("this AWS role connection has no External ID")
         return await assume_role(
             role_arn=role_arn, external_id=external_id, region=region, session_name=session_name
         )
@@ -122,6 +124,12 @@ async def aws_credentials_for(
     raise IdentityUnavailable(f"a {credential_type} connection has no AWS identity")
 
 
+NO_ROLE_ARN = (
+    "this AWS role connection has no role ARN yet. Create the role with "
+    "'Set up the role in AWS' on the connection, then paste its ARN here"
+)
+
+
 async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[bool, str]:
     """A connection test for an `aws_role`: the role must let Tamtree in *with*
     the External ID and refuse it *without* one.
@@ -131,6 +139,8 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
     assumed by any Tamtree tenant who learns the role's ARN — the confused
     deputy the External ID exists to stop — and nothing else would notice.
     """
+    if not role_arn:
+        return False, NO_ROLE_ARN
     try:
         await asyncio.to_thread(_assume, role_arn, external_id, region, "tamtree-connection-test")
     except FunctionTrustError as error:

@@ -201,14 +201,20 @@ async def aws_setup(
 
         principal = await caller_principal_arn()
     template_url = settings.aws_template_url.strip() or None
+    # One role and one stack per connection, named rather than stack-derived:
+    # an operator's AssumeRole policy is usually scoped to a `tamtree-*` name
+    # prefix, and each connection's role trusts a different External ID, so
+    # two connections in one account cannot share a name.
+    name = f"tamtree-functions-{external_id.removeprefix('tamtree-')[:8]}"
     quick_create = None
     if template_url and principal:
         quick_create = (
             "https://console.aws.amazon.com/cloudformation/home#/stacks/quickcreate"
             f"?templateURL={quote(template_url, safe='')}"
-            "&stackName=tamtree-cloud-functions"
+            f"&stackName={name}"
             f"&param_TamtreePrincipalArn={quote(principal, safe='')}"
             f"&param_ExternalId={quote(external_id, safe='')}"
+            f"&param_RoleName={name}"
         )
     return AwsSetup(
         external_id=external_id,
@@ -217,10 +223,10 @@ async def aws_setup(
         quick_create_url=quick_create,
         template_body=role_template(),
         cli_command=(
-            "aws cloudformation deploy --stack-name tamtree-cloud-functions "
-            "--template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_IAM "
+            f"aws cloudformation deploy --stack-name {name} "
+            "--template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM "
             f"--parameter-overrides TamtreePrincipalArn={principal or '<Tamtree principal ARN>'} "
-            f"ExternalId={external_id}"
+            f"ExternalId={external_id} RoleName={name}"
         ),
     )
 

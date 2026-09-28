@@ -22,6 +22,14 @@ Parameters:
     MinLength: 2
     MaxLength: 1224
     AllowedPattern: "^[A-Za-z0-9+=,.@:/_-]+$"
+  RoleName:
+    Type: String
+    Default: tamtree-functions
+    Description: >-
+      The role's name. Fixed rather than derived from the stack, so a policy
+      that lets Tamtree assume roles by name prefix (tamtree-*) matches it. The
+      setup screen fills in one per connection; each connection needs its own.
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
   FunctionNamePrefix:
     Type: String
     Default: tamtree-
@@ -32,6 +40,8 @@ Resources:
   TamtreeFunctionsRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName:
+        Ref: RoleName
       Description: Assumed by Tamtree to call Lambda functions for Cloud Function steps.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:

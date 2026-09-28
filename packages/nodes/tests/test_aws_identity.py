@@ -59,6 +59,11 @@ async def test_a_role_that_refuses_tamtree_names_the_trust_condition(
     assert "sts:ExternalId = tamtree-abc" in message
 
 
+async def test_a_connection_saved_before_its_role_exists_says_what_to_do() -> None:
+    ok, message = await aws_identity.probe_role(role_arn="", external_id="x", region="us-east-1")
+    assert not ok and "no role ARN yet" in message
+
+
 async def test_access_keys_are_used_as_stored() -> None:
     fields = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
     keys = await aws_identity.aws_credentials_for(
@@ -69,7 +74,12 @@ async def test_access_keys_are_used_as_stored() -> None:
 
 @pytest.mark.parametrize(
     ("kind", "fields"),
-    [("aws_role", {"role_arn": ROLE}), ("aws_sigv4", {"aws_access_key_id": "AKIA"}), ("x", {})],
+    [
+        ("aws_role", {"role_arn": ROLE}),
+        ("aws_role", {"external_id": "x"}),
+        ("aws_sigv4", {"aws_access_key_id": "AKIA"}),
+        ("x", {}),
+    ],
 )
 async def test_an_incomplete_connection_has_no_identity(kind: str, fields: dict[str, str]) -> None:
     with pytest.raises(IdentityUnavailable):

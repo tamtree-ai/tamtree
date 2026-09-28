@@ -183,6 +183,13 @@ async def test_setup_hands_out_the_external_id_principal_and_one_click_link(
     assert "quickcreate" in setup["quick_create_url"]
     assert f"param_ExternalId={setup['external_id']}" in setup["quick_create_url"]
     assert f"ExternalId={setup['external_id']}" in setup["cli_command"]
+    # Named per connection, so a `tamtree-*` AssumeRole policy matches it and a
+    # second connection in the same account does not collide with the first.
+    name = f"tamtree-functions-{setup['external_id'].removeprefix('tamtree-')[:8]}"
+    assert f"param_RoleName={name}" in setup["quick_create_url"]
+    assert f"stackName={name}" in setup["quick_create_url"]
+    assert f"RoleName={name}" in setup["cli_command"]
+    assert "CAPABILITY_NAMED_IAM" in setup["cli_command"]
 
 
 async def test_without_a_published_template_setup_offers_the_body_instead(
@@ -194,6 +201,14 @@ async def test_without_a_published_template_setup_offers_the_body_instead(
     setup = (await client.get("/api/functions/aws/setup", params={"credential_id": cid})).json()
     assert setup["quick_create_url"] is None
     assert "AWS::IAM::Role" in setup["template_body"]
+
+
+async def test_a_role_connection_saves_before_the_role_exists(client: httpx.AsyncClient) -> None:
+    """The role's trust policy needs the External ID, which only exists once the
+    connection is saved — so saving cannot require the role's ARN."""
+    cid = await _credential(client, "aws_role", {"region": "ap-southeast-2"})
+    setup = (await client.get("/api/functions/aws/setup", params={"credential_id": cid})).json()
+    assert setup["external_id"].startswith("tamtree-")
 
 
 async def test_setup_is_only_for_aws_role_connections(client: httpx.AsyncClient) -> None:
@@ -211,6 +226,8 @@ def test_the_template_trusts_only_the_principal_with_the_external_id() -> None:
     (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
     assert statement["Principal"] == {"AWS": {"Ref": "TamtreePrincipalArn"}}
     assert statement["Condition"] == {"StringEquals": {"sts:ExternalId": {"Ref": "ExternalId"}}}
+    # Named by parameter, not after the stack (the manual F1 run's surprise).
+    assert role["RoleName"] == {"Ref": "RoleName"}
     actions = {
         action
         for policy in role["Policies"]

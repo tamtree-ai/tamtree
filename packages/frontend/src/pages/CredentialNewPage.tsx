@@ -76,6 +76,13 @@ export function CredentialNewPage() {
         return;
       }
       toast(`Saved “${created.name}”.`, 'success');
+      // §17.13: an AWS role connection is only half made on save — the role's
+      // trust policy needs the External ID it was just given, and the setup
+      // that hands it out is on the edit page. Go there, not to the listing.
+      if (created.type === 'aws_role') {
+        navigate(`/credentials/${created.id}/edit`, { replace: true });
+        return;
+      }
       // `replace`, so Back from the listing does not return to a create form
       // for a credential that now exists. `?id=` is what the listing scrolls
       // to and highlights.

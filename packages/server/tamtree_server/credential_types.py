@@ -324,10 +324,14 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
         ),
         auth_kind="api_key",
         fields=[
+            # Optional so the connection can be saved first: the role's trust
+            # policy needs the External ID, which only exists once it is saved.
+            # A connection without one is refused by its Test and by any call.
             CredentialFieldSpec(
                 name="role_arn",
                 label="Role ARN",
                 secret=False,
+                required=False,
                 placeholder="arn:aws:iam::123456789012:role/tamtree-functions",
             ),
             CredentialFieldSpec(

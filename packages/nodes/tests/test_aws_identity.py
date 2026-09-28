@@ -59,6 +59,21 @@ async def test_a_role_that_refuses_tamtree_names_the_trust_condition(
     assert "sts:ExternalId = tamtree-abc" in message
 
 
+@pytest.mark.parametrize("region", ["attacker.example/", "x.internal.corp#", "us-east-1.evil"])
+async def test_a_region_never_becomes_a_hostname(
+    region: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connection Test passes the free-text default region straight through.
+    A hostile one must be refused before any request is signed or sent."""
+
+    def no_client(*_: object, **__: object) -> None:
+        raise AssertionError("an STS client was built for a region that is not one")
+
+    monkeypatch.setattr(aws_identity.boto3, "client", no_client)
+    ok, message = await aws_identity.probe_role(role_arn=ROLE, external_id="x", region=region)
+    assert not ok and "is not an AWS region" in message
+
+
 async def test_a_connection_saved_before_its_role_exists_says_what_to_do() -> None:
     ok, message = await aws_identity.probe_role(role_arn="", external_id="x", region="us-east-1")
     assert not ok and "no role ARN yet" in message

@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 
 import boto3  # type: ignore[import-untyped]
 from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
@@ -58,11 +59,28 @@ async def assume_role(
     return credentials
 
 
+#: The regions botocore knows STS in — data shipped with botocore, never a user
+#: string. Read once.
+STS_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("sts"))
+
+
+def _sts(region: str) -> Any:
+    """An STS client for `region`, which must be a region botocore lists.
+
+    The region becomes the endpoint's hostname, and on the connection Test it is
+    the connection's free-text default region. Unchecked, `attacker.example/`
+    would make the endpoint `https://sts.attacker.example/…`, and Tamtree would
+    send a request signed with its own AWS identity to a host the editor chose."""
+    if region not in STS_REGIONS:
+        raise IdentityUnavailable(f"{region!r} is not an AWS region")
+    return boto3.client(
+        "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com"
+    )
+
+
 def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
+    sts = _sts(region)
     try:
-        sts = boto3.client(
-            "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com"
-        )
         issued = sts.assume_role(
             RoleArn=role_arn,
             RoleSessionName=session_name,
@@ -160,10 +178,8 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
 
 
 def _assume_without_external_id(role_arn: str, region: str) -> None:
+    sts = _sts(region)
     try:
-        sts = boto3.client(
-            "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com"
-        )
         sts.assume_role(
             RoleArn=role_arn,
             RoleSessionName="tamtree-external-id-probe",

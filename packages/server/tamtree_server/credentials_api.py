@@ -233,6 +233,21 @@ async def _keep_generated_fields(
     return kept
 
 
+async def _refuse_own_account_role(type_: str, data: dict[str, str]) -> None:
+    """D-CF10: on hosted Tamtree, an `aws_role` connection may not name a role
+    in Tamtree's own AWS account. Refused at save as well as at Test and at
+    call, so the mistake surfaces where it is made."""
+    if type_ != "aws_role" or not data.get("role_arn", "").strip():
+        return
+    from tamtree_nodes.functions.aws_identity import refuse_own_account
+    from tamtree_plugin_sdk import IdentityUnavailable
+
+    try:
+        await refuse_own_account(data["role_arn"])
+    except IdentityUnavailable as error:
+        raise ApiError(422, "validation_error", f"Role ARN: {error}.") from error
+
+
 async def _fetch(conn: AsyncConnection, workspace_id: str, credential_id: str) -> Any:
     _check_uuid(credential_id, "credential id")
     row = (
@@ -278,6 +293,7 @@ async def create_credential(
 ) -> CredentialOut:
     data = _with_generated_fields(deps, body.type, _with_field_defaults(deps, body.type, body.data))
     _validate_payload(deps, body.type, data)
+    await _refuse_own_account_role(body.type, data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
@@ -327,6 +343,7 @@ async def update_credential(
                 deps, provider, ctx.workspace_id, credential_id, row.type, body.data
             )
             _validate_payload(deps, row.type, data)
+            await _refuse_own_account_role(row.type, data)
             await provider.put(ctx.workspace_id, credential_id, data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
     status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)

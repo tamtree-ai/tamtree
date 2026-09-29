@@ -164,3 +164,74 @@ async def test_the_principal_is_reported_as_the_role_not_the_session(
     assert await aws_identity.caller_principal_arn() == (
         "arn:aws:iam::123456789012:role/tamtree-worker"
     )
+
+
+# -- D-CF10 (T22): a role in Tamtree's own account, on hosted Tamtree ----------------
+
+OWN = "arn:aws:iam::111122223333:role/internal-tooling"
+
+
+def _hosted(monkeypatch: pytest.MonkeyPatch, principal: str = "") -> None:
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", principal)
+    aws_identity.clear_cache()
+
+
+async def test_hosted_refuses_a_role_in_its_own_account_at_test_and_at_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hosted(monkeypatch, "arn:aws:iam::111122223333:role/tamtree-worker")
+    # Even a role that would pass the External ID probe: it is never assumed.
+    _patch(monkeypatch, with_id=AssertionError("assumed"), without_id=AssertionError("probed"))
+    ok, message = await aws_identity.probe_role(role_arn=OWN, external_id="x", region="us-east-1")
+    assert not ok and "Tamtree's own AWS account" in message
+    with pytest.raises(IdentityUnavailable, match="own AWS account"):
+        await aws_identity.aws_credentials_for(
+            "aws_role", {"role_arn": OWN, "external_id": "x"}, region="us-east-1", session_name="s"
+        )
+    # A customer's account is unaffected.
+    _patch(monkeypatch, with_id=None, without_id=FunctionTrustError("refused", missing="x"))
+    ok, _ = await aws_identity.probe_role(role_arn=ROLE, external_id="x", region="us-east-1")
+    assert ok
+    aws_identity.clear_cache()
+
+
+async def test_hosted_learns_its_account_from_sts_when_not_pinned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hosted(monkeypatch)
+    asked: list[str] = []
+
+    async def caller() -> str:
+        asked.append("sts")
+        return "arn:aws:iam::111122223333:role/tamtree-worker"
+
+    monkeypatch.setattr(aws_identity, "caller_principal_arn", caller)
+    for _ in range(2):
+        with pytest.raises(IdentityUnavailable, match="own AWS account"):
+            await aws_identity.refuse_own_account(OWN)
+    await aws_identity.refuse_own_account(ROLE)
+    assert asked == ["sts"]  # asked once, then kept
+    aws_identity.clear_cache()
+
+
+async def test_hosted_fails_closed_when_its_account_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _hosted(monkeypatch)
+
+    async def nobody() -> None:
+        return None
+
+    monkeypatch.setattr(aws_identity, "caller_principal_arn", nobody)
+    with pytest.raises(IdentityUnavailable, match="could not confirm"):
+        await aws_identity.refuse_own_account(ROLE)
+    aws_identity.clear_cache()
+
+
+async def test_a_self_host_may_use_a_role_in_its_own_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "self_host")
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree-worker")
+    await aws_identity.refuse_own_account(OWN)  # the one-account shape F1 ran on

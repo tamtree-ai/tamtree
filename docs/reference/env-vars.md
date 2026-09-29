@@ -104,13 +104,14 @@ Read directly by the module that needs them rather than through `Settings` — s
 | Variable | Read by |
 |---|---|
 | `TAMTREE_API_KEY` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
+| `TAMTREE_AWS_PRINCIPAL_ARN` | `nodes/tamtree_nodes/functions/aws_identity.py` |
 | `TAMTREE_CODE_INSTALL_TIMEOUT_S` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CODE_MATERIALIZE_FSIZE` | `nodes/tamtree_nodes/code.py` |
 | `TAMTREE_CODE_PKG_SET_MAX_MB` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CONFIG_DIR` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
 | `TAMTREE_CONTEXT_KEYRING` | `server/tamtree_server/contexts.py` |
 | `TAMTREE_DENO_BIN` | `exec/tamtree_exec/code_execution.py` |
-| `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/runtime_base.py` |
+| `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/functions/aws_identity.py`, `nodes/tamtree_nodes/runtime_base.py` |
 | `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
 | `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
 | `TAMTREE_FFMPEG_BIN` | `nodes/tamtree_nodes/ffmpeg.py` |

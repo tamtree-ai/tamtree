@@ -2083,6 +2083,11 @@ What this section will specify, in brief:
   `$execution.resume_url`.
 - **A per-workspace OIDC issuer** gives keyless access to AWS, GCP and Azure. Until it ships, AWS
   uses AssumeRole with a per-connection ExternalId.
+  On the hosted profile, a role in **Tamtree's own AWS account** is refused at save, at Test and
+  at call (D-CF10, threat T22): such a role is the operator's, and one that trusts Tamtree's
+  principal without an ExternalId condition would give any tenant its rights. The account comes
+  from `TAMTREE_AWS_PRINCIPAL_ARN`, else STS; if it cannot be established, hosted fails closed. A
+  self-host keeps the one-account shape.
 
 **Built so far for step suspension (F2.1), normative:**
 

@@ -289,3 +289,31 @@ async def test_an_update_keeps_the_generated_field(
         headers=CSRF,
     )
     assert changed.status_code == 422
+
+
+async def test_hosted_refuses_a_role_in_its_own_account_at_save(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # D-CF10 (T22): the mistake surfaces where it is made, not only at Test.
+    from tamtree_nodes.functions import aws_identity
+
+    client, _ = api
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree")
+    aws_identity.clear_cache()
+    own = "arn:aws:iam::111122223333:role/internal-tooling"
+    refused = await client.post(
+        "/api/credentials",
+        json={"name": "AWS own", "type": "aws_role", "data": {"role_arn": own}},
+        headers=CSRF,
+    )
+    assert refused.status_code == 422
+    assert "Tamtree's own AWS account" in refused.text
+
+    created = await _create(client, "AWS theirs", type="aws_role", data={"role_arn": _ROLE})
+    moved = await client.put(
+        f"/api/credentials/{created['id']}", json={"data": {"role_arn": own}}, headers=CSRF
+    )
+    assert moved.status_code == 422
+    # Saved before the role exists is still fine.
+    await _create(client, "AWS later", type="aws_role", data={})

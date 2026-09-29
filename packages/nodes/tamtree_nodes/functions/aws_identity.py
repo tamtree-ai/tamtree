@@ -12,6 +12,7 @@ worker memory only: one AssumeRole per role per ~12 minutes, not one per call.
 """
 
 import asyncio
+import os
 import re
 import threading
 import time
@@ -30,6 +31,7 @@ __all__ = [
     "clear_cache",
     "probe_keys",
     "probe_role",
+    "refuse_own_account",
 ]
 
 #: STS's floor, and plenty: a token is used within seconds of being minted.
@@ -41,8 +43,10 @@ _lock = threading.Lock()
 
 
 def clear_cache() -> None:
+    global _own_account
     with _lock:
         _cache.clear()
+    _own_account = None
 
 
 async def assume_role(
@@ -136,6 +140,7 @@ async def aws_credentials_for(
             raise IdentityUnavailable(NO_ROLE_ARN)
         if not external_id:
             raise IdentityUnavailable("this AWS role connection has no External ID")
+        await refuse_own_account(role_arn)
         return await assume_role(
             role_arn=role_arn, external_id=external_id, region=region, session_name=session_name
         )
@@ -195,6 +200,10 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
     if not role_arn:
         return False, NO_ROLE_ARN
     try:
+        await refuse_own_account(role_arn)
+    except IdentityUnavailable as error:
+        return False, str(error)
+    try:
         await asyncio.to_thread(_assume, role_arn, external_id, region, "tamtree-connection-test")
     except FunctionTrustError as error:
         return False, f"{error} Add {error.missing}."
@@ -227,6 +236,55 @@ def _assume_without_external_id(role_arn: str, region: str) -> None:
         raise IdentityUnavailable(f"AssumeRole failed ({code or 'unknown error'})") from error
     except BotoCoreError as error:
         raise IdentityUnavailable(type(error).__name__) from error
+
+
+#: The account in an IAM or STS ARN (a role, a user, an assumed-role session).
+_ACCOUNT = re.compile(r"^arn:aws[\w-]*:(?:iam|sts)::(\d{12}):")
+_PRINCIPAL_ENV = "TAMTREE_AWS_PRINCIPAL_ARN"
+_PROFILE_ENV = "TAMTREE_DEPLOYMENT_PROFILE"
+_own_account: str | None = None
+
+OWN_ACCOUNT = (
+    "this role is in Tamtree's own AWS account, which hosted Tamtree does not assume roles in. "
+    "Create the role in your own AWS account"
+)
+
+
+async def refuse_own_account(role_arn: str) -> None:
+    """D-CF10 (T22): on hosted Tamtree, refuse a role in Tamtree's own account.
+
+    Such a role is the operator's, not a tenant's. One whose trust policy names
+    Tamtree's principal without an `sts:ExternalId` condition (common for
+    internal tooling) would otherwise hand any tenant who learns its ARN that
+    role's rights. A self-host running Tamtree and its functions in one account
+    is the legitimate shape, so only the hosted profile refuses — read per
+    call, like `runtime_base.is_hosted_profile`. On hosted, an account that
+    cannot be established fails closed."""
+    if os.environ.get(_PROFILE_ENV, "self_host").strip().lower() != "hosted":
+        return
+    matched = _ACCOUNT.match(role_arn.strip())
+    if matched is None:
+        return  # not a role ARN at all; AssumeRole refuses it on its own
+    own = await _own_account_id()
+    if own is None:
+        raise IdentityUnavailable(
+            "Tamtree could not confirm which AWS account it runs in, so it will not assume "
+            "roles yet"
+        )
+    if matched.group(1) == own:
+        raise IdentityUnavailable(OWN_ACCOUNT)
+
+
+async def _own_account_id() -> str | None:
+    """The pinned principal's account, else STS's answer, kept once known."""
+    global _own_account
+    pinned = _ACCOUNT.match(os.environ.get(_PRINCIPAL_ENV, "").strip())
+    if pinned is not None:
+        return pinned.group(1)
+    if _own_account is None:
+        found = _ACCOUNT.match(await caller_principal_arn() or "")
+        _own_account = None if found is None else found.group(1)
+    return _own_account
 
 
 _ASSUMED = re.compile(r"^arn:(aws[\w-]*):sts::(\d{12}):assumed-role/([^/]+)/.+$")

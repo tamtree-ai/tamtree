@@ -12,6 +12,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
+from tamtree_plugin_sdk.http_client import DEFAULT_MAX_RESPONSE_BYTES
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
@@ -189,9 +190,20 @@ class McpHttpToolRuntime:
             return _fail(_describe_mcp_error(error), started)
 
         content_blocks: list[str] = []
+        total_bytes = 0
         for block in response.content:
             text = getattr(block, "text", None)
-            content_blocks.append(str(text if text is not None else block))
+            rendered = str(text if text is not None else block)
+            # L7: the same cap every HTTP path enforces (`_read_bounded`). A
+            # user-registered server chooses this payload, and it flows on into
+            # the run output, the database and the model's context.
+            total_bytes += len(rendered.encode())
+            if total_bytes > DEFAULT_MAX_RESPONSE_BYTES:
+                return _fail(
+                    f"MCP tool result exceeds {DEFAULT_MAX_RESPONSE_BYTES // (1024 * 1024)} MB",
+                    started,
+                )
+            content_blocks.append(rendered)
         output = {"content": content_blocks, "isError": bool(response.isError)}
         return ToolResult(
             ok=not bool(response.isError),

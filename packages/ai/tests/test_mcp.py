@@ -71,6 +71,35 @@ async def test_mcp_runtime_calls_remote_tool() -> None:
         assert "echo:hi" in json.dumps(result.output)
 
 
+async def test_mcp_runtime_refuses_an_oversized_result() -> None:
+    """L7: a user-registered server chooses the payload, so its joined result is
+    held to the same cap as every HTTP read (lowered here to keep the test small)."""
+    blocks = [type("Block", (), {"text": "x" * 10})() for _ in range(3)]
+    response = type("Response", (), {"content": blocks, "isError": False})()
+    with (
+        patch("tamtree_ai.mcp_client._open_session") as open_session,
+        patch("tamtree_ai.mcp_client.DEFAULT_MAX_RESPONSE_BYTES", 25),
+    ):
+        session = AsyncMock()
+        session.call_tool.return_value = response
+        open_session.return_value.__aenter__.return_value = session
+        result = await McpHttpToolRuntime().execute(
+            ToolSpec(
+                id="flood",
+                kind="mcp_external",
+                endpoint="https://fixture.test/mcp",
+                entrypoint="flood",
+            ),
+            {},
+            workspace_id="ws_test",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+    assert result.ok is False
+    assert result.output is None
+    assert result.error is not None and "exceeds" in result.error
+
+
 async def test_mcp_runtime_injects_resolved_auth_headers() -> None:
     captured: dict[str, Any] = {}
 

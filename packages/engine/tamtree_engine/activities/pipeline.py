@@ -112,6 +112,8 @@ from tamtree_engine.models import (
     ResumeFromApprovalInput,
     ResumeStepInput,
     ResumeTokenRequest,
+    ResumeTokenSweepInput,
+    ResumeTokenSweepResult,
     RunInput,
     RunOutput,
     ScheduleFireInput,
@@ -874,6 +876,36 @@ class PipelineActivities:
                 now=now, retention_days=self._ctx.settings.error_report_retention_days
             )
         return TraceRetentionResult(deleted=deleted, error_reports_deleted=reports)
+
+    @activity.defn
+    @run_error_boundary
+    async def sweep_resume_tokens(self, inp: ResumeTokenSweepInput) -> ResumeTokenSweepResult:
+        """cloud-functions F2: revoke `prepared` resume tokens whose activity
+        died (§5.2's backstop) and prune rows past retention with their
+        callback bodies (§5.4). A worker booted without the token seam has
+        minted none and reports zero.
+
+        Rows go before objects, so a failed body delete leaves an orphaned
+        object, never a row pointing at absent bytes."""
+        tokens = self._ctx.resume_tokens
+        if tokens is None:
+            return ResumeTokenSweepResult()
+        now = datetime.now(UTC)
+        revoked, deleted, refs = await tokens.sweep(
+            prepared_before=now - timedelta(seconds=inp.prepared_ttl_s),
+            expired_before=now - timedelta(days=inp.retention_days),
+            limit_per_workspace=inp.max_per_workspace,
+        )
+        bodies = 0
+        if self._ctx.object_store is not None:
+            for ref in refs:
+                try:
+                    await self._ctx.object_store.delete(ref)
+                except Exception as exc:  # never fail the sweep over one body
+                    activity.logger.warning("resume sweep: could not delete %s: %s", ref, exc)
+                    continue
+                bodies += 1
+        return ResumeTokenSweepResult(revoked=revoked, deleted=deleted, bodies_deleted=bodies)
 
     @activity.defn
     @run_error_boundary

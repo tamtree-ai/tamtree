@@ -289,6 +289,22 @@ class ResumeTokenStore(Protocol):
 
     async def load(self, workspace_id: str, token_id: str) -> "ResumeTokenRecord | None": ...
 
+    async def sweep(
+        self, *, prepared_before: datetime, expired_before: datetime, limit_per_workspace: int
+    ) -> tuple[int, int, list[str]]:
+        """The tamtree-system resume-token sweep, across every workspace:
+        revoke `prepared` tokens created before `prepared_before`, and delete
+        rows whose `expires_at` is before `expired_before`. Returns
+        `(revoked, deleted, event_refs)`, the refs being the deleted rows'
+        callback bodies, which the caller removes from the object store.
+
+        A Wait node's `prepared` token is never revoked here: the step that
+        evaluates `$execution.resume_url` mints it, and the Wait may be hours
+        downstream of that step, so its age says nothing about whether anyone
+        will wait on it. It lives until `expires_at`, and a callback to a run
+        that has ended is refused by the route (410)."""
+        ...
+
 
 @runtime_checkable
 class ErrorReporter(Protocol):
@@ -1152,6 +1168,8 @@ class InMemoryResumeTokenStore:
         self._base_url = base_url.rstrip("/")
         self.records: dict[str, ResumeTokenRecord] = {}
         self._tokens: dict[str, str] = {}
+        # Mint time per token, for `sweep`; a test back-dates it directly.
+        self.created: dict[str, datetime] = {}
 
     async def prepare(self, request: "ResumeTokenRequest") -> ResumeHandle:
         from tamtree_engine.models import ResumeTokenRecord
@@ -1159,6 +1177,7 @@ class InMemoryResumeTokenStore:
         token_id = str(uuid7())
         token = "rt_" + secrets.token_urlsafe(32)
         self._tokens[token_id] = token
+        self.created[token_id] = datetime.now(UTC)
         self.records[token_id] = ResumeTokenRecord(
             token_id=token_id, status="prepared", **request.model_dump()
         )
@@ -1200,6 +1219,29 @@ class InMemoryResumeTokenStore:
 
     async def load(self, workspace_id: str, token_id: str) -> "ResumeTokenRecord | None":
         return self._own(workspace_id, token_id)
+
+    async def sweep(
+        self, *, prepared_before: datetime, expired_before: datetime, limit_per_workspace: int
+    ) -> tuple[int, int, list[str]]:
+        revoked: dict[str, int] = {}
+        deleted: dict[str, int] = {}
+        refs: list[str] = []
+        for token_id, record in list(self.records.items()):
+            ws = record.workspace_id
+            if (
+                record.status == "prepared"
+                and record.purpose != "wait_webhook"
+                and self.created[token_id] < prepared_before
+                and revoked.get(ws, 0) < limit_per_workspace
+            ):
+                self.records[token_id] = record = record.model_copy(update={"status": "revoked"})
+                revoked[ws] = revoked.get(ws, 0) + 1
+            if record.expires_at < expired_before and deleted.get(ws, 0) < limit_per_workspace:
+                del self.records[token_id]
+                deleted[ws] = deleted.get(ws, 0) + 1
+                if record.event_ref is not None:
+                    refs.append(record.event_ref)
+        return sum(revoked.values()), sum(deleted.values()), refs
 
     def token_for(self, token_id: str) -> str:
         return self._tokens[token_id]

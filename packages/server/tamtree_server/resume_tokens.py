@@ -27,6 +27,7 @@ import json
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -230,3 +231,50 @@ class DbResumeTokenStore:
                 )
             ).first()
         return None if row is None else _record(row)
+
+    async def sweep(
+        self, *, prepared_before: datetime, expired_before: datetime, limit_per_workspace: int
+    ) -> tuple[int, int, list[str]]:
+        """The tamtree-system sweep (`ResumeTokenStore.sweep`). The engine role
+        is NOBYPASSRLS, so this walks `workspaces` — the tenant root, which
+        carries no RLS, the same read `PgTraceStore` makes — and does each
+        workspace in its own transaction under `app.workspace_id`. Both
+        statements are index-backed (`resume_tokens_prepared_idx`,
+        `resume_tokens_expires_idx`), so an idle workspace costs two probes."""
+        async with self._db.begin() as conn:
+            workspaces = [
+                str(ws) for ws in (await conn.execute(text("SELECT id FROM workspaces"))).scalars()
+            ]
+        revoked = deleted = 0
+        refs: list[str] = []
+        params = {
+            "prepared_before": prepared_before,
+            "expired_before": expired_before,
+            "limit": limit_per_workspace,
+        }
+        for ws in workspaces:
+            async with _tenant(self._db, ws) as conn:
+                result = await conn.execute(
+                    text(
+                        "UPDATE resume_tokens SET status = 'revoked' WHERE id IN ("
+                        " SELECT id FROM resume_tokens WHERE workspace_id = :ws"
+                        " AND status = 'prepared' AND purpose <> 'wait_webhook'"
+                        " AND created_at < :prepared_before LIMIT :limit)"
+                    ),
+                    {"ws": ws, **params},
+                )
+                revoked += result.rowcount or 0
+                rows = (
+                    await conn.execute(
+                        text(
+                            "DELETE FROM resume_tokens WHERE id IN ("
+                            " SELECT id FROM resume_tokens WHERE workspace_id = :ws"
+                            " AND expires_at < :expired_before LIMIT :limit)"
+                            " RETURNING event_ref"
+                        ),
+                        {"ws": ws, **params},
+                    )
+                ).all()
+            deleted += len(rows)
+            refs.extend(str(row.event_ref) for row in rows if row.event_ref is not None)
+        return revoked, deleted, refs

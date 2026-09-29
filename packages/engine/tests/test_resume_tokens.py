@@ -8,9 +8,17 @@ activity's handling of `StepSuspended` land in F2.2 and are tested there.
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from tamtree_engine import InMemoryObjectStore, InMemoryResumeTokenStore, RunInput
-from tamtree_engine.activities.pipeline import _NodeExecutionContext
-from tamtree_kernel import NodeInstance
+from tamtree_engine import (
+    EngineSettings,
+    InMemoryObjectStore,
+    InMemoryResumeTokenStore,
+    ResumeTokenRequest,
+    ResumeTokenSweepInput,
+    RunInput,
+    RuntimeContext,
+)
+from tamtree_engine.activities.pipeline import PipelineActivities, _NodeExecutionContext
+from tamtree_kernel import NodeInstance, PluginRegistry
 from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import (
     CallbackWait,
@@ -118,6 +126,71 @@ async def test_revoke_is_idempotent_and_scoped_to_the_workspace() -> None:
     await tokens.revoke("ws-1", handle.token_id)
     assert tokens.records[handle.token_id].status == "revoked"
     assert await tokens.mark_suspended("ws-1", handle.token_id, {}) is None
+
+
+async def test_the_sweep_revokes_orphans_and_prunes_past_retention() -> None:
+    tokens = InMemoryResumeTokenStore()
+    objects = InMemoryObjectStore()
+    now = datetime.now(UTC)
+
+    async def mint(
+        purpose: str = "node_callback", *, age_h: float = 0, expired_d: float = -1
+    ) -> str:
+        handle = await tokens.prepare(
+            ResumeTokenRequest(
+                workspace_id="ws-1",
+                run_id="run-1",
+                workflow_id="run-run-1",
+                node_id=f"n-{len(tokens.records)}",
+                purpose=purpose,  # type: ignore[arg-type]
+                expires_at=now - timedelta(days=expired_d),
+            )
+        )
+        tokens.created[handle.token_id] = now - timedelta(hours=age_h)
+        return handle.token_id
+
+    orphan = await mint(age_h=2)  # its activity died before returning
+    fresh = await mint(age_h=0.5)  # still inside its activity
+    early_wait = await mint("wait_webhook", age_h=5)  # the Wait is further downstream
+    suspended = await mint(age_h=3)
+    tokens.records[suspended] = tokens.records[suspended].model_copy(update={"status": "suspended"})
+    old = await mint(expired_d=31)
+    ref = f"ws/ws-1/resume/run-1/{old}"
+    tokens.records[old] = tokens.records[old].model_copy(
+        update={"status": "spent", "event_ref": ref}
+    )
+    await objects.put_json(ref, {"body": "done"})
+    recent = await mint(expired_d=29)
+
+    activities = PipelineActivities(
+        RuntimeContext(
+            registry=PluginRegistry(),
+            settings=EngineSettings(),
+            object_store=objects,
+            resume_tokens=tokens,
+        )
+    )
+    result = await activities.sweep_resume_tokens(ResumeTokenSweepInput())
+
+    assert (result.revoked, result.deleted, result.bodies_deleted) == (1, 1, 1)
+    status = {tid: record.status for tid, record in tokens.records.items()}
+    assert status[orphan] == "revoked"
+    assert status[fresh] == status[early_wait] == "prepared"
+    assert status[suspended] == "suspended"
+    assert old not in status and recent in status
+    assert await objects.get_json(ref) is None
+
+    # Idempotent: the cutoffs are absolute, so a second tick finds nothing.
+    again = await activities.sweep_resume_tokens(ResumeTokenSweepInput())
+    assert (again.revoked, again.deleted) == (0, 0)
+
+
+async def test_a_worker_without_a_token_store_sweeps_nothing() -> None:
+    activities = PipelineActivities(
+        RuntimeContext(registry=PluginRegistry(), settings=EngineSettings())
+    )
+    result = await activities.sweep_resume_tokens(ResumeTokenSweepInput())
+    assert (result.revoked, result.deleted, result.bodies_deleted) == (0, 0, 0)
 
 
 async def test_poll_wait_needs_no_token() -> None:

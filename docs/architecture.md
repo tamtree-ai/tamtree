@@ -1108,6 +1108,7 @@ This carve-out is recorded as the sole exception to the "no table without `works
 - **Checkpoint pruning:** keep the last **20** checkpoints per thread (LangGraph needs only the latest to resume); pruning runs inside the same purge workflow via `TenantCheckpointer.prune` (§10.3).
 - **Capture opt-out:** `settings.capture_prompts=false` stops writing `prompt_ref`/`raw_completion_ref` (usage metadata still recorded) — the compliance answer for prompt-shy workspaces (WS3).
 - **Idempotency-key sweep:** expired `idempotency_keys` rows (§10.2) are deleted by the same workflow.
+- **Resume-token sweep (§17.13):** `ResumeTokenSweepWorkflow` (tamtree-system, hourly Schedule `tamtree-resume-token-sweep`) revokes `prepared` resume tokens more than an hour old — their activity died before returning — except a Wait node's, which `$execution.resume_url` may mint long before the Wait is reached; and deletes rows 30 days past `expires_at`, with their `ws/{id}/resume/…` callback bodies. Per workspace under RLS, capped per tick.
 
 *Validation:* insert rows across two calendar months, set `retention_days=30`, run the purge workflow → old partition gone, current intact, matching object-store prefix deleted; prune a thread to last-20 → the conversation still resumes correctly; with `capture_prompts=false` a run writes no `prompt_ref` yet the ledger still records tokens/cost.
 

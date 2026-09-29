@@ -90,6 +90,8 @@ __all__ = [
     "ResumeTokenRecord",
     "ResumeTokenRequest",
     "ResumeTokenStatus",
+    "ResumeTokenSweepInput",
+    "ResumeTokenSweepResult",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -1089,6 +1091,35 @@ class ResumeTokenRecord(BaseModel):
     connection_id: str | None = None
     # Object-store key of the callback body, set when the route spends it.
     event_ref: str | None = None
+
+
+class ResumeTokenSweepInput(BaseModel):
+    """`ResumeTokenSweepWorkflow` argument (tamtree-system, cloud-functions F2):
+    one hourly pass over `resume_tokens`, doing two unrelated chores that share
+    a table.
+
+    - **The backstop** (§5.2 step 4): a `prepared` token older than
+      `prepared_ttl_s` belongs to an activity that died between minting it and
+      returning, so nothing will ever wait on it. It is revoked, because until
+      then its URL is a live bearer capability for a step nobody is running.
+    - **Retention** (§5.4): rows `retention_days` past `expires_at` are
+      deleted, with the callback bodies they point at.
+
+    `max_per_workspace` bounds each chore per workspace per tick, so a backlog
+    drains over several ticks; both cutoffs are absolute, so every tick is
+    idempotent."""
+
+    prepared_ttl_s: int = 3600
+    retention_days: int = 30
+    max_per_workspace: int = 10_000
+
+
+class ResumeTokenSweepResult(BaseModel):
+    """What one resume-token sweep did."""
+
+    revoked: int = 0
+    deleted: int = 0
+    bodies_deleted: int = 0
 
 
 class UsageTotals(BaseModel):

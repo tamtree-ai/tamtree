@@ -129,6 +129,8 @@ with workflow.unsafe.imports_passed_through():
         ResumeFromApprovalInput,
         ResumeSignal,
         ResumeStepInput,
+        ResumeTokenSweepInput,
+        ResumeTokenSweepResult,
         RunInput,
         RunOutput,
         RunStatus,
@@ -177,6 +179,7 @@ __all__ = [
     "PollFireWorkflow",
     "PrivacyEraseWorkflow",
     "PromotionWorkflow",
+    "ResumeTokenSweepWorkflow",
     "ScheduleFireWorkflow",
     "SkillScanWorkflow",
     "TraceRetentionWorkflow",
@@ -2467,6 +2470,26 @@ class TraceRetentionWorkflow:
     async def run(self, inp: TraceRetentionInput) -> TraceRetentionResult:
         return await workflow.execute_activity_method(
             PipelineActivities.purge_expired_traces,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class ResumeTokenSweepWorkflow:
+    """cloud-functions F2 (tamtree-system): the hourly `resume_tokens` sweep —
+    the §5.2 backstop that revokes tokens whose activity died before returning,
+    and the §5.4 retention prune. Hourly, because the backstop's cutoff is an
+    hour and a revoked-late token is a live URL for that long.
+
+    Fail-soft and idempotent like `TraceRetentionWorkflow`: both cutoffs are
+    absolute, so a retried or skipped tick converges."""
+
+    @workflow.run
+    async def run(self, inp: ResumeTokenSweepInput) -> ResumeTokenSweepResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sweep_resume_tokens,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

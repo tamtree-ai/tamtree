@@ -291,3 +291,51 @@ async def test_a_wait_token_is_minted_once_and_can_mint_the_first_dek(
             {"id": first.token_id},
         )
     assert (await store.prepare_wait(request)).token_id != first.token_id
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_revokes_orphans_and_prunes_across_workspaces_as_the_engine_role(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    # The tamtree-system sweep has no workspace of its own: it must reach
+    # every tenant's rows through RLS, one workspace at a time.
+    store = DbResumeTokenStore(
+        engine_role_engine, EnvelopeCrypto(ROOT_KEY), public_url="https://t.example"
+    )
+    ws_a, run_a = await _seed_run(admin_engine)
+    ws_b, run_b = await _seed_run(admin_engine)
+    orphan = (await store.prepare(_request(ws_a, run_a))).token_id
+    fresh = (await store.prepare(_request(ws_a, run_a))).token_id
+    early_wait = (
+        await store.prepare(
+            _request(ws_a, run_a).model_copy(update={"purpose": "wait_webhook", "node_id": "w"})
+        )
+    ).token_id
+    old = (await store.prepare(_request(ws_b, run_b))).token_id
+    now = datetime.now(UTC)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE resume_tokens SET created_at = :at WHERE id IN (:a, :b)"),
+            {"at": now - timedelta(hours=2), "a": orphan, "b": early_wait},
+        )
+        await conn.execute(
+            text(
+                "UPDATE resume_tokens SET status = 'spent', expires_at = :at,"
+                " event_ref = :ref WHERE id = :id"
+            ),
+            {"at": now - timedelta(days=31), "ref": f"ws/{ws_b}/resume/{run_b}/{old}", "id": old},
+        )
+
+    revoked, deleted, refs = await store.sweep(
+        prepared_before=now - timedelta(hours=1),
+        expired_before=now - timedelta(days=30),
+        limit_per_workspace=100,
+    )
+
+    # Other tests' rows share the database, so count only these.
+    assert revoked >= 1 and deleted >= 1
+    assert f"ws/{ws_b}/resume/{run_b}/{old}" in refs
+    assert (await store.load(ws_a, orphan)).status == "revoked"  # type: ignore[union-attr]
+    assert (await store.load(ws_a, fresh)).status == "prepared"  # type: ignore[union-attr]
+    assert (await store.load(ws_a, early_wait)).status == "prepared"  # type: ignore[union-attr]
+    assert await store.load(ws_b, old) is None

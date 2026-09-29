@@ -309,6 +309,8 @@ class Settings(BaseSettings):
     )
     # WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS
     # deployment flips this off (and meters/gates via EntitlementGate, §17.7).
+    # Off also makes sign-up invite-only: `POST /api/auth/register` without an
+    # invite returns 403 (M9).
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )

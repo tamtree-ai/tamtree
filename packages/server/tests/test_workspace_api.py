@@ -116,6 +116,38 @@ async def test_invite_register_joins_workspace(
         assert retry.json()["error"]["code"] == "invite_invalid"
 
 
+async def test_register_is_invite_only_when_workspace_create_is_off(
+    ws_app: FastAPI, owner: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M9: register without an invite creates a workspace, so it obeys the same
+    instance switch as `POST /api/workspaces`. An invite still gets in."""
+    studio, workspace_id = owner
+    email = _email("invited")
+    invite = await _invite(studio, email)
+    monkeypatch.setenv("TAMTREE_ALLOW_WORKSPACE_CREATE", "false")
+
+    async with _client(ws_app) as stranger:
+        refused_email = _email("stranger")
+        refused = await stranger.post(
+            "/api/auth/register",
+            json={"name": "Stranger", "email": refused_email, "password": "correct horse ok"},
+            headers=CSRF,
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["code"] == "forbidden"
+        # Refused before the INSERT: no account exists to log in to.
+        login = await stranger.post(
+            "/api/auth/login",
+            json={"email": refused_email, "password": "correct horse ok"},
+            headers=CSRF,
+        )
+        assert login.status_code == 401
+
+    async with _client(ws_app) as joiner:
+        me = await _register(joiner, "Invited", email, token=invite["token"])
+        assert me["workspace_id"] == workspace_id
+
+
 async def test_invite_is_bound_to_email_and_expiry(
     ws_app: FastAPI, owner: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:

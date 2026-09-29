@@ -11,7 +11,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 
 | Variable | Type | Default | Notes |
 |---|---|---|---|
-| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). Off also makes sign-up invite-only: `POST /api/auth/register` without an invite returns 403 (M9). |
 | `TAMTREE_APP_BUILD_BASE_IMAGE` | `str` | — | The agent image App images are built *on*, as `repository@sha256:…`. It must be the build the fleet's runtimes are actually running: an App image based on a different agent than the pod that will serve it is a version skew nothing else would catch. `app_runtime_image_digest` is what the reconciler installs, and the builder refuses to run when the two disagree — so a release sets both from the same manifest, once. |
 | `TAMTREE_APP_BUILD_BUILDER_BIN` | `str` | — | The builder ships with the runtime, not with the product: a path to `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the worker image, shelled the way `helm` already is. |
 | `TAMTREE_APP_BUILD_BUILDKIT_ADDR` | `str` | — | Where the BuildKit daemon is. The build runs there, not in this worker — the worker holds the decision and waits. |

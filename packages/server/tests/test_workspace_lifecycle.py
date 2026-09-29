@@ -153,9 +153,11 @@ async def test_create_makes_caller_owner_and_switches(
 async def test_create_disabled_by_setting(ws_app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     # The handler falls back to Settings() when app.state has none (the test
     # app path), so the env flag is the gate.
-    monkeypatch.setenv("TAMTREE_ALLOW_WORKSPACE_CREATE", "false")
     async with _client(ws_app) as client:
         await _register(client, "nocreate")
+        # Flipped after signing up: with the flag off, register itself is
+        # invite-only (M9, covered in test_auth).
+        monkeypatch.setenv("TAMTREE_ALLOW_WORKSPACE_CREATE", "false")
         blocked = await client.post("/api/workspaces", json={"name": "Nope"}, headers=CSRF)
         assert blocked.status_code == 403
         assert blocked.json()["error"]["code"] == "forbidden"

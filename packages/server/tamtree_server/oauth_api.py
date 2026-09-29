@@ -28,6 +28,9 @@ __all__ = ["oauth_router"]
 
 oauth_router = APIRouter()
 
+# Only reachable with a state that matched, so saying why leaks nothing.
+_STATE_EXPIRED = "OAuth sign-in expired; start it again"
+
 
 @oauth_router.get("/api/credentials/{credential_id}/authorize")
 async def start_oauth_authorize(
@@ -96,7 +99,9 @@ async def oauth_callback_stable(
     """
     settings = Settings()
     async with _tx(deps, ctx.workspace_id) as conn:
-        row = await _fetch_in_flight(conn, ctx.workspace_id, state)
+        row = await _fetch_in_flight(
+            conn, ctx.workspace_id, state, ttl_s=settings.oauth_state_ttl_s
+        )
         await _exchange_and_store(
             conn,
             deps,
@@ -132,6 +137,8 @@ async def oauth_callback(
             raise ApiError(403, "forbidden", "invalid OAuth state")
         if stored.workspace_id and stored.workspace_id != ctx.workspace_id:
             raise ApiError(403, "forbidden", "invalid OAuth state")
+        if stored.is_expired(settings.oauth_state_ttl_s):
+            raise ApiError(403, "forbidden", _STATE_EXPIRED)
         await _exchange_and_store(
             conn,
             deps,
@@ -144,7 +151,9 @@ async def oauth_callback(
     return _connected_redirect(settings)
 
 
-async def _fetch_in_flight(conn: AsyncConnection, workspace_id: str, state: str) -> Any:
+async def _fetch_in_flight(
+    conn: AsyncConnection, workspace_id: str, state: str, *, ttl_s: int
+) -> Any:
     """The credential this `state` was issued for, or 403.
 
     The CSRF check has not gone away — it moved from an equality compare into
@@ -163,6 +172,9 @@ async def _fetch_in_flight(conn: AsyncConnection, workspace_id: str, state: str)
     ).first()
     if row is None:
         raise ApiError(403, "forbidden", "invalid OAuth state")
+    stored = load_oauth_state(row.oauth_state)
+    if stored is None or stored.is_expired(ttl_s):
+        raise ApiError(403, "forbidden", _STATE_EXPIRED)
     return row
 
 

@@ -152,6 +152,10 @@ class Settings(BaseSettings):
     # deliberately short (seconds).
     asset_presign: bool = Field(default=False, validation_alias="TAMTREE_ASSET_PRESIGN")
     asset_url_ttl_s: int = Field(default=300, validation_alias="TAMTREE_ASSET_URL_TTL_S")
+    # L2: how long an OAuth authorize may sit unfinished before its `state` is
+    # refused at the callback. Ten minutes covers a slow consent screen; an
+    # abandoned state should not stay redeemable indefinitely.
+    oauth_state_ttl_s: int = Field(default=600, validation_alias="TAMTREE_OAUTH_STATE_TTL_S")
     # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
     # stays unregistered and KBs use the built-in pgvector default.
     qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")

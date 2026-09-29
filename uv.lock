@@ -4008,6 +4008,7 @@ source = { editable = "packages/nodes" }
 dependencies = [
     { name = "beautifulsoup4" },
     { name = "boto3" },
+    { name = "defusedxml" },
     { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pypdf" },
@@ -4019,6 +4020,7 @@ dependencies = [
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "boto3", specifier = ">=1.35" },
+    { name = "defusedxml", specifier = ">=0.7" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "pypdf", specifier = ">=5.1" },

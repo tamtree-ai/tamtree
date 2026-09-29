@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
+from tamtree_server.access_log import redact_access_log
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.apps_api import apps_router, apps_v1_router
@@ -669,5 +670,7 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
     return app
 
 
+# Capability URLs (resume, test capture) never reach the access log.
+redact_access_log()
 app = create_app()
 webhook_app = create_webhook_app()

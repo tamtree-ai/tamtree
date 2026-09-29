@@ -68,6 +68,8 @@ _MB = 1024 * 1024
 _SYNC_PAYLOAD = 6 * _MB
 _ASYNC_PAYLOAD = 1 * _MB
 _READ_MARGIN_S = 10.0
+#: What Lambda retries a failed asynchronous run when nobody configured it.
+_LAMBDA_DEFAULT_RETRIES = 2
 _PAGE_SIZE = 50
 _BILLED = re.compile(r"Billed Duration:\s*(\d+)\s*ms")
 _THROTTLES = frozenset(
@@ -123,6 +125,8 @@ class AwsLambdaProvider:
 
     def __init__(self, client_factory: LambdaClientFactory | None = None) -> None:
         self._client_factory = client_factory or _boto_client
+        # (region, name, qualifier) whose async retry setting was looked at.
+        self._retries_checked: set[tuple[str, str, str | None]] = set()
 
     def limits(self) -> ProviderLimits:
         return ProviderLimits(
@@ -190,7 +194,13 @@ class AwsLambdaProvider:
             kwargs["Qualifier"] = ref.qualifier
         response = await self._call(client.invoke, where, ref.name, **kwargs)
         if asynchronous:
-            return Accepted(request_id=response.get("ResponseMetadata", {}).get("RequestId"))
+            warning = (
+                await self._retry_warning(conn, ref, where) if call.wait == "callback" else None
+            )
+            return Accepted(
+                request_id=response.get("ResponseMetadata", {}).get("RequestId"),
+                warnings=[warning] if warning else [],
+            )
         payload = response.get("Payload")
         body = await asyncio.to_thread(payload.read) if payload is not None else b""
         logs, billed = _tail(response.get("LogResult"))
@@ -216,6 +226,40 @@ class AwsLambdaProvider:
         )
 
     # -- helpers ---------------------------------------------------------------
+
+    async def _retry_warning(
+        self, conn: FunctionConnection, ref: FunctionRef, region: str
+    ) -> str | None:
+        """§3.4: Lambda retries a failed asynchronous run twice by default, so
+        one callback step can run the customer's function — and bill them —
+        three times. Looked at once per function per worker, after the call
+        has gone: it is advice, so a failed look (keys without
+        `lambda:GetFunctionEventInvokeConfig`, a blip) says nothing."""
+        key = (region, self._name(ref), ref.qualifier)
+        if key in self._retries_checked:
+            return None
+        self._retries_checked.add(key)
+        kwargs: dict[str, Any] = {"FunctionName": key[1]}
+        if ref.qualifier:
+            kwargs["Qualifier"] = ref.qualifier
+        try:
+            client = await self._client(conn, region, read_timeout_s=30.0, invoke=False)
+            config = await asyncio.to_thread(client.get_function_event_invoke_config, **kwargs)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+                return None
+            config = {}  # never configured: Lambda's defaults apply
+        except Exception:  # advice only; the call already went
+            return None
+        retries = config.get("MaximumRetryAttempts", _LAMBDA_DEFAULT_RETRIES)
+        if retries == 0:
+            return None
+        times = "time" if retries == 1 else "times"
+        return (
+            f"{ref.name} is set to retry a failed asynchronous run {retries} more {times}, so "
+            "one step can run it, and be billed for it, more than once. Set its asynchronous "
+            "retry attempts to 0 in Lambda; this step's own retries then decide."
+        )
 
     def _region(self, conn: FunctionConnection, region: str | None) -> str:
         # `region` on an `aws_role` connection, `aws_region_name` on access keys

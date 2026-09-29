@@ -177,6 +177,10 @@ class Accepted(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: str | None = None
+    # Advice for the person who owns the step, not an error: the call went.
+    # A node shows these on the step (cloud-functions F2: Lambda's async
+    # retries, §3.4). Additive in 2.1.0.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class PollHandle(BaseModel):

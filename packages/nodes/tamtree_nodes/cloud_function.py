@@ -346,8 +346,9 @@ class CloudFunctionNode:
         items, logs, error = parse_reply(
             event.body, event.content_type, mode=str(state.get("mode") or "envelope")
         )
-        if logs:
-            ctx.report_logs(logs)
+        warnings = [f"Warning: {warning}" for warning in state.get("warnings") or []]
+        if warnings or logs:
+            ctx.report_logs([*warnings, *logs])
         if error is not None:
             raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
         return {"main": items}
@@ -432,6 +433,10 @@ async def _start_long_job(
         "region": ref.region,
     }
     if wait == "callback" and isinstance(result, Accepted) and handle is not None:
+        # Logs reported now would be dropped with the suspended half, so the
+        # provider's advice waits in the state and `resume` reports it.
+        if result.warnings:
+            state["warnings"] = result.warnings
         ctx.suspend(CallbackWait(handle=handle), state=state)
     if wait == "polling" and isinstance(result, PollHandle):
         ctx.suspend(

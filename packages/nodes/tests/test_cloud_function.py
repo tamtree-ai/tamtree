@@ -348,6 +348,30 @@ async def test_a_callback_step_asks_for_signatures_from_its_signed_connection() 
     assert unsigned._last_context.signing_connections == [None]
 
 
+async def test_a_providers_warning_waits_in_the_state_and_shows_on_resume() -> None:
+    # Logs reported before a suspend are dropped with the suspended half, so
+    # the warning rides the token's state and the resumed half reports it.
+    from datetime import UTC, datetime
+
+    from tamtree_plugin_sdk import Accepted, ResumeEvent
+
+    class Advising(HttpsFunctionProvider):
+        async def invoke(self, conn, ref, call):  # type: ignore[no-untyped-def]
+            await super().invoke(conn, ref, call)
+            return Accepted(warnings=["it may run twice"])
+
+    kit = _kit(httpx.Response(202)).function_providers(Advising()).params(wait_for="callback")
+    suspended = await kit.run_until_suspended()
+    assert suspended.state["warnings"] == ["it may run twice"]
+
+    body = json.dumps({"items": [], "logs": ["finished"]}).encode()
+    await kit.state(suspended.state).resume(
+        ResumeEvent(body=body, content_type="application/json", received_at=datetime.now(UTC))
+    )
+    assert kit._last_context is not None
+    assert kit._last_context.logs == ["Warning: it may run twice", "finished"]
+
+
 async def test_a_callback_the_function_reports_as_an_error_fails_the_step() -> None:
     from datetime import UTC, datetime
 

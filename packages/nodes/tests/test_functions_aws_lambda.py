@@ -62,6 +62,9 @@ class FakeLambda:
     def invoke(self, **kwargs: Any) -> Any:
         return self._next("invoke", kwargs)
 
+    def get_function_event_invoke_config(self, **kwargs: Any) -> Any:
+        return self._next("get_function_event_invoke_config", kwargs)
+
 
 def _ok(payload: Any, log: str = LOG) -> dict[str, Any]:
     return {
@@ -179,6 +182,57 @@ async def test_an_async_call_is_an_event_with_a_one_megabyte_cap() -> None:
         await provider.invoke(
             conn, FunctionRef(name="tamtree-echo"), _call("nothing", body=b"x" * (1024 * 1024 + 1))
         )
+
+
+_ACCEPTED = {"StatusCode": 202, "ResponseMetadata": {"RequestId": "req-1"}}
+
+
+async def test_a_callback_warns_once_when_lambda_would_retry_the_function() -> None:
+    # Never configured: Lambda's default of two retries applies.
+    provider, conn, factory = _setup([_ACCEPTED, _error("ResourceNotFoundException"), _ACCEPTED])
+    ref = FunctionRef(name="tamtree-resize", qualifier="live")
+    first = await provider.invoke(conn, ref, _call("callback"))
+    assert isinstance(first, Accepted)
+    [warning] = first.warnings
+    assert "tamtree-resize" in warning and "2 more times" in warning
+    assert factory.client.calls[1] == (
+        "get_function_event_invoke_config",
+        {"FunctionName": "tamtree-resize", "Qualifier": "live"},
+    )
+    # Looked at after the call went, on the listing client (botocore retries on).
+    assert factory.made[1][2] is False
+
+    again = await provider.invoke(conn, ref, _call("callback"))
+    assert isinstance(again, Accepted) and again.warnings == []
+    assert [method for method, _ in factory.client.calls] == [
+        "invoke",
+        "get_function_event_invoke_config",
+        "invoke",
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"MaximumRetryAttempts": 0}, _error("AccessDeniedException"), _error("ThrottlingException")],
+)
+async def test_no_warning_when_retries_are_off_or_cannot_be_read(answer: Any) -> None:
+    provider, conn, _ = _setup([_ACCEPTED, answer])
+    result = await provider.invoke(conn, FunctionRef(name="f"), _call("callback"))
+    assert isinstance(result, Accepted) and result.warnings == []
+
+
+async def test_a_one_retry_setting_is_worded_singularly() -> None:
+    provider, conn, _ = _setup([_ACCEPTED, {"MaximumRetryAttempts": 1}])
+    result = await provider.invoke(conn, FunctionRef(name="f"), _call("callback"))
+    assert isinstance(result, Accepted)
+    assert "1 more time," in result.warnings[0]
+
+
+async def test_fire_and_forget_does_not_look_at_retries() -> None:
+    provider, conn, factory = _setup([_ACCEPTED])
+    result = await provider.invoke(conn, FunctionRef(name="f"), _call("nothing"))
+    assert isinstance(result, Accepted) and result.warnings == []
+    assert [method for method, _ in factory.client.calls] == ["invoke"]
 
 
 async def test_the_region_comes_from_the_step_then_the_connection() -> None:

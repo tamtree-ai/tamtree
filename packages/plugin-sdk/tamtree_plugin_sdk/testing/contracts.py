@@ -6,7 +6,10 @@ against your implementation. Bases are deliberately not collected directly
 (no `Test` prefix). `tamtree plugin test` (P9.8) runs exactly these suites.
 """
 
-from typing import Literal
+import inspect
+import json
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal
 
 import httpx
 import pytest
@@ -48,6 +51,13 @@ from tamtree_plugin_sdk.functions import (
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.suspension import (
+    STATE_MAX_BYTES,
+    PollOutcome,
+    ResumeEvent,
+    can_poll,
+    can_resume,
+)
 from tamtree_plugin_sdk.testing.fakes import (
     FakeBinaryPutter,
     FakeExecutionContext,
@@ -55,6 +65,9 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeIngestContext,
 )
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+if TYPE_CHECKING:
+    from tamtree_plugin_sdk.testing.node_test_kit import NodeTestKit
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
@@ -823,10 +836,60 @@ class NodeContract:
     def make_context(self) -> ExecutionContext:
         return FakeExecutionContext(inputs={"main": [Item.model_validate({"json": {"a": 1}})]})
 
+    def make_suspending_kit(self, kind: Literal["callback", "poll"]) -> "NodeTestKit | None":
+        """§17.13: a `NodeTestKit` whose `run_until_suspended()` makes this node
+        suspend with a `kind` wait, and whose mocked responses also cover one
+        `poll()` for a poll wait. Required for each kind the node can finish —
+        `callback` when it implements `resume`, `poll` when it implements
+        `poll`. A node that implements neither leaves this as is."""
+        return None
+
+    def resume_event(self) -> ResumeEvent:
+        """The callback `resume` is handed in the suspension test. Override
+        when an empty JSON object is not something this node's callers send."""
+        return ResumeEvent(
+            body=b"{}", content_type="application/json", received_at=datetime.now(UTC)
+        )
+
     def test_manifest_is_valid(self) -> None:
         node = self.make_node()
         assert isinstance(node, Node)
         assert isinstance(node.manifest, NodeManifest)
+
+    def test_resume_and_poll_are_coroutines(self) -> None:
+        """The engine awaits both; a synchronous one fails every resumed step."""
+        node = self.make_node()
+        for name, has in (("resume", can_resume(node)), ("poll", can_poll(node))):
+            if has:
+                assert inspect.iscoroutinefunction(getattr(node, name)), f"{name} must be async"
+
+    @pytest.mark.parametrize("kind", ["callback", "poll"])
+    async def test_a_suspending_node_finishes_what_it_started(
+        self, kind: Literal["callback", "poll"]
+    ) -> None:
+        """§5.1: for each wait the node can finish, suspend it through the kit,
+        then resume or poll it with the state it left, and check what comes
+        back is on the node's declared ports."""
+        node = self.make_node()
+        if not (can_resume(node) if kind == "callback" else can_poll(node)):
+            pytest.skip(f"node implements no {'resume' if kind == 'callback' else 'poll'}()")
+        kit = self.make_suspending_kit(kind)
+        assert kit is not None, f"override make_suspending_kit() to exercise the {kind} path"
+        suspended = await kit.run_until_suspended()
+        assert suspended.how.kind == kind
+        # The state rides the token row (≤ 64 KiB) as JSON, so it must be both.
+        assert len(json.dumps(suspended.state).encode()) <= STATE_MAX_BYTES
+        kit.state(suspended.state)
+        if kind == "callback":
+            output = await kit.resume(self.resume_event())
+        else:
+            outcome = await kit.poll()
+            assert isinstance(outcome, PollOutcome)
+            output = outcome.output or {}
+        declared = {port.name for port in node.manifest.outputs}
+        assert set(output) <= declared
+        for items in output.values():
+            assert all(isinstance(item, Item) for item in items)
 
     async def test_execute_returns_declared_ports(self) -> None:
         node = self.make_node()

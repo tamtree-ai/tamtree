@@ -18,7 +18,7 @@ from tamtree_plugin_sdk import (
     StepExecutionError,
 )
 from tamtree_plugin_sdk.standard_webhooks import generate_secret, verify
-from tamtree_plugin_sdk.testing import NodeTestKit
+from tamtree_plugin_sdk.testing import NodeContract, NodeTestKit
 
 SECRET = generate_secret()
 CONNECTION = {"https_function": {"url": "https://fn.example.com/run", "signing_secret": SECRET}}
@@ -33,6 +33,32 @@ def _kit(*responses: httpx.Response, items: int = 1) -> NodeTestKit:
         .params(provider="https")
         .responses(list(responses))
     )
+
+
+class TestCloudFunctionNodeContract(NodeContract):
+    def make_node(self) -> CloudFunctionNode:
+        return CloudFunctionNode()
+
+    def make_context(self):  # type: ignore[no-untyped-def]
+        return _kit(httpx.Response(200, json=[])).context()
+
+    def make_suspending_kit(self, kind):  # type: ignore[no-untyped-def]
+        if kind == "callback":
+            return _kit(httpx.Response(202)).params(wait_for="callback")
+        return _kit(
+            httpx.Response(202, headers={"location": "/jobs/1"}),
+            httpx.Response(200, json={"items": [{"json": {"rows": 1}}]}),
+        ).params(wait_for="polling")
+
+    def resume_event(self):  # type: ignore[no-untyped-def]
+        from datetime import UTC, datetime
+
+        from tamtree_plugin_sdk import ResumeEvent
+
+        body = json.dumps({"items": [{"json": {"done": True}}]}).encode()
+        return ResumeEvent(
+            body=body, content_type="application/json", received_at=datetime.now(UTC)
+        )
 
 
 async def test_sends_the_envelope_and_returns_the_reply_items() -> None:

@@ -421,7 +421,7 @@ export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
   };
 }
 
-const KNOWN_EVENTS = new Set([
+export const KNOWN_EVENTS = new Set([
   'step_start',
   'step_waiting',
   'step_complete',

@@ -36,6 +36,7 @@ import {
   type SearchChunk,
   type SearchUsedConfig,
 } from '../../lib/knowledge';
+import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import { degradedNotice } from '../../lib/vectorStores';
 import { FilterBuilder, type FilterMap } from './FilterBuilder';
@@ -147,7 +148,7 @@ function ChunkMeta({ metadata }: { metadata: Record<string, unknown> }) {
   );
   const section = metadata?.headings_path;
   const page = metadata?.page;
-  const url = typeof metadata?.url === 'string' ? metadata.url : null;
+  const url = typeof metadata?.url === 'string' ? safeHref(metadata.url) : null;
   const chip = 'rounded-full bg-nested px-2 py-0.5 text-xs text-ink-3';
 
   if (entries.length === 0 && !section && page === undefined && !url) return null;

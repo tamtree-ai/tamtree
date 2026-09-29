@@ -170,6 +170,29 @@ async def _bounce_to_callback(
     )
 
 
+async def test_authorize_refuses_a_non_http_authorize_url(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """M8: the authorize endpoint 302s the browser to the stored URL, so a
+    `javascript:` value must be refused rather than followed."""
+    client, _ = api
+    payload = {
+        "name": "Hostile OAuth",
+        "type": "oauth2",
+        "data": {
+            "client_id": "client-1",
+            "client_secret": "secret-1",
+            "authorize_url": "javascript:alert(document.domain)",
+            "token_url": "http://idp/token",
+        },
+    }
+    created = await client.post("/api/credentials", json=payload, headers=CSRF)
+    assert created.status_code == 201, created.text
+    response = await client.get(f"/api/credentials/{created.json()['id']}/authorize")
+    assert response.status_code == 422
+    assert "location" not in response.headers
+
+
 async def test_oauth_type_listed(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     items = (await client.get("/api/credentials/types")).json()["items"]

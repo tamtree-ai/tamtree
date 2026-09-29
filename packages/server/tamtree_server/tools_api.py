@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -742,6 +743,10 @@ async def create_mcp_server(
         raise ApiError(422, "validation_error", str(error)) from error
     if body.auth_type != "none":
         _validate_payload(deps, body.auth_type, body.auth)
+    if body.auth_type == "oauth2" and urlparse(body.auth.get("authorize_url", "")).scheme != "https":
+        # The browser is later 302'd to this URL (`start_oauth_authorize`), so
+        # only a real https sign-in page is accepted (M8).
+        raise ApiError(422, "validation_error", "authorize_url must be an https URL")
 
     server_id = str(uuid7())
     credential_id: str | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Query
 from fastapi.responses import RedirectResponse
@@ -65,6 +66,10 @@ async def start_oauth_authorize(
                 "ws": ctx.workspace_id,
             },
         )
+    if urlparse(str(data.get("authorize_url", ""))).scheme not in ("http", "https"):
+        # The 302 below sends the browser to this stored value; a `javascript:`
+        # or `data:` target must never be what it follows (M8).
+        raise ApiError(422, "validation_error", "authorize_url must be an http(s) URL")
     redirect_uri = oauth_redirect_uri(settings.public_url)
     authorize = build_authorize_url(
         authorize_url=data["authorize_url"],

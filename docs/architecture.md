@@ -2120,7 +2120,9 @@ What this section will specify, in brief:
      Temporal unreachable → 503;
   7. answer 202.
 
-  It is rate-limited per token (10/min). Each outcome is audited as `run.resume` with the token id,
+  It is rate-limited per client address (`TAMTREE_RESUME_IP_RATE_PER_MIN`, default 120/min),
+  which bounds a flood of made-up tokens, and then per token (10/min). The address is the
+  caller's only when the proxy in front is named in `TAMTREE_FORWARDED_ALLOW_IPS`. Each outcome is audited as `run.resume` with the token id,
   never the token.
 - **The Wait node (F2.4)** gains `mode="webhook"` ("Until a webhook is called"), with `max_wait_s`
   (default 24 h) and `on_timeout` (`fail` | `continue`).
@@ -2175,6 +2177,8 @@ console script, not by `Settings`, so it never reaches the test suite.
 | `TAMTREE_PUBLIC_URL` | `http://localhost:3000` | Absolute URLs (OAuth callbacks, widget embeds, webhooks); the sole allowed CORS origin for `/api` (SEC-A4) |
 | `TAMTREE_MAX_SUSPEND_S` | `604800` (7 days) | The longest a suspended step may wait for a callback or a poll (§17.13). Refused at save above it; `prepare_resume` caps a longer ask |
 | `TAMTREE_RESUME_MAX_BYTES` | `10485760` (10 MiB) | The largest callback `POST /webhook/resume/{token}` accepts (§17.13); larger results go to the object store |
+| `TAMTREE_RESUME_IP_RATE_PER_MIN` | `120` | Callbacks one client address may send to the resume route per minute, across all tokens (§17.13); `0` = off |
+| `TAMTREE_FORWARDED_ALLOW_IPS` | `127.0.0.1`; `*` in the prod Compose overlay and Helm | Whose `X-Forwarded-For` the api and webhook roles believe (uvicorn `forwarded_allow_ips`). Behind a proxy it must name the proxy, or every per-address limit (login, resume) sees the proxy's address for everyone. `*` only where the proxy is the sole way in |
 | `TAMTREE_SYNC_TIMEOUT_MS` | `60000` | Sync-run bound |
 | `TAMTREE_EVENT_STREAM_MAXLEN` | `4096` | Lifecycle-stream cap per run (`XADD MAXLEN ~`, §6.10) |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `true` in prod, `false` in dev/Compose | SSRF private-range blocking in `SafeHttpClient` (SEC-C1) |

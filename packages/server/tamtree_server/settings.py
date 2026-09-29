@@ -250,6 +250,23 @@ class Settings(BaseSettings):
     resume_max_bytes: int = Field(
         default=10 * 1024 * 1024, gt=0, validation_alias="TAMTREE_RESUME_MAX_BYTES"
     )
+    # §17.13: callbacks one client address may send to the resume route per
+    # minute, across every token (0 = off). A per-token limit cannot bound a
+    # flood of made-up tokens; this does. It keys on the address uvicorn
+    # reports, which is only the caller's behind a proxy listed in
+    # `forwarded_allow_ips` — otherwise every callback shares the proxy's.
+    resume_ip_rate_per_min: int = Field(
+        default=120, ge=0, validation_alias="TAMTREE_RESUME_IP_RATE_PER_MIN"
+    )
+    # Whose `X-Forwarded-For` the api and webhook roles believe: uvicorn's
+    # `forwarded_allow_ips` (comma-separated addresses or CIDRs, or `*`).
+    # Behind a reverse proxy it must name the proxy, or `request.client` is the
+    # proxy for everyone and each per-address limit (login, resume) becomes one
+    # shared bucket. `*` is right only where nothing but the proxy can reach the
+    # roles: the prod compose overlay, and Helm with its NetworkPolicy.
+    forwarded_allow_ips: str = Field(
+        default="127.0.0.1", validation_alias="TAMTREE_FORWARDED_ALLOW_IPS"
+    )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).

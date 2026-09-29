@@ -132,6 +132,10 @@
         "publicUrl": {
           "type": "string"
         },
+        "forwardedAllowIps": {
+          "type": "string",
+          "minLength": 1
+        },
         "egressBlockPrivate": {
           "type": "boolean"
         },

@@ -73,6 +73,7 @@ _KEPT_HEADER_PREFIXES = ("webhook-", "content-")
 
 _UNKNOWN = "This resume URL is not known."
 _GONE = "This resume URL has already been used or has expired."
+_TOO_MANY = "Too many callbacks. Slow down and retry."
 _UNAVAILABLE = (
     "The callback could not be accepted right now. Retry it with the same webhook-id header."
 )
@@ -99,9 +100,10 @@ async def resume_suspended_step(token: str, request: Request, deps: DepsDep) -> 
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
+    settings = Settings()
     digest = token_hash(token).hex()
-    await _check_rate(request, digest)
-    body = await _read_capped(request, Settings().resume_max_bytes)
+    await _check_rate(request, digest, ip_rate_per_min=settings.resume_ip_rate_per_min)
+    body = await _read_capped(request, settings.resume_max_bytes)
 
     found = await _lookup(deps, digest)
     if found is None:
@@ -162,19 +164,28 @@ async def _answer_used(
     raise ApiError(410, "gone", _GONE)
 
 
-async def _check_rate(request: Request, digest: str) -> None:
-    """Per token hash. Fails open, like every use of the P9.7 limiter: the
-    token is 256 bits, so this bounds a noisy sender, not a guesser."""
+async def _check_rate(request: Request, digest: str, *, ip_rate_per_min: int) -> None:
+    """Per client address, then per token hash. Fails open, like every use of
+    the P9.7 limiter. The token is 256 bits, so the per-token limit bounds a
+    noisy sender, not a guesser; the per-address one bounds a flood of made-up
+    tokens, each of which would otherwise cost a lookup."""
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
         return
-    try:
-        await limiter.acquire(
-            KeyLimits(key_ref=f"resume:{digest[:32]}", rate_limit_rpm=RESUME_RATE_PER_MIN)
-        )
-    except RateLimited as error:
-        detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
-        raise ApiError(429, error.code, error.message, detail=detail) from error
+    limits = [KeyLimits(key_ref=f"resume:{digest[:32]}", rate_limit_rpm=RESUME_RATE_PER_MIN)]
+    if ip_rate_per_min:
+        address = request.client.host if request.client else "unknown"
+        limits.insert(0, KeyLimits(key_ref=f"resume-ip:{address}", rate_limit_rpm=ip_rate_per_min))
+    for limit in limits:
+        try:
+            await limiter.acquire(limit)
+        except RateLimited as error:
+            detail = (
+                {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+            )
+            # The limiter's own sentence speaks of an API key, which a callback
+            # does not have.
+            raise ApiError(429, error.code, _TOO_MANY, detail=detail) from error
 
 
 async def _read_capped(request: Request, cap: int) -> bytes:

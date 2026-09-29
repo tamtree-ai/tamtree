@@ -276,6 +276,46 @@ async def test_unknown_expired_and_revoked_tokens_say_nothing_more(
     assert stack.temporal.signals == []
 
 
+class _CountingLimiter:
+    """The P9.7 limiter's contract, in memory: a fixed window per key_ref."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+
+    async def acquire(self, limits: Any) -> bool:
+        from tamtree_server.ratelimit import RateLimited
+
+        count = self.counts[limits.key_ref] = self.counts.get(limits.key_ref, 0) + 1
+        if limits.rate_limit_rpm is not None and count > limits.rate_limit_rpm:
+            raise RateLimited("rate_limited", "this API key is limited", retry_after_s=30)
+        return False
+
+
+async def test_one_address_flooding_made_up_tokens_is_slowed_down(
+    stack: _Stack, ingress: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each made-up token has a per-token bucket of its own, so only a limit
+    # per address bounds this.
+    monkeypatch.setenv("TAMTREE_RESUME_IP_RATE_PER_MIN", "2")
+    limiter = _CountingLimiter()
+    stack.app.state.rate_limiter = limiter
+    codes = [
+        (await ingress.post(f"{RESUME_PATH}rt_{str(n) * 43}", content=b"{}")).status_code
+        for n in range(3)
+    ]
+    assert codes == [404, 404, 429]
+    refused = await ingress.post(f"{RESUME_PATH}rt_{'9' * 43}", content=b"{}")
+    body = refused.json()["error"]
+    assert body["message"] == "Too many callbacks. Slow down and retry."
+    assert body["detail"] == {"retry_after_s": 30}
+    # Keyed on the caller's address (httpx's ASGI client is 127.0.0.1).
+    assert limiter.counts["resume-ip:127.0.0.1"] == 4
+
+    monkeypatch.setenv("TAMTREE_RESUME_IP_RATE_PER_MIN", "0")
+    assert (await ingress.post(f"{RESUME_PATH}rt_{'8' * 43}", content=b"{}")).status_code == 404
+    assert limiter.counts["resume-ip:127.0.0.1"] == 4  # off means not counted
+
+
 async def test_an_oversize_callback_is_refused_before_anything_is_stored(
     stack: _Stack,
     ingress: httpx.AsyncClient,

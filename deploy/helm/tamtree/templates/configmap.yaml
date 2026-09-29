@@ -9,6 +9,8 @@ data:
   # A5/§18.1: the Helm shape is multi-node, so file:// is refused at boot.
   TAMTREE_MULTI_NODE: {{ .Values.config.multiNode | quote }}
   TAMTREE_PUBLIC_URL: {{ .Values.config.publicUrl | quote }}
+  # Whose X-Forwarded-For the api and webhook roles believe (see values.yaml).
+  TAMTREE_FORWARDED_ALLOW_IPS: {{ .Values.config.forwardedAllowIps | quote }}
   TAMTREE_EGRESS_BLOCK_PRIVATE: {{ .Values.config.egressBlockPrivate | quote }}
   TAMTREE_REDIS_URL: {{ include "tamtree.redisUrl" . | quote }}
   TAMTREE_TEMPORAL_ADDRESS: {{ include "tamtree.temporalAddress" . | quote }}

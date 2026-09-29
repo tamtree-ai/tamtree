@@ -147,15 +147,29 @@ def _provision_roles() -> None:
 
 
 def _run_api(host: str, port: int, reload: bool) -> None:
-    import uvicorn
-
-    uvicorn.run("tamtree_server.app:app", host=host, port=port, reload=reload)
+    _serve("tamtree_server.app:app", host, port, reload)
 
 
 def _run_webhook(host: str, port: int, reload: bool) -> None:
+    _serve("tamtree_server.app:webhook_app", host, port, reload)
+
+
+def _serve(app: str, host: str, port: int, reload: bool) -> None:
+    """One HTTP role, believing `X-Forwarded-For` only from the configured
+    proxies (`TAMTREE_FORWARDED_ALLOW_IPS`), so `request.client` is the caller
+    rather than the proxy."""
     import uvicorn
 
-    uvicorn.run("tamtree_server.app:webhook_app", host=host, port=port, reload=reload)
+    from tamtree_server.settings import Settings
+
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        reload=reload,
+        proxy_headers=True,
+        forwarded_allow_ips=Settings().forwarded_allow_ips,
+    )
 
 
 def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeContext":

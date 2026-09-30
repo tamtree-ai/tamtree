@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Any, TypeGuard
 
 from tamtree_plugin_sdk import Item
 
@@ -30,7 +30,27 @@ from tamtree_engine.expressions.wrappers import (
     wrap,
 )
 
-__all__ = ["ExpressionScope", "evaluate"]
+__all__ = [
+    "MAX_EXPRESSION_NODES",
+    "MAX_INT_BITS",
+    "MAX_SEQUENCE_LEN",
+    "ExpressionScope",
+    "evaluate",
+]
+
+# H1: work budgets. An expression is evaluated on whatever thread asked — a
+# webhook's ingress filter runs before any run exists — so one that computes
+# `9 ** 9 ** 9` or `'x' * 10 ** 9` must be refused *before* the interpreter
+# starts on it, not timed out afterwards. Each bound is far past anything a
+# template or seed flow does (B3.3 runs them all through these limits).
+#: Parsed-tree size. The longest expression in the shipped flows is well under 100.
+MAX_EXPRESSION_NODES = 500
+#: The largest integer an operator may produce (about 30,000 decimal digits).
+MAX_INT_BITS = 100_000
+#: The longest string or list an operator or method may produce (1 MB of text).
+MAX_SEQUENCE_LEN = 1_000_000
+#: `round(x, n)` with a huge negative `n` computes `10 ** -n` first.
+_MAX_ROUND_DIGITS = 1_000
 
 _DOLLAR_PREFIX = "_TT_DOLLAR_"
 _DOLLAR_NAMES = frozenset(
@@ -228,8 +248,15 @@ def _mangle_dollars(source: str, expression: str) -> str:
 
 def _validate(tree: ast.AST, expression: str) -> None:
     """Reject by allowlist (§6.7): unknown node types, non-scalar constants,
-    dunder/private attributes, `**` unpacking."""
-    for node in ast.walk(tree):
+    dunder/private attributes, `**` unpacking — and anything too big to
+    evaluate within the H1 budget."""
+    nodes = list(ast.walk(tree))
+    if len(nodes) > MAX_EXPRESSION_NODES:
+        raise ExpressionError(
+            "this expression is too long to evaluate — split it across a few steps",
+            expression,
+        )
+    for node in nodes:
         if type(node) not in _ALLOWED_NODES:
             label = _FORBIDDEN_LABELS.get(type(node), type(node).__name__)
             raise ExpressionError(f"{label} is not allowed in expressions", expression)
@@ -328,6 +355,7 @@ class _Evaluator:
             )
         if isinstance(node, ast.BinOp):
             left, right = self.eval(node.left), self.eval(node.right)
+            _check_budget(type(node.op), left, right)
             return self._operate(
                 node,
                 partial(_BIN_OPS[type(node.op)], left, right),
@@ -476,6 +504,7 @@ class _Evaluator:
         args = [self.eval(arg) for arg in node.args]
         kwargs = {kw.arg: self.eval(kw.value) for kw in node.keywords if kw.arg is not None}
         values = [*args, *kwargs.values()]
+        _check_call_budget(func, args, kwargs)
         return self._operate(
             node,
             partial(func, *args, **kwargs),
@@ -510,6 +539,75 @@ class _Evaluator:
                         hint=_missing_hint(source, _source(node)),
                     ) from error
             raise ExpressionError(str(error) or type(error).__name__) from error
+
+
+def _is_int(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _length(value: Any) -> int | None:
+    """The length of a string or list operand, None for anything else."""
+    if isinstance(value, str | bytes | list | tuple | SafeList):
+        return len(value)
+    return None
+
+
+def _too_big() -> ExpressionError:
+    return ExpressionError(
+        "this expression would produce a result too large to work with",
+        hint="Check for a repeated or raised-to-a-power value that grows without limit.",
+    )
+
+
+def _check_budget(op: type[ast.operator], left: Any, right: Any) -> None:
+    """H1: refuse an operation whose *result* would blow the budget, from the
+    operands' sizes alone — nothing is computed first."""
+    if op is ast.Pow and _is_int(left) and _is_int(right) and right > 0:
+        if abs(left) > 1 and abs(left).bit_length() * right > MAX_INT_BITS:
+            raise _too_big()
+    elif op is ast.Mult:
+        for sequence, count in ((left, right), (right, left)):
+            length = _length(sequence)
+            if length is not None and _is_int(count) and length * count > MAX_SEQUENCE_LEN:
+                raise _too_big()
+        if (
+            _is_int(left)
+            and _is_int(right)
+            and abs(left).bit_length() + abs(right).bit_length() > MAX_INT_BITS
+        ):
+            raise _too_big()
+    elif op is ast.Add:
+        left_len, right_len = _length(left), _length(right)
+        if (
+            left_len is not None
+            and right_len is not None
+            and left_len + right_len > MAX_SEQUENCE_LEN
+        ):
+            raise _too_big()
+
+
+def _check_call_budget(func: Any, args: list[Any], kwargs: dict[str, Any]) -> None:
+    """H1: the two whitelisted calls that can amplify their input."""
+    if func is round:
+        digits = args[1] if len(args) > 1 else kwargs.get("ndigits")
+        if _is_int(digits) and abs(digits) > _MAX_ROUND_DIGITS:
+            raise _too_big()
+        return
+    owner = getattr(func, "__self__", None)
+    if (
+        isinstance(owner, str)
+        and getattr(func, "__name__", "") == "replace"
+        and len(args) >= 2
+        and isinstance(args[0], str)
+        and isinstance(args[1], str)
+    ):
+        old, new = args[0], args[1]
+        limit = args[2] if len(args) > 2 and _is_int(args[2]) and args[2] >= 0 else None
+        hits = owner.count(old) if old else len(owner) + 1
+        if limit is not None:
+            hits = min(hits, limit)
+        if len(owner) + hits * max(0, len(new) - len(old)) > MAX_SEQUENCE_LEN:
+            raise _too_big()
 
 
 def _dollar_values(scope: ExpressionScope, now: datetime) -> dict[str, Any]:

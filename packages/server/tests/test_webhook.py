@@ -1262,3 +1262,30 @@ async def test_a_non_json_body_is_kept_as_text_rather_than_refused(
     assert posted.status_code == 200
     caught = (await api.get(f"/api/flows/{flow['id']}/steps/hook/webhook-capture")).json()
     assert caught["payload"] == {"body": "name=ada&seats=2"}
+
+
+# -- H1: the ingress filter runs off the event loop, under a deadline ------------
+
+
+async def test_a_filter_that_times_out_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from tamtree_server import webhook
+
+    def slow(filter_expr: str, payload: Any) -> Any:
+        time.sleep(0.5)
+        raise AssertionError("the deadline should have won")
+
+    monkeypatch.setattr(webhook, "evaluate_item_filter", slow)
+    monkeypatch.setattr(webhook, "FILTER_TIMEOUT_S", 0.05)
+    verdict = await webhook._judge("{{ $json['x'] }}", {"x": 1})
+    assert verdict.passes is False
+    assert verdict.error is not None and "too long" in verdict.error
+
+
+async def test_a_filter_still_judges_normally_off_the_loop() -> None:
+    from tamtree_server import webhook
+
+    assert (await webhook._judge("{{ $json['x'] == 1 }}", {"x": 1})).passes is True
+    assert (await webhook._judge("{{ $json['x'] == 1 }}", {"x": 2})).passes is False
+    assert (await webhook._judge("", {"x": 2})).passes is True

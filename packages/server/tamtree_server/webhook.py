@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
-from tamtree_engine.filtering import evaluate_item_filter
+from tamtree_engine.filtering import FilterOutcome, evaluate_item_filter
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -270,6 +270,33 @@ async def _wait_terminal(deps: V1Deps, workspace_id: str, run_id: str, timeout_m
     return await _run_status(deps, workspace_id, run_id) in TERMINAL_STATUSES
 
 
+#: H1: how long an ingress filter may take before the delivery is dropped. The
+#: evaluator's own budgets make a runaway expression rare; this is the backstop
+#: that keeps one from holding a request, since the filter reads caller input.
+FILTER_TIMEOUT_S = 2.0
+
+
+async def _judge(filter_expr: str, payload: Any) -> FilterOutcome:
+    """`evaluate_item_filter`, off the event loop and under a deadline.
+
+    A filter that times out **fails closed** — the one exception to the
+    documented fail-open behaviour. Fail-open exists so a broken expression
+    never loses an event; a slow one is a different case, because the
+    payload (not the author) chose to make it slow, and passing it would
+    hand a caller a way to both stall the filter and get past it."""
+    if not filter_expr.strip():
+        return FilterOutcome(passes=True)
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(evaluate_item_filter, filter_expr, payload), FILTER_TIMEOUT_S
+        )
+    except TimeoutError:
+        return FilterOutcome(
+            passes=False,
+            error="this trigger's filter took too long to check, so the delivery was dropped",
+        )
+
+
 async def _trigger_item(request: Request) -> dict[str, Any]:
     raw = await request.body()
     body: Any
@@ -454,7 +481,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     # the item envelope around it. A filtered delivery is a success from the
     # caller's side — we received it and decided it was not interesting — so it
     # answers 200, not 202: there is no run to poll for.
-    verdict = evaluate_item_filter(filter_expr, item["json"])
+    verdict = await _judge(filter_expr, item["json"])
     if not verdict.passes:
         await _record_fire(deps, workspace_id, trigger_id, status="filtered", filtered_delta=1)
         return JSONResponse({"filtered": True}, status_code=200)

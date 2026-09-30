@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { AuthLayout } from '../components/auth/AuthLayout';
@@ -18,8 +18,17 @@ export function authErrorMessage(cause: unknown): string {
 export function RegisterPage() {
   const { register } = useSessionActions();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const inviteToken = searchParams.get('invite') ?? '';
+  const [searchParams, setSearchParams] = useSearchParams();
+  // L5: the invite token is a bearer credential. Read it once, then take it
+  // out of the address bar so it is not left in history, session restore or
+  // a Referer.
+  const [inviteToken] = useState(() => searchParams.get('invite') ?? '');
+  useEffect(() => {
+    if (!searchParams.has('invite')) return;
+    const rest = new URLSearchParams(searchParams);
+    rest.delete('invite');
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

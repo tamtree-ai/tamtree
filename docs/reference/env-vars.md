@@ -60,6 +60,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_LOG_LEVEL` | `str` | `info` |  |
 | `TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE` | `int` | `50` | P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of active polling triggers a workspace may register, and the floor on their poll interval — one tenant's chatty triggers must not starve another's. |
 | `TAMTREE_MAX_POLL_RESPONSE_BYTES` | `int` | `10485760` | SEC-E1 mirror: cap the poll response body the worker will read (10 MB). |
+| `TAMTREE_MAX_STEP_TIMEOUT_S` | `int` | `900` | L1: the longest one step may run. Save refuses a larger `timeout_s`; the engine clamps a flow stored before the ceiling existed. |
 | `TAMTREE_METRICS_PORT` | `int` | `0` | Prometheus `/metrics` is always served by the API (pull-based, local — no egress). The worker has no HTTP server of its own, so it starts a metrics server only when a port is set (0 ⇒ off). |
 | `TAMTREE_MIN_POLL_INTERVAL_MINUTES` | `int` | `1` |  |
 | `TAMTREE_MULTI_NODE` | `bool` | `False` | A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split). It refuses a `file://` object store at boot — a shared local volume can't back pods on different nodes, so multi-node requires `s3://`. |

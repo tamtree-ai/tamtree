@@ -231,4 +231,5 @@ def build_tool_runtime(
         ),
         native_runtimes=native_runtimes,
         mcp_auth_resolver=_build_mcp_auth_resolver(db_engine, registry),
+        mcp_block_private=Settings().egress_block_private_effective(),  # M5
     )

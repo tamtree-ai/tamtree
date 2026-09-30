@@ -31,20 +31,32 @@ if TYPE_CHECKING:
 __all__ = ["mcp_http_endpoint", "mcp_lifespan"]
 
 _deps_var: contextvars.ContextVar[V1Deps | None] = contextvars.ContextVar("mcp_deps", default=None)
-# The workspace is resolved per request from the authenticated API key (SEC-A5)
-# — never the app-wide default — so a session only ever sees its own tenant.
-_workspace_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "mcp_workspace", default=None
+# The key's context is resolved per request from the authenticated API key
+# (SEC-A5) — never the app-wide default — so a session only ever sees its own
+# tenant, and only what the key's scopes allow (H4).
+_context_var: contextvars.ContextVar[WorkspaceContext | None] = contextvars.ContextVar(
+    "mcp_context", default=None
 )
 _server = Server("tamtree")
+
+#: H4 (D-S4): every tool here runs a published flow, which on REST is
+#: `POST /v1/flows/{id}/run` — `run:flow`. Listing the tools is how a client
+#: finds what it may run, so it asks for the same scope: a key that cannot run a
+#: flow sees none. `admin` covers every scope, as on `/v1`.
+MCP_TOOL_SCOPE = "run:flow"
+
+
+def _may_run_flows(context: WorkspaceContext) -> bool:
+    return MCP_TOOL_SCOPE in context.scopes or "admin" in context.scopes
 
 
 @_server.list_tools()  # type: ignore[no-untyped-call,untyped-decorator]
 async def _list_tools() -> list[Tool]:
     deps = _deps_var.get()
-    workspace_id = _workspace_var.get()
-    if deps is None or workspace_id is None:
+    context = _context_var.get()
+    if deps is None or context is None or not _may_run_flows(context):
         return []
+    workspace_id = context.workspace_id
     flows = await _published_flows(deps, workspace_id)
     return [
         Tool(
@@ -67,9 +79,15 @@ async def _list_tools() -> list[Tool]:
 @_server.call_tool()  # type: ignore[untyped-decorator]
 async def _call_tool(name: str, arguments: dict[str, Any] | None) -> list[TextContent]:
     deps = _deps_var.get()
-    workspace_id = _workspace_var.get()
-    if deps is None or workspace_id is None:
+    context = _context_var.get()
+    if deps is None or context is None:
         return [TextContent(type="text", text=json.dumps({"error": "server unavailable"}))]
+    if not _may_run_flows(context):
+        # An MCP error payload, not a 401: the session stays usable, exactly as
+        # a REST call without the scope gets a 403 and the key keeps working.
+        message = f"API key lacks the '{MCP_TOOL_SCOPE}' scope"
+        return [TextContent(type="text", text=json.dumps({"error": message}))]
+    workspace_id = context.workspace_id
     flows = await _published_flows(deps, workspace_id)
     by_name = {_flow_tool_name(str(row["name"]), str(row["id"])): row for row in flows}
     flow = by_name.get(name)
@@ -79,7 +97,7 @@ async def _call_tool(name: str, arguments: dict[str, Any] | None) -> list[TextCo
     trigger_input = payload.get("input", payload)
     if not isinstance(trigger_input, dict):
         trigger_input = {"value": trigger_input}
-    result = await _execute_flow(deps, str(flow["id"]), trigger_input, workspace_id)
+    result = await _execute_flow(deps, str(flow["id"]), trigger_input, context)
     return [TextContent(type="text", text=result)]
 
 
@@ -137,23 +155,39 @@ async def _handle_mcp_http(scope: Scope, receive: Receive, send: Send) -> None:
 
     token = _bearer_token(request)
     auth = await api_key_context(deps.db, token) if token is not None else None
-    # P9.7 note: per-key limits are enforced by the `/v1` APIRoute gate; this
-    # raw ASGI mount only authenticates (rate limiting the MCP stream is a
-    # follow-up). The part A per-workspace concurrent-run quota IS enforced —
-    # at run creation, inside `_execute_flow`'s INSERT transaction.
-    context = auth.context if auth is not None else None
-    if context is None:
+    if auth is None:
         await _send_json_error(
             send, status=401, code="unauthorized", message="a valid API key is required"
         )
         return
+    # M3: the key's P9.7 limits, as the `/v1` APIRoute gate enforces them — same
+    # limiter, same 429 envelope. The part A per-workspace concurrent-run quota
+    # is enforced separately, at run creation inside `_execute_flow`.
+    from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
+    from tamtree_server.v1 import ApiError
+
+    limiter: KeyRateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    holds_permit = False
+    if limiter is not None and auth.limits.enforced():
+        try:
+            holds_permit = (await limiter.admit(auth.limits)).permit
+        except RateLimited as error:
+            detail = (
+                {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
+            )
+            await ApiError(429, error.code, error.message, detail=detail).response()(
+                scope, receive, send
+            )
+            return
     deps_token = _deps_var.set(deps)
-    workspace_token = _workspace_var.set(context.workspace_id)
+    context_token = _context_var.set(auth.context)
     try:
         await manager.handle_request(scope, receive, send)
     finally:
         _deps_var.reset(deps_token)
-        _workspace_var.reset(workspace_token)
+        _context_var.reset(context_token)
+        if holds_permit and limiter is not None:
+            await limiter.release(auth.limits)
 
 
 class _McpAsgiApp:
@@ -200,8 +234,9 @@ def _flow_tool_name(flow_name: str, flow_id: str) -> str:
 
 
 async def _execute_flow(
-    deps: V1Deps, flow_id: str, trigger_input: dict[str, Any], workspace_id: str
+    deps: V1Deps, flow_id: str, trigger_input: dict[str, Any], context: WorkspaceContext
 ) -> str:
+    workspace_id = context.workspace_id
     if deps.temporal is None:
         return json.dumps({"error": "execution backend unavailable"})
     if deps.object_store is None:
@@ -258,14 +293,11 @@ async def _execute_flow(
                 "input_ref": input_ref,
             },
         )
-        # SEC-H1 run trigger, atomic with the run row. The MCP mount does
-        # its own key auth upstream; the key context does not reach this
-        # depth, so the surface itself is the recorded principal.
+        # SEC-H1 run trigger, atomic with the run row, attributed to the key
+        # that made the call (H4) — its `api_key:{prefix}` principal and scopes.
         await record_audit(
             conn,
-            WorkspaceContext(
-                workspace_id=workspace_id, principal="system:mcp", role=None, scopes=[]
-            ),
+            context,
             action="run.trigger",
             target_type="flow",
             target_id=flow_id,

@@ -584,6 +584,64 @@ async def test_message_rate_limited_per_widget(stack: Any, redis_client: Redis) 
         app.state.rate_limiter = None
 
 
+async def test_session_mint_is_limited_per_ip(stack: Any, redis_client: Redis) -> None:
+    """M2: fresh visitor ids cannot reset the budget, because minting one is
+    itself counted per (widget, client IP)."""
+    from tamtree_server.widget_runtime import WIDGET_SESSION_RPM
+
+    api, engine, ws, _runner, app = stack
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+        statuses = [
+            (
+                await api.post(
+                    f"/v1/widgets/{widget_id}/session", json={}, headers={"Origin": ORIGIN}
+                )
+            ).status_code
+            for _ in range(WIDGET_SESSION_RPM + 1)
+        ]
+        assert statuses[:-1] == [201] * WIDGET_SESSION_RPM
+        assert statuses[-1] == 429
+    finally:
+        app.state.rate_limiter = None
+
+
+async def test_a_widget_has_a_ceiling_across_visitors(
+    stack: Any, redis_client: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2: two visitors each inside their own budget still meet the widget's."""
+    api, engine, ws, _runner, app = stack
+    monkeypatch.setenv("TAMTREE_WIDGET_MAX_RPM", "1")
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    saved_settings = getattr(app.state, "settings", None)
+    app.state.settings = None  # read the ceiling from the environment
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN], rate_limit_rpm=5)
+        results = []
+        for visitor in ("first-visitor", "second-visitor"):
+            minted = await api.post(
+                f"/v1/widgets/{widget_id}/session",
+                json={"visitor_id": visitor},
+                headers={"Origin": ORIGIN},
+            )
+            auth = {"Origin": ORIGIN, "Authorization": f"Bearer {minted.json()['token']}"}
+            conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+            message = await api.post(
+                f"/v1/widgets/{widget_id}/message",
+                json={"conversation_id": conv.json()["conversation_id"], "content": "hi"},
+                headers=auth,
+            )
+            results.append(message.status_code)
+        assert results == [202, 429]
+        await asyncio.sleep(0)
+    finally:
+        app.state.rate_limiter = None
+        app.state.settings = saved_settings
+
+
 # -- P8.6 security: no secret / internal strings in any widget-served payload --
 
 

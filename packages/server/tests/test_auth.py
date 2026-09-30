@@ -13,6 +13,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel import PluginRegistry
@@ -143,11 +144,49 @@ async def test_login_throttles_after_ten_failures(api: httpx.AsyncClient) -> Non
     assert throttled.json()["error"]["code"] == "rate_limited"
 
 
-def test_throttle_window_slides() -> None:
+async def test_throttle_window_slides() -> None:
     throttle = LoginThrottle(max_failures=2, window_s=0.0)
-    throttle.record_failure("a@b.c", "ip")
-    throttle.record_failure("a@b.c", "ip")
-    assert not throttle.throttled("a@b.c", "ip")  # entries aged out instantly
+    await throttle.record_failure("a@b.c", "ip")
+    await throttle.record_failure("a@b.c", "ip")
+    assert not await throttle.throttled("a@b.c", "ip")  # entries aged out instantly
+
+
+async def test_the_login_throttle_is_shared_through_redis(redis_client: Redis) -> None:
+    """M4: two replicas (two throttles) on one Redis share one budget."""
+    email = f"shared-{uuid.uuid4().hex[:8]}@example.com"
+    first, second = LoginThrottle(max_failures=2), LoginThrottle(max_failures=2)
+    first.attach(redis_client)
+    second.attach(redis_client)
+    await first.record_failure(email, "ip")
+    await second.record_failure(email, "ip")
+    assert await first.throttled(email, "ip")
+    assert await second.throttled(email, "ip")
+    await second.clear(email, "ip")
+    assert not await first.throttled(email, "ip")
+
+
+async def test_the_throttle_falls_back_to_the_local_window_when_redis_fails() -> None:
+    class _Down:
+        def pipeline(self) -> Any:
+            raise ConnectionError("redis is down")
+
+    throttle = LoginThrottle(max_failures=1)
+    throttle.attach(_Down())
+    await throttle.record_failure("a@b.c", "ip")
+    assert await throttle.throttled("a@b.c", "ip")
+
+
+async def test_register_is_limited_per_ip(redis_client: Redis) -> None:
+    throttle = LoginThrottle()
+    throttle.attach(redis_client)
+    ip = f"203.0.113.{uuid.uuid4().int % 250}-{uuid.uuid4().hex[:6]}"
+    assert [await throttle.register_admitted(ip, per_hour=2) for _ in range(3)] == [
+        True,
+        True,
+        False,
+    ]
+    assert await LoginThrottle().register_admitted(ip, per_hour=2)  # no Redis: fail-open
+    assert await throttle.register_admitted(ip, per_hour=0)  # 0 turns it off
 
 
 # -- SEC-A3: session hardening -------------------------------------------------

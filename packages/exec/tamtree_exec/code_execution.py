@@ -141,7 +141,8 @@ def _ip_blocked(addr, _ipaddress=_ipaddress):
     return isinstance(addr, _ipaddress.IPv6Address) and addr in _ipaddress.ip_network("fc00::/7")
 """
 
-PY_LAUNCHER = r"""
+PY_LAUNCHER = (
+    r"""
 import io, json, sys, traceback
 
 payload = json.loads(sys.stdin.read())
@@ -178,7 +179,9 @@ def _no_fork_exec(*_args, **_kwargs):
 
 
 _posixsubprocess.fork_exec = _no_fork_exec
-""" + PY_IP_BLOCKED + r"""
+"""
+    + PY_IP_BLOCKED
+    + r"""
 
 def _install_guard(payload):
     import _thread
@@ -391,6 +394,7 @@ json.dump(
     result_channel,
 )
 """
+)
 
 JS_LAUNCHER = r"""
 const raw = await new Response(Deno.stdin.readable).text();

@@ -327,3 +327,14 @@ async def test_code_binds_empty_variables_when_the_flow_declares_none() -> None:
     )
     outputs = await CodeNode().execute(ctx)
     assert [item.json_ for item in outputs["main"]] == [{"n": 0}]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [(None, 30), ("", 30), (5, 5), ("60", 60), (-3, 1), (86_400, 900)]
+)
+def test_the_timeout_is_held_to_the_ceiling(raw: object, expected: int) -> None:
+    """L1: the Timeout param becomes RLIMIT_CPU and the wall-clock deadline."""
+    from tamtree_nodes.code import MAX_CODE_TIMEOUT_S, _clamp_timeout
+
+    assert MAX_CODE_TIMEOUT_S == 900
+    assert _clamp_timeout(raw) == expected

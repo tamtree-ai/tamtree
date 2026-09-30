@@ -198,6 +198,11 @@ class Settings(BaseSettings):
     ws_max_concurrent_heavy: int = Field(
         default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
     )
+    # L1: the longest one step may run. Save refuses a larger `timeout_s`; the
+    # engine clamps a flow stored before the ceiling existed.
+    max_step_timeout_s: int = Field(
+        default=900, ge=1, validation_alias="TAMTREE_MAX_STEP_TIMEOUT_S"
+    )
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )

@@ -72,12 +72,13 @@ export function NodeSettingsSection({ settings, onChange }: NodeSettingsSectionP
         </div>
       </CompactSettingRow>
 
-      <CompactSettingRow label="Give up after" hint="Empty = no limit.">
+      <CompactSettingRow label="Give up after" hint="Empty = 2 min. At most 15 min.">
         <div className="flex items-center gap-1.5">
           <input
             id="node-timeout"
             type="number"
             min={1}
+            max={900}
             placeholder="—"
             aria-label="Give up after"
             value={settings.timeout_s ?? ''}

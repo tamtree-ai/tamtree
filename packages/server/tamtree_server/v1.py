@@ -47,6 +47,7 @@ from tamtree_engine import (
     PipelineWorkflow,
     RunInput,
     ValidationIssue,
+    check_step_timeouts,
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
@@ -571,6 +572,7 @@ async def validate_definition_for_workspace(
     with no workspace to ask about: the first-party seed.
     """
     from tamtree_server.declarative_extensions import resolve_node_manifests
+    from tamtree_server.settings import Settings
 
     _validate_definition(
         definition,
@@ -579,6 +581,10 @@ async def validate_definition_for_workspace(
             registry, workspace_id=workspace_id, engine=engine
         ),
     )
+    # L1: user write paths only — the seed and a stored flow at run time never
+    # see this; the engine clamps whatever they carry.
+    if issues := check_step_timeouts(definition, Settings().max_step_timeout_s):
+        raise FlowValidationApiError(issues)
 
 
 def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry) -> list[str]:

@@ -5,14 +5,18 @@ level resolution, the migration off the old boolean, and that each level reaches
 the runtime as the right thing.
 """
 
+import ipaddress
 import os
 import shutil
+from typing import Any
 
 import pytest
+from tamtree_exec.code_execution import PY_IP_BLOCKED
 from tamtree_nodes import CodeNode
 from tamtree_nodes.code import build_hosts, resolve_network_level
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_plugin_sdk import Item, ToolLimits
+from tamtree_plugin_sdk.http_client import _ip_blocked
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
@@ -115,14 +119,48 @@ async def test_python_allowlist_denies_a_host_not_on_the_list() -> None:
 
 async def test_python_allowlist_permits_a_listed_host() -> None:
     # Port 9 is discard; nothing listens, so a permitted attempt fails at the
-    # socket layer rather than with the sandbox's refusal.
-    code = "import socket\nsocket.create_connection(('127.0.0.1', 9), timeout=1)"
+    # socket layer (or times out offline) rather than with the sandbox's
+    # refusal. A public address: listing a private one does not unlock it (H2).
+    code = "import socket\nsocket.create_connection(('1.1.1.1', 9), timeout=1)"
     with pytest.raises(RuntimeError) as excinfo:
         await CodeNode().execute(
-            _ctx(code, network="allowlist", network_hosts=[{"value": "127.0.0.1"}])
+            _ctx(code, network="allowlist", network_hosts=[{"value": "1.1.1.1"}])
         )
     assert "may only reach" not in str(excinfo.value)
     assert "network access is disabled" not in str(excinfo.value)
+    assert "private or internal" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "240.0.0.1",
+        "8.8.8.8",
+        "1.1.1.1",
+        "::1",
+        "fe80::1",
+        "fc00::1",
+        "fd00:ec2::254",
+        "::ffff:127.0.0.1",
+        "2606:4700::1111",
+    ],
+)
+def test_the_launcher_blocks_exactly_what_the_sdk_blocks(address: str) -> None:
+    """H2: one egress policy. The launcher restates the SDK's private-range test
+    (it can import neither the SDK nor anything outside the stdlib), so the
+    restatement is held to the original here."""
+    namespace: dict[str, Any] = {}
+    exec(PY_IP_BLOCKED, namespace)
+    addr = ipaddress.ip_address(address)
+    assert namespace["_ip_blocked"](addr) is _ip_blocked(addr, block_private=True)
 
 
 async def test_python_cannot_listen_even_at_full() -> None:

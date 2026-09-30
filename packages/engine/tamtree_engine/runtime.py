@@ -55,6 +55,9 @@ TQ_HEAVY = "tq-heavy"
 TQ_IO = "tq-io"
 ALL_TASK_QUEUES = (TQ_DEFAULT, TQ_CREW, TQ_HEAVY, TQ_IO)
 
+#: L1: the default ceiling on a step's `timeout_s` (TAMTREE_MAX_STEP_TIMEOUT_S).
+MAX_STEP_TIMEOUT_S = 900
+
 
 class EngineSettings(BaseModel):
     """Worker-boot configuration. Values come from the caller (the server's
@@ -66,6 +69,9 @@ class EngineSettings(BaseModel):
     ws_max_concurrent_heavy: int = 4  # MS4; enforced when heavy activities land (P4)
     egress_block_private: bool = False  # SEC-C1; true in prod (§18.1)
     max_poll_response_bytes: int = 10 * 1024 * 1024  # TR1 poll fetch cap (SEC-E1 mirror)
+    # L1: the longest a single step may run, whatever its `timeout_s` says. A
+    # multi-day timeout with retries on would hold a worker slot that long.
+    max_step_timeout_s: int = MAX_STEP_TIMEOUT_S
     # DP-C/C7: TAMTREE_ENV=dev. Set by the server from its §18.1 Settings (the
     # engine never reads the environment). When true, node-step activities get a
     # stretched start-to-close timeout, no heartbeat timeout, and retries pinned

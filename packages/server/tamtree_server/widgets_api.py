@@ -18,6 +18,7 @@ from sqlalchemy import text
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["widgets_router"]
@@ -34,6 +35,15 @@ def _normalize_origins(origins: list[str]) -> list[str]:
     for raw in origins:
         origin = raw.strip().rstrip("/")
         if origin == "*":
+            # D-S6: on hosted, a wildcard lets any site on the internet spend
+            # this workspace's runs through the widget; a self-host decides
+            # that for itself.
+            if Settings().is_hosted_profile():
+                raise ApiError(
+                    422,
+                    "validation_error",
+                    "list the sites this widget runs on — '*' isn't allowed on hosted Tamtree",
+                )
             cleaned.append(origin)
             continue
         if "://" not in origin or " " in origin:

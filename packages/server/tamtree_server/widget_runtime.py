@@ -58,6 +58,10 @@ widget_runtime_router = APIRouter(prefix="/v1/widgets", tags=["widgets"])
 WIDGET_CHANNEL = "widget"
 # Fallback per-visitor request budget when a widget sets no `rate_limit_rpm`.
 DEFAULT_WIDGET_RPM = 60
+# M2: sessions one client IP may mint per widget per minute. A visitor id is
+# the visitor's own choice, so a per-visitor budget alone is reset by minting
+# a fresh session; this is what stops that.
+WIDGET_SESSION_RPM = 10
 
 # P8.7 (WS6) upload allowlist (untrusted channel §6.8): only these content
 # types may be stored. The harness keys off the same list to pick the model
@@ -186,23 +190,37 @@ def _deps_for(request: Request, widget: _Widget) -> V1Deps:
     return replace(_base_deps(request), workspace_id=widget.workspace_id)
 
 
-async def _rate_limit(request: Request, widget: _Widget, visitor_id: str) -> None:
-    """Per-widget, per-visitor request budget (SEC-E4 "per-widget rate
-    limits"), reusing the P9.7 limiter; fails open on Redis trouble."""
+async def _count(request: Request, limits: KeyLimits, message: str) -> None:
+    """One request against `limits` on the P9.7 limiter; fails open on Redis
+    trouble (and when no limiter is configured)."""
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
         return
-    limits = KeyLimits(
-        key_ref=f"widget:{widget.id}:{visitor_id}",
-        rate_limit_rpm=widget.rate_limit_rpm or DEFAULT_WIDGET_RPM,
-    )
     try:
         await limiter.acquire(limits)
     except RateLimited as error:
         detail = {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
-        raise ApiError(
-            429, "rate_limited", "too many messages — slow down and retry", detail=detail
-        ) from error
+        raise ApiError(429, "rate_limited", message, detail=detail) from error
+
+
+async def _rate_limit(request: Request, widget: _Widget, visitor_id: str) -> None:
+    """Per-widget, per-visitor request budget (SEC-E4 "per-widget rate
+    limits"), and — M2 — the widget's own ceiling across every visitor, so
+    minting fresh visitors cannot multiply its budget."""
+    await _count(
+        request,
+        KeyLimits(
+            key_ref=f"widget:{widget.id}:{visitor_id}",
+            rate_limit_rpm=widget.rate_limit_rpm or DEFAULT_WIDGET_RPM,
+        ),
+        "too many messages — slow down and retry",
+    )
+    settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+    await _count(
+        request,
+        KeyLimits(key_ref=f"widget:{widget.id}:*", rate_limit_rpm=settings.widget_max_rpm),
+        "this chat is busy right now — try again in a minute",
+    )
 
 
 # -- schemas ------------------------------------------------------------------
@@ -287,6 +305,14 @@ async def create_widget_session(widget_id: str, body: SessionIn, request: Reques
         raise ApiError(404, "not_found", "no such widget")
     origin = _require_origin(widget, request)
     assert origin is not None  # session mint requires Origin
+    client_ip = request.client.host if request.client else "unknown"
+    await _count(
+        request,
+        KeyLimits(
+            key_ref=f"widget:{widget.id}:mint:{client_ip}", rate_limit_rpm=WIDGET_SESSION_RPM
+        ),
+        "too many new chat sessions — try again in a minute",
+    )
     visitor_id = body.visitor_id or str(uuid.uuid4())
     token = mint_visitor_token(
         _secret(request),

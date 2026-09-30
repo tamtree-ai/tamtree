@@ -434,6 +434,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             from tamtree_server.ratelimit import KeyRateLimiter
 
             app.state.rate_limiter = KeyRateLimiter(Redis.from_url(settings.redis_url))
+            # M4: the login throttle and the register limit share one window
+            # across replicas.
+            auth_deps = getattr(app.state, "auth", None)
+            if isinstance(auth_deps, AuthDeps):
+                auth_deps.throttle.attach(Redis.from_url(settings.redis_url))
         yield
     await engine.dispose()
     await admin_engine.dispose()

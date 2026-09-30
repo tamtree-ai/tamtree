@@ -150,8 +150,15 @@ async def test_a_wildcard_host_is_refused(api: httpx.AsyncClient) -> None:
 
 @pytest.mark.parametrize(
     "host",
-    ["169.254.169.254", "10.0.0.5", "localhost", "postgres", "svc.cluster.local",
-     "api.default.svc", "metadata.google.internal"],
+    [
+        "169.254.169.254",
+        "10.0.0.5",
+        "localhost",
+        "postgres",
+        "svc.cluster.local",
+        "api.default.svc",
+        "metadata.google.internal",
+    ],
 )
 async def test_a_non_public_host_is_refused(api: httpx.AsyncClient, host: str) -> None:
     """D16-H1: the list reaches the shared gateway in the control-plane

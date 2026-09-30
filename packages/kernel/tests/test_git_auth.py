@@ -12,6 +12,8 @@ import pytest
 from tamtree_kernel.git_auth import (
     GitAuthError,
     auth_failure_message,
+    check_clone_host,
+    clone_config_args,
     credential_host_allowed,
     credential_host_entries,
     git_auth_env,
@@ -381,3 +383,29 @@ def test_a_url_carrying_userinfo_is_recognised(url: str) -> None:
 )
 def test_an_at_sign_outside_the_authority_is_not_userinfo(url: str) -> None:
     assert not url_carries_userinfo(url)
+
+
+# -- D16-M1: where a server-side clone may go ------------------------------------
+
+
+def test_clone_config_turns_redirects_off_and_allows_only_https() -> None:
+    args = clone_config_args()
+    assert "http.followRedirects=false" in args
+    assert "protocol.allow=never" in args
+    assert "protocol.https.allow=always" in args
+    assert "protocol.file.allow=always" not in args
+    assert "protocol.file.allow=always" in clone_config_args(allow_local=True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://127.0.0.1/acme/repo.git", "https://10.1.2.3:8443/repo.git", "https://localhost/r"],
+)
+async def test_a_clone_host_on_a_private_network_is_refused(url: str) -> None:
+    with pytest.raises(GitAuthError, match="private network"):
+        await check_clone_host(url, block_private=True)
+
+
+async def test_the_clone_host_check_follows_the_operator_posture() -> None:
+    # Off where the operator said private is fine — a self-hosted GitLab on the LAN.
+    await check_clone_host("https://127.0.0.1/acme/repo.git", block_private=False)

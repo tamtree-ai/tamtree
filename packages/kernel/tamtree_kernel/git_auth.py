@@ -39,12 +39,18 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from urllib.parse import urlsplit
 
-from tamtree_plugin_sdk.http_client import credential_auth_headers
+from tamtree_plugin_sdk.http_client import (
+    EgressPolicyError,
+    check_egress_host,
+    credential_auth_headers,
+)
 
 __all__ = [
     "GIT_CREDENTIAL_TYPE",
     "GitAuthError",
     "auth_failure_message",
+    "check_clone_host",
+    "clone_config_args",
     "credential_host_allowed",
     "credential_host_entries",
     "git_auth_env",
@@ -169,6 +175,63 @@ def git_config_origin(url: str) -> str:
     # nowhere.
     netloc = parts.netloc.rpartition("@")[2] if "@" in parts.netloc else parts.netloc
     return f"https://{netloc}/"
+
+
+def clone_config_args(*, allow_local: bool = False) -> list[str]:
+    """The `git -c` options every server-side clone runs with (D16-M1).
+
+    Goes between `git` and `clone`. Git follows a redirect on the first request
+    by default (`initial`), so a public URL answering `302` to an internal
+    address makes *us* issue that request, and none of the checks on the URL we
+    were given ever see the one we fetch. Redirects off, and https as the only
+    transport — `ext::`, `ssh://` and `git://` are ways to reach a host this
+    module never looked at.
+
+    `allow_local` re-admits `file` for the dev fixture-repository flag, and only
+    that flag — the callers already refuse it in production.
+    """
+    args = [
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+    ]
+    if allow_local:
+        args += ["-c", "protocol.file.allow=always"]
+    return args
+
+
+async def check_clone_host(url: str, *, block_private: bool) -> None:
+    """Refuse a repository whose host resolves into a private network (D16-M1).
+
+    The URL is editor-supplied and the clone runs on our side of the network,
+    so an internal git server — or any internal HTTP endpoint, for a blind GET
+    and a timing oracle — is one text field away. Same ranges and the same
+    `TAMTREE_EGRESS_BLOCK_PRIVATE` posture as `SafeHttpClient`: off where the
+    operator has said private is fine (dev, a self-hosted GitLab on the LAN).
+
+    Resolve-then-clone leaves the TOCTOU gap H2 has; routing the clone through
+    the egress proxy closes it, once phase 2 has one. Non-https URLs are not
+    this function's business: they only get this far under the dev flag.
+    """
+    if not block_private:
+        return
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.hostname:
+        return
+    try:
+        port = parts.port or 443
+    except ValueError as error:
+        raise GitAuthError("this repository URL has an invalid port") from error
+    try:
+        await check_egress_host(parts.hostname, port, block_private=True)
+    except EgressPolicyError as error:
+        raise GitAuthError(
+            "this repository's host could not be checked or is on a private network, "
+            "which a server-side clone may not reach"
+        ) from error
 
 
 def url_carries_userinfo(url: str) -> bool:

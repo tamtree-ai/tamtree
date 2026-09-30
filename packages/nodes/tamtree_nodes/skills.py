@@ -42,6 +42,8 @@ from urllib.parse import urlsplit, urlunsplit
 from tamtree_kernel.git_auth import (
     GitAuthError,
     auth_failure_message,
+    check_clone_host,
+    clone_config_args,
     git_auth_env,
     looks_like_auth_failure,
     require_git_config_env_support,
@@ -90,6 +92,20 @@ def _allow_local_from_env() -> bool:
     return True
 
 
+def _block_private_from_env() -> bool:
+    """`TAMTREE_EGRESS_BLOCK_PRIVATE`, defaulting to on in production — the
+    SEC-C1 posture `Settings.egress_block_private_effective` gives the server.
+    Read from the environment for the reason `_allow_local_from_env` is: the
+    registry builds this source with no arguments, and nodes do not import the
+    server's settings."""
+    raw = os.environ.get("TAMTREE_EGRESS_BLOCK_PRIVATE", "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return os.environ.get("TAMTREE_ENV", "dev").strip().lower() == "prod"
+
+
 def _redact(url: str) -> str:
     """Strip userinfo (`token@`) from a URL before it lands in any message."""
     parts = urlsplit(url)
@@ -102,7 +118,13 @@ class GitSkillSource:
     kind: ClassVar[str] = "git"
     name: ClassVar[str] = "git"
 
-    def __init__(self, *, allow_local_urls: bool | None = None, timeout_s: float = 60.0) -> None:
+    def __init__(
+        self,
+        *,
+        allow_local_urls: bool | None = None,
+        block_private: bool | None = None,
+        timeout_s: float = 60.0,
+    ) -> None:
         # `None` means "ask the environment", and the environment is *not* asked
         # here: `Registry._load_entry_point` constructs this eagerly while
         # sweeping every entry-point family, so a refusal raised from `__init__`
@@ -111,6 +133,7 @@ class GitSkillSource:
         # misconfiguration is real and still refused; it is refused at `fetch`,
         # where it is this source's failure and nobody else's.
         self._allow_local_urls_override = allow_local_urls
+        self._block_private_override = block_private
         self._timeout_s = timeout_s
 
     @property
@@ -129,6 +152,11 @@ class GitSkillSource:
             return _allow_local_from_env()
         except SkillSourceError:
             return False
+
+    def _resolve_block_private(self) -> bool:
+        if self._block_private_override is not None:
+            return self._block_private_override
+        return _block_private_from_env()
 
     def _resolve_allow_local_urls(self) -> bool:
         """As above, but the prod misconfiguration raises — `fetch` is the point
@@ -180,7 +208,9 @@ class GitSkillSource:
     async def _clone(
         self, url: str, ref: str, dest: Path, *, credential: Mapping[str, str] | None = None
     ) -> None:
-        argv = ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", "--quiet"]
+        # A non-https URL only gets this far under the dev local-URL flag.
+        argv = ["git", *clone_config_args(allow_local=not url.startswith("https://")), "clone"]
+        argv += ["--depth", "1", "--single-branch", "--no-tags", "--quiet"]
         if ref:
             argv += ["--branch", ref]
         argv += ["--", url, str(dest)]
@@ -194,6 +224,9 @@ class GitSkillSource:
             "GIT_ASKPASS": "true",
         }
         try:
+            # D16-M1: the URL is editor-supplied and the clone runs on the
+            # worker, so where it resolves is checked, not just its scheme.
+            await check_clone_host(url, block_private=self._resolve_block_private())
             if credential is not None:
                 await require_git_config_env_support()
             env |= git_auth_env(url, credential, environ=os.environ)

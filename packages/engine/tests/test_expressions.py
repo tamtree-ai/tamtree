@@ -630,3 +630,91 @@ class TestErrorsAreReadableByAuthors:
         with pytest.raises(ExpressionError) as excinfo:
             resolve([{"deep": "{{ $vars['data']['items'] }}"}], scope(variables={"data": None}))
         assert excinfo.value.field == "0.deep"
+
+
+# -- H1: work budgets ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "9 ** 9 ** 9",
+        "2 ** 1000000",
+        "'x' * 10 ** 9",
+        "10 ** 9 * 'x'",
+        "$json['tags'] * 10 ** 7",
+        "(10 ** 30000) * (10 ** 30000)",
+        "round(5, -10 ** 9)",
+        "('a' * 900000).replace('a', 'bb')",
+        "('a' * 600000) + ('b' * 600000)",
+    ],
+)
+def test_expressions_that_would_blow_the_budget_are_refused(expression: str) -> None:
+    with pytest.raises(ExpressionError, match="too large"):
+        evaluate(expression, BASE_SCOPE)
+
+
+def test_an_expression_over_the_node_budget_is_refused() -> None:
+    with pytest.raises(ExpressionError, match="too long"):
+        evaluate(" + ".join(["1"] * 400))
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("2 ** 64", 2**64),
+        ("(-1) ** 10 ** 9", 1),
+        ("'ab' * 3", "ababab"),
+        ("$json['name'].replace('a', 'aa')", "Adaa"),
+        ("round(3.14159, 2)", 3.14),
+        ("True * 5", 5),
+    ],
+)
+def test_ordinary_arithmetic_is_inside_the_budget(expression: str, expected: Any) -> None:
+    assert evaluate(expression, BASE_SCOPE) == expected
+
+
+def _shipped_expressions() -> list[str]:
+    """B3.3: every `{{ }}` in the examples, templates and the first-party seed."""
+    import json
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    found: list[str] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            found.extend(re.findall(r"\{\{(.*?)\}\}", value, flags=re.DOTALL))
+        elif isinstance(value, dict):
+            for inner in value.values():
+                walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    for path in sorted((root / "examples").rglob("*")):
+        if path.suffix == ".json":
+            walk(json.loads(path.read_text()))
+        elif path.suffix in (".yaml", ".yml"):
+            for document in yaml.safe_load_all(path.read_text()):
+                walk(document)
+    walk((root / "packages/server/tamtree_server/seed.py").read_text())
+    return [expression.strip() for expression in found if expression.strip()]
+
+
+def test_no_shipped_expression_hits_a_budget() -> None:
+    """B3.3: the budgets refuse nothing a real flow writes. Evaluated against an
+    empty scope, so most fail for missing data — only a budget refusal counts."""
+    expressions = _shipped_expressions()
+    assert len(expressions) > 20, "the corpus went missing"
+    refused = []
+    for expression in expressions:
+        try:
+            evaluate(expression)
+        except ExpressionError as error:
+            if "too large" in error.message or "too long" in error.message:
+                refused.append(expression)
+    assert refused == []

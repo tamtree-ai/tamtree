@@ -24,6 +24,7 @@ __all__ = [
     "FlowValidationError",
     "StepOutcome",
     "ValidationIssue",
+    "check_step_timeouts",
     "coerce_variable",
     "coerce_variable_updates",
     "compute_execution_order",
@@ -575,6 +576,23 @@ def _check_returns(
         ValidationIssue(_RETURN_OUTSIDE_BODY, node_id=node.id)
         for node in definition.nodes
         if node.type in return_types
+    ]
+
+
+def check_step_timeouts(definition: FlowDefinition, ceiling: int) -> list[ValidationIssue]:
+    """L1: a step's `timeout_s` must be positive and at most `ceiling`.
+
+    Not part of `validate_flow`, which also gates a stored flow at run time: a
+    flow saved before the ceiling existed must keep running (the engine clamps
+    it), so only the save and publish paths refuse."""
+    return [
+        ValidationIssue(
+            f"step timeout must be between 1 and {ceiling} seconds",
+            node_id=node.id,
+            field="timeout_s",
+        )
+        for node in definition.nodes
+        if node.settings.timeout_s is not None and not 0 < node.settings.timeout_s <= ceiling
     ]
 
 

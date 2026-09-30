@@ -11,6 +11,7 @@ from tamtree_engine import (
     FlowValidationError,
     StepOutcome,
     ValidationIssue,
+    check_step_timeouts,
     compute_execution_order,
     partial_run_nodes,
     validate_flow,
@@ -702,3 +703,35 @@ def test_max_value_passes_what_it_cannot_or_need_not_judge(value: object) -> Non
     """At the limit is fine; an expression has no value until the run, where the
     node re-checks."""
     validate_flow(_bounded_flow(value), BOUNDED_MANIFESTS)
+
+
+def _timed(timeout_s: int | None) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {
+                    "id": "t",
+                    "type": "test.trigger",
+                    "position": [0, 0],
+                    "settings": {"timeout_s": timeout_s},
+                },
+            ],
+            "connections": [],
+            "nodes_in_order": ["t"],
+        }
+    )
+
+
+@pytest.mark.parametrize("timeout_s", [None, 1, 900])
+def test_step_timeouts_within_the_ceiling_pass(timeout_s: int | None) -> None:
+    assert check_step_timeouts(_timed(timeout_s), 900) == []
+
+
+@pytest.mark.parametrize("timeout_s", [0, -5, 901, 86_400 * 7])
+def test_step_timeouts_outside_the_ceiling_are_refused(timeout_s: int) -> None:
+    """L1: a multi-day timeout held a worker slot that long."""
+    [issue] = check_step_timeouts(_timed(timeout_s), 900)
+    assert issue.node_id == "t"
+    assert issue.field == "timeout_s"
+    assert "900" in issue.message

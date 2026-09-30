@@ -19,6 +19,7 @@ import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { CredentialRequirement, ParamField } from '../../editor/types';
 import type { Extension, ProbeResult } from '../../lib/extensions';
 import { probeExtension } from '../../lib/extensions';
+import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import {
   CredentialControl,
@@ -139,6 +140,7 @@ function ParamControl({
 
 export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe }: Props) {
   const { manifest } = extension;
+  const docsUrl = safeHref(manifest.docs_url);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [probing, setProbing] = useState(false);
 
@@ -272,9 +274,9 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
         </div>
       )}
 
-      {manifest.docs_url && (
+      {docsUrl && (
         <a
-          href={manifest.docs_url}
+          href={docsUrl}
           target="_blank"
           rel="noreferrer"
           className="self-start text-sm font-semibold text-brand hover:underline"

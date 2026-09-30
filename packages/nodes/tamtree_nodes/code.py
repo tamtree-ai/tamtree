@@ -66,6 +66,7 @@ _is_hosted_profile = is_hosted_profile
 _CtxBinaryStore = CtxBinaryStore
 
 __all__ = [
+    "MAX_CODE_TIMEOUT_S",
     "CodeNode",
     "MissingRuntime",
     "SubprocessToolRuntime",
@@ -140,6 +141,19 @@ def build_hosts(rows: Any) -> list[str]:
         if host and host not in hosts:
             hosts.append(host)
     return hosts
+
+
+#: L1: the most a code step's own `timeout_s` may ask for. It becomes the
+#: child's RLIMIT_CPU and wall-clock deadline, so an unbounded value holds a
+#: worker slot for as long as the author typed. Matches the engine's default
+#: step ceiling (TAMTREE_MAX_STEP_TIMEOUT_S), which bounds the step as a whole.
+MAX_CODE_TIMEOUT_S = 900
+
+
+def _clamp_timeout(raw: Any) -> int:
+    """The Timeout param as the sandbox gets it: blank is the 30 s default,
+    anything else is held to 1..MAX_CODE_TIMEOUT_S."""
+    return max(1, min(int(raw or 30), MAX_CODE_TIMEOUT_S))
 
 
 #: SEC-D3 / TI-4. The hosted gate itself is `is_hosted_profile` in
@@ -638,7 +652,7 @@ class CodeNode:
             return {"main": list(ctx.input_items())}
         items = [item.model_dump(mode="json", by_alias=True) for item in ctx.input_items()]
         limits = ToolLimits(
-            timeout_s=int(ctx.param("timeout_s") or 30),
+            timeout_s=_clamp_timeout(ctx.param("timeout_s")),
             network=resolve_network_level(ctx.param("network"), ctx.param("allow_network")),
             egress_allowlist=build_hosts(ctx.param("network_hosts")),
         )

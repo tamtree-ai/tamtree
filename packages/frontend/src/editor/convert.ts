@@ -11,7 +11,7 @@ import { isProjectedId } from './projection-ids';
 
 import type { TriggerHealth } from '../lib/flows';
 import { EMPTY_CREW_LAYOUT, memberPosition, type CrewLayout } from './crew-layout';
-import { CREW_LEAD_TYPES } from './flow-lint';
+import { CREW_LEAD_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
 import type { LastRunTelemetry } from './last-run';
 import {
   DELEGATE_EDGE_LABEL,
@@ -447,6 +447,14 @@ export function crewMemberGraph(
   };
 }
 
+const PATH_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+/** 16 characters from a 36-letter alphabet: ~82 bits, from the CSPRNG. */
+export function randomPathSuffix(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => PATH_ALPHABET[byte % PATH_ALPHABET.length]).join('');
+}
+
 /** A fresh NodeInstance for a palette drop; ids are stable across edits.
  *
  *  Pure in its arguments — the id is derived from `existingIds`, not from any
@@ -470,6 +478,14 @@ export function newNodeInstance(
   const params: Record<string, unknown> = {};
   for (const param of manifest.params) {
     if (param.default !== undefined && param.default !== null) params[param.name] = param.default;
+  }
+  // H3: a new webhook's URL is its authorisation until a signature is set, so
+  // it starts unguessable (`hook-<16 random chars>`); the author can still
+  // rename it. Random, so the one input that is not pure here — harmless, as
+  // nothing is keyed on a path, and a double-invoked updater keeps one of two
+  // equally good values.
+  if (WEBHOOK_TRIGGER_TYPES.has(manifest.name) && params.path === undefined) {
+    params.path = `hook-${randomPathSuffix()}`;
   }
   return {
     id,

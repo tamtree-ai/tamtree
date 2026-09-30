@@ -317,6 +317,25 @@ async def test_crawl_follows_one_level_of_sitemap_index() -> None:
     assert [child.uri for child in ctx.children] == ["https://docs.test/deep"]
 
 
+async def test_crawl_refuses_a_sitemap_that_declares_entities() -> None:
+    """M6: the sitemap is attacker-supplied XML, and stdlib ElementTree expands
+    internal entities (billion laughs). The entity here is harmless — stdlib
+    would expand it into a `<loc>` — so the test proves refusal without
+    shipping a bomb: the crawl treats the document as unusable and falls back
+    to following links."""
+    bomb = _xml(
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE urlset [<!ENTITY a "https://docs.test/from-entity">]>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        "<url><loc>&a;</loc></url></urlset>"
+    )
+    ctx = await _crawl(
+        {"https://docs.test/sitemap.xml": bomb, "https://docs.test/": _html("")},
+        {"url": "https://docs.test/"},
+    )
+    assert [child.uri for child in ctx.children] == ["https://docs.test/"]
+
+
 async def test_crawl_declares_a_manifest_and_registers() -> None:
     registry = PluginRegistry()
     registry.discover()

@@ -422,6 +422,14 @@ async def _register_webhook_path(
             "validation_error",
             f"webhook trigger {node.id!r} has no 'path' — set one before activating",
         )
+    verify = node.params.get("verify") or "none"
+    if verify != "none" and not node.credentials.get("webhook_secret"):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"webhook trigger {node.id!r} verifies senders but has no signing secret — "
+            "attach a Webhook signing secret credential before activating",
+        )
     try:
         async with conn.begin_nested():  # keep the outer tx usable on conflict
             await conn.execute(
@@ -431,9 +439,12 @@ async def _register_webhook_path(
                 ),
                 {"id": str(uuid7()), "ws": workspace_id, "flow_id": flow_id, "path": path.strip()},
             )
-    except IntegrityError as error:  # webhooks.path is UNIQUE
+    except IntegrityError as error:  # webhooks.path is UNIQUE, across workspaces
+        # H3: one answer whoever holds the path, and no echo of it. Paths share
+        # one namespace, so a conflict cannot be hidden outright; the default
+        # random suffix (`hook-<16 chars>`) is what makes probing pointless.
         raise ApiError(
-            409, "conflict", f"webhook path {path.strip()!r} is already in use"
+            409, "conflict", "this webhook path isn't available — choose a different one"
         ) from error
 
 

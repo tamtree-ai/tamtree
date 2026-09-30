@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   cancelRun,
   createSession,
+  mintStreamTicket,
   openConversation,
   sendMessage,
   streamUrl,
@@ -191,8 +192,16 @@ export function Widget({ config, apiBase }: WidgetProps) {
         if (result.token) tokenRef.current = result.token;
         runIdRef.current = result.runId;
         followerRef.current?.close();
+        const runId = result.runId;
         followerRef.current = followRun(
-          streamUrl(apiBase, widgetId, tokenRef.current ?? token, result.runId),
+          async (after) =>
+            streamUrl(
+              apiBase,
+              widgetId,
+              await mintStreamTicket(apiBase, widgetId, tokenRef.current ?? token, runId),
+              runId,
+              after,
+            ),
           {
             onEvent: (data) => {
               if (chatEpochRef.current !== epoch) return;

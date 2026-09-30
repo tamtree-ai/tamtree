@@ -152,6 +152,10 @@ class Settings(BaseSettings):
     # deliberately short (seconds).
     asset_presign: bool = Field(default=False, validation_alias="TAMTREE_ASSET_PRESIGN")
     asset_url_ttl_s: int = Field(default=300, validation_alias="TAMTREE_ASSET_URL_TTL_S")
+    # L2: how long an OAuth authorize may sit unfinished before its `state` is
+    # refused at the callback. Ten minutes covers a slow consent screen; an
+    # abandoned state should not stay redeemable indefinitely.
+    oauth_state_ttl_s: int = Field(default=600, validation_alias="TAMTREE_OAUTH_STATE_TTL_S")
     # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
     # stays unregistered and KBs use the built-in pgvector default.
     qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")
@@ -193,6 +197,11 @@ class Settings(BaseSettings):
     )
     ws_max_concurrent_heavy: int = Field(
         default=4, validation_alias="TAMTREE_WS_MAX_CONCURRENT_HEAVY"
+    )
+    # L1: the longest one step may run. Save refuses a larger `timeout_s`; the
+    # engine clamps a flow stored before the ceiling existed.
+    max_step_timeout_s: int = Field(
+        default=900, ge=1, validation_alias="TAMTREE_MAX_STEP_TIMEOUT_S"
     )
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
@@ -319,6 +328,21 @@ class Settings(BaseSettings):
     widget_max_upload_bytes: int = Field(
         default=5 * 1024 * 1024, validation_alias="TAMTREE_WIDGET_MAX_UPLOAD_BYTES"
     )
+    # M1: hard cap on one webhook delivery's body (live and test-capture
+    # ingress). Over this the route answers 413; a declared Content-Length is
+    # refused before a byte is read, and a streamed body is cut off at the cap.
+    webhook_max_body_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1, validation_alias="TAMTREE_WEBHOOK_MAX_BODY_BYTES"
+    )
+    # M2: requests per minute one widget serves across all its visitors — the
+    # ceiling above each visitor's own `rate_limit_rpm`.
+    widget_max_rpm: int = Field(default=600, ge=1, validation_alias="TAMTREE_WIDGET_MAX_RPM")
+    # M4: sign-ups per client IP per hour, counted in Redis across replicas
+    # (none without Redis — fail-open, like the `/v1` key limiter). 0 turns
+    # it off. Invite redemptions count too: each one is an Argon2id hash.
+    register_max_per_ip_per_hour: int = Field(
+        default=10, ge=0, validation_alias="TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR"
+    )
     # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
     # source checkout it resolves relative to the package; the production image
     # ships the corpus and sets this so a `--no-editable` install (where the
@@ -346,6 +370,8 @@ class Settings(BaseSettings):
     )
     # WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS
     # deployment flips this off (and meters/gates via EntitlementGate, §17.7).
+    # Off also makes sign-up invite-only: `POST /api/auth/register` without an
+    # invite returns 403 (M9).
     allow_workspace_create: bool = Field(
         default=True, validation_alias="TAMTREE_ALLOW_WORKSPACE_CREATE"
     )

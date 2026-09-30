@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import {
   costSourceNote,
@@ -244,9 +245,11 @@ export function RunDetailsFold({
           </RailLink>
           {traceLinks.length > 0 ? (
             traceLinks.map((link) => (
+              /* The URL is built from an operator's connector preset — scheme-checked
+                 all the same, and a link that fails the check renders as text. */
               <a
                 key={link.connector_id}
-                href={link.url}
+                href={safeHref(link.url) ?? undefined}
                 target="_blank"
                 rel="noreferrer noopener"
                 className="flex items-center gap-1 text-sm font-semibold text-brand-ink hover:underline"

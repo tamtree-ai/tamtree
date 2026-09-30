@@ -61,8 +61,11 @@ Authorization: Bearer ttk_<workspace>_<secret>
 ```
 
 Mint a key in the studio (**Settings → API keys**) or via `POST /api/keys`. Keys
-carry scopes; calling a flow-as-tool needs the `run:flow` scope. See the
-[API reference](api.md).
+carry scopes; listing and calling flows-as-tools both need the `run:flow` scope
+(or `admin`). A key without it sees an empty tool list, and a call returns an
+MCP error rather than ending the session. The key's rate limit, daily quota and
+concurrency cap apply exactly as on the rest of `/v1`, with the same `429`
+response. See the [API reference](api.md).
 
 !!! note
     Each call runs the flow as a normal run — it goes through the same

@@ -167,20 +167,45 @@ export async function uploadFile(
   });
 }
 
-/** The `EventSource` URL for a run's §6.10 lifecycle stream. The `vt_` token
- * rides in the query string because `EventSource` cannot set an
- * `Authorization` header; the browser still sends `Origin`, which the server
- * re-validates against the token claim. `after` resumes from a prior entry id
- * (manual replay; native reconnects use the `Last-Event-ID` header). */
-export function streamUrl(
+/** L4: trade the `vt_` session token (sent as a header, so never logged) for a
+ * one-use, 60-second ticket that opens one run's stream. */
+export async function mintStreamTicket(
   apiBase: string,
   widgetId: string,
   token: string,
   runId: string,
+): Promise<string> {
+  const out = await request<{ ticket: string; expires_in: number }>(
+    endpoint(apiBase, widgetId, 'stream-ticket'),
+    {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({ run_id: runId }),
+    },
+  );
+  return out.ticket;
+}
+
+/** The `EventSource` URL for a run's §6.10 lifecycle stream. `EventSource`
+ * cannot set an `Authorization` header, so a short-lived stream ticket rides
+ * in the query string instead of the session token (L4) — what a proxy log
+ * keeps is then worth one run, for a minute, once. The browser still sends
+ * `Origin`, which the server re-validates. `after` resumes from a prior entry
+ * id (a reopen after the ticket was spent; native reconnects use the
+ * `Last-Event-ID` header). */
+export function streamUrl(
+  apiBase: string,
+  widgetId: string,
+  ticket: string,
+  runId: string,
   after?: string | null,
 ): string {
   const url = new URL(endpoint(apiBase, widgetId, 'stream'));
-  url.searchParams.set('token', token);
+  url.searchParams.set('ticket', ticket);
   url.searchParams.set('run_id', runId);
   if (after) url.searchParams.set('after', after);
   return url.toString();

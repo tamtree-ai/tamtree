@@ -20,6 +20,7 @@ output. Live integrations depend on that, so it is not negotiable.
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 from typing import Any
@@ -29,14 +30,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
-from tamtree_engine.filtering import evaluate_item_filter
+from tamtree_engine.filtering import FilterOutcome, evaluate_item_filter
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
+from tamtree_server.callbacks import verify as verify_signature
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
+from tamtree_server.settings import Settings
 from tamtree_server.studio import _tx
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget, check_concurrency
 from tamtree_server.webhook_capture import parse_body, record_delivery
@@ -270,8 +273,114 @@ async def _wait_terminal(deps: V1Deps, workspace_id: str, run_id: str, timeout_m
     return await _run_status(deps, workspace_id, run_id) in TERMINAL_STATUSES
 
 
+#: H1: how long an ingress filter may take before the delivery is dropped. The
+#: evaluator's own budgets make a runaway expression rare; this is the backstop
+#: that keeps one from holding a request, since the filter reads caller input.
+FILTER_TIMEOUT_S = 2.0
+
+
+async def _judge(filter_expr: str, payload: Any) -> FilterOutcome:
+    """`evaluate_item_filter`, off the event loop and under a deadline.
+
+    A filter that times out **fails closed** — the one exception to the
+    documented fail-open behaviour. Fail-open exists so a broken expression
+    never loses an event; a slow one is a different case, because the
+    payload (not the author) chose to make it slow, and passing it would
+    hand a caller a way to both stall the filter and get past it."""
+    if not filter_expr.strip():
+        return FilterOutcome(passes=True)
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(evaluate_item_filter, filter_expr, payload), FILTER_TIMEOUT_S
+        )
+    except TimeoutError:
+        return FilterOutcome(
+            passes=False,
+            error="this trigger's filter took too long to check, so the delivery was dropped",
+        )
+
+
+def _max_body_bytes(request: Request) -> int:
+    settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+    return int(settings.webhook_max_body_bytes)
+
+
+async def _read_body(request: Request) -> bytes:
+    """M1: the delivery's body, never more than `webhook_max_body_bytes`.
+
+    A declared `Content-Length` over the cap is refused before anything is
+    read; a chunked (or lying) body is counted as it streams and cut off at
+    the cap, so an oversized request never sits in memory whole. The result is
+    kept on `request.state` — the signature check and the item both need the
+    exact bytes, and the stream can be read only once."""
+    cached: bytes | None = getattr(request.state, "webhook_body", None)
+    if cached is not None:
+        return cached
+    cap = _max_body_bytes(request)
+    too_large = ApiError(
+        413, "payload_too_large", f"the request body is too large (the limit is {cap} bytes)"
+    )
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > cap:
+        raise too_large
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > cap:
+            raise too_large
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    request.state.webhook_body = body
+    return body
+
+
+SENDER_REFUSED = "a delivery failed the sender check (missing or wrong signature)"
+
+
+async def _sender_verified(
+    request: Request, deps: V1Deps, workspace_id: str, config: dict[str, Any]
+) -> bool:
+    """H3: the trigger's `verify` mode against this request.
+
+    `hmac_sha256` is the outbound callbacks' recipe run in reverse (D-S1), so
+    one sender library signs both directions: `X-Tamtree-Timestamp` plus
+    `X-Tamtree-Signature: sha256=HMAC(secret, "<ts>." + body)`, with the same
+    five-minute replay window. `shared_secret` compares `X-Tamtree-Secret` in
+    constant time, for senders that can set a header but not sign."""
+    mode = config.get("verify") or "none"
+    if mode == "none":
+        return True
+    refs = config.get("credentials") or {}
+    credential_id = refs.get("webhook_secret") if isinstance(refs, dict) else None
+    if not credential_id:
+        return False  # verification on, no secret: refuse rather than fall open
+    from tamtree_server.credentials_api import _provider
+
+    try:
+        data = await _provider(deps).get(workspace_id, str(credential_id))
+    except Exception:
+        logger.warning("webhook signing secret could not be read", exc_info=True)
+        return False
+    secret = str((data or {}).get("secret") or "")
+    if not secret:
+        return False
+    if mode == "shared_secret":
+        presented = request.headers.get("x-tamtree-secret") or ""
+        return hmac.compare_digest(presented.encode(), secret.encode())
+    if mode == "hmac_sha256":
+        body = await _read_body(request)
+        return verify_signature(
+            secret,
+            timestamp=request.headers.get("x-tamtree-timestamp") or "",
+            signature=request.headers.get("x-tamtree-signature") or "",
+            body=body,
+        )
+    return False  # an unknown mode is a misconfiguration, never a pass
+
+
 async def _trigger_item(request: Request) -> dict[str, Any]:
-    raw = await request.body()
+    raw = await _read_body(request)
     body: Any
     try:
         body = json.loads(raw) if raw else None
@@ -402,14 +511,23 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     trigger_id: str | None = None
     idempotency_header: str | None = None
     filter_expr = ""
+    trigger_config: dict[str, Any] = {}
     for row in trigger_rows:
         config = row.config or {}
         if config.get("path") == path:
+            trigger_config = config
             respond = config.get("respond") or "immediately"
             trigger_id = str(row.id)
             header = config.get("idempotency_header")
             idempotency_header = header if isinstance(header, str) and header.strip() else None
             filter_expr = str(config.get("filter") or "")
+
+    # H3: the sender check comes first — before the redelivery lookup, the
+    # filter, the stored sample or any run — so an unsigned request learns
+    # nothing and costs the workspace nothing but this refusal.
+    if not await _sender_verified(request, deps, workspace_id, trigger_config):
+        await _record_fire(deps, workspace_id, trigger_id, status="refused", error=SENDER_REFUSED)
+        raise ApiError(401, "unauthorized", "the webhook signature is missing or invalid")
 
     if str(flow.flow_type) == "crew":
         # CV5 belt-and-braces: a published crew cannot register a webhook
@@ -454,7 +572,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
     # the item envelope around it. A filtered delivery is a success from the
     # caller's side — we received it and decided it was not interesting — so it
     # answers 200, not 202: there is no run to poll for.
-    verdict = evaluate_item_filter(filter_expr, item["json"])
+    verdict = await _judge(filter_expr, item["json"])
     if not verdict.passes:
         await _record_fire(deps, workspace_id, trigger_id, status="filtered", filtered_delta=1)
         return JSONResponse({"filtered": True}, status_code=200)
@@ -605,7 +723,7 @@ async def receive_test_capture(token: str, request: Request, deps: DepsDep) -> R
         raise gone
     workspace_id = str(row.workspace_id)
 
-    body = await request.body()
+    body = await _read_body(request)
     content_type = request.headers.get("content-type")
     payload = parse_body(body, content_type)
     async with _tx(deps, workspace_id) as conn:

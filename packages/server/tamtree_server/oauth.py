@@ -27,16 +27,27 @@ _REFRESH_SKEW_SECONDS = 60
 
 
 class OAuthState:
-    def __init__(self, state: str, *, workspace_id: str | None = None) -> None:
+    def __init__(
+        self, state: str, *, workspace_id: str | None = None, created_at: int | None = None
+    ) -> None:
         self.state = state
         self.workspace_id = workspace_id
+        self.created_at = created_at
 
     @classmethod
     def generate(cls, *, workspace_id: str) -> OAuthState:
         return cls(secrets.token_urlsafe(32), workspace_id=workspace_id)
 
+    def is_expired(self, ttl_s: int, *, now: float | None = None) -> bool:
+        """L2: an abandoned state must not stay redeemable forever. A state
+        with no issue time predates the timestamp and counts as expired."""
+        if self.created_at is None:
+            return True
+        return (time.time() if now is None else now) - self.created_at > ttl_s
+
     def as_json(self) -> dict[str, str]:
-        payload = {"state": self.state, "created_at": str(int(time.time()))}
+        created_at = self.created_at if self.created_at is not None else int(time.time())
+        payload = {"state": self.state, "created_at": str(created_at)}
         if self.workspace_id:
             payload["workspace_id"] = self.workspace_id
         return payload
@@ -209,7 +220,13 @@ def load_oauth_state(raw: Any) -> OAuthState | None:
     if not isinstance(state, str) or not state:
         return None
     workspace_id = parsed.get("workspace_id")
-    return OAuthState(state, workspace_id=str(workspace_id) if workspace_id else None)
+    try:
+        created_at: int | None = int(parsed["created_at"])
+    except (KeyError, TypeError, ValueError):
+        created_at = None
+    return OAuthState(
+        state, workspace_id=str(workspace_id) if workspace_id else None, created_at=created_at
+    )
 
 
 async def maybe_refresh_oauth_tokens(

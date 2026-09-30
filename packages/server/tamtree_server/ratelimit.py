@@ -94,6 +94,16 @@ class KeyRateLimiter:
         self._redis = redis
         self._clock = clock
 
+    async def claim_once(self, key: str, *, ttl_s: int) -> bool:
+        """True the first time `key` is claimed within `ttl_s`, False after
+        (L4 single-use stream tickets). Fails open on Redis trouble, like
+        every limit here."""
+        try:
+            return bool(await self._redis.set(f"once:{key}", "1", nx=True, ex=ttl_s))
+        except Exception:
+            logger.warning("claim_once: Redis unavailable, admitting")
+            return True
+
     async def acquire(self, limits: KeyLimits) -> bool:
         """Check every configured limit; count the request. Returns True when a
         concurrency permit was taken (the caller must `release` it after the

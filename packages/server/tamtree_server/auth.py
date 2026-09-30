@@ -376,13 +376,85 @@ def verify_visitor_token(secret: str, token: str) -> VisitorClaims | None:
         return None
 
 
+# L4: `EventSource` cannot set a header, so the stream is opened with a ticket
+# in the query string rather than the 7-day `vt_` token — whatever lands in a
+# proxy or CDN log is then good for one run's stream, for a minute, once.
+STREAM_TICKET_SCHEME = "st"
+STREAM_TICKET_AUD = "widget-stream"
+STREAM_TICKET_TTL_S = 60
+
+
+@dataclass(frozen=True)
+class StreamTicket:
+    visitor: VisitorClaims
+    run_id: str
+    ticket_id: str
+
+
+def mint_stream_ticket(secret: str, visitor: VisitorClaims, run_id: str) -> str:
+    """`st_<jwt>`: the visitor's bindings plus one run, a nonce, and 60 s."""
+    now = int(time.time())
+    claims = {
+        "widget_id": visitor.widget_id,
+        "visitor_id": visitor.visitor_id,
+        "workspace_id": visitor.workspace_id,
+        "origin": visitor.origin,
+        "run_id": run_id,
+        "jti": secrets.token_urlsafe(12),
+        "iss": VISITOR_ISS,
+        "aud": STREAM_TICKET_AUD,
+        "iat": now,
+        "exp": now + STREAM_TICKET_TTL_S,
+    }
+    return f"{STREAM_TICKET_SCHEME}_{jwt.encode(claims, secret, algorithm=JWT_ALG)}"
+
+
+def verify_stream_ticket(secret: str, ticket: str) -> StreamTicket | None:
+    """Decode an `st_` ticket (signature, `iss`, the stream audience — so a
+    `vt_` token can never pass as one, nor one as a `vt_` — and expiry).
+    Single use is the route's job; it needs Redis."""
+    prefix = f"{STREAM_TICKET_SCHEME}_"
+    if not ticket.startswith(prefix):
+        return None
+    try:
+        decoded = jwt.decode(
+            ticket[len(prefix) :],
+            secret,
+            algorithms=[JWT_ALG],
+            issuer=VISITOR_ISS,
+            audience=STREAM_TICKET_AUD,
+        )
+        return StreamTicket(
+            visitor=VisitorClaims(
+                widget_id=str(decoded["widget_id"]),
+                visitor_id=str(decoded["visitor_id"]),
+                workspace_id=str(decoded["workspace_id"]),
+                origin=str(decoded["origin"]),
+                issued_at=int(decoded["iat"]),
+                expires_at=int(decoded["exp"]),
+            ),
+            run_id=str(decoded["run_id"]),
+            ticket_id=str(decoded["jti"]),
+        )
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        return None
+
+
 def visitor_token_needs_refresh(claims: VisitorClaims) -> bool:
     """SEC-E4 rolling refresh: true once the token is past 50 % of its TTL."""
     return int(time.time()) >= claims.issued_at + (claims.expires_at - claims.issued_at) // 2
 
 
 class LoginThrottle:
-    """SEC-A2 sliding window per (email, ip)."""
+    """SEC-A2 sliding window per (email, ip).
+
+    M4: shared across replicas through Redis once `attach` is called at boot —
+    an in-process window alone let N replicas each allow the full budget. The
+    in-process window stays as the fallback when Redis is absent or failing
+    (fail-open to *this process's* limit, never to no limit at all).
+
+    Also holds the per-IP register window (`register_admitted`), which is
+    Redis-only: registration has no in-process budget worth keeping."""
 
     def __init__(
         self,
@@ -392,6 +464,16 @@ class LoginThrottle:
         self._max_failures = max_failures
         self._window_s = window_s
         self._failures: dict[tuple[str, str], deque[float]] = {}
+        self._redis: Any | None = None
+
+    def attach(self, redis: Any) -> None:
+        self._redis = redis
+
+    @staticmethod
+    def _key(email: str, ip: str) -> str:
+        # Hashed: an email address has no business sitting in Redis in clear.
+        digest = hashlib.sha256(f"{email.lower()}\x00{ip}".encode()).hexdigest()[:32]
+        return f"lt:{digest}"
 
     def _window(self, email: str, ip: str) -> deque[float]:
         window = self._failures.setdefault((email.lower(), ip), deque())
@@ -400,14 +482,52 @@ class LoginThrottle:
             window.popleft()
         return window
 
-    def throttled(self, email: str, ip: str) -> bool:
-        return len(self._window(email, ip)) >= self._max_failures
+    async def _redis_count(self, key: str, window_s: float, *, add: bool) -> int | None:
+        """Events in `key`'s sliding window (after adding one, if asked);
+        None when Redis is absent or failing — the caller falls back."""
+        if self._redis is None:
+            return None
+        now = time.time()
+        try:
+            pipe = self._redis.pipeline()
+            pipe.zremrangebyscore(key, 0, now - window_s)
+            if add:
+                pipe.zadd(key, {f"{now}:{secrets.token_hex(4)}": now})
+                pipe.expire(key, int(window_s) + 1)
+            pipe.zcard(key)
+            results = await pipe.execute()
+            return int(results[-1])
+        except Exception:
+            logger.warning("login throttle: Redis unavailable, using the local window")
+            return None
 
-    def record_failure(self, email: str, ip: str) -> None:
+    async def throttled(self, email: str, ip: str) -> bool:
+        count = await self._redis_count(self._key(email, ip), self._window_s, add=False)
+        if count is None:
+            count = len(self._window(email, ip))
+        return count >= self._max_failures
+
+    async def record_failure(self, email: str, ip: str) -> None:
         self._window(email, ip).append(time.monotonic())
+        await self._redis_count(self._key(email, ip), self._window_s, add=True)
 
-    def clear(self, email: str, ip: str) -> None:
+    async def clear(self, email: str, ip: str) -> None:
         self._failures.pop((email.lower(), ip), None)
+        if self._redis is not None:
+            try:
+                await self._redis.delete(self._key(email, ip))
+            except Exception:
+                logger.warning("login throttle: Redis unavailable, local window cleared")
+
+    async def register_admitted(self, ip: str, *, per_hour: int) -> bool:
+        """M4: count one registration from `ip`; False once it is over
+        `per_hour`. Admits when the limit is off (0) or Redis is absent or
+        failing — the same fail-open as the `/v1` key limiter."""
+        if per_hour <= 0:
+            return True
+        key = "rg:" + hashlib.sha256(ip.encode()).hexdigest()[:32]
+        count = await self._redis_count(key, 3600, add=True)
+        return count is None or count <= per_hour
 
 
 @dataclass
@@ -667,6 +787,18 @@ async def _redeem_and_join(conn: Any, token: str, user_id: str, email: str) -> R
 @auth_router.post("/register", status_code=201)
 async def register(body: RegisterBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
+    # M4: before the Argon2id hash — the hash is the amplifier (64 MiB, 3
+    # passes), so an over-limit caller must not get one.
+    settings: Settings = getattr(request.app.state, "settings", None) or Settings()
+    if not await deps.throttle.register_admitted(
+        _client_ip(request), per_hour=settings.register_max_per_ip_per_hour
+    ):
+        raise ApiError(429, "rate_limited", "Too many sign-ups from this network — try again later")
+    if body.invite_token is None and not settings.allow_workspace_create:
+        # M9: without an invite, register creates a workspace — the same act
+        # `POST /api/workspaces` refuses when the instance has turned it off.
+        # Checked before the INSERT so a refused signup leaves no user behind.
+        raise ApiError(403, "forbidden", "Sign-up on this instance is by invitation only")
     _validate_password(body.password)
     password_hash = _HASHER.hash(body.password)
     role = "owner"
@@ -771,7 +903,7 @@ async def _audit_login_denied(deps: AuthDeps, *, user_id: str, email: str) -> No
 async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
     ip = _client_ip(request)
-    if deps.throttle.throttled(body.email, ip):
+    if await deps.throttle.throttled(body.email, ip):
         raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
 
     async with deps.db.connect() as conn:
@@ -789,7 +921,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     # verification, identical error body (SEC-A2 enumeration resistance).
     stored_hash = user.password_hash if user is not None and user.password_hash else _DUMMY_HASH
     if not _verify_password(stored_hash, body.password) or user is None:
-        deps.throttle.record_failure(body.email, ip)
+        await deps.throttle.record_failure(body.email, ip)
         if user is not None:
             # SEC-H1: a failed login for a *known* account is auditable in
             # the account's landing workspace. Unknown emails have no
@@ -867,7 +999,7 @@ async def login(body: LoginBody, request: Request, response: Response) -> MeOut:
     if membership is None:
         raise ApiError(403, "forbidden", "This account has no workspace")
 
-    deps.throttle.clear(body.email, ip)
+    await deps.throttle.clear(body.email, ip)
     token = _mint_session(
         deps,
         user_id=str(user.id),
@@ -941,10 +1073,10 @@ async def change_password(
             )
         ).one()
     ip = _client_ip(request)
-    if deps.throttle.throttled(str(user.email), ip):
+    if await deps.throttle.throttled(str(user.email), ip):
         raise ApiError(429, "rate_limited", "Too many failed attempts — try again later")
     if not _verify_password(str(user.password_hash), body.current_password):
-        deps.throttle.record_failure(str(user.email), ip)
+        await deps.throttle.record_failure(str(user.email), ip)
         try:
             async with deps.db.begin() as conn:
                 await conn.execute(
@@ -985,7 +1117,7 @@ async def change_password(
             target_type="user",
             target_id=user_id,
         )
-    deps.throttle.clear(str(user.email), ip)
+    await deps.throttle.clear(str(user.email), ip)
     token = _mint_session(
         deps,
         user_id=user_id,

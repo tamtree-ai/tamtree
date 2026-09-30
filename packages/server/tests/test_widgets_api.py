@@ -147,6 +147,26 @@ async def test_bad_origin_rejected(
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(("profile", "status"), [("hosted", 422), ("self_host", 201)])
+async def test_a_wildcard_origin_is_refused_on_hosted(
+    api: tuple[httpx.AsyncClient, str],
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    status: int,
+) -> None:
+    """D-S6: `*` lets any site spend the workspace's runs; hosted refuses it."""
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", profile)
+    client, workspace_id = api
+    flow_id = await _make_flow(app_engine, workspace_id, "crew")
+    resp = await client.post(
+        "/api/widgets",
+        json={"name": "w", "flow_id": flow_id, "allowed_origins": ["*"]},
+        headers=CSRF,
+    )
+    assert resp.status_code == status, resp.text
+
+
 async def test_rls_isolation(ws_app: FastAPI, app_engine: AsyncEngine) -> None:
     client_a, ws_a = await _register(ws_app)
     try:

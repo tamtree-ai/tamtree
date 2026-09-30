@@ -11,7 +11,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 
 | Variable | Type | Default | Notes |
 |---|---|---|---|
-| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). Off also makes sign-up invite-only: `POST /api/auth/register` without an invite returns 403 (M9). |
 | `TAMTREE_APP_BUILD_BASE_IMAGE` | `str` | — | The agent image App images are built *on*, as `repository@sha256:…`. It must be the build the fleet's runtimes are actually running: an App image based on a different agent than the pod that will serve it is a version skew nothing else would catch. `app_runtime_image_digest` is what the reconciler installs, and the builder refuses to run when the two disagree — so a release sets both from the same manifest, once. |
 | `TAMTREE_APP_BUILD_BUILDER_BIN` | `str` | — | The builder ships with the runtime, not with the product: a path to `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the worker image, shelled the way `helm` already is. |
 | `TAMTREE_APP_BUILD_BUILDKIT_ADDR` | `str` | — | Where the BuildKit daemon is. The build runs there, not in this worker — the worker holds the decision and waits. |
@@ -63,10 +63,12 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_LOG_LEVEL` | `str` | `info` |  |
 | `TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE` | `int` | `50` | P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of active polling triggers a workspace may register, and the floor on their poll interval — one tenant's chatty triggers must not starve another's. |
 | `TAMTREE_MAX_POLL_RESPONSE_BYTES` | `int` | `10485760` | SEC-E1 mirror: cap the poll response body the worker will read (10 MB). |
+| `TAMTREE_MAX_STEP_TIMEOUT_S` | `int` | `900` | L1: the longest one step may run. Save refuses a larger `timeout_s`; the engine clamps a flow stored before the ceiling existed. |
 | `TAMTREE_MAX_SUSPEND_S` | `float` | `604800` | §17.13 step suspension: the longest a step may wait for a callback or a poll (seconds). Refused at save above this, and capped again when a worker mints the resume token. Handed to `EngineSettings.max_suspend_s`. |
 | `TAMTREE_METRICS_PORT` | `int` | `0` | Prometheus `/metrics` is always served by the API (pull-based, local — no egress). The worker has no HTTP server of its own, so it starts a metrics server only when a port is set (0 ⇒ off). |
 | `TAMTREE_MIN_POLL_INTERVAL_MINUTES` | `int` | `1` |  |
 | `TAMTREE_MULTI_NODE` | `bool` | `False` | A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split). It refuses a `file://` object store at boot — a shared local volume can't back pods on different nodes, so multi-node requires `s3://`. |
+| `TAMTREE_OAUTH_STATE_TTL_S` | `int` | `600` | L2: how long an OAuth authorize may sit unfinished before its `state` is refused at the callback. Ten minutes covers a slow consent screen; an abandoned state should not stay redeemable indefinitely. |
 | `TAMTREE_OBJECT_STORE` (also `OBJECT_STORE`) | `str` | `file://.tamtree/objects` |  |
 | `TAMTREE_OTEL_EXPORTER_OTLP_ENDPOINT` (also `OTEL_EXPORTER_OTLP_ENDPOINT`) | `str` | — |  |
 | `TAMTREE_OTEL_SERVICE_NAME` (also `OTEL_SERVICE_NAME`) | `str` | `tamtree` |  |
@@ -76,6 +78,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_QDRANT_API_KEY` | `str` | — |  |
 | `TAMTREE_QDRANT_URL` | `str` | — | Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter stays unregistered and KBs use the built-in pgvector default. |
 | `TAMTREE_REDIS_URL` (also `REDIS_URL`) | `str` | `redis://localhost:6379/0` |  |
+| `TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR` | `int` | `10` | M4: sign-ups per client IP per hour, counted in Redis across replicas (none without Redis — fail-open, like the `/v1` key limiter). 0 turns it off. Invite redemptions count too: each one is an Argon2id hash. |
 | `TAMTREE_REGISTRY_PUBLIC_KEY` | `str` | — | The pinned Tamtree release public key the catalog index is verified against (catalog spec §02 §4) — raw Ed25519, base64. **Empty by default, and an empty key is a hard verification failure, not a bypass**: an instance that cannot verify shows nothing from the index and says why, because falling back to unverified catalog content is the one thing §02 §4 forbids. Set it to point at a mirror signed by a different key. |
 | `TAMTREE_REGISTRY_URL` | `str` | `https://registry.tamtree.dev/catalog-index.json` | Wave C (catalog federation): the instance default for the public catalog index. This is only a *default* — the feature is gated by the workspace setting `community_catalog_enabled`, never by the presence of this URL, so shipping a real default here turns nothing on. A workspace may point at its own mirror (`community_catalog_url`), which is how an air-gapped org gets a private catalog without us building one (catalog spec §01 §6). |
 | `TAMTREE_RESUME_IP_RATE_PER_MIN` | `int` | `120` | §17.13: callbacks one client address may send to the resume route per minute, across every token (0 = off). A per-token limit cannot bound a flood of made-up tokens; this does. It keys on the address uvicorn reports, which is only the caller's behind a proxy listed in `forwarded_allow_ips` — otherwise every callback shares the proxy's. |
@@ -92,7 +95,9 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_TEMPORAL_NAMESPACE_RUNS` | `str` | `tamtree-runs` |  |
 | `TAMTREE_TEMPORAL_NAMESPACE_SYSTEM` | `str` | `tamtree-system` |  |
 | `TAMTREE_THREADS_DATABASE_URL` | `str` | — | H1 / §10.3: the ai-worker thread-store connection — the dedicated `tamtree_threads` role that owns the `threads` schema. Only the ai-worker thread pool should ever hold this. Defaults to the admin URL for a single-superuser dev box (the schema owner can always reach it). |
+| `TAMTREE_WEBHOOK_MAX_BODY_BYTES` | `int` | `5242880` | M1: hard cap on one webhook delivery's body (live and test-capture ingress). Over this the route answers 413; a declared Content-Length is refused before a byte is read, and a streamed body is cut off at the cap. |
 | `TAMTREE_WIDGET_BUNDLE` | `str \| None` | — | P8.5 (WS6): the built embeddable widget IIFE (`@tamtree/widget` → `dist/tamtree-widget.iife.js`). When set (and the file exists) the API serves it at `GET /widget.js` so a customer's embed snippet has a real, cacheable source. Unset in dev/tests (build + point this at it to embed). |
+| `TAMTREE_WIDGET_MAX_RPM` | `int` | `600` | M2: requests per minute one widget serves across all its visitors — the ceiling above each visitor's own `rate_limit_rpm`. |
 | `TAMTREE_WIDGET_MAX_UPLOAD_BYTES` | `int` | `5242880` | P8.7 (WS6): hard cap on a single widget chat upload (untrusted channel, §6.8). Over this the upload endpoint returns 413 before storing a byte. |
 | `TAMTREE_WORKSPACE_EXPORT` | `bool` | `False` | OB2-D6: whether *workspaces* may name their own trace destination (`observability_connectors`, OB2-T11). Off by default, which preserves D7 exactly — on a self-hosted install nothing leaves the box unless the operator says so. Turning it on exports nothing by itself: it makes the connector surface available to workspace admins, who must then create and enable one, and the `workspace_observability_export` entitlement can still withhold it on a hosted plan. |
 | `TAMTREE_WS_MAX_CONCURRENT_HEAVY` | `int` | `4` |  |

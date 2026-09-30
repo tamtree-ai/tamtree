@@ -552,6 +552,91 @@ async def test_stream_allows_missing_origin_when_claim_matches_allowlist(stack: 
     assert resp.headers["content-type"].startswith("text/event-stream")
 
 
+# -- L4: one-use stream tickets ------------------------------------------------
+
+
+async def test_the_stream_opens_with_a_one_use_ticket(stack: Any, redis_client: Redis) -> None:
+    api, engine, ws, _runner, app = stack
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+        token = await _session(api, widget_id)
+        auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+        conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+        message = await api.post(
+            f"/v1/widgets/{widget_id}/message",
+            json={"conversation_id": conv.json()["conversation_id"], "content": "ping"},
+            headers=auth,
+        )
+        run_id = message.json()["run_id"]
+
+        minted = await api.post(
+            f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": run_id}, headers=auth
+        )
+        assert minted.status_code == 201, minted.text
+        ticket = minted.json()["ticket"]
+        assert ticket.startswith("st_") and minted.json()["expires_in"] == 60
+
+        params = {"run_id": run_id, "ticket": ticket}
+        first = await api.get(
+            f"/v1/widgets/{widget_id}/stream", params=params, headers={"Origin": ORIGIN}
+        )
+        assert first.status_code == 200, first.text
+        replayed = await api.get(
+            f"/v1/widgets/{widget_id}/stream", params=params, headers={"Origin": ORIGIN}
+        )
+        assert replayed.status_code == 401  # single use
+
+        # The session token is not a ticket, and a ticket is not a session token.
+        as_ticket = await api.get(
+            f"/v1/widgets/{widget_id}/stream",
+            params={"run_id": run_id, "ticket": token},
+            headers={"Origin": ORIGIN},
+        )
+        assert as_ticket.status_code == 401
+        as_token = await api.post(
+            f"/v1/widgets/{widget_id}/conversation",
+            headers={"Origin": ORIGIN, "Authorization": f"Bearer {ticket}"},
+        )
+        assert as_token.status_code == 401
+        await asyncio.sleep(0)
+    finally:
+        app.state.rate_limiter = None
+
+
+async def test_a_ticket_is_bound_to_its_run(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+    # No ticket for a run this visitor never started.
+    refused = await api.post(
+        f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": str(uuid.uuid4())}, headers=auth
+    )
+    assert refused.status_code == 404
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conv.json()["conversation_id"], "content": "ping"},
+        headers=auth,
+    )
+    run_id = message.json()["run_id"]
+    ticket = (
+        await api.post(
+            f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": run_id}, headers=auth
+        )
+    ).json()["ticket"]
+    elsewhere = await api.get(
+        f"/v1/widgets/{widget_id}/stream",
+        params={"run_id": str(uuid.uuid4()), "ticket": ticket},
+        headers={"Origin": ORIGIN},
+    )
+    assert elsewhere.status_code == 401
+    await asyncio.sleep(0)
+
+
 # -- per-widget rate limit ----------------------------------------------------
 
 
@@ -582,6 +667,64 @@ async def test_message_rate_limited_per_widget(stack: Any, redis_client: Redis) 
         await asyncio.sleep(0)  # let any started workflow settle
     finally:
         app.state.rate_limiter = None
+
+
+async def test_session_mint_is_limited_per_ip(stack: Any, redis_client: Redis) -> None:
+    """M2: fresh visitor ids cannot reset the budget, because minting one is
+    itself counted per (widget, client IP)."""
+    from tamtree_server.widget_runtime import WIDGET_SESSION_RPM
+
+    api, engine, ws, _runner, app = stack
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+        statuses = [
+            (
+                await api.post(
+                    f"/v1/widgets/{widget_id}/session", json={}, headers={"Origin": ORIGIN}
+                )
+            ).status_code
+            for _ in range(WIDGET_SESSION_RPM + 1)
+        ]
+        assert statuses[:-1] == [201] * WIDGET_SESSION_RPM
+        assert statuses[-1] == 429
+    finally:
+        app.state.rate_limiter = None
+
+
+async def test_a_widget_has_a_ceiling_across_visitors(
+    stack: Any, redis_client: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2: two visitors each inside their own budget still meet the widget's."""
+    api, engine, ws, _runner, app = stack
+    monkeypatch.setenv("TAMTREE_WIDGET_MAX_RPM", "1")
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    saved_settings = getattr(app.state, "settings", None)
+    app.state.settings = None  # read the ceiling from the environment
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN], rate_limit_rpm=5)
+        results = []
+        for visitor in ("first-visitor", "second-visitor"):
+            minted = await api.post(
+                f"/v1/widgets/{widget_id}/session",
+                json={"visitor_id": visitor},
+                headers={"Origin": ORIGIN},
+            )
+            auth = {"Origin": ORIGIN, "Authorization": f"Bearer {minted.json()['token']}"}
+            conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+            message = await api.post(
+                f"/v1/widgets/{widget_id}/message",
+                json={"conversation_id": conv.json()["conversation_id"], "content": "hi"},
+                headers=auth,
+            )
+            results.append(message.status_code)
+        assert results == [202, 429]
+        await asyncio.sleep(0)
+    finally:
+        app.state.rate_limiter = None
+        app.state.settings = saved_settings
 
 
 # -- P8.6 security: no secret / internal strings in any widget-served payload --
@@ -704,7 +847,7 @@ async def test_upload_rejects_disallowed_type(stack: Any) -> None:
 
 async def test_upload_rejects_over_size_cap(stack: Any) -> None:
     api, engine, ws, _runner, app = stack
-    app.state.settings = type("S", (), {"widget_max_upload_bytes": 16})()
+    app.state.settings = type("S", (), {"widget_max_upload_bytes": 16, "widget_max_rpm": 600})()
     try:
         flow_id = await _crew_flow(api)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])

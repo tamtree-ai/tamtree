@@ -762,7 +762,7 @@ async def test_upload_rejects_disallowed_type(stack: Any) -> None:
 
 async def test_upload_rejects_over_size_cap(stack: Any) -> None:
     api, engine, ws, _runner, app = stack
-    app.state.settings = type("S", (), {"widget_max_upload_bytes": 16})()
+    app.state.settings = type("S", (), {"widget_max_upload_bytes": 16, "widget_max_rpm": 600})()
     try:
         flow_id = await _crew_flow(api)
         widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])

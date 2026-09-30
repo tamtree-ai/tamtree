@@ -120,6 +120,10 @@ async def stack(
 
     crypto = EnvelopeCrypto(bytes(range(32)))
     configure_credentials(engine=app_engine, crypto=crypto)
+    # The envelope provider registers at discovery only once credentials are
+    # configured, so the app gets a registry discovered after that.
+    app_registry = PluginRegistry()
+    app_registry.discover()
     object_store = InMemoryObjectStore()
     worker_ctx = RuntimeContext(
         registry=registry,
@@ -132,7 +136,7 @@ async def stack(
     app = create_app(
         V1Deps(
             db=engine_role_engine,
-            registry=registry,
+            registry=app_registry,
             workspace_id=str(uuid.uuid4()),
             temporal=temporal_env.client,
             events=RedisRunEventStream(redis_client),

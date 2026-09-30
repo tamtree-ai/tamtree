@@ -12,7 +12,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
-from tamtree_plugin_sdk.http_client import DEFAULT_MAX_RESPONSE_BYTES
+from tamtree_plugin_sdk.http_client import DEFAULT_MAX_RESPONSE_BYTES, PinnedEgressTransport
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
@@ -97,12 +97,17 @@ async def _open_session(
     *,
     http_client: httpx.AsyncClient | None = None,
     headers: dict[str, str] | None = None,
+    block_private: bool = True,
 ) -> AsyncIterator[ClientSession]:
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, read=300.0),
         follow_redirects=False,
         headers=headers or None,
+        # M5: an MCP server URL is user-supplied, so every request the session
+        # makes gets the SafeHttpClient egress policy — resolved, checked
+        # against the private ranges, and dialled at the checked address.
+        transport=PinnedEgressTransport(block_private=block_private),
     )
     try:
         async with (
@@ -121,10 +126,13 @@ async def list_remote_tools(
     *,
     http_client: httpx.AsyncClient | None = None,
     headers: dict[str, str] | None = None,
+    block_private: bool = True,
 ) -> list[dict[str, Any]]:
     endpoint = assert_https_mcp_url(url)
     try:
-        async with _open_session(endpoint, http_client=http_client, headers=headers) as session:
+        async with _open_session(
+            endpoint, http_client=http_client, headers=headers, block_private=block_private
+        ) as session:
             listed = await session.list_tools()
             return [tool_snapshot(tool) for tool in listed.tools]
     except BaseExceptionGroup as error:
@@ -148,9 +156,11 @@ class McpHttpToolRuntime:
         *,
         http_client: httpx.AsyncClient | None = None,
         auth_resolver: AuthResolver | None = None,
+        block_private: bool = True,
     ) -> None:
         self._http_client = http_client
         self._auth_resolver = auth_resolver
+        self._block_private = block_private
 
     async def execute(
         self,
@@ -183,7 +193,10 @@ class McpHttpToolRuntime:
         payload = {key: value for key, value in input.items() if not key.startswith("__")}
         try:
             async with _open_session(
-                endpoint, http_client=self._http_client, headers=headers or None
+                endpoint,
+                http_client=self._http_client,
+                headers=headers or None,
+                block_private=self._block_private,
             ) as session:
                 response = await session.call_tool(str(mcp_tool_name), payload)
         except (BaseExceptionGroup, ValueError, httpx.HTTPError) as error:

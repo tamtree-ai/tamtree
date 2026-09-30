@@ -719,7 +719,13 @@ async def _seed_published_pipeline(engine: AsyncEngine, workspace_id: str, name:
     return flow_id
 
 
-async def _issue_api_key(engine: AsyncEngine, workspace_id: str) -> str:
+async def _issue_api_key(
+    engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    scopes: tuple[str, ...] = ("run:flow",),
+    rate_limit_rpm: int | None = None,
+) -> str:
     token, prefix, key_hash = generate_api_key(workspace_id)
     async with engine.begin() as conn:
         await conn.execute(
@@ -727,10 +733,16 @@ async def _issue_api_key(engine: AsyncEngine, workspace_id: str) -> str:
         )
         await conn.execute(
             text(
-                "INSERT INTO api_keys (workspace_id, name, key_hash, prefix)"
-                " VALUES (:ws, 'mcp', :hash, :prefix)"
+                "INSERT INTO api_keys (workspace_id, name, key_hash, prefix, scopes,"
+                " rate_limit_rpm) VALUES (:ws, 'mcp', :hash, :prefix, :scopes, :rpm)"
             ),
-            {"ws": workspace_id, "hash": key_hash, "prefix": prefix},
+            {
+                "ws": workspace_id,
+                "hash": key_hash,
+                "prefix": prefix,
+                "scopes": list(scopes),
+                "rpm": rate_limit_rpm,
+            },
         )
     return token
 
@@ -922,3 +934,66 @@ async def test_mcp_revoked_key_rejected(tools_app: FastAPI, admin_engine: AsyncE
         )
     response = await _post_mcp(tools_app, token, _MCP_INIT)
     assert response.status_code == 401
+
+
+# -- H4 / M3: the MCP mount honours the key's scopes and limits -------------------
+
+
+@pytest.mark.asyncio
+async def test_mcp_key_without_run_flow_sees_and_runs_nothing(
+    tools_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """H4: a `read:runs` key could execute published flows through MCP. Now it
+    lists no tools, and a call by name is refused as an MCP error payload (the
+    session survives), with no run created."""
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_published_pipeline(admin_engine, ws, "delta")
+    reader = await _issue_api_key(admin_engine, ws, scopes=("read:runs",))
+    before = await _ws_run_count(admin_engine, ws)
+
+    listed = await _mcp_op(tools_app, reader, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert listed["tools"] == []
+    called = await _mcp_op(
+        tools_app,
+        reader,
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": f"flow_delta_{flow_id[:8]}", "arguments": {"input": {}}},
+        },
+    )
+    assert "lacks the 'run:flow' scope" in json.dumps(called), called
+    assert await _ws_run_count(admin_engine, ws) == before
+
+
+@pytest.mark.asyncio
+async def test_mcp_admin_key_sees_the_tools(tools_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    ws = await _seed_workspace(admin_engine)
+    await _seed_published_pipeline(admin_engine, ws, "epsilon")
+    admin = await _issue_api_key(admin_engine, ws, scopes=("admin",))
+    result = await _mcp_op(tools_app, admin, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert any("epsilon" in tool["name"] for tool in result["tools"]), result
+
+
+@pytest.mark.asyncio
+async def test_mcp_enforces_the_key_rate_limit(
+    tools_app: FastAPI, admin_engine: AsyncEngine
+) -> None:
+    """M3: the key's P9.7 limits apply on `/v1/mcp` with `/v1`'s 429 envelope."""
+    from tamtree_server.ratelimit import RateLimited
+
+    class _AlwaysLimited:
+        async def admit(self, limits: Any) -> Any:
+            raise RateLimited("rate_limited", "slow down", retry_after_s=5)
+
+    ws = await _seed_workspace(admin_engine)
+    token = await _issue_api_key(admin_engine, ws, rate_limit_rpm=1)
+    tools_app.state.rate_limiter = _AlwaysLimited()
+    try:
+        response = await _post_mcp(tools_app, token, _MCP_INIT)
+    finally:
+        tools_app.state.rate_limiter = None
+    assert response.status_code == 429, response.text
+    assert response.json()["error"]["code"] == "rate_limited"
+    assert response.json()["error"]["detail"] == {"retry_after_s": 5}

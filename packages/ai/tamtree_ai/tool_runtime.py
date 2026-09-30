@@ -35,13 +35,18 @@ class CompositeToolRuntime:
         http_client: Any | None = None,
         native_runtimes: dict[str, ToolRuntime] | None = None,
         mcp_auth_resolver: AuthResolver | None = None,
+        mcp_block_private: bool = True,
     ) -> None:
         self._subprocess = code_runtime
         # Injected rather than imported: the curated runtime lives in
         # `tamtree_nodes`, which this package may not depend on (§20.2). The
         # host resolves it out of the plugin registry and passes it in.
         self._curated = curated_runtime
-        self._mcp = McpHttpToolRuntime(http_client=http_client, auth_resolver=mcp_auth_resolver)
+        self._mcp = McpHttpToolRuntime(
+            http_client=http_client,
+            auth_resolver=mcp_auth_resolver,
+            block_private=mcp_block_private,  # M5: the deployment's egress posture
+        )
         self._idempotency_factory = idempotency_factory
         # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
         self._native = dict(native_runtimes or {})

@@ -517,3 +517,64 @@ async def test_a_nonsense_cap_is_refused_rather_than_treated_as_unbounded() -> N
     for limit in (0, -1):
         with pytest.raises(ValueError, match="must be positive"):
             await get_bounded(client, "http://public.example/big", max_bytes=limit)
+
+
+# -- M5: PinnedEgressTransport, the same policy for clients a library drives ---
+
+
+class _Recorder(httpx.AsyncBaseTransport):
+    def __init__(self) -> None:
+        self.seen: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        return httpx.Response(200, request=request)
+
+
+@pytest.mark.asyncio
+async def test_pinned_transport_refuses_a_name_resolving_to_a_private_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk.http_client import PinnedEgressTransport
+
+    async def fake_resolve(host: str, port: int) -> list[tuple[socket.AddressFamily, str]]:
+        return [(socket.AF_INET, "169.254.169.254")]
+
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
+    inner = _Recorder()
+    async with httpx.AsyncClient(transport=PinnedEgressTransport(inner=inner)) as client:
+        with pytest.raises(EgressPolicyError, match="blocked"):
+            await client.get("https://mcp.attacker.test/mcp")
+    assert inner.seen == []
+
+
+@pytest.mark.asyncio
+async def test_pinned_transport_dials_the_checked_address_under_the_real_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk.http_client import PinnedEgressTransport
+
+    async def fake_resolve(host: str, port: int) -> list[tuple[socket.AddressFamily, str]]:
+        return [(socket.AF_INET, "93.184.216.34")]
+
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
+    inner = _Recorder()
+    async with httpx.AsyncClient(transport=PinnedEgressTransport(inner=inner)) as client:
+        await client.get("https://mcp.example.test/mcp")
+    [request] = inner.seen
+    assert request.url.host == "93.184.216.34"
+    assert request.headers["host"] == "mcp.example.test"
+    assert request.extensions["sni_hostname"] == "mcp.example.test"
+
+
+@pytest.mark.asyncio
+async def test_pinned_transport_allows_private_when_the_deployment_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk.http_client import PinnedEgressTransport
+
+    inner = _Recorder()
+    transport = PinnedEgressTransport(block_private=False, inner=inner)
+    async with httpx.AsyncClient(transport=transport) as client:
+        await client.get("http://127.0.0.1:8765/mcp")
+    assert inner.seen[0].url.host == "127.0.0.1"

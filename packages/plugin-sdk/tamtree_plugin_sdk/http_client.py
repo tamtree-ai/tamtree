@@ -20,6 +20,7 @@ import httpx
 __all__ = [
     "DEFAULT_MAX_RESPONSE_BYTES",
     "EgressPolicyError",
+    "PinnedEgressTransport",
     "ResponseTooLargeError",
     "SafeHttpClient",
     "check_egress_host",
@@ -169,6 +170,50 @@ async def check_egress_host(
         raise EgressPolicyError(f"host {host!r} is not on the egress allowlist")
     addresses = await _resolve_host(host, port)
     _check_resolved(host, addresses, block_private=block_private)
+
+
+class PinnedEgressTransport(httpx.AsyncBaseTransport):
+    """`SafeHttpClient`'s per-request policy as an httpx transport (M5).
+
+    For clients a library builds and drives itself — the MCP SDK's
+    streamable-HTTP client takes an ``httpx.AsyncClient`` and never calls
+    ``SafeHttpClient``. Every request (so every redirect hop and every
+    reconnect, too) is resolved, checked against the private ranges and the
+    allowlist, and dialled at the checked IP, with the real hostname kept for
+    the Host header, SNI and certificate verification.
+    """
+
+    def __init__(
+        self,
+        *,
+        block_private: bool = True,
+        egress_allowlist: list[str] | None = None,
+        inner: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._block_private = block_private
+        self._allowlist = list(egress_allowlist or [])
+        self._inner = inner or httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.scheme not in _ALLOWED_SCHEMES:
+            raise EgressPolicyError(f"unsupported URL scheme {url.scheme!r}")
+        host = url.host
+        if not host:
+            raise EgressPolicyError("URL must include a host")
+        if not _host_allowed(host, self._allowlist):
+            raise EgressPolicyError(f"host {host!r} is not on the egress allowlist")
+        port = url.port or (443 if url.scheme == "https" else 80)
+        addresses = await _resolve_host(host, port)
+        pinned_ip = _check_resolved(host, addresses, block_private=self._block_private)
+        # The Host header was fixed when the request was built from the real
+        # URL, so only the dial target moves.
+        request.url = url.copy_with(host=pinned_ip)
+        request.extensions = {**request.extensions, "sni_hostname": host}
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
 
 
 async def _read_bounded(response: httpx.Response, max_bytes: int) -> bytes:

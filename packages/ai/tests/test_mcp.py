@@ -103,8 +103,11 @@ async def test_mcp_runtime_refuses_an_oversized_result() -> None:
 async def test_mcp_runtime_injects_resolved_auth_headers() -> None:
     captured: dict[str, Any] = {}
 
-    def _fake_open(url: str, *, http_client: Any = None, headers: Any = None) -> Any:
+    def _fake_open(
+        url: str, *, http_client: Any = None, headers: Any = None, block_private: bool = True
+    ) -> Any:
         captured["headers"] = headers
+        captured["block_private"] = block_private
         cm = AsyncMock()
         session = AsyncMock()
         session.call_tool.return_value = type(
@@ -137,6 +140,7 @@ async def test_mcp_runtime_injects_resolved_auth_headers() -> None:
         )
     assert result.ok is True
     assert captured["headers"] == {"Authorization": "Bearer secret-token"}
+    assert captured["block_private"] is True  # M5: the runtime dials through the policy
 
 
 async def test_composite_runtime_deduplicates_side_effects() -> None:

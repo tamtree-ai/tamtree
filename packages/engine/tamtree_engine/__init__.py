@@ -27,6 +27,7 @@ from tamtree_engine.graph import (
     FlowValidationError,
     StepOutcome,
     ValidationIssue,
+    check_step_timeouts,
     compute_execution_order,
     data_edges,
     partial_run_nodes,
@@ -135,6 +136,7 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP
 from tamtree_engine.runtime import (
     ALL_TASK_QUEUES,
+    MAX_STEP_TIMEOUT_S,
     NAMESPACE_RUNS,
     NAMESPACE_SYSTEM,
     TQ_CREW,
@@ -201,6 +203,7 @@ __version__ = "0.1.0.dev0"
 __all__ = [
     "ALL_TASK_QUEUES",
     "MAX_NESTING_DEPTH",
+    "MAX_STEP_TIMEOUT_S",
     "NAMESPACE_RUNS",
     "NAMESPACE_SYSTEM",
     "PER_ITEM_RUN_CAP",
@@ -375,6 +378,7 @@ __all__ = [
     "step_output_key",
     "tool_calls_key",
     "trigger_input_key",
+    "check_step_timeouts",
     "validate_flow",
     "validate_transition",
 ]

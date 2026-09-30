@@ -1249,7 +1249,14 @@ class PipelineActivities:
             role=role,
             wait_seconds=_wait_seconds(node) if node.type in WAIT_NODE_TYPES else 0.0,
             wait_until=_wait_until(node) if node.type in WAIT_NODE_TYPES else "",
-            timeout_s=node.settings.timeout_s,
+            # L1: clamped here, in the activity, so the workflow schedules from
+            # history alone. Save refuses a larger value; this catches a flow
+            # stored before the ceiling existed, or one lowered since.
+            timeout_s=(
+                min(node.settings.timeout_s, self._ctx.settings.max_step_timeout_s)
+                if node.settings.timeout_s
+                else None
+            ),
             retry_on_fail=node.settings.retry_on_fail,
             max_retries=node.settings.max_retries,
             on_error=node.settings.on_error,

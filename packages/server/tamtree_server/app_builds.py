@@ -32,6 +32,7 @@ column is nullable at all.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import shlex
@@ -161,6 +162,10 @@ class AppBuildOutcome:
     scan_status: str | None = None
     sbom: bytes | None = None
     reason: str | None = None
+    #: D16-M3: the builder ran past our clock and was killed. Still ours on a
+    #: first overrun, so `reason` stays `None`; `build()` counts these and fails
+    #: the version once it has overrun `app_build_max_timeouts` times.
+    timed_out: bool = False
 
 
 @runtime_checkable
@@ -254,16 +259,24 @@ class SubprocessAppImageBuilder:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(json.dumps(payload).encode()),
-                    timeout=self._timeout_s,
-                )
-            except (TimeoutError, OSError) as error:
+            except OSError as error:
                 # The builder itself failing to run is *ours*, not the App's —
                 # reported as an outcome with no reason the publisher would be
                 # asked to act on, so the caller can tell the two apart.
                 logger.warning("app build could not be started: %s", error)
                 return AppBuildOutcome(ok=False, reason=None)
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(json.dumps(payload).encode()),
+                    timeout=self._timeout_s,
+                )
+            except TimeoutError:
+                # D16-M3: `wait_for` cancels `communicate()`, not the child. Left
+                # running, it may still push after the version is requeued and a
+                # second builder is started beside it — so kill and reap it here.
+                await _kill(process)
+                logger.warning("app build ran past %ss and was killed", self._timeout_s)
+                return AppBuildOutcome(ok=False, reason=None, timed_out=True)
             if stderr:
                 logger.info("app build output:\n%s", stderr.decode(errors="replace")[-4000:])
             try:
@@ -279,6 +292,15 @@ class SubprocessAppImageBuilder:
             sbom=sbom,
             reason=result.get("reason"),
         )
+
+
+async def _kill(process: asyncio.subprocess.Process) -> None:
+    """Kill and reap a child `wait_for` gave up on. `ProcessLookupError` is the
+    child having exited between the timeout and the kill, which is the outcome
+    we wanted anyway."""
+    with contextlib.suppress(ProcessLookupError):
+        process.kill()
+    await process.wait()
 
 
 @runtime_checkable
@@ -336,11 +358,18 @@ class SubprocessImageReaper:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+        except OSError as error:
+            logger.warning("app image GC could not be started: %s", error)
+            return 0
+        try:
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(json.dumps(payload).encode()), timeout=self._timeout_s
             )
-        except (TimeoutError, OSError) as error:
-            logger.warning("app image GC could not be started: %s", error)
+        except TimeoutError:
+            # D16-M3, same as the builder: the next tick must not find the last
+            # one's GC still deleting beside it.
+            await _kill(process)
+            logger.warning("app image GC ran past %ss and was killed", self._timeout_s)
             return 0
         if stderr:
             logger.info("app image GC output:\n%s", stderr.decode(errors="replace")[-2000:])
@@ -489,6 +518,21 @@ class PgAppBuildReconciler:
 
         outcome = await self._builder.build(plan, context)
         if not outcome.ok:
+            if outcome.timed_out:
+                # D16-M3: an overrun is ours the first times — a slow BuildKit —
+                # and the tree's once it keeps happening, or a dependency whose
+                # install hangs would cycle this version forever.
+                timeouts = await self._count_timeout(workspace_id, version_id)
+                if timeouts >= self._settings.app_build_max_timeouts:
+                    reason = (
+                        f"the build did not finish within {self._settings.app_build_timeout_s}s"
+                        f" on {timeouts} attempts — a package whose install hangs is the"
+                        " usual cause"
+                    )
+                    await self._write(workspace_id, version_id, status=STATUS_FAILED, reason=reason)
+                    return AppBuildResult(
+                        version_id=version_id, status=STATUS_FAILED, reason=reason
+                    )
             if outcome.reason is None:
                 # The builder could not run at all — ours. Put the version back
                 # in the queue rather than failing a publish for it.
@@ -757,6 +801,21 @@ class PgAppBuildReconciler:
                     "built": built,
                 },
             )
+
+    async def _count_timeout(self, workspace_id: str, version_id: str) -> int:
+        """Record one more overrun against this version, and answer the total.
+        `build_timeouts` is in the engine role's column grant (D16-M3)."""
+        async with self._scoped(workspace_id) as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "UPDATE app_versions SET build_timeouts = build_timeouts + 1"
+                        " WHERE id = CAST(:id AS uuid) RETURNING build_timeouts"
+                    ),
+                    {"id": version_id},
+                )
+            ).first()
+        return int(row.build_timeouts) if row is not None else 0
 
     async def _store_sbom(self, plan: AppBuildPlan, sbom: bytes | None) -> str | None:
         if not sbom or self._object_store is None:

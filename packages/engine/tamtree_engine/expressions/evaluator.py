@@ -570,14 +570,20 @@ def _check_budget(op: type[ast.operator], left: Any, right: Any) -> None:
             length = _length(sequence)
             if length is not None and _is_int(count) and length * count > MAX_SEQUENCE_LEN:
                 raise _too_big()
-        if _is_int(left) and _is_int(right):
-            if abs(left).bit_length() + abs(right).bit_length() > MAX_INT_BITS:
-                raise _too_big()
+        if (
+            _is_int(left)
+            and _is_int(right)
+            and abs(left).bit_length() + abs(right).bit_length() > MAX_INT_BITS
+        ):
+            raise _too_big()
     elif op is ast.Add:
         left_len, right_len = _length(left), _length(right)
-        if left_len is not None and right_len is not None:
-            if left_len + right_len > MAX_SEQUENCE_LEN:
-                raise _too_big()
+        if (
+            left_len is not None
+            and right_len is not None
+            and left_len + right_len > MAX_SEQUENCE_LEN
+        ):
+            raise _too_big()
 
 
 def _check_call_budget(func: Any, args: list[Any], kwargs: dict[str, Any]) -> None:

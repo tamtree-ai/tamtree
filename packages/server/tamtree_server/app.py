@@ -23,8 +23,8 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy.exc import DBAPIError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
@@ -684,7 +684,14 @@ async def _malformed_value_handler(request: Request, exc: Exception) -> JSONResp
     because the value may as easily be in the body as in the path.
     """
     orig = getattr(exc, "orig", None)
-    if getattr(orig, "sqlstate", None) != _INVALID_TEXT_REPRESENTATION:
+    # Two shapes of one mistake. A cast Postgres evaluates itself raises 22P02.
+    # But asyncpg encodes a parameter it has typed as `uuid` on the client,
+    # before Postgres sees it, and raises the *generic* `asyncpg.DataError` for
+    # that — exactly that class, where every server-side data exception gets a
+    # specific subclass. Matched by name because asyncpg ships no type stubs.
+    cause = type(getattr(orig, "__cause__", None))
+    client_side = (cause.__module__, cause.__name__) == ("asyncpg.exceptions", "DataError")
+    if not client_side and getattr(orig, "sqlstate", None) != _INVALID_TEXT_REPRESENTATION:
         raise exc
     return ApiError(
         422,

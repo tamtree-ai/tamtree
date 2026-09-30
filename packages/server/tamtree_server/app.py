@@ -179,6 +179,35 @@ def _mount_spa(app: FastAPI) -> None:
         return FileResponse(index_file)  # client-side routing → index.html
 
 
+#: L3: framing is locked to the studio's own origin everywhere except the widget
+#: surface, whose iframe embed exists to be framed by customer sites.
+_FRAMEABLE_PREFIX = "/widget/"
+
+
+def _add_security_headers(app: FastAPI) -> None:
+    """L3: baseline response headers, for deployments without an edge proxy
+    that adds them (Caddy does in the shipped Compose). `setdefault`, so a
+    route — or a proxy-aware deployment's own middleware — that sets one wins.
+    HSTS only when the public URL is https: on plain HTTP it would be ignored
+    by browsers at best and pin a dev hostname at worst."""
+    hsts = Settings().public_url.lower().startswith("https://")
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        headers = response.headers
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if not request.url.path.startswith(_FRAMEABLE_PREFIX):
+            headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
+            headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        if hsts:
+            headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        return response
+
+
 def _mount_widget(app: FastAPI) -> None:
     """P8.5 (WS6): serve the embeddable widget bundle + a hosted iframe page.
 
@@ -601,6 +630,8 @@ def create_app(
             response.headers["Access-Control-Max-Age"] = "600"
         return response
 
+    _add_security_headers(app)  # L3, outermost: every response, errors included
+
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
         return exc.response()
@@ -644,6 +675,7 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(webhook_router)
+    _add_security_headers(app)  # L3
 
     @app.exception_handler(ApiError)
     async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:

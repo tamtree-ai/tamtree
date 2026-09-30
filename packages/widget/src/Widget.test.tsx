@@ -46,6 +46,7 @@ function mockApi(config: WidgetConfig = CONFIG): void {
       if (url.endsWith('/conversation')) return json({ conversation_id: 'conv-1' });
       if (url.endsWith('/message')) return json({ run_id: 'run-1', token: null });
       if (url.endsWith('/cancel')) return json({ status: 'cancelled' });
+      if (url.endsWith('/stream-ticket')) return json({ ticket: 'st_test', expires_in: 60 });
       if (url.endsWith('/upload')) {
         return json({
           id: 'att-1',
@@ -120,7 +121,9 @@ describe('Widget chat (P8.2)', () => {
     await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
     const source = MockEventSource.instances[0];
     expect(source.url).toContain('/v1/widgets/w-1/stream');
-    expect(source.url).toContain('token=vt_test');
+    // L4: a one-use stream ticket, never the 7-day session token, in the URL.
+    expect(source.url).toContain('ticket=st_test');
+    expect(source.url).not.toContain('vt_test');
     expect(source.url).toContain('run_id=run-1');
 
     source.emit('token', { event: 'token', delta: 'It ships ' });

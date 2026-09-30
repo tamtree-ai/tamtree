@@ -49,6 +49,16 @@ The **React** variant mounts the same loader from a component; the **iframe**
 variant embeds a first-party hosted page (`/widget/<widget-id>/embed`) for hosts
 that can't run arbitrary scripts.
 
+!!! tip "The iframe variant is the security-recommended embed"
+    The script and React variants run the widget's code **inside your page's
+    origin**: whatever `widget.js` does, it does with your page's cookies, DOM
+    and storage. If the Tamtree host or its build pipeline were ever
+    compromised, every site embedding the script would be too. The iframe
+    variant runs in the Tamtree host's own origin, so the browser keeps it
+    apart from your page. Prefer it wherever its fixed frame fits your layout.
+    The script embed also trusts `data-api-base` as written in your page;
+    that is inherent to script embeds.
+
 The widget bundle is served by the API at `GET /widget.js` (built from
 `@tamtree/widget`); the production image builds and serves it automatically.
 
@@ -57,12 +67,24 @@ The widget bundle is served by the API at `GET /widget.js` (built from
 - **Origin allowlist (SEC-E4).** A visitor session is only minted for a request
   whose `Origin` is on the widget's allowlist; the message and stream endpoints
   re-check the origin against the session token on every connect. The iframe
-  variant is served from your Tamtree host, so add that host's origin (or `*`)
-  to the allowlist for it.
+  variant is served from your Tamtree host, so add that host's origin to the
+  allowlist for it. `*` (any site) is accepted on a self-hosted deployment
+  but refused on hosted Tamtree.
 - **Visitor tokens.** `POST /v1/widgets/{id}/session` mints a short-lived,
   HMAC-signed `vt_` token bound to `{widget, visitor, workspace, origin}` — not a
   full API key. Because auth is header/token-based (not cookies), no
   third-party-cookie handling is involved.
+- **Stream tickets.** `EventSource` cannot send an `Authorization` header, so
+  the widget never puts its `vt_` token in the stream URL. It first exchanges
+  the token, as a header, at `POST /v1/widgets/{id}/stream-ticket` for a
+  one-use ticket that is valid for 60 seconds and bound to one run. A ticket
+  that ends up in a proxy or CDN log is worthless by the time anyone reads it.
+  When the connection drops, the widget fetches a fresh ticket and resumes
+  where it left off.
+- **Rate limits.** Each visitor has a per-minute message budget (the widget's
+  `rate_limit_rpm`). Minting sessions is limited per client IP, so a new
+  visitor id does not reset that budget, and every widget also has a ceiling
+  across all its visitors (`TAMTREE_WIDGET_MAX_RPM`).
 - **No secrets in any payload.** The public config, bundle, and stream carry no
   workspace secrets; markdown is rendered through an allowlist sanitizer.
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { RegisterPage, authErrorMessage } from './RegisterPage';
@@ -51,6 +51,26 @@ describe('RegisterPage invite flow', () => {
     mount('/register');
     expect(screen.getByText('Create your workspace')).toBeTruthy();
     expect(screen.queryByText(/joining an existing workspace/i)).toBeNull();
+  });
+
+  it('takes the invite token out of the address bar once read (L5)', async () => {
+    function Probe() {
+      const location = useLocation();
+      return <output data-testid="location">{location.pathname + location.search}</output>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/register?invite=tti_tok&ref=mail']}>
+          <RegisterPage />
+          <Probe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/register?ref=mail'),
+    );
+    expect(screen.getByText('Accept your invite')).toBeTruthy(); // still an invite signup
   });
 
   it('sends invite_token with the registration', async () => {

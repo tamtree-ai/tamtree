@@ -376,6 +376,70 @@ def verify_visitor_token(secret: str, token: str) -> VisitorClaims | None:
         return None
 
 
+# L4: `EventSource` cannot set a header, so the stream is opened with a ticket
+# in the query string rather than the 7-day `vt_` token — whatever lands in a
+# proxy or CDN log is then good for one run's stream, for a minute, once.
+STREAM_TICKET_SCHEME = "st"
+STREAM_TICKET_AUD = "widget-stream"
+STREAM_TICKET_TTL_S = 60
+
+
+@dataclass(frozen=True)
+class StreamTicket:
+    visitor: VisitorClaims
+    run_id: str
+    ticket_id: str
+
+
+def mint_stream_ticket(secret: str, visitor: VisitorClaims, run_id: str) -> str:
+    """`st_<jwt>`: the visitor's bindings plus one run, a nonce, and 60 s."""
+    now = int(time.time())
+    claims = {
+        "widget_id": visitor.widget_id,
+        "visitor_id": visitor.visitor_id,
+        "workspace_id": visitor.workspace_id,
+        "origin": visitor.origin,
+        "run_id": run_id,
+        "jti": secrets.token_urlsafe(12),
+        "iss": VISITOR_ISS,
+        "aud": STREAM_TICKET_AUD,
+        "iat": now,
+        "exp": now + STREAM_TICKET_TTL_S,
+    }
+    return f"{STREAM_TICKET_SCHEME}_{jwt.encode(claims, secret, algorithm=JWT_ALG)}"
+
+
+def verify_stream_ticket(secret: str, ticket: str) -> StreamTicket | None:
+    """Decode an `st_` ticket (signature, `iss`, the stream audience — so a
+    `vt_` token can never pass as one, nor one as a `vt_` — and expiry).
+    Single use is the route's job; it needs Redis."""
+    prefix = f"{STREAM_TICKET_SCHEME}_"
+    if not ticket.startswith(prefix):
+        return None
+    try:
+        decoded = jwt.decode(
+            ticket[len(prefix) :],
+            secret,
+            algorithms=[JWT_ALG],
+            issuer=VISITOR_ISS,
+            audience=STREAM_TICKET_AUD,
+        )
+        return StreamTicket(
+            visitor=VisitorClaims(
+                widget_id=str(decoded["widget_id"]),
+                visitor_id=str(decoded["visitor_id"]),
+                workspace_id=str(decoded["workspace_id"]),
+                origin=str(decoded["origin"]),
+                issued_at=int(decoded["iat"]),
+                expires_at=int(decoded["exp"]),
+            ),
+            run_id=str(decoded["run_id"]),
+            ticket_id=str(decoded["jti"]),
+        )
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        return None
+
+
 def visitor_token_needs_refresh(claims: VisitorClaims) -> bool:
     """SEC-E4 rolling refresh: true once the token is past 50 % of its TTL."""
     return int(time.time()) >= claims.issued_at + (claims.expires_at - claims.issued_at) // 2

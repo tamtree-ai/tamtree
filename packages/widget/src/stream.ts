@@ -33,16 +33,32 @@ export interface FollowRunOptions {
   onTerminal?: () => void;
 }
 
-export function followRun(url: string, options: FollowRunOptions): RunFollower {
-  const source = new EventSource(url);
+/** How many times in a row a stream is reopened with a fresh ticket before the
+ * follower gives up (each reopen that delivers an event resets the count). */
+const MAX_REOPENS = 3;
+
+/** Follow a run. `openUrl` returns the stream URL to connect to — a fresh one
+ * each call, because the stream ticket in it is single-use (L4). The browser's
+ * own reconnect re-sends the spent ticket and is refused, which closes the
+ * source; the follower then reopens with a new ticket, resuming after the last
+ * event it saw. */
+export function followRun(
+  openUrl: (after: string | null) => Promise<string>,
+  options: FollowRunOptions,
+): RunFollower {
+  let source: EventSource | null = null;
   let closed = false;
+  let lastEventId: string | null = null;
+  let reopens = 0;
   const close = (): void => {
     if (closed) return;
     closed = true;
-    source.close();
+    source?.close();
   };
 
   const handle = (event: MessageEvent<string>): void => {
+    reopens = 0;
+    if (event.lastEventId) lastEventId = event.lastEventId;
     let data: unknown;
     try {
       data = JSON.parse(event.data);
@@ -57,9 +73,29 @@ export function followRun(url: string, options: FollowRunOptions): RunFollower {
     }
   };
 
-  for (const name of STREAM_EVENTS) {
-    source.addEventListener(name, handle as EventListener);
-  }
+  const open = async (): Promise<void> => {
+    let url: string;
+    try {
+      url = await openUrl(lastEventId);
+    } catch {
+      return; // no ticket, no stream: the send path already reported the failure
+    }
+    if (closed) return;
+    const current = new EventSource(url);
+    source = current;
+    for (const name of STREAM_EVENTS) {
+      current.addEventListener(name, handle as EventListener);
+    }
+    current.addEventListener('error', () => {
+      // CONNECTING means the browser is retrying on its own; CLOSED means it
+      // gave up (here, almost always: the spent ticket was refused).
+      if (closed || current.readyState !== EventSource.CLOSED) return;
+      if (reopens >= MAX_REOPENS) return;
+      reopens += 1;
+      void open();
+    });
+  };
 
+  void open();
   return { close };
 }

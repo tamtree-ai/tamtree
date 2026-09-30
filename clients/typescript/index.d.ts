@@ -911,6 +911,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/widgets/{widget_id}/stream-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint Widget Stream Ticket
+         * @description L4: trade the `vt_` bearer (a header, so never logged) for a one-use,
+         *     60-second ticket to open one run's stream. Checks exactly what the stream
+         *     route checks, so a ticket is never minted for a run the visitor can't read.
+         */
+        post: operations["mint_widget_stream_ticket_v1_widgets__widget_id__stream_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/widgets/{widget_id}/upload": {
         parameters: {
             query?: never;
@@ -6718,6 +6740,18 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** StreamTicketIn */
+        StreamTicketIn: {
+            /** Run Id */
+            run_id: string;
+        };
+        /** StreamTicketOut */
+        StreamTicketOut: {
+            /** Expires In */
+            expires_in: number;
+            /** Ticket */
+            ticket: string;
+        };
         /**
          * StrippedOut
          * @description One line of the modal's "what will be stripped" list (`01` §5). `kind`
@@ -9377,6 +9411,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mint_widget_stream_ticket_v1_widgets__widget_id__stream_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                widget_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamTicketIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamTicketOut"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -15032,6 +15032,38 @@
         "title": "StepPage",
         "type": "object"
       },
+      "StreamTicketIn": {
+        "properties": {
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "StreamTicketIn",
+        "type": "object"
+      },
+      "StreamTicketOut": {
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "title": "StreamTicketOut",
+        "type": "object"
+      },
       "StrippedOut": {
         "description": "One line of the modal's \"what will be stripped\" list (`01` \u00a75). `kind`\ngroups the lines under a heading; `detail` is the sentence shown.",
         "properties": {
@@ -20299,6 +20331,59 @@
           }
         },
         "summary": "Stream Widget Run",
+        "tags": [
+          "widgets"
+        ]
+      }
+    },
+    "/v1/widgets/{widget_id}/stream-ticket": {
+      "post": {
+        "description": "L4: trade the `vt_` bearer (a header, so never logged) for a one-use,\n60-second ticket to open one run's stream. Checks exactly what the stream\nroute checks, so a ticket is never minted for a run the visitor can't read.",
+        "operationId": "mint_widget_stream_ticket_v1_widgets__widget_id__stream_ticket_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "widget_id",
+            "required": true,
+            "schema": {
+              "title": "Widget Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamTicketIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamTicketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mint Widget Stream Ticket",
         "tags": [
           "widgets"
         ]

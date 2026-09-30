@@ -1324,18 +1324,32 @@ async def test_a_streamed_oversized_body_is_cut_off(
 # -- H3: sender verification and the path oracle ---------------------------------
 
 
-async def _signing_secret(api: httpx.AsyncClient, secret: str = "s3cret-value") -> str:
-    created = await api.post(
-        "/api/credentials",
-        json={
-            "name": f"hook secret {uuid.uuid4().hex[:6]}",
-            "type": "webhook_secret",
-            "data": {"secret": secret},
-        },
-        headers=CSRF,
-    )
-    assert created.status_code == 201, created.text
-    return str(created.json()["id"])
+async def _signing_secret(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, secret: str = "s3cret-value"
+) -> str:
+    """A `webhook_secret` credential in the caller's workspace, sealed with the
+    stack's root key. Seeded directly: the webhook stack's `/api` runs on the
+    engine role, which has no grant on `workspace_keys` to mint a DEK."""
+    from tamtree_kernel.ids import uuid7
+    from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+
+    workspace_id = str((await api.get("/api/auth/me")).json()["workspace_id"])
+    credential_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        blob = await EnvelopeCrypto(bytes(range(32))).encrypt(
+            conn,
+            workspace_id,
+            json.dumps({"secret": secret}),
+            aad=credential_aad(workspace_id, credential_id),
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+                " VALUES (:id, :ws, 'hook secret', 'webhook_secret', :data)"
+            ),
+            {"id": credential_id, "ws": workspace_id, "data": blob},
+        )
+    return credential_id
 
 
 async def test_a_signed_delivery_is_accepted_and_an_unsigned_one_refused(
@@ -1346,7 +1360,7 @@ async def test_a_signed_delivery_is_accepted_and_an_unsigned_one_refused(
     from tamtree_server.callbacks import sign
 
     path = _path()
-    secret_id = await _signing_secret(api)
+    secret_id = await _signing_secret(api, admin_engine)
     flow = await _activated_flow(api, path, verify="hmac_sha256", secret_id=secret_id)
     body = b'{"ok": true}'
 
@@ -1386,9 +1400,11 @@ async def test_a_signed_delivery_is_accepted_and_an_unsigned_one_refused(
     assert signed.status_code == 202, signed.text
 
 
-async def test_a_shared_secret_header_is_checked(api: httpx.AsyncClient) -> None:
+async def test_a_shared_secret_header_is_checked(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
     path = _path()
-    secret_id = await _signing_secret(api)
+    secret_id = await _signing_secret(api, admin_engine)
     await _activated_flow(api, path, verify="shared_secret", secret_id=secret_id)
     wrong = await api.post(f"/webhook/{path}", json={}, headers={"X-Tamtree-Secret": "nope"})
     assert wrong.status_code == 401

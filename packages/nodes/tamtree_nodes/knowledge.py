@@ -21,6 +21,7 @@ from tamtree_plugin_sdk.manifest import ParamField
 
 if TYPE_CHECKING:
     from urllib.robotparser import RobotFileParser
+    from xml.etree.ElementTree import Element
 
 __all__ = [
     "DEFAULT_CRAWL_PAGES",
@@ -402,12 +403,25 @@ async def _sitemap_urls(
     return found
 
 
-def _sitemap_locations(text: str) -> list[str]:
-    from xml.etree import ElementTree
+def _parse_sitemap(text: str) -> "Element | None":
+    """Parse crawled sitemap XML, refusing entity and DTD tricks.
+
+    The document comes from whatever site the user points the crawler at, and
+    stdlib ElementTree expands internal entities — a few-KB billion-laughs
+    payload would balloon to gigabytes on the shared worker. `defusedxml`
+    raises instead; either failure means "not a usable sitemap"."""
+    from defusedxml import DefusedXmlException
+    from defusedxml.ElementTree import ParseError, fromstring
 
     try:
-        root = ElementTree.fromstring(text)
-    except ElementTree.ParseError:
+        return fromstring(text)
+    except (ParseError, DefusedXmlException):
+        return None
+
+
+def _sitemap_locations(text: str) -> list[str]:
+    root = _parse_sitemap(text)
+    if root is None:
         return []
     # Sitemaps are namespaced; matching on the local name avoids hardcoding a
     # schema URL that varies between generators.
@@ -419,11 +433,8 @@ def _sitemap_locations(text: str) -> list[str]:
 
 
 def _is_sitemap_index(text: str) -> bool:
-    from xml.etree import ElementTree
-
-    try:
-        root = ElementTree.fromstring(text)
-    except ElementTree.ParseError:
+    root = _parse_sitemap(text)
+    if root is None:
         return False
     return root.tag.rsplit("}", 1)[-1] == "sitemapindex"
 

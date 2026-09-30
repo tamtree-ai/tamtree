@@ -25,6 +25,8 @@
  * `<div>`, and a reader can see what the author wrote either way.
  */
 
+import { safeHref } from './safe-href';
+
 export type InlineNode =
   | { kind: 'text'; value: string }
   | { kind: 'code'; value: string }
@@ -39,37 +41,6 @@ export type BlockNode =
   | { kind: 'paragraph'; children: InlineNode[] }
   | { kind: 'list'; ordered: boolean; items: InlineNode[][] }
   | { kind: 'codeBlock'; language: string | null; value: string };
-
-/**
- * The only schemes a README may link to.
- *
- * An allowlist, not a `javascript:` blocklist — blocklists lose to encoding
- * tricks (a tab inside the scheme, mixed case, a leading NUL) and this one does
- * not have to enumerate them. Relative and protocol-relative targets are
- * rejected too: a README's `./docs/x.md` points inside the package, which is
- * not a URL this app can serve, and `//host` is an absolute link wearing a
- * relative coat.
- */
-const SAFE_SCHEME = /^(?:https?|mailto):/i;
-
-/** Everything C0, space, and DEL — stripped before the scheme is tested. */
-const CONTROL_CHARS = /[\u0000-\u0020\u007f]/g;
-
-/**
- * The link target, if it is one we are willing to render as an anchor — else
- * `null`, and the caller renders the label as plain text instead.
- *
- * Control characters and whitespace are stripped *before* the scheme is
- * tested, which is what defeats a scheme split by an embedded tab or newline;
- * a title (`[x](url "title")`) is dropped by taking only the first
- * whitespace-delimited run.
- */
-export function safeHref(raw: string): string | null {
-  const target = raw.trim().split(/\s+/)[0] ?? '';
-  const unwrapped = target.startsWith('<') && target.endsWith('>') ? target.slice(1, -1) : target;
-  const stripped = unwrapped.replace(CONTROL_CHARS, '');
-  return SAFE_SCHEME.test(stripped) ? stripped : null;
-}
 
 /** `` `code` ``, including the multi-backtick form used to quote a backtick. */
 function matchCodeSpan(text: string, at: number): { node: InlineNode; length: number } | null {

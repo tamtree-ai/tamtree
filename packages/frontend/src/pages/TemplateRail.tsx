@@ -18,6 +18,7 @@ import {
   setupMinutesLabel,
   statsAgeLabel,
 } from '../lib/template-card';
+import { safeHref } from '../lib/safe-href';
 import type { CatalogRequires, TemplateDetail } from '../lib/templates';
 
 const REQUIRES_LABEL: Record<keyof CatalogRequires, string> = {
@@ -29,6 +30,10 @@ const REQUIRES_LABEL: Record<keyof CatalogRequires, string> = {
 };
 
 export function TemplateRail({ entry }: { entry: TemplateDetail }) {
+  /* Community publishers write these URLs; only a scheme-checked one becomes a link. */
+  const authorUrl = safeHref(entry.author.url);
+  const homepage = safeHref(entry.homepage);
+  const voteUrl = safeHref(entry.vote_url);
   const downloads = downloadsLabel(entry);
   const statsAge = statsAgeLabel(entry);
   const requiresRows = (Object.keys(REQUIRES_LABEL) as (keyof CatalogRequires)[])
@@ -79,8 +84,8 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
         <RailStat
           label="Author"
           value={
-            entry.author.url ? (
-              <a href={entry.author.url} target="_blank" rel="noreferrer" className="text-brand hover:underline">
+            authorUrl ? (
+              <a href={authorUrl} target="_blank" rel="noreferrer" className="text-brand hover:underline">
                 {entry.author.name}
               </a>
             ) : (
@@ -124,9 +129,13 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
           <RailStat
             label="Homepage"
             value={
-              <a href={entry.homepage} target="_blank" rel="noreferrer" className="text-brand hover:underline">
-                {entry.homepage}
-              </a>
+              homepage ? (
+                <a href={homepage} target="_blank" rel="noreferrer" className="text-brand hover:underline">
+                  {entry.homepage}
+                </a>
+              ) : (
+                entry.homepage
+              )
             }
           />
         )}
@@ -136,9 +145,9 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
             derived route would be a link we cannot promise resolves. Votes are
             cast on the registry, never here: nothing about this workspace is
             sent by the act of following a link the user chose to click. */}
-        {entry.vote_url && (
+        {voteUrl && (
           <a
-            href={entry.vote_url}
+            href={voteUrl}
             target="_blank"
             rel="noreferrer"
             className="mt-2 flex items-center gap-1.5 text-sm text-brand hover:underline"

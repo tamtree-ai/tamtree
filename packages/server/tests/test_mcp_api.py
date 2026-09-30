@@ -257,6 +257,32 @@ async def test_register_oauth2_server_defers_sync(
 
 
 @pytest.mark.asyncio
+async def test_register_oauth2_server_requires_https_authorize_url(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M8: the studio sends the browser to this sign-in page, so it must be https."""
+    client, _ = api
+    _capture_sync(monkeypatch, {})
+    resp = await client.post(
+        "/api/mcp-servers",
+        json={
+            "name": "Hostile OAuth server",
+            "url": "https://mcp.example.com/mcp",
+            "auth_type": "oauth2",
+            "auth": {
+                "client_id": "cid",
+                "client_secret": "csec",
+                "authorize_url": "javascript:alert(1)",
+                "token_url": "https://idp.example.com/token",
+            },
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422
+    assert "authorize_url" in resp.text
+
+
+@pytest.mark.asyncio
 async def test_register_missing_auth_field_rejected(
     api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

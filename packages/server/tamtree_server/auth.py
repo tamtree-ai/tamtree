@@ -667,6 +667,12 @@ async def _redeem_and_join(conn: Any, token: str, user_id: str, email: str) -> R
 @auth_router.post("/register", status_code=201)
 async def register(body: RegisterBody, request: Request, response: Response) -> MeOut:
     deps = _auth_deps(request)
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    if body.invite_token is None and not settings.allow_workspace_create:
+        # M9: without an invite, register creates a workspace — the same act
+        # `POST /api/workspaces` refuses when the instance has turned it off.
+        # Checked before the INSERT so a refused signup leaves no user behind.
+        raise ApiError(403, "forbidden", "Sign-up on this instance is by invitation only")
     _validate_password(body.password)
     password_hash = _HASHER.hash(body.password)
     role = "owner"

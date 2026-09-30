@@ -21,7 +21,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
-from tamtree_server.oauth import oauth_status, parse_token_response
+from tamtree_server.oauth import load_oauth_state, oauth_status, parse_token_response
 from tamtree_server.oauth_api import assert_response_has_no_oauth_secrets
 from tamtree_server.v1 import V1Deps
 
@@ -170,6 +170,29 @@ async def _bounce_to_callback(
     )
 
 
+async def test_authorize_refuses_a_non_http_authorize_url(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """M8: the authorize endpoint 302s the browser to the stored URL, so a
+    `javascript:` value must be refused rather than followed."""
+    client, _ = api
+    payload = {
+        "name": "Hostile OAuth",
+        "type": "oauth2",
+        "data": {
+            "client_id": "client-1",
+            "client_secret": "secret-1",
+            "authorize_url": "javascript:alert(document.domain)",
+            "token_url": "http://idp/token",
+        },
+    }
+    created = await client.post("/api/credentials", json=payload, headers=CSRF)
+    assert created.status_code == 201, created.text
+    response = await client.get(f"/api/credentials/{created.json()['id']}/authorize")
+    assert response.status_code == 422
+    assert "location" not in response.headers
+
+
 async def test_oauth_type_listed(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     items = (await client.get("/api/credentials/types")).json()["items"]
@@ -213,6 +236,30 @@ async def test_callback_rejects_bad_state(api: tuple[httpx.AsyncClient, str]) ->
         params={"code": "mock-code", "state": "wrong-state"},
     )
     assert callback.status_code == 403
+
+
+async def test_callback_rejects_an_expired_state(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L2: a state that was issued but never redeemed stops working after the
+    TTL. A negative TTL makes the one just issued already stale."""
+    client, _ = api
+    created = await _create_oauth(client)
+    authorize = await client.get(f"/api/credentials/{created['id']}/authorize")
+    monkeypatch.setenv("TAMTREE_OAUTH_STATE_TTL_S", "-1")
+    callback = await _bounce_to_callback(client, authorize)
+    assert callback.status_code == 403
+    assert "expired" in callback.text
+    listed = (await client.get("/api/credentials")).json()["items"][0]
+    assert listed["oauth_status"] == "pending"
+
+
+def test_a_state_without_an_issue_time_counts_as_expired() -> None:
+    assert load_oauth_state({"state": "s"}).is_expired(600)  # type: ignore[union-attr]
+    fresh = load_oauth_state({"state": "s", "created_at": "1000"})
+    assert fresh is not None
+    assert not fresh.is_expired(600, now=1500)
+    assert fresh.is_expired(600, now=1601)
 
 
 async def test_auto_refresh_on_get(

@@ -11,7 +11,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 
 | Variable | Type | Default | Notes |
 |---|---|---|---|
-| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). Off also makes sign-up invite-only: `POST /api/auth/register` without an invite returns 403 (M9). |
 | `TAMTREE_APP_BUILD_BASE_IMAGE` | `str` | — | The agent image App images are built *on*, as `repository@sha256:…`. It must be the build the fleet's runtimes are actually running: an App image based on a different agent than the pod that will serve it is a version skew nothing else would catch. `app_runtime_image_digest` is what the reconciler installs, and the builder refuses to run when the two disagree — so a release sets both from the same manifest, once. |
 | `TAMTREE_APP_BUILD_BUILDER_BIN` | `str` | — | The builder ships with the runtime, not with the product: a path to `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the worker image, shelled the way `helm` already is. |
 | `TAMTREE_APP_BUILD_BUILDKIT_ADDR` | `str` | — | Where the BuildKit daemon is. The build runs there, not in this worker — the worker holds the decision and waits. |
@@ -63,6 +63,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_METRICS_PORT` | `int` | `0` | Prometheus `/metrics` is always served by the API (pull-based, local — no egress). The worker has no HTTP server of its own, so it starts a metrics server only when a port is set (0 ⇒ off). |
 | `TAMTREE_MIN_POLL_INTERVAL_MINUTES` | `int` | `1` |  |
 | `TAMTREE_MULTI_NODE` | `bool` | `False` | A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split). It refuses a `file://` object store at boot — a shared local volume can't back pods on different nodes, so multi-node requires `s3://`. |
+| `TAMTREE_OAUTH_STATE_TTL_S` | `int` | `600` | L2: how long an OAuth authorize may sit unfinished before its `state` is refused at the callback. Ten minutes covers a slow consent screen; an abandoned state should not stay redeemable indefinitely. |
 | `TAMTREE_OBJECT_STORE` (also `OBJECT_STORE`) | `str` | `file://.tamtree/objects` |  |
 | `TAMTREE_OTEL_EXPORTER_OTLP_ENDPOINT` (also `OTEL_EXPORTER_OTLP_ENDPOINT`) | `str` | — |  |
 | `TAMTREE_OTEL_SERVICE_NAME` (also `OTEL_SERVICE_NAME`) | `str` | `tamtree` |  |

@@ -13,7 +13,7 @@
 
 import { useState, type ReactNode } from 'react';
 
-import { ConfirmDialog } from '../../components/ui/confirm-dialog';
+import { ConfirmDialog } from '../../components/ui';
 import { CLOUD_FUNCTION_CONNECTIONS } from '../../lib/cloud-functions';
 
 const CONFIRMED_PREFIX = 'tamtree.editor.cloud-call-confirmed.';

@@ -23,7 +23,8 @@
         "display_options": null,
         "load_options_method": null,
         "load_options": null,
-        "literal_only": false
+        "literal_only": false,
+        "max_value": null
       },
       {
         "name": "project",
@@ -36,7 +37,8 @@
         "display_options": null,
         "load_options_method": null,
         "load_options": null,
-        "literal_only": false
+        "literal_only": false,
+        "max_value": null
       }
     ],
     "credentials": [

@@ -36,6 +36,7 @@ from tamtree_server.app_runtime_egress import (
     PgEgressGatewayReconciler,
     build_egress_gateway_reconciler,
     gateway_host,
+    load_workspace_allowlist,
 )
 from tamtree_server.settings import Settings
 
@@ -242,6 +243,34 @@ async def test_the_allowlist_is_the_workspace_admin_policy(
     entry = next(w for w in gateway.applied[0].workspaces if w.id == ws)
     assert entry.allowlist == ("api.example.com", "githubusercontent.com")
     assert entry.port == await _port(admin_engine, ws)
+
+
+async def test_a_non_public_host_saved_before_the_check_is_not_rendered(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-H1: a row written before the save-time check stops reaching the
+    gateway without anyone re-saving it."""
+    ws = await _workspace(admin_engine)
+    await _runtime(admin_engine, ws)
+    await _policy(admin_engine, ws, ["api.example.com", "svc.cluster.local", "10.0.0.5"])
+    gateway = FakeGateway()
+
+    await _reconciler(engine_role_engine, gateway).reconcile_egress()
+
+    entry = next(w for w in gateway.applied[0].workspaces if w.id == ws)
+    assert entry.allowlist == ("api.example.com",)
+
+
+async def test_the_allowlist_is_read_for_its_own_workspace_only(
+    admin_engine: AsyncEngine,
+) -> None:
+    """D16-L2: under a role that bypasses RLS (the admin engine here), the read
+    still answers this workspace's list and not an arbitrary other one's."""
+    other = await _workspace(admin_engine)
+    await _policy(admin_engine, other, ["other.example.com"])
+    ws = await _workspace(admin_engine)
+    async with admin_engine.begin() as conn:
+        assert await load_workspace_allowlist(conn, ws) == ()
 
 
 async def test_a_workspace_with_no_policy_gets_an_empty_allowlist(

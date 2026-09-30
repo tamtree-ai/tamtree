@@ -59,6 +59,7 @@ from typing import Any, Protocol, runtime_checkable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import EgressGatewayResult
+from tamtree_kernel.egress_hosts import non_public_host_reason
 
 from tamtree_server.settings import Settings
 
@@ -258,7 +259,7 @@ class PgEgressGatewayReconciler:
                     EgressWorkspace(
                         id=workspace_id,
                         port=int(row.egress_port),
-                        allowlist=await load_workspace_allowlist(conn),
+                        allowlist=await load_workspace_allowlist(conn, workspace_id),
                     )
                 )
         workspaces.sort(key=lambda ws: ws.port)
@@ -284,9 +285,14 @@ async def _workspace_ids(conn: AsyncConnection) -> list[str]:
     return [str(row.id) for row in rows]
 
 
-async def load_workspace_allowlist(conn: AsyncConnection) -> tuple[str, ...]:
+async def load_workspace_allowlist(conn: AsyncConnection, workspace_id: str) -> tuple[str, ...]:
     """This workspace's egress bound as the gateway renders it, on an already
     workspace-scoped connection.
+
+    Filtered by `workspace_id` as well as by RLS (D16-L2): under a runtime role
+    with `BYPASSRLS` — dev's default, and an observed incident — RLS alone would
+    hand every workspace an arbitrary other workspace's list. Same fence as
+    `app_builds.in_scope`.
 
     Empty means "may reach nothing", both when there is no policy row and when
     the row sets no host bound. Those are the *same* answer here and a different
@@ -294,14 +300,24 @@ async def load_workspace_allowlist(conn: AsyncConnection) -> tuple[str, ...]:
     cannot express unrestricted, so it expresses the safe end of the ambiguity
     and the admin surface explains which one this workspace is in.
     """
-    row = (await conn.execute(text("SELECT allowed_hosts FROM code_egress_policies"))).first()
+    row = (
+        await conn.execute(
+            text("SELECT allowed_hosts FROM code_egress_policies WHERE workspace_id = :ws"),
+            {"ws": workspace_id},
+        )
+    ).first()
     if row is None:
         return ()
     # Normalised the same way `check_egress` compares them, so a host the policy
     # permits is written in the form the gateway matches against. Two dialects
     # over one user-facing field is how a step comes to pass the save-time check
     # and be refused at run time with nothing to explain the difference.
-    return tuple(host.strip().lower() for host in (row.allowed_hosts or []) if host.strip())
+    #
+    # D16-H1: a non-public name is dropped here as well as refused at save, so a
+    # row written before the save-time check stops reaching the gateway without
+    # anyone having to re-save it.
+    hosts = (host.strip().lower() for host in (row.allowed_hosts or []))
+    return tuple(host for host in hosts if host and non_public_host_reason(host) is None)
 
 
 def build_egress_gateway_reconciler(

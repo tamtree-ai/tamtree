@@ -552,6 +552,91 @@ async def test_stream_allows_missing_origin_when_claim_matches_allowlist(stack: 
     assert resp.headers["content-type"].startswith("text/event-stream")
 
 
+# -- L4: one-use stream tickets ------------------------------------------------
+
+
+async def test_the_stream_opens_with_a_one_use_ticket(stack: Any, redis_client: Redis) -> None:
+    api, engine, ws, _runner, app = stack
+    app.state.rate_limiter = KeyRateLimiter(redis_client)
+    try:
+        flow_id = await _crew_flow(api)
+        widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+        token = await _session(api, widget_id)
+        auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+        conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+        message = await api.post(
+            f"/v1/widgets/{widget_id}/message",
+            json={"conversation_id": conv.json()["conversation_id"], "content": "ping"},
+            headers=auth,
+        )
+        run_id = message.json()["run_id"]
+
+        minted = await api.post(
+            f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": run_id}, headers=auth
+        )
+        assert minted.status_code == 201, minted.text
+        ticket = minted.json()["ticket"]
+        assert ticket.startswith("st_") and minted.json()["expires_in"] == 60
+
+        params = {"run_id": run_id, "ticket": ticket}
+        first = await api.get(
+            f"/v1/widgets/{widget_id}/stream", params=params, headers={"Origin": ORIGIN}
+        )
+        assert first.status_code == 200, first.text
+        replayed = await api.get(
+            f"/v1/widgets/{widget_id}/stream", params=params, headers={"Origin": ORIGIN}
+        )
+        assert replayed.status_code == 401  # single use
+
+        # The session token is not a ticket, and a ticket is not a session token.
+        as_ticket = await api.get(
+            f"/v1/widgets/{widget_id}/stream",
+            params={"run_id": run_id, "ticket": token},
+            headers={"Origin": ORIGIN},
+        )
+        assert as_ticket.status_code == 401
+        as_token = await api.post(
+            f"/v1/widgets/{widget_id}/conversation",
+            headers={"Origin": ORIGIN, "Authorization": f"Bearer {ticket}"},
+        )
+        assert as_token.status_code == 401
+        await asyncio.sleep(0)
+    finally:
+        app.state.rate_limiter = None
+
+
+async def test_a_ticket_is_bound_to_its_run(stack: Any) -> None:
+    api, engine, ws, _runner, _app = stack
+    flow_id = await _crew_flow(api)
+    widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
+    token = await _session(api, widget_id)
+    auth = {"Origin": ORIGIN, "Authorization": f"Bearer {token}"}
+    # No ticket for a run this visitor never started.
+    refused = await api.post(
+        f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": str(uuid.uuid4())}, headers=auth
+    )
+    assert refused.status_code == 404
+    conv = await api.post(f"/v1/widgets/{widget_id}/conversation", headers=auth)
+    message = await api.post(
+        f"/v1/widgets/{widget_id}/message",
+        json={"conversation_id": conv.json()["conversation_id"], "content": "ping"},
+        headers=auth,
+    )
+    run_id = message.json()["run_id"]
+    ticket = (
+        await api.post(
+            f"/v1/widgets/{widget_id}/stream-ticket", json={"run_id": run_id}, headers=auth
+        )
+    ).json()["ticket"]
+    elsewhere = await api.get(
+        f"/v1/widgets/{widget_id}/stream",
+        params={"run_id": str(uuid.uuid4()), "ticket": ticket},
+        headers={"Origin": ORIGIN},
+    )
+    assert elsewhere.status_code == 401
+    await asyncio.sleep(0)
+
+
 # -- per-widget rate limit ----------------------------------------------------
 
 

@@ -23,16 +23,19 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from tamtree_engine import AttachmentRef, HumanMessage
 from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.auth import (
+    STREAM_TICKET_TTL_S,
     VISITOR_TTL_S,
     VisitorClaims,
+    mint_stream_ticket,
     mint_visitor_token,
     resolve_jwt_secret,
+    verify_stream_ticket,
     verify_visitor_token,
     visitor_token_needs_refresh,
 )
@@ -172,12 +175,18 @@ def _verify_visitor(
     claims = verify_visitor_token(_secret(request), token)
     if claims is None or claims.widget_id != widget.id:
         raise ApiError(401, "unauthorized", "invalid or expired widget session token")
+    _check_claim_origin(widget, claims, origin)
+    return claims
+
+
+def _check_claim_origin(widget: _Widget, claims: VisitorClaims, origin: str | None) -> None:
+    """The SEC-E4 origin re-check shared by the `vt_` token and the L4 stream
+    ticket (which carries the same claim)."""
     if origin is None:
         if not _origin_allowed(claims.origin or None, widget.allowed_origins):
             raise ApiError(403, "forbidden", "this origin is not allowed to embed this widget")
     elif origin != claims.origin:
         raise ApiError(403, "forbidden", "origin does not match this widget session")
-    return claims
 
 
 def _deps_for(request: Request, widget: _Widget) -> V1Deps:
@@ -593,16 +602,45 @@ async def stream_widget_run(widget_id: str, request: Request) -> Response:
     # allow_missing: same-origin EventSource (dev Vite proxy / prod same-host)
     # often omits Origin — see `_require_origin` / `_verify_visitor`.
     origin = _require_origin(widget, request, allow_missing=True)
-    token = request.query_params.get("token", "")
-    claims = _verify_visitor(request, widget, token, origin)
     run_id = request.query_params.get("run_id")
     if not run_id:
         raise ApiError(422, "validation_error", "run_id is required")
+    ticket = request.query_params.get("ticket")
+    if ticket is not None:
+        claims = await _redeem_stream_ticket(request, widget, ticket, origin, run_id)
+    else:
+        # Pre-L4 bundles still send the `vt_` token itself; accepted while a
+        # cached old `widget.js` can still be out there.
+        claims = _verify_visitor(request, widget, request.query_params.get("token", ""), origin)
     scoped = _deps_for(request, widget)
     if scoped.events is None:
         raise ApiError(500, "internal", "event stream is unavailable")
-    # Workspace-scoped + visitor-scoped: the run must belong to a thread this
-    # visitor owns, so one widget's visitor can never stream another's run.
+    status = await _visitor_run_status(scoped, widget, claims.visitor_id, run_id)
+    if status is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    from tamtree_engine import TERMINAL_STATUSES
+
+    last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
+    include_tokens = request.query_params.get("tokens", "true").lower() != "false"
+    return StreamingResponse(
+        run_sse_frames(
+            scoped.events,
+            run_id,
+            last_event_id=last_event_id,
+            terminal_at_connect=status in TERMINAL_STATUSES,
+            include_tokens=include_tokens,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _visitor_run_status(
+    scoped: V1Deps, widget: _Widget, visitor_id: str, run_id: str
+) -> str | None:
+    """The run's status if it belongs to a thread this visitor owns, else None.
+    Workspace-scoped + visitor-scoped, so one widget's visitor can never reach
+    another's run."""
     async with scoped.db.begin() as conn:
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -621,24 +659,59 @@ async def stream_widget_run(widget_id: str, request: Request) -> Response:
                     "rid": run_id,
                     "flow": widget.flow_id,
                     "ch": WIDGET_CHANNEL,
-                    "vid": claims.visitor_id,
+                    "vid": visitor_id,
                 },
             )
         ).first()
-    if row is None:
-        raise ApiError(404, "not_found", f"run {run_id} not found")
-    from tamtree_engine import TERMINAL_STATUSES
+    return None if row is None else str(row.status)
 
-    last_event_id = request.headers.get("Last-Event-ID") or request.query_params.get("after")
-    include_tokens = request.query_params.get("tokens", "true").lower() != "false"
-    return StreamingResponse(
-        run_sse_frames(
-            scoped.events,
-            run_id,
-            last_event_id=last_event_id,
-            terminal_at_connect=str(row.status) in TERMINAL_STATUSES,
-            include_tokens=include_tokens,
-        ),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+
+async def _redeem_stream_ticket(
+    request: Request, widget: _Widget, ticket: str, origin: str | None, run_id: str
+) -> VisitorClaims:
+    """L4: a valid, unexpired, unused ticket for *this* widget and *this* run."""
+    redeemed = verify_stream_ticket(_secret(request), ticket)
+    if redeemed is None or redeemed.visitor.widget_id != widget.id or redeemed.run_id != run_id:
+        raise ApiError(401, "unauthorized", "invalid or expired stream ticket")
+    _check_claim_origin(widget, redeemed.visitor, origin)
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None and not await limiter.claim_once(
+        f"st:{redeemed.ticket_id}", ttl_s=STREAM_TICKET_TTL_S * 2
+    ):
+        raise ApiError(401, "unauthorized", "this stream ticket was already used")
+    return redeemed.visitor
+
+
+class StreamTicketIn(BaseModel):
+    run_id: str = Field(min_length=1)
+
+
+class StreamTicketOut(BaseModel):
+    ticket: str
+    expires_in: int
+
+
+@widget_runtime_router.post("/{widget_id}/stream-ticket", status_code=201)
+async def mint_widget_stream_ticket(
+    widget_id: str, body: StreamTicketIn, request: Request
+) -> StreamTicketOut:
+    """L4: trade the `vt_` bearer (a header, so never logged) for a one-use,
+    60-second ticket to open one run's stream. Checks exactly what the stream
+    route checks, so a ticket is never minted for a run the visitor can't read."""
+    deps = _base_deps(request)
+    widget = await _load_widget(deps, widget_id)
+    if not widget.is_active:
+        raise ApiError(404, "not_found", "no such widget")
+    origin = _require_origin(widget, request)
+    claims = _verify_visitor(request, widget, _bearer(request), origin)
+    if (
+        await _visitor_run_status(
+            _deps_for(request, widget), widget, claims.visitor_id, body.run_id
+        )
+        is None
+    ):
+        raise ApiError(404, "not_found", f"run {body.run_id} not found")
+    return StreamTicketOut(
+        ticket=mint_stream_ticket(_secret(request), claims, body.run_id),
+        expires_in=STREAM_TICKET_TTL_S,
     )

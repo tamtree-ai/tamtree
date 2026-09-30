@@ -473,6 +473,8 @@ from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
+from .stream_ticket_in import StreamTicketIn
+from .stream_ticket_out import StreamTicketOut
 from .stripped_out import StrippedOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
@@ -1042,6 +1044,8 @@ __all__ = (
     "StepOutErrorType0",
     "StepOutVariablesType0",
     "StepPage",
+    "StreamTicketIn",
+    "StreamTicketOut",
     "StrippedOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",

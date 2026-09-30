@@ -53,8 +53,12 @@ def _definition(
     *,
     idempotency_header: str | None = None,
     filter_expr: str | None = None,
+    verify: str | None = None,
+    secret_id: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"respond": respond}
+    if verify is not None:
+        params["verify"] = verify
     if path is not None:
         params["path"] = path
     if idempotency_header is not None:
@@ -69,6 +73,7 @@ def _definition(
                 "type": "tamtree.webhook_trigger",
                 "position": [0.0, 0.0],
                 "params": params,
+                "credentials": {"webhook_secret": secret_id} if secret_id else {},
             },
             {
                 "id": "greet",
@@ -109,6 +114,16 @@ async def stack(
     redis_client: Redis,
 ) -> AsyncIterator[FastAPI]:
     """Full app + live worker sharing the object store, as in test_studio."""
+    # H3: sender verification reads the trigger's `webhook_secret` credential.
+    from tamtree_server.credentials import configure as configure_credentials
+    from tamtree_server.crypto import EnvelopeCrypto
+
+    crypto = EnvelopeCrypto(bytes(range(32)))
+    configure_credentials(engine=app_engine, crypto=crypto)
+    # The envelope provider registers at discovery only once credentials are
+    # configured, so the app gets a registry discovered after that.
+    app_registry = PluginRegistry()
+    app_registry.discover()
     object_store = InMemoryObjectStore()
     worker_ctx = RuntimeContext(
         registry=registry,
@@ -121,11 +136,12 @@ async def stack(
     app = create_app(
         V1Deps(
             db=engine_role_engine,
-            registry=registry,
+            registry=app_registry,
             workspace_id=str(uuid.uuid4()),
             temporal=temporal_env.client,
             events=RedisRunEventStream(redis_client),
             object_store=object_store,
+            crypto=crypto,
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="webhook-test-secret-0123456789abcdef"),
     )
@@ -161,13 +177,20 @@ async def _activated_flow(
     *,
     idempotency_header: str | None = None,
     filter_expr: str | None = None,
+    verify: str | None = None,
+    secret_id: str | None = None,
 ) -> dict[str, Any]:
     created = await api.post(
         "/api/flows",
         json={
             "name": f"hook {path[-6:]}",
             "definition": _definition(
-                path, respond, idempotency_header=idempotency_header, filter_expr=filter_expr
+                path,
+                respond,
+                idempotency_header=idempotency_header,
+                filter_expr=filter_expr,
+                verify=verify,
+                secret_id=secret_id,
             ),
         },
         headers=CSRF,
@@ -1289,3 +1312,157 @@ async def test_a_filter_still_judges_normally_off_the_loop() -> None:
     assert (await webhook._judge("{{ $json['x'] == 1 }}", {"x": 1})).passes is True
     assert (await webhook._judge("{{ $json['x'] == 1 }}", {"x": 2})).passes is False
     assert (await webhook._judge("", {"x": 2})).passes is True
+
+
+# -- M1: the body cap ----------------------------------------------------------
+
+
+async def test_a_declared_oversized_body_is_refused(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tamtree_server import webhook
+
+    path = _path()
+    await _activated_flow(api, path)
+    monkeypatch.setattr(webhook, "_max_body_bytes", lambda request: 64)
+    response = await api.post(f"/webhook/{path}", content=b"x" * 65)
+    assert response.status_code == 413, response.text
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+async def test_a_streamed_oversized_body_is_cut_off(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No Content-Length (chunked): counted as it streams."""
+    from tamtree_server import webhook
+
+    path = _path()
+    await _activated_flow(api, path)
+    monkeypatch.setattr(webhook, "_max_body_bytes", lambda request: 64)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(10):
+            yield b"x" * 16
+
+    response = await api.post(f"/webhook/{path}", content=chunks())
+    assert response.status_code == 413, response.text
+
+
+# -- H3: sender verification and the path oracle ---------------------------------
+
+
+async def _signing_secret(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, secret: str = "s3cret-value"
+) -> str:
+    """A `webhook_secret` credential in the caller's workspace, sealed with the
+    stack's root key. Seeded directly: the webhook stack's `/api` runs on the
+    engine role, which has no grant on `workspace_keys` to mint a DEK."""
+    from tamtree_kernel.ids import uuid7
+    from tamtree_server.crypto import EnvelopeCrypto, credential_aad
+
+    workspace_id = str((await api.get("/api/auth/me")).json()["workspace_id"])
+    credential_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        blob = await EnvelopeCrypto(bytes(range(32))).encrypt(
+            conn,
+            workspace_id,
+            json.dumps({"secret": secret}),
+            aad=credential_aad(workspace_id, credential_id),
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+                " VALUES (:id, :ws, 'hook secret', 'webhook_secret', :data)"
+            ),
+            {"id": credential_id, "ws": workspace_id, "data": blob},
+        )
+    return credential_id
+
+
+async def test_a_signed_delivery_is_accepted_and_an_unsigned_one_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    import time
+
+    from tamtree_server.callbacks import sign
+
+    path = _path()
+    secret_id = await _signing_secret(api, admin_engine)
+    flow = await _activated_flow(api, path, verify="hmac_sha256", secret_id=secret_id)
+    body = b'{"ok": true}'
+
+    unsigned = await api.post(f"/webhook/{path}", content=body)
+    assert unsigned.status_code == 401, unsigned.text
+    forged = await api.post(
+        f"/webhook/{path}",
+        content=body,
+        headers={
+            "X-Tamtree-Timestamp": str(int(time.time())),
+            "X-Tamtree-Signature": sign("wrong", int(time.time()), body),
+        },
+    )
+    assert forged.status_code == 401
+    stale_at = int(time.time()) - 3600
+    stale = await api.post(
+        f"/webhook/{path}",
+        content=body,
+        headers={
+            "X-Tamtree-Timestamp": str(stale_at),
+            "X-Tamtree-Signature": sign("s3cret-value", stale_at, body),
+        },
+    )
+    assert stale.status_code == 401
+    assert await _run_count(admin_engine, flow["id"]) == 0
+
+    now = int(time.time())
+    signed = await api.post(
+        f"/webhook/{path}",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Tamtree-Timestamp": str(now),
+            "X-Tamtree-Signature": sign("s3cret-value", now, body),
+        },
+    )
+    assert signed.status_code == 202, signed.text
+
+
+async def test_a_shared_secret_header_is_checked(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    path = _path()
+    secret_id = await _signing_secret(api, admin_engine)
+    await _activated_flow(api, path, verify="shared_secret", secret_id=secret_id)
+    wrong = await api.post(f"/webhook/{path}", json={}, headers={"X-Tamtree-Secret": "nope"})
+    assert wrong.status_code == 401
+    right = await api.post(
+        f"/webhook/{path}", json={}, headers={"X-Tamtree-Secret": "s3cret-value"}
+    )
+    assert right.status_code == 202, right.text
+
+
+async def test_verification_without_a_secret_blocks_activation(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "no secret", "definition": _definition(_path(), verify="hmac_sha256")},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    response = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    assert response.status_code == 422, response.text
+    assert "signing secret" in response.json()["error"]["message"]
+
+
+async def test_a_path_conflict_does_not_echo_or_confirm_the_path(api: httpx.AsyncClient) -> None:
+    path = _path()
+    await _activated_flow(api, path)
+    created = await api.post(
+        "/api/flows", json={"name": "probe", "definition": _definition(path)}, headers=CSRF
+    )
+    flow_id = created.json()["id"]
+    await api.post(f"/api/flows/{flow_id}/publish", headers=CSRF)
+    conflict = await api.post(f"/api/flows/{flow_id}/activate", headers=CSRF)
+    assert conflict.status_code == 409
+    assert path not in conflict.text
+    assert "in use" not in conflict.text

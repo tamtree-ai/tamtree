@@ -156,6 +156,7 @@ class WebhookTriggerNode:
         category="Triggers",
         kind="trigger",
         inputs=[],
+        credentials=[{"type": "webhook_secret", "required": False}],
         params=[
             {
                 "name": "path",
@@ -166,6 +167,30 @@ class WebhookTriggerNode:
                 # run exists — there is nothing for an expression to read.
                 "literal_only": True,
                 "description": "The URL is /webhook/<path>; keep it long and unguessable.",
+            },
+            {
+                # H3: payload authentication. Checked at ingress before the
+                # filter, the stored sample or any run; the secret is the
+                # trigger's `webhook_secret` credential.
+                "name": "verify",
+                "label": "Verify sender",
+                "type": "options",
+                "default": "none",
+                "options": [
+                    {"value": "none", "label": "No check (the URL is the secret)"},
+                    {
+                        "value": "hmac_sha256",
+                        "label": "Signed (X-Tamtree-Signature, HMAC-SHA256)",
+                    },
+                    {"value": "shared_secret", "label": "Secret header (X-Tamtree-Secret)"},
+                ],
+                "literal_only": True,
+                "description": (
+                    "Signed: the sender sends X-Tamtree-Timestamp and "
+                    "X-Tamtree-Signature = sha256=HMAC(secret, '<timestamp>.<body>'), "
+                    "and deliveries older than 5 minutes are refused. Needs a "
+                    "Webhook signing secret credential."
+                ),
             },
             {
                 "name": "respond",

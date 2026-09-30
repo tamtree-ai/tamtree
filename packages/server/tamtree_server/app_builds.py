@@ -67,6 +67,7 @@ __all__ = [
     "image_repository",
     "in_scope",
     "pinned_app_versions",
+    "pinned_app_versions_by_source",
     "sbom_key",
 ]
 
@@ -386,7 +387,8 @@ class PgAppBuildReconciler:
     # --- the queue ---------------------------------------------------------
 
     async def scan(self, *, limit: int) -> list[AppBuildTarget]:
-        """Versions waiting for an image, oldest publish first.
+        """Versions waiting for an image — one per workspace per round, oldest
+        publish first within a workspace (D16-M2).
 
         `app_versions` carries FORCE RLS, so this is a per-workspace read in one
         transaction — the same shape the runtime sweep uses, and it lands on the
@@ -400,7 +402,8 @@ class PgAppBuildReconciler:
         publish is what retries it.
         """
         stale_before = datetime.now(UTC) - _STALE_BUILD
-        actionable: list[tuple[datetime, AppBuildTarget]] = []
+        #: Per workspace, oldest first — `ORDER BY created_at` below.
+        queues: list[list[tuple[datetime, AppBuildTarget]]] = []
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
                 await conn.execute(
@@ -423,20 +426,26 @@ class PgAppBuildReconciler:
                         },
                     )
                 ).all()
-                for row in rows:
-                    if not in_scope(row.workspace_id, workspace_id):
-                        continue
-                    actionable.append(
-                        (
-                            row.created_at,
-                            AppBuildTarget(workspace_id=workspace_id, version_id=str(row.id)),
-                        )
+                queue = [
+                    (
+                        row.created_at,
+                        AppBuildTarget(workspace_id=workspace_id, version_id=str(row.id)),
                     )
-        # First-come across the fleet, not per workspace: a tenant who published
-        # twenty Apps a minute ago waits behind the version published before
-        # them, and a capped tick cannot starve a quiet workspace.
-        actionable.sort(key=lambda item: item[0])
-        return [target for _, target in actionable[:limit]]
+                    for row in rows
+                    if in_scope(row.workspace_id, workspace_id)
+                ]
+                if queue:
+                    queues.append(queue)
+        # D16-M2: round-robin across workspaces, not first-come across the
+        # fleet. Global FIFO let a tenant who published 500 versions put every
+        # other tenant's next build 500 builds back. Each round takes one version
+        # from every workspace with work, the workspace waiting longest first,
+        # so a quiet workspace's one version is built in the first round.
+        queues.sort(key=lambda queue: queue[0][0])
+        ordered: list[AppBuildTarget] = []
+        for depth in range(max((len(queue) for queue in queues), default=0)):
+            ordered.extend(queue[depth][1] for queue in queues if depth < len(queue))
+        return ordered[:limit]
 
     async def _workspaces(self, conn: AsyncConnection) -> list[str]:
         """Every workspace id. `workspaces` is the tenant root and carries no
@@ -847,12 +856,26 @@ async def pinned_app_versions(conn: AsyncConnection) -> set[tuple[str, int]]:
     (D-RT10 (a)). Two copies of the query would eventually mean an App with a
     pod and no image, or an image and nothing that can run it.
     """
-    pinned: set[tuple[str, int]] = set()
+    published, draft = await pinned_app_versions_by_source(conn)
+    return published | draft
+
+
+async def pinned_app_versions_by_source(
+    conn: AsyncConnection,
+) -> tuple[set[tuple[str, int]], set[tuple[str, int]]]:
+    """`pinned_app_versions`, split into (published pins, draft pins).
+
+    The deployment sweep needs the split (D16-M2): when a workspace is past its
+    deployed-version cap, what a published flow calls has to win over what
+    somebody's draft names.
+    """
+    published: set[tuple[str, int]] = set()
+    draft: set[tuple[str, int]] = set()
     sources = (
-        "SELECT definition AS d FROM flow_versions",
-        "SELECT draft_definition AS d FROM flows",
+        ("SELECT definition AS d FROM flow_versions", published),
+        ("SELECT draft_definition AS d FROM flows", draft),
     )
-    for source in sources:
+    for source, pinned in sources:
         rows = (
             await conn.execute(
                 text(
@@ -871,4 +894,4 @@ async def pinned_app_versions(conn: AsyncConnection) -> set[tuple[str, int]]:
         for row in rows:
             if row.app_id and row.version and str(row.version).isdigit():
                 pinned.add((str(row.app_id), int(row.version)))
-    return pinned
+    return published, draft

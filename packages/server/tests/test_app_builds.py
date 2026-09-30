@@ -193,6 +193,23 @@ async def test_the_sweep_finds_versions_waiting_for_an_image(
     assert pending in [target.version_id for target in found]
 
 
+async def test_one_busy_workspace_does_not_queue_ahead_of_a_quiet_one(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-M2: round-robin by workspace, not first-come across the fleet — a
+    quiet workspace's one version is built before a busy one's second."""
+    busy = await _workspace(admin_engine)
+    busy_versions = [(await _version(admin_engine, busy, updated_at=None))[1] for _ in range(3)]
+    quiet = await _workspace(admin_engine)
+    _, quiet_version = await _version(admin_engine, quiet)
+
+    found = [
+        target.version_id
+        for target in await _reconciler(engine_role_engine, builder=FakeBuilder()).scan(limit=1000)
+    ]
+    assert found.index(quiet_version) < found.index(busy_versions[1])
+
+
 async def test_the_sweep_leaves_ready_and_failed_versions_alone(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:

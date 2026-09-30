@@ -46,6 +46,7 @@ from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
 from tamtree_server.apps import (
     LANGUAGES,
     AppManifest,
+    PendingBuildLimitError,
     app_context_key,
     build_context_archive,
     content_hash,
@@ -56,6 +57,7 @@ from tamtree_server.apps_git import GitSyncError, fetch_app_source
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.code_packages import dispatch_resolution
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1AuthDep, V1Deps, _audit_ctx, scope
 
 __all__ = ["apps_router", "apps_v1_router"]
@@ -437,17 +439,26 @@ async def _publish_tree(
 
     async with _tx(deps, ctx.workspace_id) as conn:
         manifest = _manifest_or_422(raw_manifest, language=language)
-        published = await publish_version(
-            conn,
-            workspace_id=ctx.workspace_id,
-            app_id=app_id,
-            manifest=manifest,
-            files_hash=digest,
-            published_by=_principal_user_id(ctx.principal),
-            label=label,
-            source_ref=source_ref,
-            context_uri=context_uri,
-        )
+        try:
+            published = await publish_version(
+                conn,
+                workspace_id=ctx.workspace_id,
+                app_id=app_id,
+                manifest=manifest,
+                files_hash=digest,
+                published_by=_principal_user_id(ctx.principal),
+                label=label,
+                source_ref=source_ref,
+                context_uri=context_uri,
+                max_pending=Settings().app_build_max_pending,
+            )
+        except PendingBuildLimitError as error:
+            raise ApiError(
+                429,
+                "rate_limited",
+                f"this workspace already has {error.limit} App versions waiting to be "
+                "built — publish again once some of them have finished",
+            ) from error
 
         if published.created:
             # Only a real publish is audited. Auditing a no-op republish would

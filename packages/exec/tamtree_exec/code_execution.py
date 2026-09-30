@@ -277,7 +277,11 @@ def _install_guard(payload):
     def check_address(address):
         if address is None:
             return  # sendmsg on an already-connected socket
-        if not isinstance(address, tuple) or not address or not isinstance(address[0], (str, bytes)):
+        if (
+            not isinstance(address, tuple)
+            or not address
+            or not isinstance(address[0], (str, bytes))
+        ):
             # A Unix socket path (a local daemon — Docker's, say) or a raw
             # family: neither is an internet host.
             raise PermissionError("code steps can only connect to internet hosts")

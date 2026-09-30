@@ -77,6 +77,7 @@ class ExecLimits:
 
 __all__ = [
     "DENO_BIN_ENV",
+    "DENO_DENIED_NET",
     "EMPTY_CODE_MESSAGE",
     "ERROR_HINTS",
     "JS_LAUNCHER",
@@ -86,6 +87,7 @@ __all__ = [
     "LOG_MAX_LINES",
     "NO_PACKAGES",
     "PAYLOAD_TOO_LARGE",
+    "PY_IP_BLOCKED",
     "PY_LAUNCHER",
     "CodeExecution",
     "MissingRuntime",
@@ -119,83 +121,223 @@ class PackagePaths(NamedTuple):
     read_roots: tuple[str, ...] = ()
 
 
+#: H2: the private-range test the Python launcher applies to every address a
+#: code step connects to. It must match `tamtree_plugin_sdk`'s `_ip_blocked`
+#: (with `block_private=True`) — one egress policy — but this package imports no
+#: other Tamtree package and the sandboxed interpreter has no site-packages, so
+#: it is restated here, stdlib-only, and a parity test in `tamtree_nodes` holds
+#: the two together.
+PY_IP_BLOCKED = r"""
+import ipaddress as _ipaddress
+
+
+def _ip_blocked(addr, _ipaddress=_ipaddress):
+    if addr.is_loopback or addr.is_private or addr.is_link_local:
+        return True
+    if addr.is_multicast or addr.is_unspecified or addr.is_reserved:
+        return True
+    if isinstance(addr, _ipaddress.IPv4Address) and addr in _ipaddress.ip_network("100.64.0.0/10"):
+        return True
+    return isinstance(addr, _ipaddress.IPv6Address) and addr in _ipaddress.ip_network("fc00::/7")
+"""
+
 PY_LAUNCHER = r"""
 import io, json, sys, traceback
 
 payload = json.loads(sys.stdin.read())
 
-# D-CN8 egress. Enforced with an audit hook, which cannot be removed once
-# installed — but which is best-effort against a native wheel calling connect(2)
-# directly, hence the honest labelling in the UI at the allowlist level.
-# Listening is refused at every level, including `full` (ST-13): a code step is a
-# run-to-completion function, never a server.
-_network = payload.get("network", "off")
-_allowlist = payload.get("egress_allowlist") or []
-
-
-def _host_allowed(address):
-    if not isinstance(address, tuple) or not address:
-        return False
-    host = str(address[0])
-    return any(host == entry or host.endswith("." + entry) for entry in _allowlist)
-
-
-# MC-2/ST-2. Deno scopes filesystem access with --allow-read/--allow-write;
-# Python has no such layer, so the audit hook confines `open` to the run's own
-# scratch directory plus the interpreter's own files (imports need those). Same
-# best-effort caveat as the network hook: a native extension calling open(2)
-# directly bypasses it, which is what the SEC-D3 pod runtime is for.
+# The guard. An audit hook cannot be removed once installed, but it is only as
+# strong as the Python it runs in: a native extension calling open(2),
+# connect(2) or fork(2) directly bypasses it, and so can code that rewrites the
+# stdlib functions it leans on (`os.path.realpath`, say). It is defence in
+# depth; the process boundary is `tamtree_exec.sandbox` plus the kernel
+# isolation SEC-D3's pod runtime brings.
+#
+# Everything the hook decides with is captured when it is installed, inside
+# `_install_guard`, and the names are deleted afterwards: the launcher runs as
+# `__main__`, so a hook reading module globals could be switched off by
+# `import __main__; __main__._network = "full"`.
 import os as _os
 
-_scratch = _os.path.realpath(_os.getcwd())
-# Declared packages (CN6): the cache directory is readable and on sys.path, and
-# nothing else is added — the grant comes from the runtime, not from user code.
 _pkg_path = payload.get("python_path")
 if _pkg_path:
+    # Declared packages (CN6): the cache directory is readable and on sys.path,
+    # and nothing else is added — the grant comes from the runtime, not from
+    # user code.
     sys.path.insert(0, _pkg_path)
-_readable = tuple(
-    _os.path.realpath(p)
-    for p in {
-        sys.prefix,
-        sys.base_prefix,
-        _os.path.dirname(_os.__file__),
-        _scratch,
-        *(payload.get("read_roots") or []),
-    }
-    if p
-)
+
+# C1: `subprocess.Popen` is audited in Python, but the fork underneath it —
+# `_posixsubprocess.fork_exec` — raises no event of its own. Replace it before
+# the hook goes in (the hook then refuses a fresh load of the module), so the
+# only way to a child process is through an event the hook sees.
+import _posixsubprocess
 
 
-def _path_allowed(path):
-    if not isinstance(path, (str, bytes)):
-        return True  # a file descriptor: already-open, already checked
-    try:
-        real = _os.path.realpath(_os.fsdecode(path))
-    except Exception:
-        return False
-    return any(real == root or real.startswith(root + _os.sep) for root in _readable)
+def _no_fork_exec(*_args, **_kwargs):
+    raise PermissionError("code steps can't start other programs")
 
 
-def _deny(event, args):
-    if event == "open" and not _path_allowed(args[0] if args else None):
+_posixsubprocess.fork_exec = _no_fork_exec
+""" + PY_IP_BLOCKED + r"""
+
+def _install_guard(payload):
+    import _thread
+    import socket
+
+    realpath = _os.path.realpath
+    fsdecode = _os.fsdecode
+    sep = _os.sep
+    getaddrinfo = socket.getaddrinfo
+    ip_address = _ipaddress.ip_address
+    ip_blocked = _ip_blocked
+    get_ident = _thread.get_ident
+
+    # D-CN8 egress. Listening is refused at every level, including `full`
+    # (ST-13): a code step is a run-to-completion function, never a server.
+    network = payload.get("network", "off")
+    allowlist = tuple(
+        str(entry).lower().rstrip(".") for entry in (payload.get("egress_allowlist") or [])
+    )
+    # H2: the addresses allowlisted names resolved to when the guard checked
+    # them. `connect` sees the IP the library resolved, not the name, so this
+    # is what ties the two together. Resolve-then-connect is still a window
+    # (a DNS answer can change in between); the egress proxy closes it.
+    pinned = set()
+
+    # MC-2/ST-2. Deno scopes filesystem access with --allow-read/--allow-write;
+    # Python has no such layer, so the hook confines `open` to the run's own
+    # scratch directory plus the interpreter's own files (imports need those).
+    scratch = realpath(_os.getcwd())
+    readable = tuple(
+        realpath(p)
+        for p in {
+            sys.prefix,
+            sys.base_prefix,
+            _os.path.dirname(_os.__file__),
+            scratch,
+            *(payload.get("read_roots") or []),
+        }
+        if p
+    )
+
+    # C1: the ways out of the process the hook can see. `os.kill` is here
+    # because the worker is a sibling process. `gc.get_*` are refused apart:
+    # they are how user code would find the hook to tamper with it.
+    denied = frozenset({
+        "subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn",
+        "os.fork", "os.forkpty", "pty.spawn", "os.kill", "os.killpg",
+        "signal.pthread_kill",
+    })
+    introspection = frozenset({"gc.get_objects", "gc.get_referrers", "gc.get_referents"})
+    busy = [None]
+
+    def listed(host):
+        host = host.lower().rstrip(".")
+        return any(host == entry or host.endswith("." + entry) for entry in allowlist)
+
+    def resolve(host):
+        # The lookup raises its own `socket.getaddrinfo` event; `busy` lets
+        # that one through for this thread only.
+        busy[0] = get_ident()
+        try:
+            return {info[4][0] for info in getaddrinfo(host, None)}
+        except OSError:
+            return set()
+        finally:
+            busy[0] = None
+
+    def refuse_private(host, addresses):
+        for address in addresses:
+            try:
+                blocked = ip_blocked(ip_address(address))
+            except ValueError:
+                continue
+            if blocked:
+                raise PermissionError(
+                    "code steps can't reach private or internal network addresses ("
+                    + host + ")"
+                )
+
+    def refuse_unlisted():
         raise PermissionError(
-            "your code can only open files in its own folder"
-        )
-    if event in ("socket.bind", "socket.listen"):
-        raise PermissionError("code steps can't listen for incoming connections")
-    if not event.startswith("socket."):
-        return
-    if _network == "full":
-        return
-    if _network == "off":
-        raise PermissionError("network access is disabled in the Code node")
-    if event == "socket.connect" and not _host_allowed(args[1] if len(args) > 1 else None):
-        raise PermissionError(
-            "this code step may only reach: " + (", ".join(_allowlist) or "(no hosts)")
+            "this code step may only reach: " + (", ".join(allowlist) or "(no hosts)")
         )
 
+    def path_allowed(path):
+        if not isinstance(path, (str, bytes)):
+            return True  # a file descriptor: already-open, already checked
+        try:
+            real = realpath(fsdecode(path))
+        except Exception:
+            return False
+        if real.startswith("/proc/") and real.rsplit("/", 1)[-1] in ("environ", "mem"):
+            return False  # another process's secrets, whatever the read roots say
+        return any(real == root or real.startswith(root + sep) for root in readable)
 
-sys.addaudithook(_deny)
+    def check_address(address):
+        if address is None:
+            return  # sendmsg on an already-connected socket
+        if not isinstance(address, tuple) or not address or not isinstance(address[0], (str, bytes)):
+            # A Unix socket path (a local daemon — Docker's, say) or a raw
+            # family: neither is an internet host.
+            raise PermissionError("code steps can only connect to internet hosts")
+        host = address[0].decode() if isinstance(address[0], bytes) else address[0]
+        try:
+            literal = ip_address(host)
+        except ValueError:
+            literal = None
+        if literal is None:
+            if network == "allowlist" and not listed(host):
+                refuse_unlisted()
+            addresses = resolve(host)
+            refuse_private(host, addresses)
+            pinned.update(addresses)
+            return
+        refuse_private(host, [host])
+        if network == "allowlist" and not (listed(host) or host in pinned):
+            refuse_unlisted()
+
+    def guard(event, args):
+        if busy[0] is not None and busy[0] == get_ident():
+            return
+        if event == "open":
+            if not path_allowed(args[0] if args else None):
+                raise PermissionError("your code can only open files in its own folder")
+            return
+        if event in denied or (
+            event.startswith("ctypes.")
+            # `import ctypes` opens the running process itself (a None name);
+            # everything after that — a named library, a symbol, a raw
+            # address, a foreign call — is native code the hook cannot follow.
+            and not (event == "ctypes.dlopen" and args and args[0] is None)
+        ):
+            raise PermissionError("code steps can't start other programs or run native code")
+        if event in introspection:
+            raise PermissionError("code steps can't inspect the interpreter's internals")
+        if event == "import" and args and args[0] == "_posixsubprocess":
+            raise PermissionError("code steps can't start other programs")
+        if event in ("socket.bind", "socket.listen"):
+            raise PermissionError("code steps can't listen for incoming connections")
+        if not event.startswith("socket."):
+            return
+        if network == "off":
+            raise PermissionError("network access is disabled in the Code node")
+        if event == "socket.getaddrinfo":
+            host = args[0] if args else None
+            if network == "allowlist" and isinstance(host, (str, bytes)):
+                name = host.decode() if isinstance(host, bytes) else host
+                if not listed(name):
+                    refuse_unlisted()
+                pinned.update(resolve(name))
+            return
+        if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+            check_address(args[1] if len(args) > 1 else None)
+
+    sys.addaudithook(guard)
+
+
+_install_guard(payload)
+del _install_guard, _ip_blocked, _ipaddress, _no_fork_exec, _os, _pkg_path
 
 # `variables` is the run's $vars as of dispatch, read-only in practice:
 # it is a copy, so assigning to it changes nothing outside this process.
@@ -440,6 +582,19 @@ def deno_binary() -> str:
     return binary
 
 
+#: H2: hosts a JavaScript step is refused at every network level — the cloud
+#: metadata endpoints and this machine.
+DENO_DENIED_NET = (
+    "169.254.169.254",
+    "fd00:ec2::254",
+    "metadata.google.internal",
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "[::1]",
+)
+
+
 def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnPlan:
     if language == "python":
         # The launcher puts the cache on sys.path itself (it is in the payload),
@@ -480,6 +635,13 @@ def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnP
             # Runtime-enforced, unlike the Python audit hook: Deno checks every
             # connection against this list itself.
             command.append("--allow-net=" + ",".join(limits.egress_allowlist))
+        if limits.allow_network:
+            # H2: a deny wins over an allow, so this holds at both levels and
+            # against an allowlist that names these hosts. Literals only — Deno
+            # matches the host as written, not what it resolves to, so a name
+            # pointing at a private range still gets through; that, and the
+            # private ranges themselves, are the egress proxy's job.
+            command.append("--deny-net=" + ",".join(DENO_DENIED_NET))
         command.append(os.path.join(workdir, LAUNCHER_FILENAME))
         return command
 

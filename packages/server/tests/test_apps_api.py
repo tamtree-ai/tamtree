@@ -302,6 +302,13 @@ async def test_publishing_to_an_app_in_another_workspace_is_a_404(
     assert resp.status_code == 404, resp.text
 
 
+async def test_a_malformed_app_id_is_a_422_not_a_500(api: httpx.AsyncClient) -> None:
+    """D16-L3: a non-UUID id reaching `CAST(:app AS uuid)` is bad input."""
+    resp = await _publish(api, "undefined")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
 # --- the packages a manifest declares -----------------------------------------
 
 

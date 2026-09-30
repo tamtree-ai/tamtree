@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy.exc import DBAPIError
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
@@ -660,9 +661,37 @@ def create_app(
         code = _STATUS_CODES.get(exc.status_code, "internal")
         return ApiError(exc.status_code, code, str(exc.detail)).response()
 
+    app.add_exception_handler(DBAPIError, _malformed_value_handler)  # D16-L3
+
     _mount_widget(app)  # widget bundle + iframe page, before the SPA catch-all
     _mount_spa(app)  # last: the SPA catch-all must lose to every route above
     return app
+
+
+#: SQLSTATE `invalid_text_representation`: text that does not parse as the
+#: column's type — in practice an id that is not a UUID reaching `CAST(:id AS uuid)`.
+_INVALID_TEXT_REPRESENTATION = "22P02"
+
+
+async def _malformed_value_handler(request: Request, exc: Exception) -> JSONResponse:
+    """D16-L3: a malformed value is the caller's mistake, not a 500.
+
+    One handler rather than a `uuid` type on every path parameter, because the
+    cast lives in SQL across dozens of routes (`/api/flows/undefined/activate`
+    answered 500 live) and the next route would forget the type. Only this one
+    SQLSTATE is translated; any other database error is re-raised and stays a
+    500, so a real fault is never dressed up as bad input. 422 rather than 404
+    because the value may as easily be in the body as in the path.
+    """
+    orig = getattr(exc, "orig", None)
+    if getattr(orig, "sqlstate", None) != _INVALID_TEXT_REPRESENTATION:
+        raise exc
+    return ApiError(
+        422,
+        "validation_error",
+        "a value in this request is not in the expected format — for example, an id "
+        "that is not a UUID",
+    ).response()
 
 
 def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
@@ -690,6 +719,8 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
     async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = _STATUS_CODES.get(exc.status_code, "internal")
         return ApiError(exc.status_code, code, str(exc.detail)).response()
+
+    app.add_exception_handler(DBAPIError, _malformed_value_handler)  # D16-L3
 
     return app
 

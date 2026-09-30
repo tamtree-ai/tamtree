@@ -8,7 +8,7 @@ step; what you pick decides when runs happen and what data the first step sees.
 | Trigger | Starts a run when | Notes |
 |---|---|---|
 | **Manual Trigger** | You run the flow from the editor, the CLI, or the API | The default for a new flow. Never registered — it has nothing to activate. |
-| **Webhook Trigger** | An HTTP request hits `/webhook/<path>` | The one public, unauthenticated surface. Keep the path long and unguessable. See [Answering a webhook caller](webhook-responses.md) for what goes back. |
+| **Webhook Trigger** | An HTTP request hits `/webhook/<path>` | The one public surface. New webhooks start on a random path; turn on [Verify sender](#verifying-the-sender) so the URL alone is not enough. See [Answering a webhook caller](webhook-responses.md) for what goes back. |
 | **Schedule Trigger** | A cron expression comes round | See [Schedule policies](#schedule-policies). |
 | **Poll for new data** | A URL you name has something new | See [Polling triggers](polling.md) for the dedupe and no-backfill rules. |
 | **Sub-workflow Trigger** | Another flow runs this one as a step | Its *Expected input* schema **is** enforced — see [Describing what a trigger sends](#describing-what-a-trigger-sends). |
@@ -42,6 +42,25 @@ way a person would notice.
 neither of the others. Its overlap is always *skip* (a check that overruns the
 next one must not double-fetch), and it needs no catch-up: the durable cursor
 means a missed check loses nothing, the next one picks the items up.
+
+## Verifying the sender
+
+A webhook URL is public. Until you turn on **Verify sender**, anyone who has the
+URL can start the flow, so a new Webhook Trigger starts on a random
+`hook-<16 characters>` path. Rename it if you like, but keep it hard to guess.
+
+**Verify sender** checks every delivery against a **Webhook signing secret**
+credential that you attach to the trigger. The check runs before anything else,
+so a request that fails it gets `401`, starts no run and records no sample.
+Activation is refused if verification is on and no secret is attached.
+
+| Mode | The sender sends |
+|---|---|
+| **Signed** (`hmac_sha256`) | `X-Tamtree-Timestamp: <unix seconds>` and `X-Tamtree-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>." + raw body>`. Deliveries more than five minutes old are refused, so a captured request cannot be replayed. This is the same recipe Tamtree uses to sign its own [callbacks](../api.md#being-told-when-a-run-finishes-callbacks), so one library signs both directions. |
+| **Secret header** (`shared_secret`) | `X-Tamtree-Secret: <the secret>`. Use this for senders that can set a header but cannot sign. It gives no replay protection. |
+
+Request bodies are capped at 5 MB (`TAMTREE_WEBHOOK_MAX_BODY_BYTES`). A larger
+body gets `413`.
 
 ## Only start when — ingress filters
 

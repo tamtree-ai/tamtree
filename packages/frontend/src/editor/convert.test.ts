@@ -526,4 +526,12 @@ describe('newNodeInstance', () => {
     const second = newNodeInstance(noop, { x: 0, y: 0 }, existing);
     expect(second.id).toBe(first.id);
   });
+
+  it('starts a webhook on an unguessable path (H3)', () => {
+    const webhook = manifest({ name: 'tamtree.webhook_trigger' });
+    const first = newNodeInstance(webhook, { x: 0, y: 0 }, new Set());
+    const second = newNodeInstance(webhook, { x: 0, y: 0 }, new Set());
+    expect(first.params.path).toMatch(/^hook-[a-z0-9]{16}$/);
+    expect(second.params.path).not.toBe(first.params.path);
+  });
 });

@@ -697,11 +697,12 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 **Webhook Trigger** — Starts the flow when an HTTP request hits its URL.
 
-`kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main`
+`kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main` · credentials: `webhook_secret` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `path` | `string` | yes | — | The URL is /webhook/<path>; keep it long and unguessable. |
+| `verify` | `options` | no | `none` | Signed: the sender sends X-Tamtree-Timestamp and X-Tamtree-Signature = sha256=HMAC(secret, '<timestamp>.<body>'), and deliveries older than 5 minutes are refused. Needs a Webhook signing secret credential. |
 | `respond` | `options` | no | `immediately` |  |
 | `idempotency_header` | `string` | no | — | Optional request header (e.g. X-Idempotency-Key) whose value makes redeliveries safe: a repeat with the same value returns the original run instead of starting a new one. |
 | `filter` | `string` | no | — | Optional condition each item must meet to start a run, e.g. {{ $json['body']['status'] == 'open' }}. Items that do not match are ignored. Leave empty to accept everything. |

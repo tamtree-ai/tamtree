@@ -282,6 +282,12 @@ class Settings(BaseSettings):
     widget_max_upload_bytes: int = Field(
         default=5 * 1024 * 1024, validation_alias="TAMTREE_WIDGET_MAX_UPLOAD_BYTES"
     )
+    # M1: hard cap on one webhook delivery's body (live and test-capture
+    # ingress). Over this the route answers 413; a declared Content-Length is
+    # refused before a byte is read, and a streamed body is cut off at the cap.
+    webhook_max_body_bytes: int = Field(
+        default=5 * 1024 * 1024, ge=1, validation_alias="TAMTREE_WEBHOOK_MAX_BODY_BYTES"
+    )
     # P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a
     # source checkout it resolves relative to the package; the production image
     # ships the corpus and sets this so a `--no-editable` install (where the

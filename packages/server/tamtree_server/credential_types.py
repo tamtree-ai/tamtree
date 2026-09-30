@@ -131,6 +131,19 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
         ],
         test_url_field="test_url",
     ),
+    # H3: the secret a webhook trigger checks inbound deliveries against. Never
+    # sent anywhere — `auth_kind="api_key"` with no `api_key` field contributes
+    # no outbound header — only read by the ingress (`webhook.py`).
+    "webhook_secret": CredentialTypeSpec(
+        type="webhook_secret",
+        display_name="Webhook signing secret",
+        description=(
+            "A shared secret the sender uses to sign each webhook delivery, so "
+            "Tamtree can refuse requests that did not come from them."
+        ),
+        auth_kind="api_key",
+        fields=[CredentialFieldSpec(name="secret", label="Signing secret", secret=True)],
+    ),
     "bearer": CredentialTypeSpec(
         type="bearer",
         display_name="Bearer token",

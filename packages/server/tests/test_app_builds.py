@@ -193,6 +193,23 @@ async def test_the_sweep_finds_versions_waiting_for_an_image(
     assert pending in [target.version_id for target in found]
 
 
+async def test_one_busy_workspace_does_not_queue_ahead_of_a_quiet_one(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-M2: round-robin by workspace, not first-come across the fleet — a
+    quiet workspace's one version is built before a busy one's second."""
+    busy = await _workspace(admin_engine)
+    busy_versions = [(await _version(admin_engine, busy, updated_at=None))[1] for _ in range(3)]
+    quiet = await _workspace(admin_engine)
+    _, quiet_version = await _version(admin_engine, quiet)
+
+    found = [
+        target.version_id
+        for target in await _reconciler(engine_role_engine, builder=FakeBuilder()).scan(limit=1000)
+    ]
+    assert found.index(quiet_version) < found.index(busy_versions[1])
+
+
 async def test_the_sweep_leaves_ready_and_failed_versions_alone(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
@@ -470,6 +487,99 @@ async def test_a_builder_that_could_not_run_puts_the_version_back_in_the_queue(
     row = await _row(admin_engine, version_id)
     assert row["status"] == "pending"
     assert row["status_reason"] is None
+
+
+async def test_a_build_that_ran_out_of_time_is_requeued_and_counted(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-M3: the first overrun is still ours — a slow BuildKit — so the
+    version goes back in the queue, but the overrun is counted against it."""
+    ws = await _workspace(admin_engine)
+    _, version_id = await _version(admin_engine, ws)
+    store = InMemoryObjectStore()
+    await store.put_bytes("ws/x/apps/y/z.tar.gz", b"a tree")
+    builder = FakeBuilder(AppBuildOutcome(ok=False, timed_out=True))
+
+    result = await _reconciler(engine_role_engine, builder=builder, store=store).build(
+        ws, version_id
+    )
+
+    assert result.status == "pending"
+    row = await _row(admin_engine, version_id)
+    assert row["status"] == "pending"
+    assert row["build_timeouts"] == 1
+
+
+async def test_a_build_that_keeps_running_out_of_time_fails_with_a_reason(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-M3: past the cap, the tree is the problem — it fails, and says so,
+    instead of cycling `pending` → `building` forever."""
+    ws = await _workspace(admin_engine)
+    _, version_id = await _version(admin_engine, ws)
+    store = InMemoryObjectStore()
+    await store.put_bytes("ws/x/apps/y/z.tar.gz", b"a tree")
+    reconciler = _reconciler(
+        engine_role_engine,
+        builder=FakeBuilder(AppBuildOutcome(ok=False, timed_out=True)),
+        store=store,
+        TAMTREE_APP_BUILD_MAX_TIMEOUTS="2",
+    )
+
+    assert (await reconciler.build(ws, version_id)).status == "pending"
+    result = await reconciler.build(ws, version_id)
+
+    assert result.status == "failed"
+    row = await _row(admin_engine, version_id)
+    assert row["status"] == "failed"
+    assert "did not finish within" in row["status_reason"]
+    assert row["build_timeouts"] == 2
+
+
+async def test_a_builder_that_runs_past_the_timeout_is_killed(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D16-M3: `wait_for` cancels `communicate()`, not the child — the builder
+    has to be killed, or it keeps running (and may still push) beside the
+    next attempt."""
+    import os
+    import sys
+
+    pidfile = tmp_path / "pid"
+    script = tmp_path / "slow_builder.py"
+    script.write_text(
+        "import os, pathlib, time\n"
+        "pathlib.Path(os.environ['SLOW_BUILDER_PIDFILE']).write_text(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    monkeypatch.setenv("SLOW_BUILDER_PIDFILE", str(pidfile))
+    builder = SubprocessAppImageBuilder(
+        str(script),
+        buildkit_addr="tcp://buildkitd:1234",
+        registry="registry:5000",
+        base_image=BASE,
+        timeout_s=1.0,
+        python_bin=sys.executable,
+    )
+    plan = AppBuildPlan(
+        workspace_id=str(uuid.uuid4()),
+        app_id=str(uuid.uuid4()),
+        app_slug="slow",
+        version_id=str(uuid.uuid4()),
+        version=1,
+        language="python",
+        content_hash="h",
+        context_uri="ws/x/apps/y/z.tar.gz",
+        entrypoints=["main"],
+        packages=[],
+        manifest={},
+    )
+
+    outcome = await builder.build(plan, b"a tree")
+
+    assert outcome.timed_out and not outcome.ok and outcome.reason is None
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
 
 
 async def test_a_version_deleted_between_the_scan_and_the_build_is_not_an_error(

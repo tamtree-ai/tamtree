@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.egress_hosts import non_public_host_reason
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -72,6 +73,16 @@ def _clean_hosts(raw: list[str]) -> list[str]:
                 422,
                 "validation_error",
                 f"{host!r} is not a plain hostname — list a domain like 'api.example.com'.",
+            )
+        # D16-H1: the list is rendered into the shared gateway, which sits in the
+        # control-plane namespace, so a name that only means something inside
+        # our network would make that gateway a proxy onto it.
+        reason = non_public_host_reason(host)
+        if reason is not None:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{host!r} is {reason}. Only public websites can be allowed.",
             )
     if len(hosts) > _MAX_HOSTS:
         raise ApiError(422, "validation_error", f"list at most {_MAX_HOSTS} websites.")

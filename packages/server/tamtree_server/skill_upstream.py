@@ -24,10 +24,14 @@ from urllib.parse import urlsplit, urlunsplit
 from tamtree_kernel.git_auth import (
     GitAuthError,
     auth_failure_message,
+    check_clone_host,
+    clone_config_args,
     git_auth_env,
     looks_like_auth_failure,
     require_git_config_env_support,
 )
+
+from tamtree_server.settings import Settings
 
 __all__ = ["UPSTREAM_CHECK_TTL_HOURS", "UpstreamError", "ls_remote", "redact"]
 
@@ -82,6 +86,9 @@ async def ls_remote(
     # character of its URL in a world-readable command line.
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
     try:
+        # D16-M1: the same network check and transport options as the clone —
+        # this is the same editor-supplied URL, fetched from the same side.
+        await check_clone_host(url, block_private=Settings().egress_block_private_effective())
         if credential is not None:
             await require_git_config_env_support()
         env |= git_auth_env(url, credential, environ=os.environ)
@@ -90,6 +97,7 @@ async def ls_remote(
     try:
         process = await asyncio.create_subprocess_exec(
             "git",
+            *clone_config_args(allow_local=allow_local_urls),
             "ls-remote",
             "--",
             url,

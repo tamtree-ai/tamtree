@@ -40,7 +40,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import AppDeploymentReconcileResult
 
-from tamtree_server.app_builds import image_repository, in_scope, pinned_app_versions
+from tamtree_server.app_builds import (
+    image_repository,
+    in_scope,
+    pinned_app_versions_by_source,
+)
 from tamtree_server.app_runtime_egress import gateway_host
 from tamtree_server.app_runtime_reconciler import admits_work, run_helm
 from tamtree_server.apps import STATUS_READY
@@ -345,7 +349,8 @@ class PgAppDeploymentReconciler:
                 runtime = await self._hostable_runtime(conn, workspace_id)
                 if runtime is None:
                     continue
-                pinned = await pinned_app_versions(conn)
+                published_pins, draft_pins = await pinned_app_versions_by_source(conn)
+                pinned = published_pins | draft_pins
                 if not pinned:
                     continue
                 rows = (
@@ -357,6 +362,7 @@ class PgAppDeploymentReconciler:
                         )
                     )
                 ).all()
+                candidates: list[Any] = []
                 for row in rows:
                     if not in_scope(row.workspace_id, workspace_id):
                         # Another tenant's version, which only reaches this loop
@@ -369,7 +375,31 @@ class PgAppDeploymentReconciler:
                         continue
                     if (str(row.app_id), int(row.version)) not in pinned:
                         continue
-                    plans.append(self._plan(runtime, row, namespace=namespace, registry=registry))
+                    candidates.append(row)
+                # D16-M2: one draft naming N ready versions was N pods, each with
+                # its own requests, in a namespace every tenant shares — so a
+                # namespace quota cannot be per-tenant, and this cap is. Past it,
+                # what a published flow calls wins over what a draft names, and
+                # newer versions over older ones.
+                candidates.sort(
+                    key=lambda row: (
+                        (str(row.app_id), int(row.version)) not in published_pins,
+                        -int(row.version),
+                    )
+                )
+                cap = self._settings.app_deploy_max_versions
+                if len(candidates) > cap:
+                    logger.warning(
+                        "workspace %s pins %d deployable App versions; deploying %d"
+                        " (TAMTREE_APP_DEPLOY_MAX_VERSIONS)",
+                        workspace_id,
+                        len(candidates),
+                        cap,
+                    )
+                plans.extend(
+                    self._plan(runtime, row, namespace=namespace, registry=registry)
+                    for row in candidates[:cap]
+                )
         return desired
 
     def _plan(

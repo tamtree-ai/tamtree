@@ -241,7 +241,11 @@ async def test_the_listing_reports_the_latest_version_without_storing_a_pointer(
     workflow. `latest_version` is a query for a human reading a list."""
     created = await _create_app(api)
     await _publish(api, created["id"])
-    await _publish(api, created["id"], files=_files(**{"main.py": "x = 2\n"}))
+    await _publish(
+        api,
+        created["id"],
+        files=_files(**{"main.py": "def price_order(items):\n    return items[:1]\n"}),
+    )
 
     listed = await api.get("/api/apps", headers=CSRF)
     assert listed.json()[0]["latest_version"] == 2
@@ -295,11 +299,41 @@ async def test_content_that_is_not_base64_is_refused(api: httpx.AsyncClient) -> 
     assert resp.status_code == 422, resp.text
 
 
+async def test_a_workspace_past_its_pending_build_cap_is_refused(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D16-M2: each new version is a queued build, so one workspace may only
+    have so many waiting. An unchanged republish is never refused."""
+    monkeypatch.setenv("TAMTREE_APP_BUILD_MAX_PENDING", "1")
+    created = await _create_app(api)
+    first = await _publish(api, created["id"])
+    assert first.status_code == 201, first.text
+
+    second = await _publish(
+        api,
+        created["id"],
+        files=_files(**{"main.py": "def price_order(items):\n    return items[:1]\n"}),
+    )
+    assert second.status_code == 429, second.text
+    assert second.json()["error"]["code"] == "rate_limited"
+
+    again = await _publish(api, created["id"])
+    assert again.status_code == 201, again.text
+    assert again.json()["created"] is False
+
+
 async def test_publishing_to_an_app_in_another_workspace_is_a_404(
     api: httpx.AsyncClient,
 ) -> None:
     resp = await _publish(api, str(uuid.uuid4()))
     assert resp.status_code == 404, resp.text
+
+
+async def test_a_malformed_app_id_is_a_422_not_a_500(api: httpx.AsyncClient) -> None:
+    """D16-L3: a non-UUID id reaching `CAST(:app AS uuid)` is bad input."""
+    resp = await _publish(api, "undefined")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "validation_error"
 
 
 # --- the packages a manifest declares -----------------------------------------

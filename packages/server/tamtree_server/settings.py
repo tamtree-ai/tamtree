@@ -533,6 +533,24 @@ class Settings(BaseSettings):
     # sweep's activity timeout is the outer bound; this one makes a wedged
     # BuildKit fail as a build rather than as a lost worker slot.
     app_build_timeout_s: int = Field(default=900, validation_alias="TAMTREE_APP_BUILD_TIMEOUT_S")
+    # D16-M3: how many times one version may run out of `app_build_timeout_s`
+    # before it is failed with a reason, rather than requeued as our fault. Only
+    # timeouts count — a builder that cannot start at all is an outage, retried.
+    app_build_max_timeouts: int = Field(
+        default=3, ge=1, validation_alias="TAMTREE_APP_BUILD_MAX_TIMEOUTS"
+    )
+    # D16-M2: how many of one workspace's App versions may wait for a build at
+    # once. A publish past it is refused (429) until the queue drains; an
+    # unchanged republish is never refused.
+    app_build_max_pending: int = Field(
+        default=20, ge=1, validation_alias="TAMTREE_APP_BUILD_MAX_PENDING"
+    )
+    # D16-M2: how many App versions one workspace may have deployed as pods at
+    # once. Past it, the deployment sweep installs the newest published pins
+    # first and logs what it left out.
+    app_deploy_max_versions: int = Field(
+        default=25, ge=1, validation_alias="TAMTREE_APP_DEPLOY_MAX_VERSIONS"
+    )
     # The GC's half of the seam: `deploy/build/registry_gc.py`, same repo, same
     # subprocess-and-JSON shape. Absent means images are never collected, which
     # is a real (if untidy) deployment and better than a half-configured sweep

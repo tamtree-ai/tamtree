@@ -54,6 +54,7 @@ __all__ = [
     "STATUS_PENDING",
     "STATUS_READY",
     "AppManifest",
+    "PendingBuildLimitError",
     "PublishedVersion",
     "app_context_key",
     "build_context_archive",
@@ -108,6 +109,16 @@ class AppManifest(NamedTuple):
     packages: list[PackageSpec]
     hints: dict[str, int]
     raw: dict[str, Any]
+
+
+class PendingBuildLimitError(Exception):
+    """D16-M2: this workspace already has as many versions waiting for a build
+    as it may. Raised only for a publish that would *add* one — republishing an
+    unchanged tree still answers with the version it already has."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(limit)
+        self.limit = limit
 
 
 class PublishedVersion(NamedTuple):
@@ -337,9 +348,16 @@ async def publish_version(
     label: str | None = None,
     source_ref: str | None = None,
     context_uri: str | None = None,
+    max_pending: int | None = None,
 ) -> PublishedVersion:
     """Insert the next immutable version of an App, or return the one that
     already carries these bytes.
+
+    `max_pending` (D16-M2) bounds how many of this workspace's versions may be
+    waiting for a build at once. Each one is a BuildKit build of up to
+    `app_build_timeout_s`, so without it one tenant's publish loop is everyone's
+    build queue. Checked after the identical-bytes lookup, so a CI republish of
+    an unchanged tree is never refused.
 
     The version number is allocated as `max(version) + 1` **inside the caller's
     transaction, against a row-locked App**. Two publishes racing — a webhook
@@ -372,6 +390,19 @@ async def publish_version(
     ).first()
     if existing is not None:
         return PublishedVersion(id=str(existing.id), version=int(existing.version), created=False)
+
+    if max_pending is not None:
+        waiting = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM app_versions"
+                    " WHERE workspace_id = :ws AND status IN (:pending, :building)"
+                ),
+                {"ws": workspace_id, "pending": STATUS_PENDING, "building": STATUS_BUILDING},
+            )
+        ).scalar_one()
+        if int(waiting) >= max_pending:
+            raise PendingBuildLimitError(max_pending)
 
     package_set_id, resolving = await _package_set_id(conn, workspace_id, manifest)
 

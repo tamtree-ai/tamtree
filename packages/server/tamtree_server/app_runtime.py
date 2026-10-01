@@ -301,16 +301,21 @@ def runtime_refusal(
     is about.
 
     `kernel_isolation_required=False` asks the same question *without* SEC-D3's
-    floor, for a dispatch the floor does not gate. SEC-D3 conditions the lift on
-    `code_node` — arbitrary code, typed into an editor by anyone with access —
-    and an App is not that: it is a published, scanned, digest-pinned artifact
-    an admin deployed, into a pod installed from the same isolation setting as
-    the workspace runtime beside it, so the two can never differ in posture. On
-    a cluster whose operator has declared it single-tenant, refusing that while
-    the same deployment runs Code through `SubprocessToolRuntime` on the host
-    kernel would be a boundary drawn in the wrong place. Everything else — the
-    row, the status, the address, the contract major — is asked identically,
-    because those are about whether anything can run at all.
+    floor, for a dispatch the floor does not gate. **What the floor gates is the
+    Code node, not tenant code in general** (D16-L1). An App is tenant code too,
+    and not an admin's: publishing a version is `_EDITOR` on `/api` and
+    `publish:app` on `/v1`, so the editor the floor stops from running a Code
+    step can publish the same code as an App entrypoint and call it from an App
+    node. What differs is the artifact — published, scanned, digest-pinned, run
+    in a pod installed from the same isolation setting as the workspace runtime
+    beside it, so the two never differ in posture. On a deployment below the
+    floor (`TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""`), then, "no `code_node`" does
+    **not** mean "no editor-authored code": the floor is the operator's
+    statement about the Code node, and an operator who needs Apps confined too
+    restores the runtime class, which puts both back above the floor.
+    Everything else — the row, the
+    status, the address, the contract major — is asked identically, because
+    those are about whether anything can run at all.
     """
     if runtime is None:
         return "no App Runtime is provisioned for this workspace"

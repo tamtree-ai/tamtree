@@ -161,6 +161,39 @@ async def _pin(admin_engine: AsyncEngine, workspace_id: str, *, app_id: str, ver
         )
 
 
+async def _draft_pin(
+    admin_engine: AsyncEngine, workspace_id: str, *, app_id: str, version: int
+) -> None:
+    """An unpublished flow whose *draft* has one App step pinned to `app@version`."""
+    flow_id = str(uuid.uuid4())
+    definition = {
+        "nodes": [
+            {
+                "id": "step-1",
+                "type": "tamtree.app",
+                "params": {
+                    "app_id": app_id,
+                    "app_version": str(version),
+                    "entrypoint": "price_order",
+                },
+            }
+        ]
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, draft_definition)"
+                " VALUES (:id, :ws, :name, CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "ws": workspace_id,
+                "name": f"flow-{flow_id[:8]}",
+                "definition": json.dumps(definition),
+            },
+        )
+
+
 def _reconciler(
     engine: AsyncEngine, deployer: FakeDeployer | None, **overrides: Any
 ) -> PgAppDeploymentReconciler:
@@ -307,6 +340,28 @@ async def test_each_pinned_version_of_one_app_gets_its_own_pod(
     assert {plan.release for plan in mine(deployer, ws)} == {
         f"app-{app_id}-v1",
         f"app-{app_id}-v2",
+    }
+
+
+async def test_a_workspace_past_its_deployed_cap_keeps_published_pins_first(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D16-M2: one draft naming N ready versions was N pods. Past the cap,
+    what a published flow calls wins, then the newest drafts."""
+    ws = await _workspace(admin_engine)
+    app_id = await _app(admin_engine, ws, version=1)
+    for version in (2, 3):
+        await _app(admin_engine, ws, version=version, app_id=app_id)
+    await _pin(admin_engine, ws, app_id=app_id, version=1)
+    await _draft_pin(admin_engine, ws, app_id=app_id, version=2)
+    await _draft_pin(admin_engine, ws, app_id=app_id, version=3)
+    deployer = FakeDeployer()
+
+    await _reconciler(engine_role_engine, deployer, TAMTREE_APP_DEPLOY_MAX_VERSIONS="2").reconcile()
+
+    assert {plan.release for plan in mine(deployer, ws)} == {
+        f"app-{app_id}-v1",
+        f"app-{app_id}-v3",
     }
 
 

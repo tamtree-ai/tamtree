@@ -207,7 +207,7 @@ async def get_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut:
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
         runtime = await load_runtime(conn, ctx.workspace_id)
-        allowlist = await load_workspace_allowlist(conn)
+        allowlist = await load_workspace_allowlist(conn, ctx.workspace_id)
     return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
 
 
@@ -253,7 +253,7 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
             },
         )
         runtime = await load_runtime(conn, ctx.workspace_id)
-        allowlist = await load_workspace_allowlist(conn)
+        allowlist = await load_workspace_allowlist(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,
@@ -319,7 +319,7 @@ async def set_app_runtime_channel(
             {"ws": ctx.workspace_id, "channel": channel},
         )
         runtime = await load_runtime(conn, ctx.workspace_id)
-        allowlist = await load_workspace_allowlist(conn)
+        allowlist = await load_workspace_allowlist(conn, ctx.workspace_id)
         await record_audit(
             conn,
             ctx,

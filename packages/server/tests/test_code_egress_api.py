@@ -148,6 +148,26 @@ async def test_a_wildcard_host_is_refused(api: httpx.AsyncClient) -> None:
     assert "plain hostname" in resp.json()["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "169.254.169.254",
+        "10.0.0.5",
+        "localhost",
+        "postgres",
+        "svc.cluster.local",
+        "api.default.svc",
+        "metadata.google.internal",
+    ],
+)
+async def test_a_non_public_host_is_refused(api: httpx.AsyncClient, host: str) -> None:
+    """D16-H1: the list reaches the shared gateway in the control-plane
+    namespace, so a name that only resolves inside our network is refused."""
+    resp = await _put(api, allowed_hosts=[host], allow_full=False)
+    assert resp.status_code == 422, resp.text
+    assert "Only public websites" in resp.json()["error"]["message"]
+
+
 # --- the point: the API policy is the enforced bound --------------------------
 
 

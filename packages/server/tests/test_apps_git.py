@@ -164,3 +164,13 @@ def test_git_is_available_in_this_environment() -> None:
     rather than as ten confusing failures."""
     assert subprocess.run(["git", "--version"], capture_output=True).returncode == 0
     assert os.environ.get("PATH")
+
+
+async def test_a_repository_on_a_private_network_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D16-M1: the clone runs from the API process, so where the URL resolves is
+    checked, not only its scheme."""
+    monkeypatch.setenv("TAMTREE_EGRESS_BLOCK_PRIVATE", "true")
+    with pytest.raises(GitSyncError, match="private network"):
+        await fetch_app_source(repo_url="https://127.0.0.1/acme/app.git", ref="main")

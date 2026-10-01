@@ -34,6 +34,8 @@ from typing import Any
 import yaml
 from tamtree_kernel.git_auth import (
     GitAuthError,
+    check_clone_host,
+    clone_config_args,
     credential_host_allowed,
     git_auth_env,
     require_git_config_env_support,
@@ -228,7 +230,9 @@ def _collect(root: Path) -> dict[str, bytes]:
 async def _clone(
     url: str, ref: str, dest: Path, *, credential: Mapping[str, str] | None = None
 ) -> None:
-    argv = ["git", "clone", "--depth", "1", "--single-branch", "--no-tags", "--quiet"]
+    # A non-https URL only gets this far under the dev local-URL flag.
+    argv = ["git", *clone_config_args(allow_local=not url.startswith("https://")), "clone"]
+    argv += ["--depth", "1", "--single-branch", "--no-tags", "--quiet"]
     if ref:
         argv += ["--branch", ref]
     argv += ["--", url, str(dest)]
@@ -239,6 +243,9 @@ async def _clone(
         "GIT_ASKPASS": "true",
     }
     try:
+        # D16-M1: an admin binds the URL and an editor triggers the clone, from
+        # the API process — so where it resolves is checked, not just its scheme.
+        await check_clone_host(url, block_private=Settings().egress_block_private_effective())
         if credential is not None:
             await require_git_config_env_support()
         env |= git_auth_env(url, credential, environ=os.environ)

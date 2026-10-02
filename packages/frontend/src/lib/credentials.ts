@@ -59,6 +59,12 @@ export interface TestConnectionResult {
   latency_ms: number;
 }
 
+/** What a passing Test found out beyond "it works". An AWS connection names
+ *  whose keys or which role it reached, so the person can check that against
+ *  the policy they attached; a bare "connected" adds nothing to "Working". */
+export const probeDetail = (result: TestConnectionResult): string | undefined =>
+  result.ok && result.message !== 'connected' ? result.message : undefined;
+
 export const listCredentialTypes = () =>
   api<{ items: CredentialTypeSpec[] }>('/api/credentials/types');
 

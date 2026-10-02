@@ -13,11 +13,12 @@ import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
 import { Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui';
 import { oauthStatusLabel } from '../lib/credential-card';
-import type {
-  Credential,
-  CredentialFieldSpec,
-  CredentialTypeSpec,
-  TestConnectionResult,
+import {
+  probeDetail,
+  type Credential,
+  type CredentialFieldSpec,
+  type CredentialTypeSpec,
+  type TestConnectionResult,
 } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
 
@@ -106,6 +107,11 @@ export function CredentialRail({
               label="Round trip"
               value={<span className="tabular-nums">{probe.latency_ms} ms</span>}
             />
+            {/* Its own line, not a RailStat value: that column never shrinks,
+                and an ARN is wider than the rail. */}
+            {probeDetail(probe) && (
+              <p className="break-all pt-1 text-sm text-ink-2">{probeDetail(probe)}</p>
+            )}
           </>
         ) : (
           <RailEmpty>Not tested in this session</RailEmpty>

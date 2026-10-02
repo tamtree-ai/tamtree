@@ -44,6 +44,7 @@ import {
   listCredentialTypes,
   listCredentials,
   oauthAuthorizeUrl,
+  probeDetail,
   testCredential,
   type Credential,
   type TestConnectionResult,
@@ -442,7 +443,11 @@ export function CredentialsPage() {
                   {testResults[row.id] && (
                     <CountChip
                       count={testResults[row.id].ok ? '✓' : '!'}
-                      label={testResults[row.id].ok ? 'working' : testResults[row.id].message}
+                      label={
+                        testResults[row.id].ok
+                          ? (probeDetail(testResults[row.id]) ?? 'working')
+                          : testResults[row.id].message
+                      }
                       tone={testResults[row.id].ok ? 'neutral' : 'warn'}
                     />
                   )}
@@ -522,7 +527,7 @@ export function CredentialsPage() {
                     <Td>{typeLabel(row.type)}</Td>
                     <Td>{row.has_secret ? 'Saved' : 'Missing'}</Td>
                     <Td>{isOAuth(row) ? oauthStatusLabel(row.oauth_status) : '—'}</Td>
-                    <Td>{probe ? (probe.ok ? 'Working' : probe.message) : '—'}</Td>
+                    <Td>{probe ? (probe.ok ? (probeDetail(probe) ?? 'Working') : probe.message) : '—'}</Td>
                     <Td>{formatTimestamp(row.created_at)}</Td>
                     {/* Four actions is the widest cell in the app, and the
                         reason the labels had to go: as text they made the

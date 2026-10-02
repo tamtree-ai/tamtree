@@ -32,6 +32,7 @@ column is nullable at all.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import shlex
@@ -67,6 +68,7 @@ __all__ = [
     "image_repository",
     "in_scope",
     "pinned_app_versions",
+    "pinned_app_versions_by_source",
     "sbom_key",
 ]
 
@@ -161,6 +163,10 @@ class AppBuildOutcome:
     scan_status: str | None = None
     sbom: bytes | None = None
     reason: str | None = None
+    #: D16-M3: the builder ran past our clock and was killed. Still ours on a
+    #: first overrun, so `reason` stays `None`; `build()` counts these and fails
+    #: the version once it has overrun `app_build_max_timeouts` times.
+    timed_out: bool = False
 
 
 @runtime_checkable
@@ -254,16 +260,24 @@ class SubprocessAppImageBuilder:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(json.dumps(payload).encode()),
-                    timeout=self._timeout_s,
-                )
-            except (TimeoutError, OSError) as error:
+            except OSError as error:
                 # The builder itself failing to run is *ours*, not the App's —
                 # reported as an outcome with no reason the publisher would be
                 # asked to act on, so the caller can tell the two apart.
                 logger.warning("app build could not be started: %s", error)
                 return AppBuildOutcome(ok=False, reason=None)
+            try:
+                stdout, stderr = await asyncio.wait_for(
+                    process.communicate(json.dumps(payload).encode()),
+                    timeout=self._timeout_s,
+                )
+            except TimeoutError:
+                # D16-M3: `wait_for` cancels `communicate()`, not the child. Left
+                # running, it may still push after the version is requeued and a
+                # second builder is started beside it — so kill and reap it here.
+                await _kill(process)
+                logger.warning("app build ran past %ss and was killed", self._timeout_s)
+                return AppBuildOutcome(ok=False, reason=None, timed_out=True)
             if stderr:
                 logger.info("app build output:\n%s", stderr.decode(errors="replace")[-4000:])
             try:
@@ -279,6 +293,15 @@ class SubprocessAppImageBuilder:
             sbom=sbom,
             reason=result.get("reason"),
         )
+
+
+async def _kill(process: asyncio.subprocess.Process) -> None:
+    """Kill and reap a child `wait_for` gave up on. `ProcessLookupError` is the
+    child having exited between the timeout and the kill, which is the outcome
+    we wanted anyway."""
+    with contextlib.suppress(ProcessLookupError):
+        process.kill()
+    await process.wait()
 
 
 @runtime_checkable
@@ -336,11 +359,18 @@ class SubprocessImageReaper:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+        except OSError as error:
+            logger.warning("app image GC could not be started: %s", error)
+            return 0
+        try:
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(json.dumps(payload).encode()), timeout=self._timeout_s
             )
-        except (TimeoutError, OSError) as error:
-            logger.warning("app image GC could not be started: %s", error)
+        except TimeoutError:
+            # D16-M3, same as the builder: the next tick must not find the last
+            # one's GC still deleting beside it.
+            await _kill(process)
+            logger.warning("app image GC ran past %ss and was killed", self._timeout_s)
             return 0
         if stderr:
             logger.info("app image GC output:\n%s", stderr.decode(errors="replace")[-2000:])
@@ -386,7 +416,8 @@ class PgAppBuildReconciler:
     # --- the queue ---------------------------------------------------------
 
     async def scan(self, *, limit: int) -> list[AppBuildTarget]:
-        """Versions waiting for an image, oldest publish first.
+        """Versions waiting for an image — one per workspace per round, oldest
+        publish first within a workspace (D16-M2).
 
         `app_versions` carries FORCE RLS, so this is a per-workspace read in one
         transaction — the same shape the runtime sweep uses, and it lands on the
@@ -400,7 +431,8 @@ class PgAppBuildReconciler:
         publish is what retries it.
         """
         stale_before = datetime.now(UTC) - _STALE_BUILD
-        actionable: list[tuple[datetime, AppBuildTarget]] = []
+        #: Per workspace, oldest first — `ORDER BY created_at` below.
+        queues: list[list[tuple[datetime, AppBuildTarget]]] = []
         async with self._engine.begin() as conn:
             for workspace_id in await self._workspaces(conn):
                 await conn.execute(
@@ -423,20 +455,26 @@ class PgAppBuildReconciler:
                         },
                     )
                 ).all()
-                for row in rows:
-                    if not in_scope(row.workspace_id, workspace_id):
-                        continue
-                    actionable.append(
-                        (
-                            row.created_at,
-                            AppBuildTarget(workspace_id=workspace_id, version_id=str(row.id)),
-                        )
+                queue = [
+                    (
+                        row.created_at,
+                        AppBuildTarget(workspace_id=workspace_id, version_id=str(row.id)),
                     )
-        # First-come across the fleet, not per workspace: a tenant who published
-        # twenty Apps a minute ago waits behind the version published before
-        # them, and a capped tick cannot starve a quiet workspace.
-        actionable.sort(key=lambda item: item[0])
-        return [target for _, target in actionable[:limit]]
+                    for row in rows
+                    if in_scope(row.workspace_id, workspace_id)
+                ]
+                if queue:
+                    queues.append(queue)
+        # D16-M2: round-robin across workspaces, not first-come across the
+        # fleet. Global FIFO let a tenant who published 500 versions put every
+        # other tenant's next build 500 builds back. Each round takes one version
+        # from every workspace with work, the workspace waiting longest first,
+        # so a quiet workspace's one version is built in the first round.
+        queues.sort(key=lambda queue: queue[0][0])
+        ordered: list[AppBuildTarget] = []
+        for depth in range(max((len(queue) for queue in queues), default=0)):
+            ordered.extend(queue[depth][1] for queue in queues if depth < len(queue))
+        return ordered[:limit]
 
     async def _workspaces(self, conn: AsyncConnection) -> list[str]:
         """Every workspace id. `workspaces` is the tenant root and carries no
@@ -489,6 +527,21 @@ class PgAppBuildReconciler:
 
         outcome = await self._builder.build(plan, context)
         if not outcome.ok:
+            if outcome.timed_out:
+                # D16-M3: an overrun is ours the first times — a slow BuildKit —
+                # and the tree's once it keeps happening, or a dependency whose
+                # install hangs would cycle this version forever.
+                timeouts = await self._count_timeout(workspace_id, version_id)
+                if timeouts >= self._settings.app_build_max_timeouts:
+                    reason = (
+                        f"the build did not finish within {self._settings.app_build_timeout_s}s"
+                        f" on {timeouts} attempts — a package whose install hangs is the"
+                        " usual cause"
+                    )
+                    await self._write(workspace_id, version_id, status=STATUS_FAILED, reason=reason)
+                    return AppBuildResult(
+                        version_id=version_id, status=STATUS_FAILED, reason=reason
+                    )
             if outcome.reason is None:
                 # The builder could not run at all — ours. Put the version back
                 # in the queue rather than failing a publish for it.
@@ -758,6 +811,21 @@ class PgAppBuildReconciler:
                 },
             )
 
+    async def _count_timeout(self, workspace_id: str, version_id: str) -> int:
+        """Record one more overrun against this version, and answer the total.
+        `build_timeouts` is in the engine role's column grant (D16-M3)."""
+        async with self._scoped(workspace_id) as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "UPDATE app_versions SET build_timeouts = build_timeouts + 1"
+                        " WHERE id = CAST(:id AS uuid) RETURNING build_timeouts"
+                    ),
+                    {"id": version_id},
+                )
+            ).first()
+        return int(row.build_timeouts) if row is not None else 0
+
     async def _store_sbom(self, plan: AppBuildPlan, sbom: bytes | None) -> str | None:
         if not sbom or self._object_store is None:
             return None
@@ -847,12 +915,26 @@ async def pinned_app_versions(conn: AsyncConnection) -> set[tuple[str, int]]:
     (D-RT10 (a)). Two copies of the query would eventually mean an App with a
     pod and no image, or an image and nothing that can run it.
     """
-    pinned: set[tuple[str, int]] = set()
+    published, draft = await pinned_app_versions_by_source(conn)
+    return published | draft
+
+
+async def pinned_app_versions_by_source(
+    conn: AsyncConnection,
+) -> tuple[set[tuple[str, int]], set[tuple[str, int]]]:
+    """`pinned_app_versions`, split into (published pins, draft pins).
+
+    The deployment sweep needs the split (D16-M2): when a workspace is past its
+    deployed-version cap, what a published flow calls has to win over what
+    somebody's draft names.
+    """
+    published: set[tuple[str, int]] = set()
+    draft: set[tuple[str, int]] = set()
     sources = (
-        "SELECT definition AS d FROM flow_versions",
-        "SELECT draft_definition AS d FROM flows",
+        ("SELECT definition AS d FROM flow_versions", published),
+        ("SELECT draft_definition AS d FROM flows", draft),
     )
-    for source in sources:
+    for source, pinned in sources:
         rows = (
             await conn.execute(
                 text(
@@ -871,4 +953,4 @@ async def pinned_app_versions(conn: AsyncConnection) -> set[tuple[str, int]]:
         for row in rows:
             if row.app_id and row.version and str(row.version).isdigit():
                 pinned.add((str(row.app_id), int(row.version)))
-    return pinned
+    return published, draft

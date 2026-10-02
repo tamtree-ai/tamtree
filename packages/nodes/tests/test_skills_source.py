@@ -358,3 +358,21 @@ async def test_the_refusal_does_not_repeat_the_token_back(
     with pytest.raises(SkillSourceError) as raised:
         await GitSkillSource().fetch({"url": "https://ghp_secrettoken@github.com/acme/x.git"})
     assert "ghp_secrettoken" not in str(raised.value)
+
+
+# -- D16-M1: where the clone may go -------------------------------------------
+
+
+async def test_a_repository_on_a_private_network_is_refused() -> None:
+    source = GitSkillSource(allow_local_urls=False, block_private=True)
+    with pytest.raises(SkillSourceError, match="private network"):
+        await source.fetch({"url": "https://127.0.0.1/acme/skills.git"})
+
+
+async def test_the_clone_turns_redirects_off(captured: _CapturedExec) -> None:
+    source = GitSkillSource(allow_local_urls=False)
+    with pytest.raises(SkillSourceError):
+        await source.fetch({"url": PRIVATE_URL})
+    assert "http.followRedirects=false" in captured.argv
+    assert "protocol.allow=never" in captured.argv
+    assert captured.argv.index("http.followRedirects=false") < captured.argv.index("clone")

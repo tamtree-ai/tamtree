@@ -37,7 +37,6 @@ import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
 import type { VariableSpec } from './types';
 import type { UpstreamRef } from './upstream-ref';
-import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
 import { AccessorChip } from './steppanel/AccessorChip';
 import type { DirectRead } from './steppanel/direct-read';
 import { sampleText } from './steppanel/InputCard';
@@ -420,8 +419,11 @@ function PairRow({
   const rowLabel = nameless ? `${label} ${index + 1}` : `${label} value ${index + 1}`;
 
   return (
-    <div className="overflow-hidden rounded-lg border border-line bg-surface focus-within:border-focus">
-      <div className="touch-row flex items-center gap-2 border-b border-dashed border-line bg-surface-2/40 px-3 py-2">
+    // Two lines, both visibly fields: the name box over the value box. Each
+    // box carries its own focus border, so the card itself draws none — one
+    // focus mark per row, and it says which of the two has the caret.
+    <div className="overflow-hidden rounded-lg border border-line bg-surface">
+      <div className="touch-row flex items-center gap-2 px-2 pt-2 pb-1">
         {/* §G1a: the accessor's two halves sit *outside* the input, so the box
             that highlights on hover/focus is exactly the part you can type in,
             and the part your code must spell verbatim reads as fixed text.
@@ -429,9 +431,11 @@ function PairRow({
             in the same fixed-text position, so all three shapes read alike. A
             `list` puts the position there instead ("cell 2"), because that is
             what this row's name is, and there is nothing to type. */}
-        <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
-          {nameless ? `${noun} ${index + 1}` : accessor ? accessor.affix.prefix : 'key'}
-        </span>
+        {(nameless || accessor) && (
+          <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
+            {nameless ? `${noun} ${index + 1}` : accessor!.affix.prefix}
+          </span>
+        )}
         {nameless ? (
           // The spacer keeps the pill and the ⋯ menu at the right edge, where
           // every other row in the editor has them.
@@ -441,15 +445,12 @@ function PairRow({
             aria-label={`${label} name ${index + 1}`}
             placeholder={`${noun} name`}
             className={cn(
-              SCHEMA_GHOST_INPUT_CLASS,
-              'min-w-0 flex-1 font-mono font-semibold',
-              // The row card already recolours its own border on `focus-within`,
-              // which is what the mock draws for the active row. The input's own
-              // focus frame inside it is a second box a pixel in from the first —
-              // the same nested-frame defect `CodeEditor` and `ExpressionModeField`
-              // each had. One focus mark per row.
-              'focus:border-transparent focus:shadow-none',
-              accessor && 'px-1',
+              // A bordered box, not a ghost input: a ghost beside fixed text
+              // read as more fixed text, and nobody saw that the name could be
+              // typed (F1 gate, 2026-10-02). The glow is dropped because the
+              // box sits in a card; its border alone marks focus.
+              'touch-target min-w-0 flex-1 py-1 font-mono text-sm font-semibold focus:shadow-none',
+              accessor && 'px-1.5',
             )}
             value={row.name}
             spellCheck={false}
@@ -528,12 +529,17 @@ function PairRow({
             </span>
           )}
           <div className="min-w-0 flex-1">
+            <div className="mx-2 mb-2 overflow-hidden rounded-sm border border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus">
             <ExpressionModeField
               ariaLabel={rowLabel}
               paramType="string"
-              // The row card is already the box; a second border here is the
-              // nested frame the Code arc found live in `CodeEditor`.
+              // This wrapper draws the box, matching the name box above, so the
+              // field's own frame (and its glow) stays off.
               frame="bare"
+              // One line with ƒx and { } at its end: a footer band per row
+              // made five inputs a screenful (F1 gate, 2026-10-02).
+              compact
+              toolbarPlacement="inline-end"
               // What the picker drops is an upstream *field*, whatever this row
               // is called — and "insert a cell" would name the box you are
               // typing into rather than the thing arriving in it.
@@ -555,7 +561,10 @@ function PairRow({
               overlayHost={overlayHost}
               onDockOpenChange={onDockOpenChange}
             />
-            <div className="px-3 pb-1.5">
+            </div>
+            {/* `empty:hidden`: with nothing resolved and no hint, this band
+                would still add its padding under every row. */}
+            <div className="px-3 pb-1.5 empty:hidden">
               <ResolvedValue name={row.name} values={resolvedValues} />
               <DirectReadHint hint={directRead?.(row.value) ?? null} />
             </div>

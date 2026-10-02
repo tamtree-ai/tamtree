@@ -168,7 +168,7 @@ export function LambdaFunctionRow({
     note = 'Could not list functions. You can still type a name.';
     warn = true;
   } else if (refusal) {
-    note = `${refusal} You can still type a name.`;
+    note = `${sentence(refusal)} You can still type a name.`;
     warn = true;
   } else if (options.length === 0) {
     note = 'This connection cannot see any functions here. Type a name instead.';
@@ -190,4 +190,12 @@ export function LambdaFunctionRow({
       </p>
     </PanelField>
   );
+}
+
+/** A provider's refusal as the first sentence of the hint: it arrives as a
+ *  fragment ("this AWS role connection has no role ARN yet…"). */
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 }

@@ -42,7 +42,9 @@ Grants (§10.1), split the way 0053 splits admission from execution:
 from alembic import op
 
 revision = "1790560000"
-down_revision = "1788210260"
+# Re-pointed at main's head when main (B8's 1790809559) was merged in: the fork
+# is repaired by moving this branch's migration, never the landed one.
+down_revision = "1790809559"
 branch_labels = None
 depends_on = None
 

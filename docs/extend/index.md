@@ -16,6 +16,7 @@ are shipping an extension for other people to install, you want
 | Keep a workspace in Git and review changes as diffs | `pull` / `push` / `diff` | [Config as code](config-as-code.md) |
 | Add capability Tamtree doesn't have | a node, a tool, or an MCP server | [Authoring nodes & tools](authoring-nodes.md) · [Custom tools](custom-tools.md) · [MCP](mcp.md) |
 | Write flows in Python instead of the editor | the authoring SDK | [Code-first flows and crews](code-first-crews.md) |
+| Run code you already deploy in your own cloud account | the Cloud Function step | [Calling your AWS Lambda functions](cloud-functions.md) |
 
 These compose rather than compete. A realistic setup uses all four: flows
 authored in Git, pushed by CI, extended by one custom node, and triggered from

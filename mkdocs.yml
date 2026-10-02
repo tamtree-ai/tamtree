@@ -71,6 +71,7 @@ nav:
       - Filling a knowledge base: extend/filling-a-knowledge-base.md
       - Custom tools: extend/custom-tools.md
       - Apps: extend/apps.md
+      - Calling your AWS Lambda functions: extend/cloud-functions.md
       - Code-first flows and crews: extend/code-first-crews.md
       - Testing your work: extend/testing.md
       - MCP (client & server): extend/mcp.md

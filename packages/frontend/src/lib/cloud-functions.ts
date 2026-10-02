@@ -36,6 +36,14 @@ export const CLOUD_FUNCTION_CONNECTIONS: Record<string, string[]> = {
   aws_lambda: ['aws_role', 'aws_sigv4'],
 };
 
+/** The same types in the order the panel's one Connection list shows them:
+ *  access keys first, the setup most AWS users already have. The step still
+ *  prefers a role when an older step has both (`CLOUD_FUNCTION_CONNECTIONS`). */
+export const CLOUD_FUNCTION_CONNECTION_MENU: Record<string, string[]> = {
+  https: ['https_function'],
+  aws_lambda: ['aws_sigv4', 'aws_role'],
+};
+
 export function listCloudFunctions(params: {
   credentialId: string;
   provider: string;

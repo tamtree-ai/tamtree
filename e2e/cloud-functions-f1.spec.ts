@@ -123,7 +123,12 @@ async function shootPanel(browser: Browser, width: number, scheme: 'light' | 'da
   await openFlow(page, credentialId);
 
   // Gated fields on their cards, not under the collapsed Advanced section.
-  await expect(page.getByRole('textbox', { name: 'Region' })).toBeVisible();
+  // The rework: Region is a list, Function a searchable one, and one
+  // Connection list stands where the two AWS slots and "Your functions" were.
+  await expect(page.getByRole('combobox', { name: 'Region' })).toContainText('ap-southeast-2');
+  await expect(page.getByRole('combobox', { name: 'Function' })).toContainText('tamtree-hello');
+  await expect(page.getByRole('combobox', { name: 'Connection' })).toBeVisible();
+  await expect(page.getByText('Your functions')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '+ Add input' })).toBeVisible();
   const call = page.getByRole('button', { name: 'Call your function' });
   await call.scrollIntoViewIfNeeded();

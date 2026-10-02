@@ -70,6 +70,7 @@ from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
 from tamtree_nodes.code import build_inputs
 from tamtree_nodes.functions.aws_identity import aws_credentials_for
+from tamtree_nodes.functions.aws_lambda import LAMBDA_REGIONS
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["CloudFunctionNode", "parse_reply"]
@@ -116,12 +117,19 @@ class CloudFunctionNode:
                 ],
             },
             {
+                # A list, not a text box (spec §1.1): the regions botocore knows
+                # Lambda in are the only ones the provider accepts anyway
+                # (`AwsLambdaProvider._region`). The panel keeps its fx toggle
+                # for a region that comes from data.
                 "name": "region",
                 "label": "Region",
-                "type": "string",
+                "type": "options",
                 "default": "",
+                "options": [
+                    {"value": "", "label": "Connection's default"},
+                    *({"value": region, "label": region} for region in LAMBDA_REGIONS),
+                ],
                 "display_options": {"show": {"provider": ["aws_lambda"]}},
-                "description": "Like us-east-1. Blank uses the connection's default region.",
             },
             {
                 "name": "function",
@@ -129,8 +137,10 @@ class CloudFunctionNode:
                 "type": "string",
                 "default": "",
                 "description": (
-                    "Leave blank to call the connection's URL, or add a path such "
-                    "as /resize. Calls only ever go to the connection's own host."
+                    "On AWS Lambda, the function's name: pick one the connection can "
+                    "see, or type one it can call. On an HTTPS endpoint, leave blank to "
+                    "call the connection's URL, or add a path such as /resize. Calls "
+                    "only ever go to the connection's own host."
                 ),
             },
             {

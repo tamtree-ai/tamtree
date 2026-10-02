@@ -390,8 +390,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `provider` | `options` | no | `https` |  |
-| `region` | `string` | no | — | Like us-east-1. Blank uses the connection's default region. |
-| `function` | `string` | no | — | Leave blank to call the connection's URL, or add a path such as /resize. Calls only ever go to the connection's own host. |
+| `region` | `options` | no | — |  |
+| `function` | `string` | no | — | On AWS Lambda, the function's name: pick one the connection can see, or type one it can call. On an HTTPS endpoint, leave blank to call the connection's URL, or add a path such as /resize. Calls only ever go to the connection's own host. |
 | `mode` | `options` | no | `envelope` | Items, inputs and variables is the shape a Code step sees. Choose a body you build for a function written for something else. |
 | `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
 | `body` | `json` | no | `{}` |  |

@@ -50,7 +50,7 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'cloud-functions';
+export type CardExtra = 'branches' | 'merge-inputs';
 
 export interface CardSpec {
   title: string;
@@ -140,8 +140,9 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
       },
     },
   ],
-  // §17.13: where the function runs, a picker over what the connection can
-  // see, what is sent, and the waits and limits that land on the user's bill.
+  // §17.13: where the function runs (its Function field lists what the
+  // connection can see), what is sent, and the waits and limits that land on
+  // the user's bill.
   'tamtree.cloud_function': [
     {
       title: 'Function',
@@ -154,7 +155,6 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
         return name ? `${where} · ${name}` : where;
       },
     },
-    { title: 'Your functions', icon: Cloud, extra: 'cloud-functions' },
     {
       title: 'What it sends',
       icon: Braces,

@@ -558,7 +558,7 @@ export interface EditorSidePanelProps {
   /** Blur-time history commit for text/expression params (one entry per edit).
    *  Reused for member text edits (same batching boundary). */
   onParamCommit?: () => void;
-  onCredentialChange: (type: string, credentialId: string) => void;
+  onCredentialChange: (type: string, credentialId: string | null) => void;
   /** Live member text edit / discrete member model pick / member removal. */
   onMemberInput?: (patch: Partial<MemberRecord>) => void;
   onMemberModelChange?: (name: 'model_profile' | 'model_tier', value: string) => void;
@@ -5546,8 +5546,16 @@ function FlowCanvasInner({
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
   const onCredentialChange = useCallback(
-    (type: string, credentialId: string) => {
+    (type: string, credentialId: string | null) => {
       if (!selectedId) return;
+      const bind = (credentials: Record<string, string>) => {
+        // `null` empties the slot: the key goes, rather than staying as a null
+        // the step would then try to resolve.
+        const next = { ...credentials };
+        if (credentialId === null) delete next[type];
+        else next[type] = credentialId;
+        return next;
+      };
       setNodes((current) =>
         current.map((node) =>
           node.id === selectedId
@@ -5557,7 +5565,7 @@ function FlowCanvasInner({
                   ...node.data,
                   instance: {
                     ...node.data.instance,
-                    credentials: { ...node.data.instance.credentials, [type]: credentialId },
+                    credentials: bind(node.data.instance.credentials),
                   },
                 },
               }

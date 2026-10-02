@@ -128,6 +128,14 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     noun: 'input',
     emptyHint: 'No inputs yet — add one to send a named value to the function as `inputs`.',
   },
+  // Raw mode's body is the request itself, an object of named values, so it
+  // gets the rows Return's `data` has. A body that is not an object (a list,
+  // a lone `{{ }}`) stays editable as JSON: `isKvEditable` says so.
+  'tamtree.cloud_function:body': {
+    shape: 'map',
+    noun: 'field',
+    emptyHint: 'No fields yet — add one to send it to the function as part of the body.',
+  },
 };
 
 export function keyValueParam(nodeType: string, paramName: string): KeyValueParamSpec | null {

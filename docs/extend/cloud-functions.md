@@ -11,7 +11,7 @@ of two kinds:
 | Connection | What Tamtree stores | When to use it |
 |---|---|---|
 | **AWS role** | Nothing secret: a role ARN and an External ID | The recommended setup. Tamtree assumes a role in your account; you can revoke it by deleting the role. |
-| **AWS access keys** | An access key and secret | Quick to try, but they are long-lived keys. They need `lambda:ListFunctions` and `lambda:InvokeFunction`. |
+| **AWS access keys** | An access key and secret | Quick to try, but they are long-lived keys. See [Calling an AWS Lambda function with AWS access keys](cloud-functions-access-keys.md). |
 
 This page walks through the AWS role connection. It takes about five minutes.
 

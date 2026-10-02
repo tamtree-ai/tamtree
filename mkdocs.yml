@@ -71,7 +71,9 @@ nav:
       - Filling a knowledge base: extend/filling-a-knowledge-base.md
       - Custom tools: extend/custom-tools.md
       - Apps: extend/apps.md
-      - Calling your AWS Lambda functions: extend/cloud-functions.md
+      - Calling your AWS Lambda functions:
+          - With an AWS role: extend/cloud-functions.md
+          - With AWS access keys: extend/cloud-functions-access-keys.md
       - Code-first flows and crews: extend/code-first-crews.md
       - Testing your work: extend/testing.md
       - MCP (client & server): extend/mcp.md
@@ -111,6 +113,7 @@ nav:
       - Temporal seam: internals/temporal.md
       - Frontend: internals/frontend.md
       - Gates and boundaries: internals/gates-and-boundaries.md
+      - Testing Cloud Functions against real AWS: internals/testing-cloud-functions.md
       - Releasing: internals/releasing.md
       - Decision records:
           - Overview: adr/index.md

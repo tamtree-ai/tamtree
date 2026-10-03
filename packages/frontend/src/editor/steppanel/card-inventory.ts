@@ -142,7 +142,8 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   ],
   // §17.13: where the function runs (its Function field lists what the
   // connection can see), what is sent, and the waits and limits that land on
-  // the user's bill.
+  // the user's bill. The panel draws the Connection list inside this card,
+  // right under `provider`, because the provider decides what it lists.
   'tamtree.cloud_function': [
     {
       title: 'Function',

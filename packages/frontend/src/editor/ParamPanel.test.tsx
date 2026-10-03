@@ -2140,4 +2140,16 @@ describe('Cloud Function step', () => {
     expect(screen.queryByText('Your functions')).toBeNull();
     expect(screen.queryByText('AWS role', { selector: 'label' })).toBeNull();
   });
+
+  it('puts Connection under "Where it runs", since the provider decides what it lists', () => {
+    lambda({ function: 'tamtree-echo' });
+    const order = ['Where it runs', 'Connection', 'Region', 'Function'].map((name) =>
+      screen.getByRole('combobox', { name }),
+    );
+    for (let index = 1; index < order.length; index += 1) {
+      expect(
+        order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
 });

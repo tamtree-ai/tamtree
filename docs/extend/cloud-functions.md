@@ -97,16 +97,16 @@ aws cloudformation describe-stacks --profile <your-profile> --region <your-regio
 ```
 
 Paste it into **Role ARN** on the connection's edit page, **Save**, then click
-**Test**. A passing test says:
+**Test**. A passing test names the role session it reached:
 
-> connected — the role requires this connection's External ID
+> connected as arn:aws:sts::123456789012:assumed-role/tamtree-functions-1a2b3c4d/tamtree-connection-test — the role requires this connection's External ID
 
-The test checks two things: that Tamtree can assume the role **with** the
+Check that the account and role are the ones you meant. The test checks two things: that Tamtree can assume the role **with** the
 External ID, and that the role **refuses** Tamtree without it. If it fails:
 
 | The test says | What to do |
 |---|---|
-| *this AWS role connection has no role ARN yet…* | Paste the stack's `RoleArn` output into Role ARN and save. This also shows when the role already exists. |
+| *this AWS role connection has no role ARN yet…* | Paste the stack's `RoleArn` output into Role ARN and save, or create the role first (step 2). |
 | *…lets Tamtree in without an External ID…* | The role's trust policy is missing the `sts:ExternalId` condition. Use the template, or add the condition. |
 | *…not authorized to perform sts:AssumeRole…* | Check that the stack was deployed into the right account with this connection's External ID. On a self-host, also check Tamtree's own permission (see [the last section](#for-whoever-runs-tamtree)). |
 | *this role is in Tamtree's own AWS account…* | Hosted Tamtree does not assume roles in its own account. Create the role in your account. |

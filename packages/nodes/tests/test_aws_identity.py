@@ -9,21 +9,22 @@ from tamtree_plugin_sdk import AwsCredentials, FunctionTrustError, IdentityUnava
 
 KEYS = AwsCredentials(access_key_id="ASIA", secret_access_key="s", session_token="t")
 ROLE = "arn:aws:iam::123456789012:role/tamtree-functions"
+SESSION = "arn:aws:sts::123456789012:assumed-role/tamtree-functions/tamtree-connection-test"
 
 
 def _patch(
     monkeypatch: pytest.MonkeyPatch, *, with_id: Exception | None, without_id: Exception | None
 ) -> None:
-    def assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
+    def assumed_arn(role_arn: str, external_id: str, region: str, session_name: str) -> str:
         if with_id is not None:
             raise with_id
-        return KEYS
+        return SESSION
 
     def assume_without(role_arn: str, region: str) -> None:
         if without_id is not None:
             raise without_id
 
-    monkeypatch.setattr(aws_identity, "_assume", assume)
+    monkeypatch.setattr(aws_identity, "_assumed_arn", assumed_arn)
     monkeypatch.setattr(aws_identity, "_assume_without_external_id", assume_without)
 
 
@@ -36,6 +37,16 @@ async def test_a_role_that_requires_the_external_id_passes(monkeypatch: pytest.M
     ok, message = await aws_identity.probe_role(role_arn=ROLE, external_id="x", region="us-east-1")
     assert ok, message
     assert "requires" in message
+    # Names who it reached, as the access-keys Test names whose keys they are.
+    assert message.startswith(f"connected as {SESSION} — ")
+
+
+def test_the_assumed_arn_is_read_from_assume_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    def response(*_: object) -> dict[str, Any]:
+        return {"Credentials": {}, "AssumedRoleUser": {"Arn": SESSION}}
+
+    monkeypatch.setattr(aws_identity, "_assume_response", response)
+    assert aws_identity._assumed_arn(ROLE, "x", "us-east-1", "t") == SESSION
 
 
 async def test_a_role_that_trusts_tamtree_without_an_external_id_is_refused(
@@ -107,6 +118,8 @@ async def test_incomplete_or_badly_placed_keys_are_refused_before_any_call(
 async def test_a_connection_saved_before_its_role_exists_says_what_to_do() -> None:
     ok, message = await aws_identity.probe_role(role_arn="", external_id="x", region="us-east-1")
     assert not ok and "no role ARN yet" in message
+    # The role usually exists by now; pasting its ARN is the first thing said.
+    assert message.index("RoleArn output") < message.index("Set up the role in AWS")
 
 
 async def test_access_keys_are_used_as_stored() -> None:

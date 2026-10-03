@@ -2053,3 +2053,91 @@ describe('pinning a step’s own output', () => {
     expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull();
   });
 });
+
+/** cloud-functions panel rework (F1 gate, 2026-10-02): Region is a list with a
+ *  ƒx way out, the raw-mode Body is rows, and one Connection list replaces the
+ *  per-type slots. */
+describe('Cloud Function step', () => {
+  const PARAMS: ParamField[] = [
+    {
+      name: 'provider',
+      label: 'Where it runs',
+      type: 'options',
+      default: 'https',
+      options: [
+        { value: 'https', label: 'HTTPS endpoint' },
+        { value: 'aws_lambda', label: 'AWS Lambda' },
+      ],
+    },
+    {
+      name: 'region',
+      label: 'Region',
+      type: 'options',
+      default: '',
+      options: [
+        { value: '', label: "Connection's default" },
+        { value: 'eu-west-1', label: 'eu-west-1' },
+      ],
+      display_options: { show: { provider: ['aws_lambda'] } },
+    },
+    { name: 'function', label: 'Function', type: 'string', default: '' },
+    {
+      name: 'mode',
+      label: 'Send',
+      type: 'options',
+      default: 'envelope',
+      options: [
+        { value: 'envelope', label: 'Items, inputs and variables' },
+        { value: 'raw', label: 'A body I build' },
+      ],
+    },
+    {
+      name: 'body',
+      label: 'Body',
+      type: 'json',
+      default: {},
+      display_options: { show: { mode: ['raw'] } },
+    },
+  ];
+  const SLOTS: CredentialRequirement[] = [
+    { type: 'https_function', required: false },
+    { type: 'aws_role', required: false },
+    { type: 'aws_sigv4', required: false },
+  ];
+  const lambda = (values: Record<string, unknown>, bound: Record<string, string> = {}) =>
+    panel(PARAMS, { provider: 'aws_lambda', ...values }, [], {
+      name: 'tamtree.cloud_function',
+      slots: SLOTS,
+      bound,
+    });
+
+  it('draws Region as a list led by the connection default, with ƒx to type an expression', () => {
+    const { onChange } = lambda({ region: '' });
+    expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent("Connection's default");
+    fireEvent.click(screen.getByRole('switch', { name: 'Edit Region as expression' }));
+    expect(screen.queryByRole('combobox', { name: 'Region' })).toBeNull();
+    // Back to the list: a value it cannot show is reset, not left invisible.
+    fireEvent.click(screen.getByRole('switch', { name: 'Edit as expression' }));
+    expect(screen.getByRole('combobox', { name: 'Region' })).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalledWith('region', expect.stringContaining('{{'));
+  });
+
+  it('opens Region in ƒx when it already holds an expression', () => {
+    lambda({ region: '{{ $json.region }}' });
+    expect(screen.queryByRole('combobox', { name: 'Region' })).toBeNull();
+  });
+
+  it('draws the raw-mode Body as rows', () => {
+    lambda({ mode: 'raw', body: { greeting: 'hi' } });
+    expect(screen.getByRole('button', { name: '+ Add field' })).toBeInTheDocument();
+    expect(screen.getByDisplayValue('greeting')).toBeInTheDocument();
+  });
+
+  it('shows one Connection list and a searchable Function on Lambda, no per-type slots', () => {
+    lambda({ function: 'tamtree-echo' });
+    expect(screen.getByRole('combobox', { name: 'Connection' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Function' })).toHaveTextContent('tamtree-echo');
+    expect(screen.queryByText('Your functions')).toBeNull();
+    expect(screen.queryByText('AWS role', { selector: 'label' })).toBeNull();
+  });
+});

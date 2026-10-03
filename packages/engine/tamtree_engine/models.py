@@ -6,6 +6,7 @@ fields.
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -78,10 +79,19 @@ __all__ = [
     "PolledRunSpec",
     "PolledTrigger",
     "PreparePipelineCallInput",
+    "PrepareWaitInput",
     "PrivacyEraseInput",
     "PublishedFlow",
     "RecordPollErrorInput",
     "ResumeFromApprovalInput",
+    "ResumePurpose",
+    "ResumeSignal",
+    "ResumeStepInput",
+    "ResumeTokenRecord",
+    "ResumeTokenRequest",
+    "ResumeTokenStatus",
+    "ResumeTokenSweepInput",
+    "ResumeTokenSweepResult",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -97,8 +107,10 @@ __all__ = [
     "StepRecord",
     "StepResult",
     "SubflowStage",
+    "SuspensionInfo",
     "TriggeredRun",
     "UsageTotals",
+    "WaitingStepInput",
     "WorkflowPlan",
     "capped_variables",
 ]
@@ -371,13 +383,35 @@ class SegmentResult(BaseModel):
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
+class SuspensionInfo(BaseModel):
+    """§17.13: what a suspended step tells its workflow — what to wait for and
+    until when. `deadline` is computed in the activity, so the workflow reads
+    it from history and replays it exactly. `attempt` is the node attempt that
+    suspended (absolute, across re-dispatches), so a retry after a reported
+    failure knows which attempt comes next."""
+
+    kind: Literal["callback", "poll"]
+    deadline: datetime
+    attempt: int = 1
+    # callback: the token the `resume_step` signal names.
+    token_id: str | None = None
+    # poll: the schedule (`PollWait`), and a provider's `Retry-After` floor on
+    # the next interval when a tick came back pending.
+    first_after_s: float = 5.0
+    max_wait_s: float = 0.0
+    retry_after_s: float | None = None
+
+
 class StepResult(BaseModel):
     """§6.2: the small per-node result through history. `emitted_ports`
     feeds `plan.should_run` branch pruning (§6.3); `step_id` is the node id
     (deterministic, so at-least-once retries write idempotently, §6.5)."""
 
     step_id: str
-    status: Literal["succeeded", "failed"]
+    # `suspended` (§17.13): the step handed its work off; `suspension` says what
+    # the workflow waits for. Engine-internal, never an SDK contract.
+    status: Literal["succeeded", "failed", "suspended"]
+    suspension: SuspensionInfo | None = None
     output_ref: str | None = None
     items_count: int = 0
     tokens: int = 0
@@ -422,6 +456,63 @@ class NodeStepInput(BaseModel):
     # *input* is what makes a retry idempotent (D-V5) — a second attempt of
     # `{{ $vars['n'] + 1 }}` resolves against the same snapshot as the first.
     variables: dict[str, Any] = Field(default_factory=dict)
+    # §17.13 (D-CF11): attempts already spent before this dispatch. A node's
+    # retry budget is normally the activity retry policy, so Temporal's own
+    # attempt counter is the node attempt; when a suspended step's resume or
+    # poll reports a failure, the *workflow* re-dispatches the step, Temporal's
+    # counter restarts at 1, and this carries the difference.
+    attempt_base: int = 0
+
+
+class ResumeStepInput(BaseModel):
+    """§17.13: `finish_node` / `poll_node` — the second half of a suspended
+    step, run against the same inputs and variables it was dispatched with.
+    `attempt` is the one that suspended, so the step row and the ledger see one
+    attempt, not two."""
+
+    run: RunInput
+    node_id: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+    attempt: int = 1
+    kind: Literal["callback", "poll"]
+    token_id: str | None = None
+    event_ref: str | None = None
+    # poll: the moment the step's wait ends, for the timeout sentence.
+    deadline: datetime | None = None
+
+
+class PrepareWaitInput(BaseModel):
+    """§17.13 `prepare_wait_resume`: mint (or find) a webhook Wait's token and
+    open its step. `variables` rides along for the step row's snapshot."""
+
+    run: RunInput
+    node_id: str
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResumeSignal(BaseModel):
+    """§17.13 `resume_step`: the resume route stored a callback body at
+    `event_ref` and spent `token_id`. Idempotent by `token_id` (review R6)."""
+
+    token_id: str
+    event_ref: str
+
+
+class WaitingStepInput(BaseModel):
+    """§17.13 housekeeping for a suspended step that will not resume: its wait
+    ran out (`reason="timeout"`, which fails the step) or its run was cancelled
+    (`"cancelled"`, which only revokes the token)."""
+
+    run: RunInput
+    node_id: str
+    # `released`: a Wait whose `on_timeout` is `continue` — the token is
+    # revoked and the step succeeds, passing its input items through.
+    reason: Literal["timeout", "cancelled", "released"]
+    kind: Literal["callback", "poll"]
+    token_id: str | None = None
+    wait_s: float = 0.0
+    variables: dict[str, Any] = Field(default_factory=dict)
+    attempt: int = 1
 
 
 class AsyncGuardrailInput(BaseModel):
@@ -958,6 +1049,79 @@ class StepRecord(BaseModel):
     origin: Literal["executed", "pinned"] = "executed"
 
 
+ResumePurpose = Literal["node_callback", "wait_webhook", "test_capture"]
+ResumeTokenStatus = Literal["prepared", "suspended", "spent", "revoked", "expired"]
+
+
+class ResumeTokenRequest(BaseModel):
+    """§17.13 step suspension: one `resume_tokens` row to mint (cloud-functions
+    F2). `workflow_id` is the signal target and is fixed *here*, at prepare: a
+    step inside a loop or sub-flow runs in a child workflow
+    (`run-{run_id}-{prefix}`), and a callback that beats the activity's return
+    must still reach the workflow that will wait for it (review R5)."""
+
+    workspace_id: str
+    run_id: str
+    workflow_id: str
+    node_id: str
+    step_prefix: str = ""
+    attempt: int = 1
+    purpose: ResumePurpose
+    expires_at: datetime
+    # The connection whose signing secret a callback is verified against
+    # (§5.6 step 4). None ⇒ signatures are checked only when present.
+    connection_id: str | None = None
+
+
+class ResumeTokenRecord(BaseModel):
+    """A `resume_tokens` row as the engine reads it back — never the token
+    itself, which only its hash can find."""
+
+    token_id: str
+    workspace_id: str
+    run_id: str
+    workflow_id: str
+    node_id: str
+    step_prefix: str = ""
+    attempt: int = 1
+    purpose: ResumePurpose
+    status: ResumeTokenStatus
+    state: dict[str, Any] | None = None
+    expires_at: datetime
+    connection_id: str | None = None
+    # Object-store key of the callback body, set when the route spends it.
+    event_ref: str | None = None
+
+
+class ResumeTokenSweepInput(BaseModel):
+    """`ResumeTokenSweepWorkflow` argument (tamtree-system, cloud-functions F2):
+    one hourly pass over `resume_tokens`, doing two unrelated chores that share
+    a table.
+
+    - **The backstop** (§5.2 step 4): a `prepared` token older than
+      `prepared_ttl_s` belongs to an activity that died between minting it and
+      returning, so nothing will ever wait on it. It is revoked, because until
+      then its URL is a live bearer capability for a step nobody is running.
+    - **Retention** (§5.4): rows `retention_days` past `expires_at` are
+      deleted, with the callback bodies they point at.
+
+    `max_per_workspace` bounds each chore per workspace per tick, so a backlog
+    drains over several ticks; both cutoffs are absolute, so every tick is
+    idempotent."""
+
+    prepared_ttl_s: int = 3600
+    retention_days: int = 30
+    max_per_workspace: int = 10_000
+
+
+class ResumeTokenSweepResult(BaseModel):
+    """What one resume-token sweep did."""
+
+    revoked: int = 0
+    deleted: int = 0
+    bodies_deleted: int = 0
+
+
 class UsageTotals(BaseModel):
     """P4.9 run-level rollup as `finalize_run` reads it back (§6.5
     `record_usage`): the SUM over the run's `run_steps` usage columns."""
@@ -978,6 +1142,13 @@ class PlanNode(BaseModel):
     # §6.6's second Wait shape: an ISO-8601 moment, already normalised to UTC by
     # the activity. Set only in `until` mode, and it wins over `wait_seconds`.
     wait_until: str = ""
+    # §17.13 the third Wait shape, "until a webhook is called": the step waits
+    # for a POST to its resume URL, up to `wait_max_s`, then fails or passes its
+    # items through (`wait_on_timeout`). Defaults describe every older plan, so
+    # a replayed history reads a duration/until Wait exactly as before.
+    wait_webhook: bool = False
+    wait_max_s: float = 0.0
+    wait_on_timeout: Literal["fail", "continue"] = "fail"
     timeout_s: int | None = None
     retry_on_fail: bool = False
     max_retries: int = 3

@@ -1,6 +1,12 @@
 import { describe, expect, it, afterEach } from 'vitest';
 
-import { applyRunEvent, newRunProgress, setRunClock, type RunProgress } from './run';
+import {
+  applyRunEvent,
+  newRunProgress,
+  setRunClock,
+  waitingLabel,
+  type RunProgress,
+} from './run';
 
 const base = (): RunProgress => newRunProgress('run-1');
 
@@ -466,5 +472,36 @@ describe('newRunProgress', () => {
     expect(progress.totalSteps).toBe(7);
     expect(progress.startedAt).toBe(1_000);
     expect(progress.endedAt).toBeNull();
+  });
+});
+
+describe('step_waiting (§17.13)', () => {
+  it('keeps the step running and records what it waits for', () => {
+    const progress = play([
+      { event: 'step_start', step_id: 'fn' },
+      { event: 'step_waiting', step_id: 'fn', kind: 'callback', deadline: '2026-09-28T12:00:00Z' },
+    ]);
+    expect(progress.nodes.fn.status).toBe('running');
+    expect(progress.nodes.fn.waiting).toEqual({ kind: 'callback', deadline: '2026-09-28T12:00:00Z' });
+  });
+
+  it('clears the wait when the step finishes', () => {
+    const progress = play([
+      { event: 'step_start', step_id: 'fn' },
+      { event: 'step_waiting', step_id: 'fn', kind: 'poll', deadline: '2026-09-28T12:00:00Z' },
+      { event: 'step_complete', step_id: 'fn', status: 'succeeded', duration_ms: 5, output_ref: null },
+    ]);
+    expect(progress.nodes.fn.status).toBe('succeeded');
+    expect(progress.nodes.fn.waiting).toBeUndefined();
+  });
+
+  it('says how long is left in the unit a person wants', () => {
+    const at = Date.parse('2026-09-28T10:00:00Z');
+    const until = (iso: string, kind: 'callback' | 'poll' = 'callback') =>
+      waitingLabel({ kind, deadline: iso }, at);
+    expect(until('2026-09-28T10:58:00Z')).toBe('Waiting for callback · 58 min left');
+    expect(until('2026-09-28T15:00:00Z', 'poll')).toBe('Checking on the job · 5 h left');
+    expect(until('2026-10-01T10:00:00Z')).toBe('Waiting for callback · 3 d left');
+    expect(until('2026-09-28T09:00:00Z')).toBe('Waiting for callback · time is up');
   });
 });

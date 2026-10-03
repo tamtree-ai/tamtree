@@ -27,6 +27,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
+from tamtree_server.access_log import redact_access_log
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.apps_api import apps_router, apps_v1_router
@@ -58,6 +59,7 @@ from tamtree_server.db import (
 )
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
+from tamtree_server.functions_api import functions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
@@ -75,6 +77,7 @@ from tamtree_server.plugin_set_api import plugin_set_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
+from tamtree_server.resume_route import resume_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
@@ -376,6 +379,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_kb_sync_schedule,
                     ensure_online_eval_schedule,
                     ensure_partition_maintenance_schedule,
+                    ensure_resume_token_sweep_schedule,
                     ensure_trace_retention_schedule,
                 )
 
@@ -393,6 +397,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_trace_retention_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("trace-retention schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_resume_token_sweep_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("resume-token-sweep schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_partition_maintenance_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
@@ -515,6 +523,7 @@ def create_app(
     # session authz matrix, which answers 'Sign in required' to a Bearer key.
     app.include_router(apps_v1_router)  # D16/D-RT9 — SEC-A5 scopes, not a session
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
+    app.include_router(resume_router)  # §17.13 suspended-step callbacks (F2.3)
     app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 
     # Every studio router mounts behind the P9.3 role x endpoint authz matrix
@@ -531,6 +540,7 @@ def create_app(
         composer_router,  # workflow-composer chat turns (§20.3)
         budgets_router,  # budgets + usage summary (P4.9)
         credentials_router,  # credentials store (P5.2)
+        functions_router,  # Cloud Function step: function picker + AWS setup (§17.13)
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)
@@ -716,6 +726,9 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(webhook_router)
+    # §17.13: the one other public, unauthenticated ingress — a suspended
+    # step's resume URL. The token is the credential.
+    app.include_router(resume_router)
     _add_security_headers(app)  # L3
 
     @app.exception_handler(ApiError)
@@ -732,5 +745,7 @@ def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
     return app
 
 
+# Capability URLs (resume, test capture) never reach the access log.
+redact_access_log()
 app = create_app()
 webhook_app = create_webhook_app()

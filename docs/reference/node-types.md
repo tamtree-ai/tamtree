@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**53 node types** in 9 palette categories.
+**54 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -13,7 +13,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 8 |
+| Flow | 9 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -381,6 +381,27 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `network` | `options` | no | `off` | Apps can't reach the internet unless you allow it. Listing specific websites is safer than full access. |
 | `network_hosts` | `collection` | no | `[]` | One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”. |
 
+### `tamtree.cloud_function`
+
+**Cloud Function** — Calls a function in your own cloud account — AWS Lambda or any HTTPS endpoint today, Google Cloud Run and Azure Functions next — and turns its reply into items. The function sees `items`, `inputs` and `variables`, the same shape a Code step sees.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `https_function` (optional), `aws_role` (optional), `aws_sigv4` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `provider` | `options` | no | `https` |  |
+| `region` | `options` | no | — |  |
+| `function` | `string` | no | — | On AWS Lambda, the function's name: pick one the connection can see, or type one it can call. On an HTTPS endpoint, leave blank to call the connection's URL, or add a path such as /resize. Calls only ever go to the connection's own host. |
+| `mode` | `options` | no | `envelope` | Items, inputs and variables is the shape a Code step sees. Choose a body you build for a function written for something else. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
+| `body` | `json` | no | `{}` |  |
+| `wait_for` | `options` | no | `result` |  |
+| `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). For a longer job, wait for a callback or poll instead. |
+| `max_wait_s` | `number` | no | `3600.0` | How long the step waits for the job to finish. Nothing runs on Tamtree while it waits. |
+| `batch` | `options` | no | `per_run` |  |
+| `max_concurrency` | `number` | no | `4` |  |
+| `max_invocations` | `number` | no | `100` | A guard for your bill: the step refuses to start more calls than this in one run. |
+
 ### `tamtree.code`
 
 **Code** — Runs your Python code in a sandbox. Your code sees `items` (the incoming items), `inputs` (your Inputs values) and `variables` (the flow's variables, read-only). Set `items` to what the next step should receive.
@@ -624,7 +645,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.wait`
 
-**Wait** — Pauses the flow for a duration or until a moment, then passes items through.
+**Wait** — Pauses the flow for a duration, until a moment, or until a webhook is called, then carries on.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
@@ -633,6 +654,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `mode` | `options` | no | `duration` |  |
 | `seconds` | `number` | no | `0` |  |
 | `until` | `string` | no | — | An ISO-8601 moment, e.g. 2026-08-01T09:00:00Z; no zone is read as UTC. A moment already past does not wait. Like Seconds, this reads the stored value — {{ }} expressions do not resolve here, so the delay cannot depend on upstream data. |
+| `max_wait_s` | `number` | no | `86400` | How long to wait for the call. Send the URL from an earlier step with {{ $execution.resume_url }}; the JSON it is called with becomes this step's output. |
+| `on_timeout` | `options` | no | `fail` |  |
 
 ## Triggers
 

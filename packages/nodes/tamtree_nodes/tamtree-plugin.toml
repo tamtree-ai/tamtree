@@ -1,7 +1,7 @@
 [plugin]
 name = "tamtree-nodes"
 version = "0.1.0.dev0"
-kinds = ["node", "tool", "curated_backend", "knowledge_source", "skill_source"]
+kinds = ["node", "tool", "curated_backend", "knowledge_source", "skill_source", "function_provider"]
 
 [capabilities]
 permissions = ["network"]
@@ -15,3 +15,4 @@ sdk = "^2.0"
 "tamtree.curated_backends" = "tamtree_nodes.ffmpeg:FfmpegBackend"
 "tamtree.knowledge_sources" = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 "tamtree.skill_sources" = "tamtree_nodes.skills:GitSkillSource"
+"tamtree.function_providers" = "tamtree_nodes.functions:FUNCTION_PROVIDERS"

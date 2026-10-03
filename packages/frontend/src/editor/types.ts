@@ -82,6 +82,10 @@ export interface ParamField {
    *  trigger today and stops being true the moment run-scoped variables land —
    *  quietly switching expressions back on for `path`. */
   literal_only?: boolean;
+  /** Upper bound for a `number` param, checked when the flow is saved (a
+   *  limit that holds whatever the author intends, like a Cloud Function
+   *  step's 300 s sync ceiling). The input carries it as `max` too. */
+  max_value?: number | null;
 }
 
 /** The declarative dynamic-dropdown spec (D-H4), as the browser sees it. Only

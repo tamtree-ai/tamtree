@@ -9,7 +9,7 @@ forgiving; everything else fails and surfaces as `ExpressionError`.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -215,11 +215,44 @@ class WorkflowInfo:
 
 @dataclass(frozen=True)
 class ExecutionInfo:
-    """`$execution` — `.id`."""
+    """`$execution` — `.id`, and (§17.13) the resume URL of a webhook-mode Wait
+    node reachable after this step: `.resume_url` when exactly one is, or
+    `.resume_url_for("wait-id")` to name one.
+
+    The URLs are minted *before* the step runs (`resume_urls`, node id → URL),
+    because minting is I/O and evaluation is not; only a step whose params
+    mention `$execution.resume_url…` gets any. The Wait finds the same token
+    when it is reached, so the URL a step sends is the one the Wait waits on
+    (n8n `$execution.resumeUrl` parity)."""
 
     id: str
+    resume_urls: Mapping[str, str] = field(default_factory=dict)
 
-    _expr_attrs: ClassVar[frozenset[str]] = frozenset({"id"})
+    _expr_attrs: ClassVar[frozenset[str]] = frozenset({"id", "resume_url", "resume_url_for"})
+
+    @property
+    def resume_url(self) -> str:
+        if len(self.resume_urls) == 1:
+            return next(iter(self.resume_urls.values()))
+        if not self.resume_urls:
+            raise ExpressionError(
+                "$execution.resume_url needs a Wait node set to 'Until a webhook is called'"
+                " after this step, and there is none"
+            )
+        names = ", ".join(f'"{node_id}"' for node_id in sorted(self.resume_urls))
+        raise ExpressionError(
+            f"$execution.resume_url is ambiguous: more than one webhook Wait follows this step"
+            f' ({names}). Name one with $execution.resume_url_for("<wait node>").'
+        )
+
+    def resume_url_for(self, node_id: str) -> str:
+        url = self.resume_urls.get(str(node_id))
+        if url is None:
+            known = ", ".join(f'"{name}"' for name in sorted(self.resume_urls)) or "none"
+            raise ExpressionError(
+                f"no webhook Wait named {node_id!r} follows this step (reachable: {known})"
+            )
+        return url
 
 
 class NodeAccessor:

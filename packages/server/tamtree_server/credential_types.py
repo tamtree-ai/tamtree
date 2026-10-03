@@ -73,8 +73,14 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
     ),
     "aws_sigv4": CredentialTypeSpec(
         type="aws_sigv4",
-        display_name="AWS SigV4 (Bedrock)",
-        description="Per-workspace AWS access keys for signing Bedrock model calls.",
+        # §17.13: the same keys serve Cloud Function steps on AWS Lambda — the
+        # workspace-configured path, needing no AWS identity on the Tamtree host.
+        display_name="AWS access keys",
+        description=(
+            "Per-workspace AWS access keys, for Bedrock models and for Cloud Function "
+            "steps that call AWS Lambda. For Lambda, the keys need lambda:ListFunctions "
+            "and lambda:InvokeFunction."
+        ),
         auth_kind="api_key",
         fields=[
             CredentialFieldSpec(
@@ -288,6 +294,88 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             CredentialFieldSpec(name="database", label="Database", secret=False),
             CredentialFieldSpec(name="username", label="Username", secret=False),
             CredentialFieldSpec(name="password", label="Password", secret=True),
+        ],
+    ),
+    # §17.13: one endpoint the Cloud Function step calls. The token and the
+    # signature only ever go to this URL's own host (the `https` provider
+    # refuses any other origin and does not follow redirects).
+    "https_function": CredentialTypeSpec(
+        type="https_function",
+        display_name="HTTPS function",
+        description=(
+            "A function endpoint the Cloud Function step calls. Each request is signed "
+            "with Standard Webhooks when a signing secret is set."
+        ),
+        auth_kind="bearer",
+        fields=[
+            CredentialFieldSpec(
+                name="url",
+                label="Endpoint URL",
+                secret=False,
+                placeholder="https://fn.example.com/run",
+            ),
+            CredentialFieldSpec(
+                name="signing_secret",
+                label="Signing secret",
+                secret=True,
+                required=False,
+                placeholder="whsec_…",
+            ),
+            CredentialFieldSpec(
+                name="token",
+                label="Bearer token (optional)",
+                secret=True,
+                required=False,
+            ),
+            # §17.13: whether a callback to a waiting step must carry a valid
+            # Standard Webhooks signature made with the signing secret. On
+            # whenever a secret is set, unless this says "no".
+            CredentialFieldSpec(
+                name="require_signed_callbacks",
+                label="Require signed callbacks (yes/no)",
+                secret=False,
+                required=False,
+                placeholder="yes",
+            ),
+        ],
+    ),
+    # §17.13: a role in the customer's AWS account that Tamtree assumes — no
+    # keys stored. The ExternalId is generated per connection and never
+    # editable, which is what makes it a confused-deputy guard rather than a
+    # password: a second connection pointing at the same role gets a different
+    # id, and the role's trust policy only matches the one it was given.
+    "aws_role": CredentialTypeSpec(
+        type="aws_role",
+        display_name="AWS role",
+        description=(
+            "A role in your AWS account that Tamtree assumes to call your Lambda "
+            "functions. No access keys are stored."
+        ),
+        auth_kind="api_key",
+        fields=[
+            # Optional so the connection can be saved first: the role's trust
+            # policy needs the External ID, which only exists once it is saved.
+            # A connection without one is refused by its Test and by any call.
+            CredentialFieldSpec(
+                name="role_arn",
+                label="Role ARN",
+                secret=False,
+                required=False,
+                placeholder="arn:aws:iam::123456789012:role/tamtree-functions",
+            ),
+            CredentialFieldSpec(
+                name="external_id",
+                label="External ID",
+                secret=False,
+                generated=True,
+            ),
+            CredentialFieldSpec(
+                name="region",
+                label="Default region",
+                secret=False,
+                required=False,
+                placeholder="us-east-1",
+            ),
         ],
     ),
 }

@@ -6,6 +6,12 @@ against your implementation. Bases are deliberately not collected directly
 (no `Test` prefix). `tamtree plugin test` (P9.8) runs exactly these suites.
 """
 
+import inspect
+import json
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal
+
+import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
 
@@ -28,15 +34,40 @@ from tamtree_plugin_sdk.extensions import (
     SourceDocument,
     TelemetryExporter,
 )
+from tamtree_plugin_sdk.functions import (
+    SYNC_CEILING_S,
+    Accepted,
+    FunctionConnection,
+    FunctionProvider,
+    FunctionRef,
+    FunctionReply,
+    FunctionRequestTooLarge,
+    FunctionThrottled,
+    FunctionTrustError,
+    Invocation,
+    PollHandle,
+    WaitMode,
+)
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.suspension import (
+    STATE_MAX_BYTES,
+    PollOutcome,
+    ResumeEvent,
+    can_poll,
+    can_resume,
+)
 from tamtree_plugin_sdk.testing.fakes import (
     FakeBinaryPutter,
     FakeExecutionContext,
+    FakeFunctionConnection,
     FakeIngestContext,
 )
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+if TYPE_CHECKING:
+    from tamtree_plugin_sdk.testing.node_test_kit import NodeTestKit
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
@@ -649,6 +680,155 @@ class RerankerContract:
         assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
 
 
+#: What `FunctionProviderContract.make_connection` must be able to stage. Each is
+#: one recorded exchange (a `RecordingTransport` for an HTTP provider, a stubbed
+#: client for a cloud SDK): the contract says *what* the far side answers, the
+#: author records *how* their cloud says it.
+FunctionScenario = Literal[
+    "list",  # one or more pages of functions, ending with no cursor
+    "ok",  # a sync call that succeeds
+    "function_error",  # the function ran and failed
+    "throttled",  # the platform refused for rate
+    "untrusted",  # auth or trust failed
+    "accepted",  # an async invoke was accepted (callback-capable providers)
+    "poll",  # 202 + status URL, one "running" status, then done (polling providers)
+]
+
+
+class FunctionProviderContract:
+    """Conformance for `tamtree.function_providers` (§17.13).
+
+    Override `make_provider()` and `make_connection(scenario)`. When
+    `make_connection` returns a `FakeFunctionConnection`, request counting works
+    out of the box; a provider built on a cloud SDK rather than `conn.http()`
+    overrides `network_calls()` to count its stubbed calls instead.
+    """
+
+    def make_provider(self) -> FunctionProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_connection(self, scenario: FunctionScenario) -> FunctionConnection:
+        raise NotImplementedError("override make_connection(scenario)")
+
+    def function_ref(self) -> FunctionRef:
+        return FunctionRef(name="tamtree-echo")
+
+    def network_calls(self, conn: FunctionConnection) -> int:
+        if isinstance(conn, FakeFunctionConnection):
+            return len(conn.requests)
+        raise NotImplementedError(
+            "override network_calls(conn) when make_connection does not return a "
+            "FakeFunctionConnection"
+        )
+
+    def _call(
+        self, wait: WaitMode = "result", body: bytes = b'{"v": 1, "items": []}'
+    ) -> Invocation:
+        return Invocation(body=body, idempotency_key="idem-1", wait=wait, timeout_s=30)
+
+    async def _invoke(
+        self, scenario: FunctionScenario, wait: WaitMode = "result"
+    ) -> FunctionReply | Accepted | PollHandle:
+        provider = self.make_provider()
+        return await provider.invoke(
+            self.make_connection(scenario), self.function_ref(), self._call(wait)
+        )
+
+    async def test_declares_name_credential_types_and_consistent_limits(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, FunctionProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert provider.credential_types, "declare the connection types this provider accepts"
+        limits = provider.limits()
+        assert limits.sync_max_s <= SYNC_CEILING_S
+        assert "result" in limits.wait_modes
+        if limits.async_request_max_bytes is not None:
+            assert "callback" in limits.wait_modes
+
+    async def test_list_functions_pages_to_the_end(self) -> None:
+        """Pages terminate and never repeat. One page is fine — an HTTPS
+        connection *is* one function — but a cursor must lead somewhere new."""
+        provider = self.make_provider()
+        conn = self.make_connection("list")
+        names: list[str] = []
+        cursor: str | None = None
+        for _ in range(10):
+            page = await provider.list_functions(conn, region=None, cursor=cursor)
+            names.extend(f.ref.name for f in page.functions)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        else:
+            raise AssertionError("list_functions never returned a last page")
+        assert names, "the 'list' scenario stages at least one function"
+        assert len(names) == len(set(names)), "a cursor must not repeat an earlier page"
+
+    async def test_sync_invoke_returns_the_reply(self) -> None:
+        reply = await self._invoke("ok")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "ok"
+        assert reply.body
+
+    async def test_a_function_error_is_a_reply_not_an_exception(self) -> None:
+        """The call ran and was billed; its logs are the user's only explanation."""
+        reply = await self._invoke("function_error")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "function_error"
+        assert reply.function_error
+
+    async def test_throttling_raises_throttled(self) -> None:
+        with pytest.raises(FunctionThrottled):
+            await self._invoke("throttled")
+
+    async def test_a_trust_failure_names_what_is_missing(self) -> None:
+        with pytest.raises(FunctionTrustError) as refused:
+            await self._invoke("untrusted")
+        assert refused.value.missing
+
+    async def test_an_oversize_request_is_refused_before_the_network(self) -> None:
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        body = b"x" * (provider.limits().request_max_bytes + 1)
+        with pytest.raises(FunctionRequestTooLarge):
+            await provider.invoke(conn, self.function_ref(), self._call(body=body))
+        assert self.network_calls(conn) == 0
+
+    async def test_a_callback_invoke_is_accepted_not_answered(self) -> None:
+        if "callback" not in self.make_provider().limits().wait_modes:
+            pytest.skip("provider does not declare the callback wait mode")
+        result = await self._invoke("accepted", wait="callback")
+        assert isinstance(result, Accepted | PollHandle)
+
+    async def test_polling_reaches_done(self) -> None:
+        provider = self.make_provider()
+        if "polling" not in provider.limits().wait_modes:
+            pytest.skip("provider does not declare the polling wait mode")
+        conn = self.make_connection("poll")
+        handle = await provider.invoke(conn, self.function_ref(), self._call("polling"))
+        assert isinstance(handle, PollHandle)
+        for _ in range(5):
+            status = await provider.poll(conn, handle)
+            if status.done:
+                assert status.reply is not None
+                return
+        raise AssertionError("the 'poll' scenario never reached done")
+
+    async def test_never_builds_its_own_http_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """All HTTP goes through `conn.http()`, so the SSRF/egress policy applies.
+        The connection's client is warmed first; any *other* client is refused."""
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        if isinstance(conn, FakeFunctionConnection) and conn.has_transport:
+            conn.http()
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("provider built its own httpx client; use conn.http()")
+
+        monkeypatch.setattr(httpx.AsyncClient, "__init__", refuse)
+        monkeypatch.setattr(httpx.Client, "__init__", refuse)
+        await provider.invoke(conn, self.function_ref(), self._call())
+
+
 class NodeContract:
     def make_node(self) -> Node:
         raise NotImplementedError("override make_node()")
@@ -656,10 +836,60 @@ class NodeContract:
     def make_context(self) -> ExecutionContext:
         return FakeExecutionContext(inputs={"main": [Item.model_validate({"json": {"a": 1}})]})
 
+    def make_suspending_kit(self, kind: Literal["callback", "poll"]) -> "NodeTestKit | None":
+        """§17.13: a `NodeTestKit` whose `run_until_suspended()` makes this node
+        suspend with a `kind` wait, and whose mocked responses also cover one
+        `poll()` for a poll wait. Required for each kind the node can finish —
+        `callback` when it implements `resume`, `poll` when it implements
+        `poll`. A node that implements neither leaves this as is."""
+        return None
+
+    def resume_event(self) -> ResumeEvent:
+        """The callback `resume` is handed in the suspension test. Override
+        when an empty JSON object is not something this node's callers send."""
+        return ResumeEvent(
+            body=b"{}", content_type="application/json", received_at=datetime.now(UTC)
+        )
+
     def test_manifest_is_valid(self) -> None:
         node = self.make_node()
         assert isinstance(node, Node)
         assert isinstance(node.manifest, NodeManifest)
+
+    def test_resume_and_poll_are_coroutines(self) -> None:
+        """The engine awaits both; a synchronous one fails every resumed step."""
+        node = self.make_node()
+        for name, has in (("resume", can_resume(node)), ("poll", can_poll(node))):
+            if has:
+                assert inspect.iscoroutinefunction(getattr(node, name)), f"{name} must be async"
+
+    @pytest.mark.parametrize("kind", ["callback", "poll"])
+    async def test_a_suspending_node_finishes_what_it_started(
+        self, kind: Literal["callback", "poll"]
+    ) -> None:
+        """§5.1: for each wait the node can finish, suspend it through the kit,
+        then resume or poll it with the state it left, and check what comes
+        back is on the node's declared ports."""
+        node = self.make_node()
+        if not (can_resume(node) if kind == "callback" else can_poll(node)):
+            pytest.skip(f"node implements no {'resume' if kind == 'callback' else 'poll'}()")
+        kit = self.make_suspending_kit(kind)
+        assert kit is not None, f"override make_suspending_kit() to exercise the {kind} path"
+        suspended = await kit.run_until_suspended()
+        assert suspended.how.kind == kind
+        # The state rides the token row (≤ 64 KiB) as JSON, so it must be both.
+        assert len(json.dumps(suspended.state).encode()) <= STATE_MAX_BYTES
+        kit.state(suspended.state)
+        if kind == "callback":
+            output = await kit.resume(self.resume_event())
+        else:
+            outcome = await kit.poll()
+            assert isinstance(outcome, PollOutcome)
+            output = outcome.output or {}
+        declared = {port.name for port in node.manifest.outputs}
+        assert set(output) <= declared
+        for items in output.values():
+            assert all(isinstance(item, Item) for item in items)
 
     async def test_execute_returns_declared_ports(self) -> None:
         node = self.make_node()

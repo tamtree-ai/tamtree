@@ -37,11 +37,11 @@ function json(body: unknown, status = 200) {
   );
 }
 
-function stubApi(items: Credential[] = [stored]) {
+function stubApi(items: Credential[] = [stored], probeMessage = 'connected') {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/types')) return json({ items: types });
-    if (url.endsWith('/test')) return json({ ok: true, message: 'reached', latency_ms: 42 });
+    if (url.endsWith('/test')) return json({ ok: true, message: probeMessage, latency_ms: 42 });
     if (init?.method === 'PUT') return json({ ...stored, name: 'Stripe live' });
     return json({ items });
   });
@@ -151,6 +151,16 @@ describe('CredentialEditPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
     expect(await screen.findByText('Working')).toBeInTheDocument();
     expect(screen.getByText('42 ms')).toBeInTheDocument();
+    expect(screen.queryByText('connected')).not.toBeInTheDocument();
+  });
+
+  /* An AWS keys Test says whose keys they are; "Working" alone hid that. */
+  it('shows what a passing test found out', async () => {
+    stubApi([stored], 'connected as arn:aws:iam::123456789012:user/ci');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText('Working')).toBeInTheDocument();
+    expect(screen.getByText('connected as arn:aws:iam::123456789012:user/ci')).toBeInTheDocument();
   });
 
   /* Deleted in another tab, or a stale bookmark — a real state for a page whose

@@ -11,6 +11,9 @@ export interface CredentialFieldSpec {
   secret: boolean;
   required: boolean;
   placeholder?: string | null;
+  /** Set by Tamtree when the credential is created (an AWS ExternalId) and
+   *  never editable, so the form neither asks for it nor requires it. */
+  generated?: boolean;
 }
 
 export interface CredentialTypeSpec {
@@ -55,6 +58,12 @@ export interface TestConnectionResult {
   message: string;
   latency_ms: number;
 }
+
+/** What a passing Test found out beyond "it works". An AWS connection names
+ *  whose keys or which role it reached, so the person can check that against
+ *  the policy they attached; a bare "connected" adds nothing to "Working". */
+export const probeDetail = (result: TestConnectionResult): string | undefined =>
+  result.ok && result.message !== 'connected' ? result.message : undefined;
 
 export const listCredentialTypes = () =>
   api<{ items: CredentialTypeSpec[] }>('/api/credentials/types');

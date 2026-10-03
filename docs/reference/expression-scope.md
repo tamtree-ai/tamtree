@@ -11,7 +11,7 @@ What a `{{ }}` expression can see and do, generated from the evaluator's own all
 |---|---|---|
 | `$binary` | the current item's binary refs | keys via `[...]` |
 | `$env` | allowlisted environment, by key — `$env("KEY")` | callable only |
-| `$execution` | this run | `.id` |
+| `$execution` | this run | `.id`, `.resume_url`, `.resume_url_for` |
 | `$item` | the current item | `.json`, `.binary` |
 | `$json` | the current item's `json` payload | keys via `[...]` |
 | `$node` | upstream output, by node name and optional port — `$node("Name"[, "port"])` | callable only |

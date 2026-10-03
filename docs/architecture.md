@@ -458,7 +458,7 @@ All activities are `async def`, live in `packages/engine/tamtree_engine/activiti
 ### 6.7 Expression language (normative spec)
 
 - **Syntax:** `{{ expr }}` inside any string parameter. If the entire parameter is a single expression, the result keeps its native type (list/dict/number/bool); otherwise results are stringified and interpolated.
-- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name"[, "port"])` → object with `.json` (first output item of that node's port) and `.items` (all); the port defaults to `main` and names one of the outputs the node's manifest declares, so an If is read as `$node("Check", "true")` and a Switch as `$node("Route", "0")`. A declared port that received nothing is `[]`; a node with no `main` output addressed without a port, or a port the manifest does not declare, is an error naming the ports that exist, `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`), `$params` (this node's already-resolved params), `$vars` (the run's workflow variables — declared on `FlowDefinition.variables`, seeded from their defaults at run start, updated by `Set Variable`).
+- **Variables:** `$json` (current item's json), `$binary` (current item's binary refs), `$item` (0-based index), `$node("Name"[, "port"])` → object with `.json` (first output item of that node's port) and `.items` (all); the port defaults to `main` and names one of the outputs the node's manifest declares, so an If is read as `$node("Check", "true")` and a Switch as `$node("Route", "0")`. A declared port that received nothing is `[]`; a node with no `main` output addressed without a port, or a port the manifest does not declare, is an error naming the ports that exist, `$now` (timezone-aware UTC datetime), `$today` (date), `$env("KEY")` (only keys allowlisted via `TAMTREE_EXPR_ENV_ALLOWLIST`), `$workflow` (`.id`, `.name`), `$execution` (`.id`, and §17.13's `.resume_url` / `.resume_url_for("wait")`), `$params` (this node's already-resolved params), `$vars` (the run's workflow variables — declared on `FlowDefinition.variables`, seeded from their defaults at run start, updated by `Set Variable`).
 - **`$vars` access is subscript**, like every other mapping in this language: `{{ $vars["draft_ready"] }}`, never `{{ $vars.draft_ready }}` (attribute access on a wrapped mapping reaches only its whitelisted methods, so the dotted form raises).
 - **`$vars` scope and lifetime (normative):** one pipeline run. The snapshot an activity resolves against is fixed when that activity is **dispatched**, so a retried attempt sees exactly what the first attempt saw and `{{ $vars['n'] + 1 }}` is idempotent. A write becomes visible to the **next** node — never to the node that wrote it, nor to any node already run. A step that fails writes nothing. Children (`Run Sub-workflow`, `Crew`, and every pass of a `Loop` body) get their **own** scope from their own declarations, and neither inherit nor write back — which is why a loop's stop signal must travel on the loop-carried item, not in a variable. `$vars` is read-only in expressions by construction: the allowlist has no assignment form.
 - **Allowed AST nodes:** constants, names (whitelist above), attribute access **on wrapper objects only**, subscripts, unary/binary arithmetic (`+ - * / // % **`), comparisons, boolean ops, conditional expressions (`a if c else b`), calls to whitelisted functions/methods.
@@ -1108,6 +1108,7 @@ This carve-out is recorded as the sole exception to the "no table without `works
 - **Checkpoint pruning:** keep the last **20** checkpoints per thread (LangGraph needs only the latest to resume); pruning runs inside the same purge workflow via `TenantCheckpointer.prune` (§10.3).
 - **Capture opt-out:** `settings.capture_prompts=false` stops writing `prompt_ref`/`raw_completion_ref` (usage metadata still recorded) — the compliance answer for prompt-shy workspaces (WS3).
 - **Idempotency-key sweep:** expired `idempotency_keys` rows (§10.2) are deleted by the same workflow.
+- **Resume-token sweep (§17.13):** `ResumeTokenSweepWorkflow` (tamtree-system, hourly Schedule `tamtree-resume-token-sweep`) revokes `prepared` resume tokens more than an hour old — their activity died before returning — except a Wait node's, which `$execution.resume_url` may mint long before the Wait is reached; and deletes rows 30 days past `expires_at`, with their `ws/{id}/resume/…` callback bodies. Per workspace under RLS, capped per tick.
 
 *Validation:* insert rows across two calendar months, set `retention_days=30`, run the purge workflow → old partition gone, current intact, matching object-store prefix deleted; prune a thread to last-20 → the conversation still resumes correctly; with `capture_prompts=false` a run writes no `prompt_ref` yet the ledger still records tokens/cost.
 
@@ -1578,6 +1579,7 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
 | Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
 | Telemetry exporter | ❌ code-only | ✅ `tamtree.telemetry_exporters` | the declarative form of "send spans somewhere" is not an extension at all — it is `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector |
+| Function provider (§17.13) | ❌ **code-only** | ✅ `tamtree.function_providers` | the declarative form of "call my endpoint" is not an extension at all — it is an `https_function` connection on the built-in `https` provider, which reaches any HTTP endpoint. The group exists for what a spec cannot say: a cloud's auth protocol (SigV4, an STS token exchange, Entra) plus its control-plane client |
 | Curated tool backend | ❌ **code-only** | ✅ `tamtree.curated_backends` | the contribution *is* an argv: a preset compiles validated params into a fixed argument list, and a spec that built one would be a string-building DSL for subprocess arguments — precisely what the family exists to make impossible (D11) |
 | Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
 
@@ -2055,6 +2057,104 @@ contract does not mention it, and a string path feeding a number param gets a
 hint. All hints, never blocks — a descriptive contract must not be able to
 refuse an author's expression.
 
+### 17.13 Cloud functions and step suspension (in progress, not yet normative)
+
+> **Status: specified, not built.** This section exists on `feat/cloud-functions` so the spec can be
+> reviewed next to the code that will implement it. Each batch replaces the part it builds with
+> normative text here and in §6.5, §6.6, §7.1, §11.2, §17.3, §17.4 and §17.8. Until then, the
+> contract is the planning repository's `2026-09-28-cloud-functions` subproject: `02-spec.md`
+> (node, envelope v1, `FunctionProvider`, step suspension, resume route) and `03-oidc-issuer.md`
+> (identity and threat model).
+
+What this section will specify, in brief:
+
+- **`tamtree.cloud_function`**: one node that calls a function in the *user's own* cloud account
+  (AWS Lambda and generic HTTPS first, then Google Cloud Run and Azure Functions). Calls are sync
+  (capped at 300 s), callback, polling, or fire-and-forget. The provider owns the isolation
+  boundary, so the node does not go through `ToolRuntime`.
+- **`FunctionProvider`**, a new plugin Protocol under the entry-point group
+  `tamtree.function_providers` (`CONTRACTS_VERSION` 2.1.0, additive). Its declarative-tier answer is
+  the generic HTTPS provider.
+- **Step suspension**, a generic engine capability. A node prepares a single-use resume token and
+  suspends. The workflow waits on a durable condition, or runs a poll loop of durable timers, and
+  the public route `POST /webhook/resume/{token}` signals it. Async activity completion was
+  considered and rejected: node steps heartbeat every 30 s, and the Wait node is a workflow timer.
+- **The Wait node** gains "until a webhook is called", on the same machinery, and
+  `$execution.resume_url`.
+- **A per-workspace OIDC issuer** gives keyless access to AWS, GCP and Azure. Until it ships, AWS
+  uses AssumeRole with a per-connection ExternalId.
+  On the hosted profile, a role in **Tamtree's own AWS account** is refused at save, at Test and
+  at call (D-CF10, threat T22): such a role is the operator's, and one that trusts Tamtree's
+  principal without an ExternalId condition would give any tenant its rights. The account comes
+  from `TAMTREE_AWS_PRINCIPAL_ARN`, else STS; if it cannot be established, hosted fails closed. A
+  self-host keeps the one-account shape.
+
+**Built so far for step suspension (F2.1), normative:**
+
+- **SDK** (`tamtree_plugin_sdk.suspension`, `CONTRACTS_VERSION` 2.1.0): `ExecutionContext` gains
+  `prepare_resume(*, max_wait_s) -> ResumeHandle`, `suspend(CallbackWait | PollWait, *, state)`
+  and `state()`. `suspend` raises `StepSuspended`, a `BaseException`, so a node's own
+  `except Exception` cannot swallow it. `state` is at most 64 KiB of JSON (a handle, not a
+  payload). The optional node methods are `resume(ctx, event: ResumeEvent)` and
+  `poll(ctx) -> PollOutcome`. A node suspends outside any `asyncio.TaskGroup`.
+- **`resume_tokens`** (migration `1790560000`): one row per wait. The token is `rt_` + 32 random
+  bytes; only `sha256(token)` finds a row. Only a Wait node's token is also kept, sealed under the
+  workspace DEK, for `$execution.resume_url`; no other token is stored recoverably. `workflow_id` (the signal target) is recorded at `prepared`. RLS is the tenant
+  template plus a hash escape hatch (`app.resume_token_hash`, hex) for the public route.
+  `tamtree_engine` inserts and may update `status`/`state`/`workflow_id`; `tamtree_app` reads and
+  may update only `status`/`spent_at`/`spent_webhook_id`/`event_ref`.
+- **The ceiling** is `TAMTREE_MAX_SUSPEND_S` (default 7 days). `prepare_resume` caps a longer ask.
+- **The wait (F2.2).** A suspended step returns `StepResult(status="suspended")`, and the workflow
+  waits: for a `resume_step(ResumeSignal)` signal (bounded `wait_condition`), or on a poll loop of
+  durable timers (growth 1.5, capped at `max(60 s, max_wait/1000)`, `Retry-After` as a floor).
+  `finish_node` then runs the node's `resume`, and `poll_node` its `poll`. A wait that runs out
+  fails the step with `workflow.wait_timeout`, and a cancel revokes the token. The run stays
+  `running`; the step emits `step_waiting` (§17.4). If a resumed half reports a failure and the node
+  has retries left, the step is dispatched again as the next attempt, with a fresh token.
+- **The resume route (F2.3), `POST /webhook/resume/{token}`.** It is served by the webhook role,
+  not `/v1`, and the token is the credential. The steps, in order:
+  1. a size cap (`TAMTREE_RESUME_MAX_BYTES`) → 413;
+  2. a lookup by hash → 404;
+  3. revoked, expired, or spent by another delivery → 410; spent by the *same* `webhook-id` → the
+     signal is re-sent, then 200 `duplicate`;
+  4. Standard Webhooks verification against the token's connection → 401, with the token left
+     unspent. A signature is required when the connection sets `require_signed_callbacks`, and a
+     wrong signature is always refused;
+  5. store the callback, then spend the token;
+  6. signal the `workflow_id` recorded at prepare. A closed run → 410 (the token expires);
+     Temporal unreachable → 503;
+  7. answer 202.
+
+  It is rate-limited per client address (`TAMTREE_RESUME_IP_RATE_PER_MIN`, default 120/min),
+  which bounds a flood of made-up tokens, and then per token (10/min). The address is the
+  caller's only when the proxy in front is named in `TAMTREE_FORWARDED_ALLOW_IPS`. Each outcome is audited as `run.resume` with the token id,
+  never the token.
+- **The Wait node (F2.4)** gains `mode="webhook"` ("Until a webhook is called"), with `max_wait_s`
+  (default 24 h) and `on_timeout` (`fail` | `continue`).
+  - The workflow runs the housekeeping activity `prepare_wait_resume`, then waits as for any
+    suspended step. The token is sealed, and it is minted once per `(run_id, step_prefix,
+    node_id)`, whether the Wait or an earlier step asked for it first.
+  - When called, the Wait's output is one item: the JSON body (anything that is not an object goes
+    under `body`), with the kept headers under `_headers`.
+  - `{{ $execution.resume_url }}` resolves to the URL of the webhook Wait reachable after the
+    evaluating step. If more than one is reachable it is an error, and `resume_url_for("wait")`
+    names one.
+  - The worker may create a workspace's first DEK to seal the token (`tamtree_engine` INSERT on
+    `workspace_keys`).
+- **The Cloud Function node's long jobs (F2.5).** *Wait for* gains "A callback when it finishes"
+  and "Polling until it finishes", with `max_wait_s` (default 1 h).
+  - Callback mode puts `ctx.prepare_resume(...)`'s URL in the envelope's `callback`. When the
+    connection has a signing secret, the token records that credential
+    (`prepare_resume(signing_connection=<type>)`), so the resume route verifies the callback. That
+    check is on by default and turns off only with `require_signed_callbacks: no`.
+  - Polling parks the provider's 202 + status URL in the step's state.
+  - `resume` reads the callback exactly like a sync reply, and `poll` asks the provider.
+  - A long job is always one call. `per_item` with callback/polling, and a raw body with callback,
+    are refused at save through the new manifest-level **`ParamConstraint`** (§17.2: `when` param
+    values → a message; a param left unset counts as its default, and an expression never matches).
+    The node checks both again when it runs.
+  - The canvas shows a waiting step as "Waiting for callback · N min left".
+
 ---
 
 ## 18. Configuration Reference
@@ -2080,6 +2180,10 @@ console script, not by `Settings`, so it never reaches the test suite.
 | `TAMTREE_ROOT_KEY_PREVIOUS` | unset | Old root key during `tamtree keys rotate-root` (SEC-B2); removed after re-wrap |
 | `TAMTREE_JWT_SECRET` | auto-generated in dev | Session + visitor-token signing; ≥ 32 bytes; prod boot-refusal per SEC-A3 |
 | `TAMTREE_PUBLIC_URL` | `http://localhost:3000` | Absolute URLs (OAuth callbacks, widget embeds, webhooks); the sole allowed CORS origin for `/api` (SEC-A4) |
+| `TAMTREE_MAX_SUSPEND_S` | `604800` (7 days) | The longest a suspended step may wait for a callback or a poll (§17.13). Refused at save above it; `prepare_resume` caps a longer ask |
+| `TAMTREE_RESUME_MAX_BYTES` | `10485760` (10 MiB) | The largest callback `POST /webhook/resume/{token}` accepts (§17.13); larger results go to the object store |
+| `TAMTREE_RESUME_IP_RATE_PER_MIN` | `120` | Callbacks one client address may send to the resume route per minute, across all tokens (§17.13); `0` = off |
+| `TAMTREE_FORWARDED_ALLOW_IPS` | `127.0.0.1`; `*` in the prod Compose overlay and Helm | Whose `X-Forwarded-For` the api and webhook roles believe (uvicorn `forwarded_allow_ips`). Behind a proxy it must name the proxy, or every per-address limit (login, resume) sees the proxy's address for everyone. `*` only where the proxy is the sole way in |
 | `TAMTREE_SYNC_TIMEOUT_MS` | `60000` | Sync-run bound |
 | `TAMTREE_EVENT_STREAM_MAXLEN` | `4096` | Lifecycle-stream cap per run (`XADD MAXLEN ~`, §6.10) |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `true` in prod, `false` in dev/Compose | SSRF private-range blocking in `SafeHttpClient` (SEC-C1) |

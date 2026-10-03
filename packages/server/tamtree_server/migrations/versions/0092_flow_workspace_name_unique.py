@@ -60,8 +60,7 @@ def upgrade() -> None:
     )
     op.execute("DROP INDEX IF EXISTS flows_workspace_id_name_idx")
     op.execute(
-        "ALTER TABLE flows ADD CONSTRAINT flows_workspace_id_name_key"
-        " UNIQUE (workspace_id, name)"
+        "ALTER TABLE flows ADD CONSTRAINT flows_workspace_id_name_key UNIQUE (workspace_id, name)"
     )
 
 

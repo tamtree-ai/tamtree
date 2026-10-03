@@ -49,6 +49,7 @@ runtime and works on Cloud.
 | `tamtree.credential_providers` | `CredentialProvider` | `delete`, `get`, `put` | code only | the entry-point name | `CredentialProviderContract` |
 | `tamtree.tools` | `ToolRuntime` | `execute` | code only | the entry-point name | `ToolRuntimeContract` |
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
+| `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none — data)* | — | declarative + code | `spec.type`, which must equal it | *(none)* |
 
@@ -157,6 +158,19 @@ async def execute(
     *, workspace_id: str, idempotency_key: str | None, limits: ToolLimits,
     binary_store: BinaryPutter | None = None,
 ) -> ToolResult: ...
+
+# tamtree.function_providers — FunctionProvider
+name: ClassVar[str]
+credential_types: ClassVar[tuple[str, ...]]  # the connection types it accepts
+def limits(self) -> ProviderLimits: ...      # save-time validation trusts these
+async def list_functions(
+    self, conn: FunctionConnection, *, region: str | None, cursor: str | None
+) -> FunctionPage: ...
+async def describe(self, conn: FunctionConnection, ref: FunctionRef) -> FunctionSummary: ...
+async def invoke(
+    self, conn: FunctionConnection, ref: FunctionRef, call: Invocation
+) -> FunctionReply | Accepted | PollHandle: ...  # a function error is a reply, not a raise
+async def poll(self, conn: FunctionConnection, handle: PollHandle) -> PollStatus: ...
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])

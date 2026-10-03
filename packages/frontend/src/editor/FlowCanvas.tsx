@@ -558,7 +558,7 @@ export interface EditorSidePanelProps {
   /** Blur-time history commit for text/expression params (one entry per edit).
    *  Reused for member text edits (same batching boundary). */
   onParamCommit?: () => void;
-  onCredentialChange: (type: string, credentialId: string) => void;
+  onCredentialChange: (type: string, credentialId: string | null) => void;
   /** Live member text edit / discrete member model pick / member removal. */
   onMemberInput?: (patch: Partial<MemberRecord>) => void;
   onMemberModelChange?: (name: 'model_profile' | 'model_tier', value: string) => void;
@@ -2521,6 +2521,8 @@ function FlowCanvasInner({
         // rather than in its own effect because it always changes in lockstep
         // with `status` (both come off the same `state`).
         const startedAt = state?.startedAt;
+        // §17.13: a suspended step's wait, for the tile's countdown.
+        const runWaiting = state?.waiting ?? null;
         // A7: the stream carrying this run has stopped delivering. The tile
         // keeps what it knows and stops animating it — see `TamtreeNodeData`.
         const runStale = live?.connection === 'lost' || undefined;
@@ -2529,13 +2531,22 @@ function FlowCanvasInner({
           node.data.runError === runError &&
           node.data.runId === runId &&
           node.data.startedAt === startedAt &&
+          node.data.runWaiting === runWaiting &&
           node.data.runStale === runStale
         ) {
           return node;
         }
         return {
           ...node,
-          data: { ...node.data, runStatus: status, runError, runId, startedAt, runStale },
+          data: {
+            ...node.data,
+            runStatus: status,
+            runError,
+            runId,
+            startedAt,
+            runWaiting,
+            runStale,
+          },
         };
       }),
     );
@@ -5535,8 +5546,16 @@ function FlowCanvasInner({
   /* Manifest credential slots bind like params, but into the §17.10
    * `NodeInstance.credentials` map (slot type -> stored credential id). */
   const onCredentialChange = useCallback(
-    (type: string, credentialId: string) => {
+    (type: string, credentialId: string | null) => {
       if (!selectedId) return;
+      const bind = (credentials: Record<string, string>) => {
+        // `null` empties the slot: the key goes, rather than staying as a null
+        // the step would then try to resolve.
+        const next = { ...credentials };
+        if (credentialId === null) delete next[type];
+        else next[type] = credentialId;
+        return next;
+      };
       setNodes((current) =>
         current.map((node) =>
           node.id === selectedId
@@ -5546,7 +5565,7 @@ function FlowCanvasInner({
                   ...node.data,
                   instance: {
                     ...node.data.instance,
-                    credentials: { ...node.data.instance.credentials, [type]: credentialId },
+                    credentials: bind(node.data.instance.credentials),
                   },
                 },
               }

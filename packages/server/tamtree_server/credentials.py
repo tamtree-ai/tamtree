@@ -226,6 +226,27 @@ async def test_connection(
     spec = (types if types is not None else CREDENTIAL_TYPES).get(type_)
     if spec is None:
         return False, f"unknown credential type {type_!r}", 0
+    if type_ == "aws_role":
+        # §17.13: an AWS role has no URL to probe. The test is the trust policy
+        # itself — in with this connection's External ID, refused without it.
+        from tamtree_nodes.functions.aws_identity import probe_role
+
+        started = time.monotonic()
+        ok, message = await probe_role(
+            role_arn=data.get("role_arn", "").strip(),
+            external_id=data.get("external_id", "").strip(),
+            region=data.get("region", "").strip() or "us-east-1",
+        )
+        return ok, message, int((time.monotonic() - started) * 1000)
+    if type_ == "aws_sigv4":
+        # Access keys have no URL either: ask AWS whose keys they are.
+        from tamtree_nodes.functions.aws_identity import probe_keys
+
+        started = time.monotonic()
+        ok, message = await probe_keys(
+            data, region=data.get("aws_region_name", "").strip() or "us-east-1"
+        )
+        return ok, message, int((time.monotonic() - started) * 1000)
     test_url = spec.test_url_field and data.get(spec.test_url_field, "").strip()
     if not test_url:
         required = [field.name for field in spec.fields if field.required and field.secret]

@@ -49,6 +49,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
+    GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
@@ -99,6 +100,14 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # family exists only for the exporter OTLP cannot express — a proprietary
     # wire format, an in-process collector — and that is necessarily code.
     GROUP_TELEMETRY_EXPORTERS: frozenset({"code"}),
+    # Code-only, on the telemetry exporters' reasoning (§17.13). "Call my
+    # endpoint" is already declarative, and it is not an extension: an
+    # `https_function` connection on the built-in `https` provider reaches any
+    # HTTP endpoint. A provider plugin exists for what a spec cannot say — SigV4,
+    # an STS token exchange, Entra — and claiming a declarative tier here would
+    # promise a YAML runtime that `tamtree new extension --declarative` would
+    # then have to refuse.
+    GROUP_FUNCTION_PROVIDERS: frozenset({"code"}),
     # GROUP_MODEL_PROVIDERS stays RESERVED (D9) — no tier. Chat is served by a
     # `ModelProfile` over LiteLLM, and no in-process case exists. Absent from this
     # table on purpose; `RESERVED_ENTRY_POINT_GROUPS` is what covers it.

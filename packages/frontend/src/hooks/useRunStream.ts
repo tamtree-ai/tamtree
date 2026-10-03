@@ -13,6 +13,10 @@ import { TERMINAL_RUN_STATUSES } from '../editor/run';
 /** Lifecycle + chat events the editor consumes (§17.4 + §6.10). */
 export const RUN_STREAM_EVENTS = [
   'step_start',
+  // §17.13: a suspended step. An `EventSource` delivers a named event only to
+  // a listener for that name, so a reducer case without an entry here never
+  // runs in a live editor.
+  'step_waiting',
   'step_complete',
   'run_complete',
   'run_failed',

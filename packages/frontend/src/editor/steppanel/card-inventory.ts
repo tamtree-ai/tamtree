@@ -28,6 +28,7 @@
 
 import {
   Braces,
+  Cloud,
   Code2,
   FileText,
   GitBranch,
@@ -38,6 +39,7 @@ import {
   ShieldCheck,
   Shuffle,
   SlidersHorizontal,
+  Timer,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -135,6 +137,44 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
         const networkPart =
           network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
         return `${timeoutPart} · ${networkPart}`;
+      },
+    },
+  ],
+  // §17.13: where the function runs (its Function field lists what the
+  // connection can see), what is sent, and the waits and limits that land on
+  // the user's bill.
+  'tamtree.cloud_function': [
+    {
+      title: 'Function',
+      icon: Cloud,
+      fields: ['provider', 'region', 'function'],
+      summary: (values) => {
+        const where = values.provider === 'aws_lambda' ? 'AWS Lambda' : 'HTTPS endpoint';
+        const name = typeof values.function === 'string' ? values.function.trim() : '';
+        if (values.provider === 'aws_lambda' && !name) return `${where} · no function chosen`;
+        return name ? `${where} · ${name}` : where;
+      },
+    },
+    {
+      title: 'What it sends',
+      icon: Braces,
+      fields: ['mode', 'input_data', 'body'],
+      summary: (values) =>
+        values.mode === 'raw' ? 'A body you build' : 'Items, inputs and variables',
+    },
+    {
+      title: 'Waiting & limits',
+      icon: Timer,
+      description: 'Retries and fan-out land on your cloud bill.',
+      fields: ['wait_for', 'timeout_s', 'batch', 'max_concurrency', 'max_invocations'],
+      collapsible: true,
+      summary: (values) => {
+        const waits =
+          values.wait_for === 'nothing'
+            ? 'start and move on'
+            : `waits ${values.timeout_s == null || values.timeout_s === '' ? 60 : values.timeout_s}s`;
+        const calls = values.batch === 'per_item' ? 'one call per item' : 'one call';
+        return `${waits} · ${calls}`;
       },
     },
   ],
@@ -269,6 +309,30 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
   }
 
   return { cards, rest: fields.filter((field) => !claimed.has(field.name)) };
+}
+
+/**
+ * Hand the fields this step's cards name back to Setup, out of Advanced.
+ *
+ * `param-groups.ts` sends a `display_options`-gated field to Advanced, because
+ * without a card it is a refinement of a choice made elsewhere. A card that
+ * names the field says where it belongs — Cloud Function's Inputs on "What it
+ * sends", its Region on "Function" — and planning cards over Setup alone would
+ * bury it under Error handling & retries instead. An explicit `group` on the
+ * field still wins, as it does in `paramGroup`.
+ */
+export function claimCardFields(
+  manifestName: string,
+  grouped: { setup: ParamField[]; advanced: ParamField[] },
+): { setup: ParamField[]; advanced: ParamField[] } {
+  const named = new Set(
+    (CARD_INVENTORY[manifestName] ?? []).flatMap((spec) => spec.fields ?? []),
+  );
+  const claims = (field: ParamField) => named.has(field.name) && !field.group;
+  return {
+    setup: [...grouped.setup, ...grouped.advanced.filter(claims)],
+    advanced: grouped.advanced.filter((field) => !claims(field)),
+  };
 }
 
 /**

@@ -137,7 +137,7 @@ follows.
 ## See also
 
 - [Where a change goes](change-surfaces.md) — which package a feature belongs
-  in, as the fourteen extension families and the core surfaces beside them.
+  in, as the fifteen extension families and the core surfaces beside them.
 - [Adding a node type](adding-a-node.md) — one change followed through every
   layer above: manifest, registration, frontend, generated reference, gates.
 - [Gates and boundaries](gates-and-boundaries.md) — what actually enforces

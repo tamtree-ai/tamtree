@@ -418,6 +418,18 @@
           "default": null,
           "title": "Load Options Method"
         },
+        "max_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Value"
+        },
         "name": {
           "title": "Name",
           "type": "string"

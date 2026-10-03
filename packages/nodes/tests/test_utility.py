@@ -143,6 +143,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.poll_trigger",
         "tamtree.noop",
         "tamtree.app",
+        "tamtree.cloud_function",
         "tamtree.set",
         "tamtree.if",
         "tamtree.switch",

@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { KNOWN_EVENTS } from '../editor/run';
 import { DISCONNECT_GRACE_MS, RUN_STREAM_EVENTS, useRunStream } from './useRunStream';
 
 class FakeEventSource {
@@ -48,6 +49,13 @@ afterEach(() => {
 });
 
 describe('useRunStream', () => {
+  it('subscribes to every event the run reducer handles', () => {
+    // A name the reducer knows but the stream does not listen for is dropped
+    // by the browser before any code sees it (the F2.5 waiting chip).
+    const subscribed = new Set<string>(RUN_STREAM_EVENTS);
+    expect([...KNOWN_EVENTS].filter((name) => !subscribed.has(name))).toEqual([]);
+  });
+
   it('subscribes to every lifecycle and chat event name', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
     const onEvent = vi.fn();

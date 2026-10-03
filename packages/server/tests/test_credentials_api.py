@@ -222,3 +222,98 @@ async def test_a_contributed_credential_type_is_listed_and_usable(
         assert created.status_code == 201, created.text
         assert created.json()["type"] == "acme_api"
         assert "token" not in created.text
+
+
+# -- generated fields (§17.13: the AWS ExternalId) ------------------------------
+
+
+async def _stored(
+    app_engine: AsyncEngine, crypto: EnvelopeCrypto, workspace_id: str, credential_id: str
+) -> dict[str, str]:
+    from tamtree_server.credentials import EnvelopeEncryptionProvider
+
+    return await EnvelopeEncryptionProvider(app_engine, crypto).get(workspace_id, credential_id)
+
+
+_ROLE = "arn:aws:iam::123456789012:role/tamtree-functions"
+
+
+async def test_a_generated_field_is_written_by_tamtree_on_create(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    client, workspace_id = api
+    first = await _create(client, "AWS a", type="aws_role", data={"role_arn": _ROLE})
+    second = await _create(client, "AWS b", type="aws_role", data={"role_arn": _ROLE})
+    one = await _stored(app_engine, crypto, workspace_id, first["id"])
+    two = await _stored(app_engine, crypto, workspace_id, second["id"])
+    assert one["external_id"].startswith("tamtree-")
+    # Per connection, not per workspace: a second connection to the same role
+    # does not match the trust policy written for the first.
+    assert one["external_id"] != two["external_id"]
+
+
+async def test_a_generated_field_cannot_be_chosen_by_the_client(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    response = await client.post(
+        "/api/credentials",
+        json={
+            "name": "AWS",
+            "type": "aws_role",
+            "data": {"role_arn": _ROLE, "external_id": "someone-elses-id"},
+        },
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+    assert "set by Tamtree" in response.text
+
+
+async def test_an_update_keeps_the_generated_field(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    client, workspace_id = api
+    created = await _create(client, "AWS", type="aws_role", data={"role_arn": _ROLE})
+    before = await _stored(app_engine, crypto, workspace_id, created["id"])
+    moved = _ROLE.replace("tamtree-functions", "tamtree-v2")
+    updated = await client.put(
+        f"/api/credentials/{created['id']}", json={"data": {"role_arn": moved}}, headers=CSRF
+    )
+    assert updated.status_code == 200, updated.text
+    after = await _stored(app_engine, crypto, workspace_id, created["id"])
+    assert after == {**before, "role_arn": moved}
+
+    changed = await client.put(
+        f"/api/credentials/{created['id']}",
+        json={"data": {"role_arn": moved, "external_id": "tamtree-mine"}},
+        headers=CSRF,
+    )
+    assert changed.status_code == 422
+
+
+async def test_hosted_refuses_a_role_in_its_own_account_at_save(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # D-CF10 (T22): the mistake surfaces where it is made, not only at Test.
+    from tamtree_nodes.functions import aws_identity
+
+    client, _ = api
+    monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "hosted")
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree")
+    aws_identity.clear_cache()
+    own = "arn:aws:iam::111122223333:role/internal-tooling"
+    refused = await client.post(
+        "/api/credentials",
+        json={"name": "AWS own", "type": "aws_role", "data": {"role_arn": own}},
+        headers=CSRF,
+    )
+    assert refused.status_code == 422
+    assert "Tamtree's own AWS account" in refused.text
+
+    created = await _create(client, "AWS theirs", type="aws_role", data={"role_arn": _ROLE})
+    moved = await client.put(
+        f"/api/credentials/{created['id']}", json={"data": {"role_arn": own}}, headers=CSRF
+    )
+    assert moved.status_code == 422
+    # Saved before the role exists is still fine.
+    await _create(client, "AWS later", type="aws_role", data={})

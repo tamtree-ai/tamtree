@@ -209,6 +209,18 @@ request, behind `SafeHttpClient` and the private-range egress block. Set
 `networkPolicy.apiInternetEgress=false` if you use neither feature — a probe will then hang until it
 times out rather than fail cleanly.
 
+### Client addresses and access logs
+
+The `api` and `webhook` pods believe `X-Forwarded-For` from `config.forwardedAllowIps` (default
+`"*"`), so per-address limits (the login throttle and the resume route) see the caller rather than
+the ingress controller. `"*"` is right only while the NetworkPolicy admits nothing but the
+controller. With the policy off, set it to the controller's pod CIDR.
+
+Resume URLs (`/webhook/resume/…`) and test-capture URLs (`/webhook/test/…`) carry a bearer token in
+the path. Tamtree redacts it from its own access log, but the ingress controller's log is yours to
+configure. For ingress-nginx, use a `log-format-upstream` that logs `$uri` without those segments,
+or drop the path for `/webhook/`.
+
 !!! warning "Your CNI decides whether any of this is enforced"
     Kubernetes NetworkPolicy is enforced only if the CNI implements it. Calico, Cilium and Antrea
     do; kind's default kindnet and several managed defaults do not. On a CNI that ignores policy the

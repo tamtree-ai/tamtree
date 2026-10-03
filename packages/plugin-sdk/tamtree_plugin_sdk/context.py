@@ -6,15 +6,17 @@ for user-supplied URLs is prohibited anywhere in the tree (§19.4).
 """
 
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol, runtime_checkable
 
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetStore
+from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.indexing import Indexer
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.retrieval import Retriever
+from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle
 from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
@@ -217,6 +219,51 @@ class ExecutionContext(Protocol):
     # raises rather than failing open. Workspace guardrail *rules* do not apply
     # here: the node's own params are the policy, and the rule table exists to
     # configure the tiers that run without a node asking.
+
+    def function_provider(self, name: str) -> FunctionProvider | None: ...
+
+    # §17.13 the registered `tamtree.function_providers` implementation called
+    # `name`, or `None` when this worker has none by that name — the Cloud
+    # Function node turns that into a sentence naming the provider, because an
+    # uninstalled cloud plugin is the author's to fix, not a platform fault.
+    # Handed over the way `check` reaches detectors: the host passes the family
+    # map in, and the node never touches the registry.
+
+    def run_mode(self) -> Literal["live", "test"]: ...
+
+    # §17.13 whether this step is running for real or being tried out: `"test"`
+    # for a run started from the editor (a draft test-run, "Run from here") or a
+    # simulated one, `"live"` for a published version's run. A node that calls
+    # something outside Tamtree passes it on — the Cloud Function envelope's
+    # `run.mode` — so the far side can skip what a trial should not do (send the
+    # email, charge the card). A method, not an attribute, like `variables()`.
+
+    async def prepare_resume(
+        self, *, max_wait_s: float, signing_connection: str | None = None
+    ) -> ResumeHandle: ...
+
+    # §17.13 step suspension (`suspension.py`): a single-use resume URL for this
+    # step, valid for `max_wait_s` (capped by the deployment's
+    # `TAMTREE_MAX_SUSPEND_S`). Call it *before* handing work to something that
+    # will call back, because the callback may arrive before the step has
+    # suspended — the platform keeps it. A step that fails after preparing has
+    # its token revoked on the way out. `signing_connection` names the
+    # credential *type* this step is bound to whose `signing_secret` the
+    # callback is verified against (Standard Webhooks); the platform resolves
+    # the binding, so the node never handles a credential id.
+
+    def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn: ...
+
+    # §17.13: end this activity and let the workflow wait — for a POST to the
+    # prepared URL (`CallbackWait`) or on a poll schedule (`PollWait`). Raises
+    # `StepSuspended`, a `BaseException`; `state` (≤ 64 KiB of JSON) comes back
+    # through `state()` in the node's `resume`/`poll`. A node that suspends
+    # without the matching method fails the step as misconfigured.
+
+    def state(self) -> dict[str, Any]: ...
+
+    # §17.13: the `state` this step suspended with, inside `resume`/`poll`;
+    # `{}` in an ordinary `execute`.
 
 
 class NodeConfigurationError(ValueError):

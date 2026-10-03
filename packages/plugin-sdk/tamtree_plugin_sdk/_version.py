@@ -591,4 +591,27 @@ from typing import Final
 #   `MediaLimits`) is public (C6).
 # The import path changes for every name: `tamtree_plugin_sdk`, never
 # `tamtree_sdk`. `scripts/codemod_sdk_split.py` rewrites a plugin's imports.
-CONTRACTS_VERSION: Final = "2.0.0"
+#
+# 2.1.0 (cloud-functions F1): additive — a new family, `tamtree.function_providers`
+# (kind `function_provider`, code only), for calling a function in the user's
+# own cloud: the `FunctionProvider` Protocol and what it exchanges
+# (`FunctionConnection`, `Invocation`, `FunctionReply`/`Accepted`/`PollHandle`,
+# `ProviderLimits`, the `Function*` errors), envelope v1 (`EnvelopeRequest`,
+# `EnvelopeResponse`), `registry.function_providers()`, and in `testing`
+# `FunctionProviderContract` and `FakeFunctionConnection`. `ExecutionContext`
+# gains two members, `function_provider(name)` and `run_mode()` (`"test"` for
+# an editor or simulated run) — the 1.15.0 precedent: a plugin's own context
+# double adds them to stay `isinstance`-true; the in-tree fakes already have.
+# No signature changed, so `^2.0` pins load unchanged.
+# Same minor, cloud-functions F2: the step-suspension surface (§17.13,
+# `suspension.py`) — `ResumeHandle`, `CallbackWait`/`PollWait`,
+# `StepSuspended`, `ResumeEvent`, `PollOutcome`, the optional node methods
+# `resume`/`poll` (`ResumableNode`/`PollingNode`, `can_resume`/`can_poll`) —
+# and three more `ExecutionContext` members, `prepare_resume`, `suspend` and
+# `state`. `NodeTestKit` gains `run_until_suspended`/`resume`/`poll`. Additive in
+# the same way: a node that never suspends never touches any of it.
+# Also F2.5: `prepare_resume` takes an optional `signing_connection` (the bound
+# credential type whose signing secret verifies the callback), and
+# `NodeManifest.constraints` (`ParamConstraint`) — stored param combinations a
+# node refuses at save. Both default to nothing, so every plugin loads as is.
+CONTRACTS_VERSION: Final = "2.1.0"

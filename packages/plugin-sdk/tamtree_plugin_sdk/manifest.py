@@ -332,6 +332,17 @@ class ParamField(BaseModel):
     # would silently switch expressions back on for `path` — a gate with an
     # expiry date is not a cheaper version of a flag, it is a worse one.
     literal_only: bool = False
+    # An upper bound for a `number` param, checked when a flow is saved — for a
+    # limit that exists whatever the author intends, like the Cloud Function
+    # node's 300 s sync ceiling. Only a *stored literal* is checked: an
+    # expression has no value until the run, so the node re-checks at run time.
+    max_value: float | None = None
+
+    @model_validator(mode="after")
+    def _max_value_bounds_a_number(self) -> "ParamField":
+        if self.max_value is not None and self.type != "number":
+            raise ValueError(f"param {self.name!r}: `max_value` applies to type 'number' only")
+        return self
 
     @model_validator(mode="after")
     def _choice_types_need_options(self) -> "ParamField":
@@ -353,6 +364,22 @@ class CredentialRequirement(BaseModel):
 
     type: str  # e.g. "slack_api"
     required: bool = True
+
+
+class ParamConstraint(BaseModel):
+    """A combination of stored param values a node refuses at save (§17.2,
+    added for the Cloud Function node, `CONTRACTS_VERSION` 2.1.0).
+
+    `when` maps param names to the values that trigger the refusal; the
+    constraint applies when **every** listed param holds one of its values —
+    the stored literal, or the param's default when unset. A value that is an
+    `{{ }}` expression is not known until run time, so it never matches here;
+    the node checks again when it runs. `message` is the author's sentence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    when: dict[str, list[Any]]
+    message: str
 
 
 class NodeManifest(BaseModel):
@@ -377,6 +404,9 @@ class NodeManifest(BaseModel):
     params: list[ParamField]
     credentials: list[CredentialRequirement] = []
     http: HttpOperationSpec | None = None  # declarative connectors (WS2)
+    # Cross-field refusals checked at save (`ParamConstraint`). Defaulted, so
+    # every manifest ever written is unchanged.
+    constraints: list[ParamConstraint] = []
 
     @model_validator(mode="after")
     def _names_unique(self) -> "NodeManifest":
@@ -387,4 +417,12 @@ class NodeManifest(BaseModel):
         param_names = [p.name for p in self.params]
         if len(param_names) != len(set(param_names)):
             raise ValueError(f"manifest {self.name!r}: duplicate param names in {param_names}")
+        for constraint in self.constraints:
+            unknown = sorted(set(constraint.when) - set(param_names))
+            if unknown or not constraint.when:
+                raise ValueError(
+                    f"manifest {self.name!r}: a constraint names unknown params {unknown}"
+                    if unknown
+                    else f"manifest {self.name!r}: a constraint must name at least one param"
+                )
         return self

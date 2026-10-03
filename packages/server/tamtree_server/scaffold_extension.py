@@ -45,6 +45,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
+    GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
@@ -206,6 +207,11 @@ class _Family:
     # than inferred: getting it backwards is as bad as omitting it.
     needs_explicit_name: bool = True
     extra_notes: tuple[str, ...] = field(default=())
+    # A contract test to render instead of `_PLUGIN_CONTRACT_TEST`, for a family
+    # whose contract base needs more than the factory — a function provider's
+    # suite also asks for a connection per scenario, and a stub that left that
+    # unimplemented would render a suite that fails on day one.
+    contract_test: str | None = None
 
 
 _GUARDRAIL_BODY = '''\
@@ -504,6 +510,106 @@ class __CLASS__:
         return ranked[:top_n]
 '''
 
+_FUNCTION_PROVIDER_BODY = '''\
+class __CLASS__:
+    """A function provider: calls functions on one cloud for the Cloud Function node.
+
+    Write one only for a cloud whose auth a plain URL cannot express (a request
+    signature, a token exchange). For an HTTP endpoint the built-in `https`
+    provider and an `https_function` connection already work, with no plugin.
+
+    The contract is worth re-reading: refuse an oversize body before touching the
+    network; a function that ran and failed is a `FunctionReply`, not an
+    exception; and every request goes through `conn.http()`. Never build a client
+    of your own, or the egress policy no longer applies.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+    credential_types: ClassVar[tuple[str, ...]] = ("https_function",)
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with the cloud this provider calls.",
+    )
+
+    def limits(self) -> ProviderLimits:
+        return ProviderLimits(
+            sync_max_s=300,
+            request_max_bytes=6 * 1024 * 1024,
+            reply_max_bytes=6 * 1024 * 1024,
+            wait_modes=frozenset({"result", "callback", "polling", "nothing"}),
+        )
+
+    async def list_functions(
+        self, conn: FunctionConnection, *, region: str | None, cursor: str | None
+    ) -> FunctionPage:
+        response = await conn.http().get(
+            f"{conn.fields['url']}/functions", params={"cursor": cursor} if cursor else None
+        )
+        _raise_for_status(response.status_code, "The function list")
+        data = response.json()
+        return FunctionPage(
+            functions=[
+                FunctionSummary(ref=FunctionRef(name=entry["name"]), label=entry["name"])
+                for entry in data["functions"]
+            ],
+            next_cursor=data.get("next_cursor"),
+        )
+
+    async def describe(self, conn: FunctionConnection, ref: FunctionRef) -> FunctionSummary:
+        return FunctionSummary(ref=ref, label=ref.name)
+
+    async def invoke(
+        self, conn: FunctionConnection, ref: FunctionRef, call: Invocation
+    ) -> FunctionReply | Accepted | PollHandle:
+        limit = self.limits().request_max_bytes
+        if len(call.body) > limit:
+            raise FunctionRequestTooLarge(
+                f"The request to {ref.name} is {len(call.body)} bytes; the limit is {limit}.",
+                limit=limit,
+            )
+        response = await conn.http().post(
+            f"{conn.fields['url']}/functions/{ref.name}/invoke",
+            content=call.body,
+            headers={"content-type": call.content_type, "idempotency-key": call.idempotency_key},
+            timeout=call.timeout_s,
+        )
+        _raise_for_status(response.status_code, ref.name)
+        if response.status_code == 202:
+            location = response.headers.get("location")
+            return PollHandle(status_url=location) if location else Accepted()
+        if response.status_code >= 500:
+            return FunctionReply(
+                status="function_error",
+                body=response.content,
+                function_error=response.text[:500] or f"{ref.name} failed",
+            )
+        return FunctionReply(
+            status="ok", body=response.content, content_type=response.headers.get("content-type")
+        )
+
+    async def poll(self, conn: FunctionConnection, handle: PollHandle) -> PollStatus:
+        response = await conn.http().get(handle.status_url)
+        _raise_for_status(response.status_code, "The job status")
+        if response.status_code == 202:
+            return PollStatus(done=False)
+        return PollStatus(done=True, reply=FunctionReply(status="ok", body=response.content))
+
+
+def _raise_for_status(status: int, what: str) -> None:
+    """Map the far side's refusals to the errors the node knows how to explain."""
+    if status == 429:
+        raise FunctionThrottled(f"{what} was rate limited.")
+    if status in (401, 403):
+        raise FunctionTrustError(
+            f"{what} was refused.",
+            missing="replace this with the permission or trust condition to add",
+        )
+    if status == 404:
+        raise FunctionNotFound(f"{what} was not found.")
+'''
+
 _CREDENTIAL_PROVIDER_BODY = '''\
 class __CLASS__:
     """A credential provider: where this instance's secrets actually live.
@@ -756,6 +862,62 @@ class _RenderPreset:
 '''
 
 
+_FUNCTION_PROVIDER_TEST = '''\
+"""Conformance for __NAME__.
+
+`FunctionProviderContract` is the SDK's contract suite for this family. Besides
+the factory it asks for a connection per *scenario*: what the far side answers
+(a success, a function error, a throttle, a trust failure, and so on). Each
+scenario below is a recorded exchange; replace them with what your cloud really
+says. `tamtree plugin test .` runs exactly this.
+"""
+
+import httpx
+from tamtree_plugin_sdk import FunctionConnection, FunctionProvider
+from tamtree_plugin_sdk.testing import (
+    FakeFunctionConnection,
+    FunctionProviderContract,
+    FunctionScenario,
+    RecordingTransport,
+)
+
+from __PKG__ import __CLASS__
+
+BASE = "https://functions.example.com"
+
+
+def _responses(scenario: FunctionScenario) -> list[httpx.Response]:
+    """Fresh responses per call: a transport hands each one out exactly once."""
+    ok = httpx.Response(200, json={"items": [{"json": {"echo": True}}]})
+    return {
+        "list": [
+            httpx.Response(200, json={"functions": [{"name": "a"}], "next_cursor": "p2"}),
+            httpx.Response(200, json={"functions": [{"name": "b"}]}),
+        ],
+        "ok": [ok],
+        "function_error": [httpx.Response(500, text="Traceback: boom")],
+        "throttled": [httpx.Response(429)],
+        "untrusted": [httpx.Response(403)],
+        "accepted": [httpx.Response(202)],
+        "poll": [
+            httpx.Response(202, headers={"location": f"{BASE}/status/1"}),
+            httpx.Response(202),
+            ok,
+        ],
+    }[scenario]
+
+
+class Test__CLASS__(FunctionProviderContract):
+    def make_provider(self) -> FunctionProvider:
+        return __CLASS__()
+
+    def make_connection(self, scenario: FunctionScenario) -> FunctionConnection:
+        return FakeFunctionConnection(
+            transport=RecordingTransport(_responses(scenario)), fields={"url": BASE}
+        )
+'''
+
+
 _TABLE: dict[str, _Family] = {
     GROUP_GUARDRAILS: _Family(
         protocol="GuardrailDetector",
@@ -777,6 +939,30 @@ _TABLE: dict[str, _Family] = {
         factory="make_exporter",
         body=_TELEMETRY_EXPORTER_BODY,
         imports=("ExtensionManifest",),
+    ),
+    GROUP_FUNCTION_PROVIDERS: _Family(
+        protocol="FunctionProvider",
+        contract="FunctionProviderContract",
+        factory="make_provider",
+        body=_FUNCTION_PROVIDER_BODY,
+        imports=(
+            "Accepted",
+            "ExtensionManifest",
+            "FunctionConnection",
+            "FunctionNotFound",
+            "FunctionPage",
+            "FunctionRef",
+            "FunctionReply",
+            "FunctionRequestTooLarge",
+            "FunctionSummary",
+            "FunctionThrottled",
+            "FunctionTrustError",
+            "Invocation",
+            "PollHandle",
+            "PollStatus",
+            "ProviderLimits",
+        ),
+        contract_test=_FUNCTION_PROVIDER_TEST,
     ),
     GROUP_MEMORY_STORES: _Family(
         protocol="MemoryStore",
@@ -970,7 +1156,7 @@ def render_plugin_scaffold(
         "tests/__init__.py": "",
     }
     if spec.contract:
-        files["tests/test_contract.py"] = fill(_PLUGIN_CONTRACT_TEST)
+        files["tests/test_contract.py"] = fill(spec.contract_test or _PLUGIN_CONTRACT_TEST)
     else:
         files["tests/test_spec.py"] = fill(_CREDENTIAL_TYPE_TEST)
     return files

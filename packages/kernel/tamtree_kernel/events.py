@@ -60,6 +60,19 @@ class StepStartEvent(_Base):
     step_path: str | None = None
 
 
+class StepWaitingEvent(_Base):
+    """§17.13 step suspension: the step handed its work off and is waiting —
+    for a callback to its resume URL, or on a poll schedule — until
+    `deadline`. The run stays `running`; this event is what lets the canvas
+    say "Waiting for callback · 58 min left" instead of a spinner."""
+
+    event: Literal["step_waiting"] = "step_waiting"
+    step_id: str
+    kind: Literal["callback", "poll"]
+    deadline: datetime
+    step_path: str | None = None
+
+
 class StepCompleteEvent(_Base):
     event: Literal["step_complete"] = "step_complete"
     step_id: str
@@ -280,7 +293,9 @@ RunEvent = Annotated[
     # Additive (Composer wave 1): editing events, emitted only by composer
     # turns — a run of a flow never produces them.
     | FlowEditEvent
-    | ComposerDoneEvent,
+    | ComposerDoneEvent
+    # Additive (cloud-functions F2): a suspended step's wait.
+    | StepWaitingEvent,
     Field(discriminator="event"),
 ]
 

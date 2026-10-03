@@ -43,6 +43,7 @@ from .attachment_ref import AttachmentRef
 from .audit_entry_out import AuditEntryOut
 from .audit_entry_out_metadata import AuditEntryOutMetadata
 from .audit_page import AuditPage
+from .aws_setup import AwsSetup
 from .binary_ref import BinaryRef
 from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
 from .budget_envelope import BudgetEnvelope
@@ -171,6 +172,8 @@ from .flow_version_page import FlowVersionPage
 from .folder_in import FolderIn
 from .folder_list import FolderList
 from .folder_out import FolderOut
+from .function_option import FunctionOption
+from .function_options import FunctionOptions
 from .gallery_entry import GalleryEntry
 from .gallery_page import GalleryPage
 from .gate_result_out import GateResultOut
@@ -614,6 +617,7 @@ __all__ = (
     "AuditEntryOut",
     "AuditEntryOutMetadata",
     "AuditPage",
+    "AwsSetup",
     "BinaryRef",
     "BodyUploadAssetApiAssetsPost",
     "BudgetEnvelope",
@@ -742,6 +746,8 @@ __all__ = (
     "FolderIn",
     "FolderList",
     "FolderOut",
+    "FunctionOption",
+    "FunctionOptions",
     "GalleryEntry",
     "GalleryPage",
     "GateResultOut",

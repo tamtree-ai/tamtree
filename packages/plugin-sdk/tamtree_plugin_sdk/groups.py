@@ -30,6 +30,12 @@ GROUP_CURATED_BACKENDS: Final = "tamtree.curated_backends"
 # looks like. It exists for the exporter OTLP cannot express (a proprietary
 # wire format, an in-process collector); vendor setups stay documentation.
 GROUP_TELEMETRY_EXPORTERS: Final = "tamtree.telemetry_exporters"
+# §17.13: calling a function in the user's *own* cloud (Lambda, Cloud Run, Azure
+# Functions). Code-only, and for the same reason as telemetry exporters: the
+# declarative answer for "call my endpoint" is not an extension — it is an
+# `https_function` connection on the built-in `https` provider. What remains for
+# this group is a cloud's auth protocol plus its control-plane client.
+GROUP_FUNCTION_PROVIDERS: Final = "tamtree.function_providers"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
 # check and no `_FAMILY_PROTOCOLS` entry. Read it through
@@ -55,6 +61,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_CREDENTIAL_TYPES,
         GROUP_CURATED_BACKENDS,
         GROUP_TELEMETRY_EXPORTERS,
+        GROUP_FUNCTION_PROVIDERS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

@@ -206,6 +206,15 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # §17.13 Cloud Functions on AWS. The principal a customer's role trusts —
+    # this Tamtree's own AWS identity. Blank asks STS who we are
+    # (GetCallerIdentity), which is right for a self-host on an instance role;
+    # hosted Tamtree pins it so the published value never drifts.
+    aws_principal_arn: str = Field(default="", validation_alias="TAMTREE_AWS_PRINCIPAL_ARN")
+    # Where the role template is published for CloudFormation quick-create,
+    # which only accepts an S3 URL. Blank: the setup screen hands out the
+    # template body and a CLI command instead of a one-click link.
+    aws_template_url: str = Field(default="", validation_alias="TAMTREE_AWS_TEMPLATE_URL")
     # CP-PR1 finding 1: which git hosts may receive a *stored* credential on a
     # private-skill import. The repository URL is editor-supplied and `git clone`
     # does not pass `SafeHttpClient`, so without this an editor can read any
@@ -238,6 +247,34 @@ class Settings(BaseSettings):
     # the engine never reads the environment itself.
     error_report_retention_days: int = Field(
         default=90, validation_alias="TAMTREE_ERROR_REPORT_RETENTION_DAYS"
+    )
+    # §17.13 step suspension: the longest a step may wait for a callback or a
+    # poll (seconds). Refused at save above this, and capped again when a
+    # worker mints the resume token. Handed to `EngineSettings.max_suspend_s`.
+    max_suspend_s: float = Field(
+        default=7 * 24 * 3600, gt=0, validation_alias="TAMTREE_MAX_SUSPEND_S"
+    )
+    # §17.13: the largest callback `POST /webhook/resume/{token}` accepts.
+    # Bigger results go to the object store (the envelope's `data_urls.out`).
+    resume_max_bytes: int = Field(
+        default=10 * 1024 * 1024, gt=0, validation_alias="TAMTREE_RESUME_MAX_BYTES"
+    )
+    # §17.13: callbacks one client address may send to the resume route per
+    # minute, across every token (0 = off). A per-token limit cannot bound a
+    # flood of made-up tokens; this does. It keys on the address uvicorn
+    # reports, which is only the caller's behind a proxy listed in
+    # `forwarded_allow_ips` — otherwise every callback shares the proxy's.
+    resume_ip_rate_per_min: int = Field(
+        default=120, ge=0, validation_alias="TAMTREE_RESUME_IP_RATE_PER_MIN"
+    )
+    # Whose `X-Forwarded-For` the api and webhook roles believe: uvicorn's
+    # `forwarded_allow_ips` (comma-separated addresses or CIDRs, or `*`).
+    # Behind a reverse proxy it must name the proxy, or `request.client` is the
+    # proxy for everyone and each per-address limit (login, resume) becomes one
+    # shared bucket. `*` is right only where nothing but the proxy can reach the
+    # roles: the prod compose overlay, and Helm with its NetworkPolicy.
+    forwarded_allow_ips: str = Field(
+        default="127.0.0.1", validation_alias="TAMTREE_FORWARDED_ALLOW_IPS"
     )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start

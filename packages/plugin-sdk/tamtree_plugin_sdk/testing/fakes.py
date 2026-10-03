@@ -5,19 +5,25 @@ import hashlib
 import json
 import logging
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_plugin_sdk.extensions import SourceDocument
+from tamtree_plugin_sdk.functions import AwsCredentials, FunctionProvider, IdentityUnavailable
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle, raise_suspended
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+if TYPE_CHECKING:
+    # A type-only import: `node_test_kit` imports this module.
+    from tamtree_plugin_sdk.testing.node_test_kit import RecordingTransport
 
 
 class FakeAssetStore:
@@ -406,6 +412,9 @@ class FakeExecutionContext:
         variables: dict[str, Any] | None = None,
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
+        function_providers: dict[str, FunctionProvider] | None = None,
+        run_mode: Literal["live", "test"] = "live",
+        state: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -437,6 +446,15 @@ class FakeExecutionContext:
         # P6.2 / WS4: kb_id -> ranked chunks, and detector name -> its verdict.
         self._chunks = chunks or {}
         self._detectors = detectors or {}
+        self._function_providers = function_providers or {}
+        self._run_mode: Literal["live", "test"] = run_mode
+        # §17.13: what `state()` answers — the dict a node suspended with, set
+        # by a test that drives `resume`/`poll` directly — and every handle
+        # `prepare_resume` gave out, so a test can assert what reached the far
+        # side without a real token table.
+        self._state = dict(state or {})
+        self.resume_handles: list[ResumeHandle] = []
+        self.signing_connections: list[str | None] = []
         self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
         self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
@@ -515,6 +533,33 @@ class FakeExecutionContext:
                 "cost_usd": cost_usd,
             }
         )
+
+    def function_provider(self, name: str) -> FunctionProvider | None:
+        return self._function_providers.get(name)
+
+    def run_mode(self) -> Literal["live", "test"]:
+        return self._run_mode
+
+    async def prepare_resume(
+        self, *, max_wait_s: float, signing_connection: str | None = None
+    ) -> ResumeHandle:
+        """§17.13: a handle with a recognisable fake URL. No ceiling applies
+        here — `TAMTREE_MAX_SUSPEND_S` is the deployment's, not the node's."""
+        number = len(self.resume_handles) + 1
+        handle = ResumeHandle(
+            token_id=f"rt_id_{number}",
+            url=f"https://tamtree.test/webhook/resume/rt_fake_{number}",
+            expires_at=datetime.now(UTC) + timedelta(seconds=max_wait_s),
+        )
+        self.resume_handles.append(handle)
+        self.signing_connections.append(signing_connection)
+        return handle
+
+    def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn:
+        raise_suspended(how, state)
+
+    def state(self) -> dict[str, Any]:
+        return dict(self._state)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what the step printed. Uncapped here — the
@@ -735,3 +780,67 @@ class FakeIngestContext:
                 return f"child_{index}"
         self.children.append(doc)
         return f"child_{len(self.children) - 1}"
+
+
+class FakeFunctionConnection:
+    """`FunctionConnection` (§17.13) over an in-process transport, for
+    `FunctionProviderContract` and a provider's own tests.
+
+    `http()` returns one cached client, as the host's does — which is also what
+    lets the contract prove a provider never builds a client of its own: it
+    warms this one, then makes constructing any other fail.
+    """
+
+    def __init__(
+        self,
+        *,
+        transport: "RecordingTransport | None" = None,
+        fields: dict[str, str] | None = None,
+        credential_type: str = "https_function",
+        connection_id: str = "conn_1",
+        workspace_id: str = "ws_a",
+        aws: AwsCredentials | None = None,
+        identity_tokens: dict[str, str] | None = None,
+    ) -> None:
+        self.connection_id = connection_id
+        self.workspace_id = workspace_id
+        self.credential_type = credential_type
+        self.fields: dict[str, str] = dict(fields or {})
+        self.logger = logging.getLogger(f"tamtree.fake_function_connection.{connection_id}")
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._aws = aws
+        self._identity_tokens = dict(identity_tokens or {})
+        self.egress_checks: list[tuple[str, int]] = []
+        self.identity_audiences: list[str] = []
+
+    @property
+    def requests(self) -> list[httpx.Request]:
+        return [] if self._transport is None else self._transport.requests
+
+    @property
+    def has_transport(self) -> bool:
+        """False for a connection staged for a cloud-SDK provider, which never
+        reaches `http()` at all."""
+        return self._transport is not None
+
+    def http(self) -> httpx.AsyncClient:
+        if self._transport is None:
+            raise AssertionError("this connection was built without a RecordingTransport")
+        if self._client is None:
+            self._client = httpx.AsyncClient(transport=self._transport.as_transport())
+        return self._client
+
+    async def validate_egress(self, host: str, port: int = 443) -> None:
+        self.egress_checks.append((host, port))
+
+    async def identity_token(self, audience: str) -> str:
+        self.identity_audiences.append(audience)
+        if audience not in self._identity_tokens:
+            raise IdentityUnavailable(f"no identity token for audience {audience!r}")
+        return self._identity_tokens[audience]
+
+    async def aws_credentials(self, region: str) -> AwsCredentials:
+        if self._aws is None:
+            raise IdentityUnavailable("this connection has no AWS credentials")
+        return self._aws

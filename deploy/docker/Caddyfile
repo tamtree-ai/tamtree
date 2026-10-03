@@ -53,7 +53,14 @@
 	# json-file driver's rotation applies (see the compose logging block).
 	log {
 		output stdout
-		format console
+		# The resume and test-capture URLs carry a bearer capability in the
+		# path (§17.13): whoever holds one can resume a waiting step. Keep it
+		# out of the log, and so out of Loki. The app redacts its own access
+		# log the same way (tamtree_server/access_log.py).
+		format filter {
+			wrap console
+			request>uri regexp "^/webhook/(resume|test)/[^/?]+" "/webhook/$1/[redacted]"
+		}
 	}
 
 	header {

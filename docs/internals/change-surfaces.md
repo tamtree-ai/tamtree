@@ -9,7 +9,7 @@ A change to Tamtree lands in one of two places, and the first question is
 always which:
 
 - **Through an extension family** — you add an implementation, the registry
-  discovers it, and no core file learns its name. Fourteen families exist and
+  discovers it, and no core file learns its name. Fifteen families exist and
   [nodes](adding-a-node.md) are one of them. This is the default, and the
   kernel ships **zero** implementations of its own precisely so that it stays
   the default.
@@ -22,7 +22,7 @@ to keep that honest: `engine` and `ai` reach extension families only through
 the SDK registry, never a concrete class. **A feature that seems to need a
 kernel edit is usually a design problem, not a lint problem.**
 
-## The fourteen extension families
+## The fifteen extension families
 
 Where each one's built-in implementation lives in this repo. The Protocol,
 its required members, the registration-key rule and the SDK contract test for
@@ -46,9 +46,10 @@ first-party pack registers exactly the way a third-party package does.
 | `tamtree.credential_providers` | `packages/server` — `credentials.py:EnvelopeEncryptionProvider`, via a hook |
 | `tamtree.credential_types` | Data, not an implementation — no Protocol, read through `registry.credential_types()` |
 | `tamtree.telemetry_exporters` | Core ships `console` and `otlp`; the group exists for the exporter OTLP *cannot* express, so vendor setups stay documentation |
+| `tamtree.function_providers` | `packages/nodes` ships `https` and `aws_lambda` (§17.13); Cloud Run and Azure are first-party plugins under `plugins/`. Code only: "call my endpoint" is already an `https_function` connection |
 | `tamtree.plugins` | Conditional registrations (`register(registrar)`), and the carrier for the application's `ee/` hooks — `WorkspaceResolver`, `AuthProvider`, `EntitlementGate`, `AuditSink`, with OSS defaults in `packages/kernel/tamtree_kernel/defaults.py`. Only the application's own callables may register hooks (they reach the full registry through `tamtree_kernel.registry.unwrap_registrar`); a plugin's `PluginRegistrar` refuses them (D17, S7) |
 
-`tamtree.model_providers` is the fifteenth group and is **reserved** (D9) — it
+`tamtree.model_providers` is the sixteenth group and is **reserved** (D9) — it
 is refused at registration. A chat model is always an endpoint, so a
 `ModelProfile` over LiteLLM already covers it.
 

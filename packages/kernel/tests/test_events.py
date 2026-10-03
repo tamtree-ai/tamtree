@@ -20,6 +20,7 @@ from tamtree_kernel.events import (
     RunFailedEvent,
     StepCompleteEvent,
     StepStartEvent,
+    StepWaitingEvent,
     ThinkEvent,
     TokenEvent,
     UsageEvent,
@@ -81,6 +82,7 @@ ALL_EVENTS = [
         open_items=["slack_1 needs a slack_api credential"],
         revision=1,
     ),
+    StepWaitingEvent(**BASE, step_id="fn", kind="callback", deadline=TS, step_path="fn"),
 ]
 
 

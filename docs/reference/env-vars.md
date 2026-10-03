@@ -45,6 +45,8 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S` | `int` | `90` | D-RT1: how long a dispatch waits for a scaled-to-zero runtime to come back before failing the step. Generous, because a cold node has an image to pull, and bounded, because holding a worker slot until the step's own timeout tells the user nothing. |
 | `TAMTREE_ASSET_PRESIGN` | `bool` | `False` | P14 T9.4: when on (SaaS S3 deployments opt in), asset downloads redirect to a short-TTL presigned S3 URL instead of proxying bytes through the API. Default OFF so OSS/self-hosted and `file://` keep the proxy-stream path and no bearer URL is ever minted. The URL is a bearer capability, so the TTL is deliberately short (seconds). |
 | `TAMTREE_ASSET_URL_TTL_S` | `int` | `300` |  |
+| `TAMTREE_AWS_PRINCIPAL_ARN` | `str` | — | §17.13 Cloud Functions on AWS. The principal a customer's role trusts — this Tamtree's own AWS identity. Blank asks STS who we are (GetCallerIdentity), which is right for a self-host on an instance role; hosted Tamtree pins it so the published value never drifts. |
+| `TAMTREE_AWS_TEMPLATE_URL` | `str` | — | Where the role template is published for CloudFormation quick-create, which only accepts an S3 URL. Blank: the setup screen hands out the template body and a CLI command instead of a one-click link. |
 | `TAMTREE_BINARY_GC_TTL_DAYS` | `int` | `30` | P14 T9.2: age (days) an orphan `ws/{ws}/binary/{id}` scratch object must exceed before the daily GC sweep reclaims it. Must stay well above the max run/conversation lifetime so a still-live BinaryRef is never reclaimed. |
 | `TAMTREE_CODE_GEN_RATE_PER_MIN` | `int` | `10` | Per-workspace AI codegen cap (CN7 / TI-6). Lower than Run Code's, because each call spends provider money rather than local CPU. |
 | `TAMTREE_CODE_RUN_RATE_PER_MIN` | `int` | `20` | Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute for the in-editor test-code endpoint. Env-overridable (P9.7 pattern). |
@@ -58,12 +60,14 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_ENV` | `str` | `dev` |  |
 | `TAMTREE_ERROR_REPORT_RETENTION_DAYS` | `int` | `90` | D-E7 (migration 0083): how long an `error_reports` capture survives the §10.4 daily sweep. Tracebacks carry tenant data, so they expire rather than accumulate; handed to the worker's `EngineSettings` at boot, since the engine never reads the environment itself. |
 | `TAMTREE_EXAMPLES_DIR` | `str` | — | P10.6: the WS9 gallery + `seed --dev` corpus live in `examples/`. From a source checkout it resolves relative to the package; the production image ships the corpus and sets this so a `--no-editable` install (where the package lands in site-packages) still finds it. |
+| `TAMTREE_FORWARDED_ALLOW_IPS` | `str` | `127.0.0.1` | Whose `X-Forwarded-For` the api and webhook roles believe: uvicorn's `forwarded_allow_ips` (comma-separated addresses or CIDRs, or `*`). Behind a reverse proxy it must name the proxy, or `request.client` is the proxy for everyone and each per-address limit (login, resume) becomes one shared bucket. `*` is right only where nothing but the proxy can reach the roles: the prod compose overlay, and Helm with its NetworkPolicy. |
 | `TAMTREE_JWT_SECRET` | `str` | — |  |
 | `TAMTREE_KB_VOLUME_ROOTS` | `str` | — | P7.1 (D-K8): which folders on this server a knowledge base may index — colon-separated absolute paths, the shape `PATH` already taught everyone. **Empty is the default, and means the `local_volume` source does not register at all**, so an operator who never sets this has no filesystem source to reason about rather than one that exists and refuses everything.  A real `Settings` field read by core, deliberately: `local_volume` is core (D-K8), so it never goes through `registry.host.setting()` and is not a declared plugin setting. Contrast P11.3's fastembed cache directory, which *is* one — a plugin cannot read this file, and that is the distinction. Parsed and resolved by `tamtree_nodes.local_volume.parse_volume_roots`. |
 | `TAMTREE_LOG_LEVEL` | `str` | `info` |  |
 | `TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE` | `int` | `50` | P12.1 TR1 polling triggers (I1 per-workspace caps): the max number of active polling triggers a workspace may register, and the floor on their poll interval — one tenant's chatty triggers must not starve another's. |
 | `TAMTREE_MAX_POLL_RESPONSE_BYTES` | `int` | `10485760` | SEC-E1 mirror: cap the poll response body the worker will read (10 MB). |
 | `TAMTREE_MAX_STEP_TIMEOUT_S` | `int` | `900` | L1: the longest one step may run. Save refuses a larger `timeout_s`; the engine clamps a flow stored before the ceiling existed. |
+| `TAMTREE_MAX_SUSPEND_S` | `float` | `604800` | §17.13 step suspension: the longest a step may wait for a callback or a poll (seconds). Refused at save above this, and capped again when a worker mints the resume token. Handed to `EngineSettings.max_suspend_s`. |
 | `TAMTREE_METRICS_PORT` | `int` | `0` | Prometheus `/metrics` is always served by the API (pull-based, local — no egress). The worker has no HTTP server of its own, so it starts a metrics server only when a port is set (0 ⇒ off). |
 | `TAMTREE_MIN_POLL_INTERVAL_MINUTES` | `int` | `1` |  |
 | `TAMTREE_MULTI_NODE` | `bool` | `False` | A5 (§18.1): set true in any multi-node shape (the Helm/`scale` split). It refuses a `file://` object store at boot — a shared local volume can't back pods on different nodes, so multi-node requires `s3://`. |
@@ -80,6 +84,8 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR` | `int` | `10` | M4: sign-ups per client IP per hour, counted in Redis across replicas (none without Redis — fail-open, like the `/v1` key limiter). 0 turns it off. Invite redemptions count too: each one is an Argon2id hash. |
 | `TAMTREE_REGISTRY_PUBLIC_KEY` | `str` | — | The pinned Tamtree release public key the catalog index is verified against (catalog spec §02 §4) — raw Ed25519, base64. **Empty by default, and an empty key is a hard verification failure, not a bypass**: an instance that cannot verify shows nothing from the index and says why, because falling back to unverified catalog content is the one thing §02 §4 forbids. Set it to point at a mirror signed by a different key. |
 | `TAMTREE_REGISTRY_URL` | `str` | `https://registry.tamtree.dev/catalog-index.json` | Wave C (catalog federation): the instance default for the public catalog index. This is only a *default* — the feature is gated by the workspace setting `community_catalog_enabled`, never by the presence of this URL, so shipping a real default here turns nothing on. A workspace may point at its own mirror (`community_catalog_url`), which is how an air-gapped org gets a private catalog without us building one (catalog spec §01 §6). |
+| `TAMTREE_RESUME_IP_RATE_PER_MIN` | `int` | `120` | §17.13: callbacks one client address may send to the resume route per minute, across every token (0 = off). A per-token limit cannot bound a flood of made-up tokens; this does. It keys on the address uvicorn reports, which is only the caller's behind a proxy listed in `forwarded_allow_ips` — otherwise every callback shares the proxy's. |
+| `TAMTREE_RESUME_MAX_BYTES` | `int` | `10485760` | §17.13: the largest callback `POST /webhook/resume/{token}` accepts. Bigger results go to the object store (the envelope's `data_urls.out`). |
 | `TAMTREE_ROOT_KEY` | `str` | — |  |
 | `TAMTREE_ROOT_KEY_PREVIOUS` | `str` | — | SEC-B2 root rotation: during a `tamtree keys rotate-root` the operator sets the previous root key here so DEKs still wrapped under it stay decryptable until they are re-wrapped. |
 | `TAMTREE_S3_ENDPOINT_URL` (also `AWS_ENDPOINT_URL_S3`) | `str` | — | Optional S3-compatible endpoint for the `s3://` object store. Empty ⇒ real AWS S3; set to e.g. http://minio:9000 (MinIO) or an R2/GCS S3 endpoint. Region + credentials come from the standard AWS_* env (boto3 chain). |
@@ -106,13 +112,14 @@ Read directly by the module that needs them rather than through `Settings` — s
 | Variable | Read by |
 |---|---|
 | `TAMTREE_API_KEY` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
+| `TAMTREE_AWS_PRINCIPAL_ARN` | `nodes/tamtree_nodes/functions/aws_identity.py` |
 | `TAMTREE_CODE_INSTALL_TIMEOUT_S` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CODE_MATERIALIZE_FSIZE` | `nodes/tamtree_nodes/code.py` |
 | `TAMTREE_CODE_PKG_SET_MAX_MB` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CONFIG_DIR` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
 | `TAMTREE_CONTEXT_KEYRING` | `server/tamtree_server/contexts.py` |
 | `TAMTREE_DENO_BIN` | `exec/tamtree_exec/code_execution.py` |
-| `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/runtime_base.py` |
+| `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/functions/aws_identity.py`, `nodes/tamtree_nodes/runtime_base.py` |
 | `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `nodes/tamtree_nodes/skills.py` |
 | `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |

@@ -53,6 +53,14 @@ config:
   multiNode: true
   # Public origin the studio + widgets are served from (CORS, absolute links).
   publicUrl: "http://localhost"
+  # Whose X-Forwarded-For the api and webhook roles believe (uvicorn's
+  # forwarded_allow_ips: comma-separated addresses or CIDRs, or "*"). Without
+  # it every request appears to come from the ingress controller, and each
+  # per-address limit (login, the resume route) becomes one shared bucket.
+  # "*" is right while the pods are reachable only through the controller —
+  # networkPolicy.enabled with ingressControllerNamespace set. Otherwise name
+  # the controller's pod CIDR.
+  forwardedAllowIps: "*"
   # SEC-C1: block egress to private IP ranges in prod. Set false only on a
   # trusted private network where flows must reach internal hosts.
   egressBlockPrivate: true

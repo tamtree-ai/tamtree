@@ -58,6 +58,7 @@ import {
   type TestConnectionResult,
 } from '../lib/credentials';
 import { oauthStatusLabel } from '../lib/credential-card';
+import { AwsRoleSetup } from './AwsRoleSetup';
 import { CredentialRail, CredentialSecretFields } from './CredentialFields';
 
 const EMPTY_DATA: Record<string, string> = {};
@@ -124,7 +125,7 @@ export function CredentialEditPage() {
   const secretComplete =
     !secretTouched ||
     (spec?.fields
-      .filter((field) => field.required)
+      .filter((field) => field.required && !field.generated)
       .every((field) => (data[field.name] ?? '').trim() !== '') ??
       false);
   const dirty = !save.isSuccess && (renamed || secretTouched);
@@ -285,6 +286,8 @@ export function CredentialEditPage() {
                 </Field>
               </div>
             </Section>
+
+            {credential.type === 'aws_role' && <AwsRoleSetup credentialId={credential.id} />}
 
             <Section
               density="page"

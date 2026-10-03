@@ -13,6 +13,9 @@ export default defineConfig({
       // as a bare prefix — it would swallow `/widget.js`).
       '/v1': 'http://localhost:8000',
       '/widget/': 'http://localhost:8000',
+      // §17.13: resume URLs are built on TAMTREE_PUBLIC_URL, which is this
+      // server in dev. The api app mounts the webhook routes too.
+      '/webhook/': 'http://localhost:8000',
     },
   },
   test: {

@@ -19,7 +19,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Lock } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import {
   Button,
@@ -58,7 +58,10 @@ export function CredentialNewPage() {
   const { toast } = useToast();
 
   const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
-  const [type, setType] = useState(DEFAULT_TYPE);
+  // `?type=` preselects one: the step panel's "Create new" names the kind it
+  // asked for. An unknown type falls back once the list has loaded (below).
+  const [searchParams] = useSearchParams();
+  const [type, setType] = useState(searchParams.get('type') || DEFAULT_TYPE);
   const [name, setName] = useState('');
   const [data, setData] = useState<Record<string, string>>({});
 
@@ -66,6 +69,9 @@ export function CredentialNewPage() {
     () => types.data?.items.find((entry) => entry.type === type),
     [type, types.data?.items],
   );
+  useEffect(() => {
+    if (types.data && !spec) setType(DEFAULT_TYPE);
+  }, [types.data, spec]);
 
   const create = useMutation({
     mutationFn: () => createCredential({ name: name.trim(), type, data }),
@@ -76,6 +82,13 @@ export function CredentialNewPage() {
         return;
       }
       toast(`Saved “${created.name}”.`, 'success');
+      // §17.13: an AWS role connection is only half made on save — the role's
+      // trust policy needs the External ID it was just given, and the setup
+      // that hands it out is on the edit page. Go there, not to the listing.
+      if (created.type === 'aws_role') {
+        navigate(`/credentials/${created.id}/edit`, { replace: true });
+        return;
+      }
       // `replace`, so Back from the listing does not return to a create form
       // for a credential that now exists. `?id=` is what the listing scrolls
       // to and highlights.
@@ -87,7 +100,7 @@ export function CredentialNewPage() {
     name.trim() !== '' &&
     spec !== undefined &&
     spec.fields
-      .filter((field) => field.required)
+      .filter((field) => field.required && !field.generated)
       .every((field) => (data[field.name] ?? '').trim() !== '');
 
   /* Typed-but-unsaved work is still work — and a half-typed API key is work

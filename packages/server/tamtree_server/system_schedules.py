@@ -21,6 +21,7 @@ from tamtree_engine import (
     KbSyncSweepInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
+    ResumeTokenSweepInput,
     RuntimeSweepInput,
     TraceRetentionInput,
 )
@@ -32,6 +33,7 @@ from tamtree_engine.workflows import (
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
+    ResumeTokenSweepWorkflow,
     TraceRetentionWorkflow,
     WorkspaceRuntimeSweepWorkflow,
 )
@@ -55,6 +57,7 @@ __all__ = [
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
+    "RESUME_TOKEN_SWEEP_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
@@ -64,6 +67,7 @@ __all__ = [
     "ensure_kb_sync_schedule",
     "ensure_online_eval_schedule",
     "ensure_partition_maintenance_schedule",
+    "ensure_resume_token_sweep_schedule",
     "ensure_trace_retention_schedule",
 ]
 
@@ -85,6 +89,13 @@ _TRACE_RETENTION_INTERVAL_HOURS = 24
 # T9.2 orphan-scratch GC runs daily — the TTL is measured in days (default 30d),
 # so an hourly cadence would just re-list the bucket for nothing.
 _GC_INTERVAL_HOURS = 24
+
+RESUME_TOKEN_SWEEP_SCHEDULE_ID = "tamtree-resume-token-sweep"
+
+# cloud-functions F2: hourly, because the §5.2 backstop revokes a `prepared`
+# token an hour after it was minted — a slower tick would leave an orphaned
+# resume URL live for up to a tick longer than that.
+_RESUME_SWEEP_INTERVAL_MINUTES = 60
 
 GUARDRAIL_DRIFT_SCHEDULE_ID = "tamtree-guardrail-drift"
 
@@ -143,6 +154,32 @@ async def ensure_trace_retention_schedule(client: Client) -> None:
                 spec=ScheduleSpec(
                     intervals=[
                         ScheduleIntervalSpec(every=timedelta(hours=_TRACE_RETENTION_INTERVAL_HOURS))
+                    ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_resume_token_sweep_schedule(client: Client) -> None:
+    """Create the hourly resume-token sweep Schedule if it does not exist yet
+    (cloud-functions F2). Overlap SKIP so a long sweep is never doubled; the
+    per-workspace cap drains a backlog over several ticks."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            RESUME_TOKEN_SWEEP_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    ResumeTokenSweepWorkflow.run,
+                    ResumeTokenSweepInput(),
+                    id="resume-token-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(
+                            every=timedelta(minutes=_RESUME_SWEEP_INTERVAL_MINUTES)
+                        )
                     ]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),

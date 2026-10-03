@@ -2200,6 +2200,65 @@
         "title": "AuditPage",
         "type": "object"
       },
+      "AwsSetup": {
+        "properties": {
+          "cli_command": {
+            "title": "Cli Command",
+            "type": "string"
+          },
+          "external_id": {
+            "title": "External Id",
+            "type": "string"
+          },
+          "principal_arn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Arn"
+          },
+          "quick_create_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quick Create Url"
+          },
+          "template_body": {
+            "title": "Template Body",
+            "type": "string"
+          },
+          "template_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Url"
+          }
+        },
+        "required": [
+          "external_id",
+          "principal_arn",
+          "template_url",
+          "quick_create_url",
+          "template_body",
+          "cli_command"
+        ],
+        "title": "AwsSetup",
+        "type": "object"
+      },
       "BinaryRef": {
         "description": "Reference to binary payload in the object store \u2014 never inline bytes.",
         "properties": {
@@ -4202,6 +4261,11 @@
               }
             ],
             "title": "Default"
+          },
+          "generated": {
+            "default": false,
+            "title": "Generated",
+            "type": "boolean"
           },
           "label": {
             "title": "Label",
@@ -6612,6 +6676,67 @@
           "updated_at"
         ],
         "title": "FolderOut",
+        "type": "object"
+      },
+      "FunctionOption": {
+        "properties": {
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "FunctionOption",
+        "type": "object"
+      },
+      "FunctionOptions": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/FunctionOption"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "options"
+        ],
+        "title": "FunctionOptions",
         "type": "object"
       },
       "GalleryEntry": {
@@ -11714,6 +11839,17 @@
               }
             ],
             "title": "Load Options Method"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value"
           },
           "name": {
             "title": "Name",

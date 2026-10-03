@@ -1651,6 +1651,21 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /** AwsSetup */
+        AwsSetup: {
+            /** Cli Command */
+            cli_command: string;
+            /** External Id */
+            external_id: string;
+            /** Principal Arn */
+            principal_arn: string | null;
+            /** Quick Create Url */
+            quick_create_url: string | null;
+            /** Template Body */
+            template_body: string;
+            /** Template Url */
+            template_url: string | null;
+        };
         /**
          * BinaryRef
          * @description Reference to binary payload in the object store — never inline bytes.
@@ -2403,6 +2418,11 @@ export interface components {
         CredentialFieldSpec: {
             /** Default */
             default?: string | null;
+            /**
+             * Generated
+             * @default false
+             */
+            generated: boolean;
             /** Label */
             label: string;
             /** Name */
@@ -3355,6 +3375,27 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** FunctionOption */
+        FunctionOption: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** FunctionOptions */
+        FunctionOptions: {
+            /** Error */
+            error?: string | null;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Options */
+            options: components["schemas"]["FunctionOption"][];
         };
         /** GalleryEntry */
         GalleryEntry: {
@@ -5329,6 +5370,8 @@ export interface components {
             load_options?: components["schemas"]["LoadOptionsSpec"] | null;
             /** Load Options Method */
             load_options_method?: string | null;
+            /** Max Value */
+            max_value?: number | null;
             /** Name */
             name: string;
             /** Options */

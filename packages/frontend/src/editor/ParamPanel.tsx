@@ -13,11 +13,12 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
+import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import { type CodeLanguage } from './CodeEditor';
@@ -59,10 +60,12 @@ import { StepPanelShell } from './StepPanelShell';
 import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
-import { planCards, summarizeCard } from './steppanel/card-inventory';
+import { claimCardFields, planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
+import { CloudConnectionRow, LambdaFunctionRow } from './steppanel/CloudFunctionFields';
+import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { DataStrip } from './steppanel/DataStrip';
@@ -121,6 +124,11 @@ interface FieldControlProps {
   value: unknown;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
+  /** An `options` param that may also be an expression: the select, with a
+   *  ƒx switch that swaps it for the expression box. Opt-in per param (today
+   *  only a Cloud Function's Region), because most choices are a vocabulary
+   *  the node branches on, where a computed value has nothing to match. */
+  optionsExpression?: boolean;
   /** Blur-time history commit (P10.22): text/expression fields update the draft
    *  live via `onChange` per keystroke but record one undo entry on blur. */
   onCommit?: () => void;
@@ -314,6 +322,7 @@ function FieldControl(props: FieldControlProps) {
         <input
           type="number"
           className={cn(CONTROL_CLASS, 'h-[34px] w-14 text-center text-sm font-bold')}
+          max={field.max_value ?? undefined}
           value={value == null ? '' : String(value)}
           onChange={(event) =>
             onChange(event.target.value === '' ? null : Number(event.target.value))
@@ -1220,7 +1229,11 @@ function FiltersRow({
 /** The control for one param — label layout is chosen by the caller. */
 function FieldControlBody(props: FieldControlProps) {
   const { field } = props;
-  const [fxMode, setFxMode] = useState(false);
+  // An expression-capable select opens in ƒx when its value is one already;
+  // a plain string field starts with its pills either way.
+  const [fxMode, setFxMode] = useState(
+    () => Boolean(props.optionsExpression) && toText(props.value).includes('{{'),
+  );
 
   if (field.type === 'notice') {
     return (
@@ -1242,16 +1255,48 @@ function FieldControlBody(props: FieldControlProps) {
   const useSelect =
     field.type === 'options' ||
     (field.type !== 'multi_options' && Boolean(field.load_options_method));
+  if (useSelect && props.optionsExpression) {
+    if (fxMode) {
+      return expressionField(props, true, () => {
+        setFxMode(false);
+        // Back to the list: a value the list cannot show would leave the
+        // select blank while the step still sent it.
+        const known = (field.options ?? []).some((option) => option.value === toText(props.value));
+        if (!known) props.onChange(field.default ?? '');
+      });
+    }
+    return (
+      <div className="flex flex-col gap-1.5">
+        <SelectControl field={field} value={props.value} onChange={props.onChange} />
+        <FxSwitch label={field.label} onTurnOn={() => setFxMode(true)} />
+      </div>
+    );
+  }
   const control = useSelect ? (
     <SelectControl field={field} value={props.value} onChange={props.onChange} />
   ) : isString ? (
+    expressionField(props, fxMode, () => setFxMode((m) => !m))
+  ) : (
+    <FieldControl {...props} />
+  );
+
+  // `CodePane` draws its own header (design spec §B2 — `CODE` label,
+  // `✦ Generate`, `{ } Insert data`), so a `code` field's control is not
+  // wrapped in a second one the way every other field type is (`FieldRow`
+  // below still skips `PanelField`'s own label for the same reason).
+  return control;
+}
+
+function expressionField(props: FieldControlProps, fxMode: boolean, onToggleFx: () => void) {
+  const { field } = props;
+  return (
     <ExpressionModeField
       ariaLabel={field.label}
       paramType={field.type}
       value={props.value}
       onChange={props.onChange}
       fxMode={fxMode}
-      onToggleFx={() => setFxMode((m) => !m)}
+      onToggleFx={onToggleFx}
       nodeNames={props.nodeNames}
       upstreamSteps={props.upstreamSteps}
       upstreamNames={props.upstreamNames}
@@ -1266,15 +1311,31 @@ function FieldControlBody(props: FieldControlProps) {
       overlayHost={props.overlayHost}
       onDockOpenChange={props.onInsertDockOpenChange}
     />
-  ) : (
-    <FieldControl {...props} />
   );
+}
 
-  // `CodePane` draws its own header (design spec §B2 — `CODE` label,
-  // `✦ Generate`, `{ } Insert data`), so a `code` field's control is not
-  // wrapped in a second one the way every other field type is (`FieldRow`
-  // below still skips `PanelField`'s own label for the same reason).
-  return control;
+/** The ƒx switch under an expression-capable select, drawn as the expression
+ *  box draws its own (`ExpressionModeField`'s toolbar) so the two states read
+ *  as one control flipping, not two controls. */
+function FxSwitch({ label, onTurnOn }: { label: string; onTurnOn: () => void }) {
+  const id = useId();
+  return (
+    <span className="flex items-center gap-1.5 px-1 py-0.5">
+      <Switch
+        id={id}
+        checked={false}
+        onCheckedChange={(on) => on && onTurnOn()}
+        aria-label={`Edit ${label} as expression`}
+      />
+      <Label
+        variant="row"
+        htmlFor={id}
+        className="cursor-pointer font-mono text-xs font-semibold text-ink-2"
+      >
+        <span className="italic">ƒx</span> As expression
+      </Label>
+    </span>
+  );
 }
 
 /** "3 fields", "1 header" — the count beside a card title.
@@ -1451,7 +1512,9 @@ export interface ParamPanelProps {
   /** P10.22: blur-time history commit for text/expression params. */
   onCommit?: () => void;
   /** Binds a manifest credential slot into `NodeInstance.credentials[type]`. */
-  onCredentialChange?: (type: string, credentialId: string) => void;
+  /** `null` empties the slot (a Cloud Function step's one Connection list
+   *  clears the types it did not choose). */
+  onCredentialChange?: (type: string, credentialId: string | null) => void;
   /** Partial execution (P3.4): run the flow from this step only. */
   onRunFrom?: () => void;
   runFromDisabled?: boolean;
@@ -1707,6 +1770,16 @@ export function ParamPanel({
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {}, runId);
 
+  // §17.13: running a Cloud Function step calls the customer's real function,
+  // so the first run on each connection asks first. Before the early return
+  // for the same reason as `codeRun`.
+  const cloudCall = useCloudCallConfirm(
+    onRunFrom,
+    manifest?.name === CLOUD_FUNCTION_TYPE && instance
+      ? cloudConnectionId(instance.params, instance.credentials)
+      : null,
+  );
+
   /* B3 — what this step's code can see, as one answer for three consumers: the
      `@` popup, the editor's data picker, and the workspace's panes. Computed
      here rather than inside each surface for the reason `useStepInput` was
@@ -1911,7 +1984,8 @@ export function ParamPanel({
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
-  const { setup, advanced } = groupParams(visible);
+  // A gated field a card names is the card's, not Advanced's (§17.13 CF panel).
+  const { setup, advanced } = claimCardFields(manifest.name, groupParams(visible));
   const { primary: advancedPrimary, settings: advancedSettings } = partitionSettingsFields(
     advanced,
     manifest.name,
@@ -1953,7 +2027,15 @@ export function ParamPanel({
   );
   const setupRows = orderSetup(setupPrimary);
   const advancedRows = orderSetup(advancedPrimary);
-  const slots = manifest.credentials ?? [];
+  // §17.13: a Cloud Function step declares a slot for every connection type
+  // any provider accepts, but only the chosen provider's apply — three slots
+  // where one is usable reads as three things to fill in.
+  const isCloudFunction = manifest.name === CLOUD_FUNCTION_TYPE;
+  const cloudProvider = typeof values.provider === 'string' ? values.provider : 'https';
+  const cloudSlotTypes = CLOUD_FUNCTION_CONNECTIONS[cloudProvider] ?? [];
+  const slots = (manifest.credentials ?? []).filter(
+    (requirement) => !isCloudFunction || cloudSlotTypes.includes(requirement.type),
+  );
   // Node-level settings and the note field both render inside Advanced, so
   // Advanced exists whenever either can be edited even if every param
   // happened to bucket into Setup.
@@ -1994,6 +2076,24 @@ export function ParamPanel({
             ) : isAppNode && (field.name === 'app_version' || field.name === 'entrypoint') ? (
               // Rendered by `AppPinRows` above, which needs all three together.
               null
+            ) : isCloudFunction && cloudProvider === 'aws_lambda' && field.name === 'function' ? (
+              <LambdaFunctionRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                required={field.required}
+                region={
+                  typeof values.region === 'string' && values.region && !values.region.includes('{{')
+                    ? values.region
+                    : null
+                }
+                credentialId={
+                  cloudSlotTypes
+                    .map((type) => instance.credentials[type])
+                    .find((id): id is string => Boolean(id)) ?? null
+                }
+                value={typeof values.function === 'string' ? values.function : ''}
+                onChange={(name) => onChange('function', name)}
+              />
             ) : isLoadAsset && field.name === 'asset_id' ? (
               <AssetPickerRow
                 key={`${instance.id}:${field.name}`}
@@ -2130,6 +2230,7 @@ export function ParamPanel({
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
                 field={field}
                 value={values[field.name] ?? field.default ?? null}
+                optionsExpression={isCloudFunction && field.name === 'region'}
                 upstreamNames={upstreamNames}
                 nodeNames={nodeNames}
                 upstreamSteps={upstreamReads}
@@ -2303,14 +2404,24 @@ export function ParamPanel({
             />
           )}
 
-          {slots.map((requirement) => (
-            <CredentialSlotRow
-              key={`${instance.id}:credential:${requirement.type}`}
-              requirement={requirement}
-              value={instance.credentials[requirement.type] ?? null}
-              onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+          {isCloudFunction ? (
+            <CloudConnectionRow
+              key={`${instance.id}:credential:cloud`}
+              types={cloudSlotTypes}
+              menuOrder={CLOUD_FUNCTION_CONNECTION_MENU[cloudProvider] ?? cloudSlotTypes}
+              bound={instance.credentials}
+              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
             />
-          ))}
+          ) : (
+            slots.map((requirement) => (
+              <CredentialSlotRow
+                key={`${instance.id}:credential:${requirement.type}`}
+                requirement={requirement}
+                value={instance.credentials[requirement.type] ?? null}
+                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+              />
+            ))
+          )}
           {isAppNode && <AppTierNotice />}
           {isKnowledgeBoundNode && (
             <KnowledgeTargetNotice
@@ -2540,7 +2651,8 @@ export function ParamPanel({
           header action scrolls away on a body that is now one long scroll, and
           a footer one cannot. */}
       <StepPanelFooter
-        onRunFrom={onRunFrom}
+        onRunFrom={isCloudFunction ? cloudCall.run : onRunFrom}
+        runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
         downstreamCount={downstreamCount}
@@ -2551,6 +2663,7 @@ export function ParamPanel({
         onDelete={onDelete}
         readOnly={readOnly}
       />
+      {isCloudFunction && cloudCall.dialog}
 
       {/* C3 — the workspace. Rendered from here because it edits this panel's
           param through this panel's `onChange`; mounted (by portal) against the

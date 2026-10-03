@@ -36,6 +36,12 @@ class CredentialFieldSpec(BaseModel):
     #: (LinkedIn, Google) would otherwise make every author retype them exactly
     #: or fail at connect time. A user-supplied value is never overwritten.
     default: str | None = None
+    #: Tamtree writes this value, once, when the credential is created, and
+    #: nobody may change it — an AWS ExternalId (§17.13) is the case: it is only
+    #: worth anything if a customer cannot choose one that belongs to someone
+    #: else. A value sent on create is refused, an update keeps the stored one,
+    #: and the form shows it read-only rather than asking for it.
+    generated: bool = False
 
 
 class CredentialTypeSpec(BaseModel):

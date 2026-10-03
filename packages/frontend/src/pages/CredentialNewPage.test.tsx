@@ -112,6 +112,20 @@ describe('CredentialNewPage', () => {
     expect(save).toBeEnabled();
   });
 
+  /* §17.13: an AWS role connection is half made on save — its External ID only
+     exists now, and the role setup that hands it out is on the edit page. The
+     branch reads the saved credential's type, so the reply is what is stubbed. */
+  it('lands an AWS role connection on its edit page, where the role setup is', async () => {
+    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
+    mount();
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/credentials/cred-role/edit'),
+    );
+  });
+
   it('posts the credential and lands back on the listing, highlighting the new row', async () => {
     const fetchMock = stubApi();
     mount();

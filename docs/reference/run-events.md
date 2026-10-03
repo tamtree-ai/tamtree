@@ -5,7 +5,7 @@
 
 The SSE contract for a live run, generated from the `RunEvent` discriminated union. This is what the studio, the embeddable widget, and `tamtree run --watch` all consume.
 
-**15 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
+**16 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
 
 | `event` | Type | Extra fields |
 |---|---|---|
@@ -24,6 +24,7 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 | `llm_call` | `LlmCallEvent` | `step_id`, `iteration`, `member`, `model`, `provider`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`, `payload_ref` |
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
+| `step_waiting` | `StepWaitingEvent` | `step_id`, `kind`, `deadline`, `step_path` |
 
 !!! note "Delivery is not uniform"
     `token` rides a best-effort pub/sub channel and is **excluded from replay**. Every other event rides a durable stream with `Last-Event-ID` replay, so a reconnecting consumer misses nothing but tokens.
@@ -186,3 +187,14 @@ Composer: the terminal *payload* of one composer turn — the full     definitio
 | `definition` | `dict[str, Any] \| None` | no |
 | `open_items` | `list` | no |
 | `revision` | `int` | yes |
+
+### `step_waiting`
+
+§17.13 step suspension: the step handed its work off and is waiting —     for a callback to its resume URL, or on a poll schedule — until     `deadline`. The run stays `running`; this event is what lets the canvas     say "Waiting for callback · 58 min left" instead of a spinner.
+
+| Field | Type | Required |
+|---|---|---|
+| `step_id` | `str` | yes |
+| `kind` | `Literal` | yes |
+| `deadline` | `datetime` | yes |
+| `step_path` | `str \| None` | no |

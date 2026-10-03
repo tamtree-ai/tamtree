@@ -11,6 +11,7 @@ an S3-compatible store lands with WS8.
 import contextlib
 import json
 import re
+import secrets
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from tamtree_kernel import FlowDefinition
+from tamtree_kernel.ids import uuid7
 
 # P2.1 (D-K10) / P9.1 (D-K11): the knowledge seams — read through `Retriever`,
 # write through `Indexer` — are declared in the SDK rather than here, because
@@ -27,6 +29,7 @@ from tamtree_kernel import FlowDefinition
 # though they sat with the other seams, which is where a reader will look.
 from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+from tamtree_plugin_sdk.suspension import ResumeHandle
 
 from tamtree_engine.lifecycle import RunLifecycleStatus
 
@@ -57,6 +60,8 @@ if TYPE_CHECKING:
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
+        ResumeTokenRecord,
+        ResumeTokenRequest,
         RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
@@ -245,6 +250,60 @@ class CallbackDirectory(Protocol):
     workflow. Server-side: `flow_callbacks`, read under RLS."""
 
     async def has_callback(self, workspace_id: str, flow_id: str) -> bool: ...
+
+
+@runtime_checkable
+class ResumeTokenStore(Protocol):
+    """§17.13 step suspension (cloud-functions F2): the `resume_tokens` table,
+    as the worker writes it. Server-side: `resume_tokens.DbResumeTokenStore`
+    on the engine role, under RLS.
+
+    The token is a bearer capability, so it leaves `prepare` once, inside the
+    handle's URL, and is never read back: every later call names the row by
+    `token_id`, and only the public resume route (which holds the token)
+    finds a row by its hash."""
+
+    async def prepare(self, request: "ResumeTokenRequest") -> ResumeHandle: ...
+
+    async def prepare_wait(self, request: "ResumeTokenRequest") -> ResumeHandle:
+        """A Wait node's token (`purpose="wait_webhook"`), minted at most once
+        per `(run_id, step_prefix, node_id)`: the step evaluating
+        `$execution.resume_url` and the Wait itself both call this, and the
+        second finds the first's — including one already spent by an early
+        callback. It is sealed, so the same URL can be shown again."""
+        ...
+
+    async def mark_suspended(
+        self, workspace_id: str, token_id: str, state: dict[str, Any]
+    ) -> "str | None":
+        """Store the node's `state` and move `prepared` → `suspended`. A token
+        the route already spent (the callback beat the activity's return) keeps
+        `spent` and still gets its state. Returns the status afterwards, or
+        None when the row is gone or no longer resumable (revoked, expired)."""
+        ...
+
+    async def revoke(self, workspace_id: str, token_id: str) -> None:
+        """`prepared`/`suspended` → `revoked`; any other status is left alone.
+        Idempotent: the failure path and a cancel may both call it."""
+        ...
+
+    async def load(self, workspace_id: str, token_id: str) -> "ResumeTokenRecord | None": ...
+
+    async def sweep(
+        self, *, prepared_before: datetime, expired_before: datetime, limit_per_workspace: int
+    ) -> tuple[int, int, list[str]]:
+        """The tamtree-system resume-token sweep, across every workspace:
+        revoke `prepared` tokens created before `prepared_before`, and delete
+        rows whose `expires_at` is before `expired_before`. Returns
+        `(revoked, deleted, event_refs)`, the refs being the deleted rows'
+        callback bodies, which the caller removes from the object store.
+
+        A Wait node's `prepared` token is never revoked here: the step that
+        evaluates `$execution.resume_url` mints it, and the Wait may be hours
+        downstream of that step, so its age says nothing about whether anyone
+        will wait on it. It lives until `expires_at`, and a callback to a run
+        that has ended is refused by the route (410)."""
+        ...
 
 
 @runtime_checkable
@@ -1098,6 +1157,98 @@ class InMemoryFlowProvider:
         definition = self.flows[(flow_id, version)]
         task_queue = TQ_CREW if definition.flow_type == "crew" else TQ_DEFAULT
         return PublishedFlow(version=version, task_queue=task_queue)
+
+
+class InMemoryResumeTokenStore:
+    """`ResumeTokenStore` for the CLI local runner, goldens and tests. Keeps
+    the tokens it minted (`token_for`) so a test can play the resume route's
+    part without a database."""
+
+    def __init__(self, *, base_url: str = "http://localhost:5173") -> None:
+        self._base_url = base_url.rstrip("/")
+        self.records: dict[str, ResumeTokenRecord] = {}
+        self._tokens: dict[str, str] = {}
+        # Mint time per token, for `sweep`; a test back-dates it directly.
+        self.created: dict[str, datetime] = {}
+
+    async def prepare(self, request: "ResumeTokenRequest") -> ResumeHandle:
+        from tamtree_engine.models import ResumeTokenRecord
+
+        token_id = str(uuid7())
+        token = "rt_" + secrets.token_urlsafe(32)
+        self._tokens[token_id] = token
+        self.created[token_id] = datetime.now(UTC)
+        self.records[token_id] = ResumeTokenRecord(
+            token_id=token_id, status="prepared", **request.model_dump()
+        )
+        return ResumeHandle(
+            token_id=token_id,
+            url=f"{self._base_url}/webhook/resume/{token}",
+            expires_at=request.expires_at,
+        )
+
+    async def prepare_wait(self, request: "ResumeTokenRequest") -> ResumeHandle:
+        for token_id, record in self.records.items():
+            if (
+                record.purpose == "wait_webhook"
+                and (record.run_id, record.step_prefix, record.node_id)
+                == (request.run_id, request.step_prefix, request.node_id)
+                and record.status in ("prepared", "suspended", "spent")
+            ):
+                return ResumeHandle(
+                    token_id=token_id,
+                    url=f"{self._base_url}/webhook/resume/{self._tokens[token_id]}",
+                    expires_at=record.expires_at,
+                )
+        return await self.prepare(request)
+
+    async def mark_suspended(
+        self, workspace_id: str, token_id: str, state: dict[str, Any]
+    ) -> str | None:
+        record = self._own(workspace_id, token_id)
+        if record is None or record.status not in ("prepared", "spent"):
+            return None
+        status = "suspended" if record.status == "prepared" else record.status
+        self.records[token_id] = record.model_copy(update={"state": state, "status": status})
+        return status
+
+    async def revoke(self, workspace_id: str, token_id: str) -> None:
+        record = self._own(workspace_id, token_id)
+        if record is not None and record.status in ("prepared", "suspended"):
+            self.records[token_id] = record.model_copy(update={"status": "revoked"})
+
+    async def load(self, workspace_id: str, token_id: str) -> "ResumeTokenRecord | None":
+        return self._own(workspace_id, token_id)
+
+    async def sweep(
+        self, *, prepared_before: datetime, expired_before: datetime, limit_per_workspace: int
+    ) -> tuple[int, int, list[str]]:
+        revoked: dict[str, int] = {}
+        deleted: dict[str, int] = {}
+        refs: list[str] = []
+        for token_id, record in list(self.records.items()):
+            ws = record.workspace_id
+            if (
+                record.status == "prepared"
+                and record.purpose != "wait_webhook"
+                and self.created[token_id] < prepared_before
+                and revoked.get(ws, 0) < limit_per_workspace
+            ):
+                self.records[token_id] = record = record.model_copy(update={"status": "revoked"})
+                revoked[ws] = revoked.get(ws, 0) + 1
+            if record.expires_at < expired_before and deleted.get(ws, 0) < limit_per_workspace:
+                del self.records[token_id]
+                deleted[ws] = deleted.get(ws, 0) + 1
+                if record.event_ref is not None:
+                    refs.append(record.event_ref)
+        return sum(revoked.values()), sum(deleted.values()), refs
+
+    def token_for(self, token_id: str) -> str:
+        return self._tokens[token_id]
+
+    def _own(self, workspace_id: str, token_id: str) -> "ResumeTokenRecord | None":
+        record = self.records.get(token_id)
+        return record if record is not None and record.workspace_id == workspace_id else None
 
 
 class InMemoryObjectStore:

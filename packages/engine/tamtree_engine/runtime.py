@@ -37,6 +37,7 @@ from tamtree_engine.stores import (
     PartitionMaintainer,
     PluginGate,
     PromotionGateway,
+    ResumeTokenStore,
     Retriever,
     RunStore,
     SegmentRunner,
@@ -81,6 +82,10 @@ class EngineSettings(BaseModel):
     # D-E7 retention for `error_reports` (§10.4 daily sweep). Tracebacks can
     # carry tenant data, so they expire rather than accumulate.
     error_report_retention_days: int = 90
+    # §17.13 step suspension: the longest a step may wait for a callback or a
+    # poll to finish (`TAMTREE_MAX_SUSPEND_S`). Enforced at save and again at
+    # `prepare_resume`, which caps a longer ask rather than trusting the node.
+    max_suspend_s: float = 7 * 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,10 @@ class RuntimeContext:
     deliverer: OutputDeliverer | None = None
     # Engine API E1: which flows have a callback. None ⇒ no run delivers.
     callbacks: CallbackDirectory | None = None
+    # §17.13 step suspension (cloud-functions F2): where `ctx.prepare_resume`
+    # mints a resume token. None ⇒ a node that asks fails the step as
+    # `platform.worker_misconfigured`, and every other node is unaffected.
+    resume_tokens: ResumeTokenStore | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     # D-E7 operator-only capture for the activity fault barrier. None ⇒ the

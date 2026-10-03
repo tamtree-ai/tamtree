@@ -108,6 +108,12 @@ def _assume_response(
     except ClientError as error:
         code = error.response.get("Error", {}).get("Code", "")
         if code in ("AccessDenied", "AccessDeniedException"):
+            # Only on a refusal, so a working role costs no extra call: a
+            # Tamtree running as a provider-managed role would otherwise send
+            # the customer to fix a trust policy that was never the problem.
+            provider = _provider_identity()
+            if provider is not None:
+                raise IdentityUnavailable(NOT_OUR_IDENTITY.format(arn=provider)) from error
             raise FunctionTrustError(
                 f"Tamtree could not assume {role_arn}.",
                 missing=(
@@ -309,15 +315,46 @@ async def _own_account_id() -> str | None:
 
 _ASSUMED = re.compile(r"^arn:(aws[\w-]*):sts::(\d{12}):assumed-role/([^/]+)/.+$")
 
+#: Roles AWS attaches to a service's instances from an account of its own.
+#: Lightsail gives every instance one, so boto3 falls back to it whenever the
+#: operator's keys do not reach the process. No operator can grant it
+#: `sts:AssumeRole`, and it is not this Tamtree's alone: shown as the principal,
+#: it would have customers trust a role AWS shares across Lightsail instances.
+_PROVIDER_ROLES = frozenset({"AmazonLightsailInstanceRole"})
+
+NOT_OUR_IDENTITY = (
+    "this Tamtree is running as {arn}, a role AWS gives the host itself, not an AWS identity "
+    "of its own. Its operator must give it one: an IAM user's AWS_ACCESS_KEY_ID and "
+    "AWS_SECRET_ACCESS_KEY in the environment of the api and the worker"
+)
+
+
+def _is_provider_role(arn: str) -> bool:
+    matched = _ASSUMED.match(arn)
+    return matched is not None and matched.group(3) in _PROVIDER_ROLES
+
+
+def _provider_identity() -> str | None:
+    """The ARN this process runs as when that is a provider-managed role."""
+    try:
+        arn = str(boto3.client("sts").get_caller_identity()["Arn"])
+    except (ClientError, BotoCoreError):
+        return None
+    return arn if _is_provider_role(arn) else None
+
 
 async def caller_principal_arn() -> str | None:
     """The principal a customer's trust policy must name: this Tamtree's own
-    AWS identity, as a role ARN. `None` when there is none to report."""
+    AWS identity, as a role ARN. `None` when there is none to report, which
+    includes a provider-managed role (`_PROVIDER_ROLES`): no principal is
+    better than one no customer should trust."""
 
     def _who() -> str | None:
         try:
             arn = boto3.client("sts").get_caller_identity()["Arn"]
         except (ClientError, BotoCoreError):
+            return None
+        if _is_provider_role(arn):
             return None
         matched = _ASSUMED.match(arn)
         if matched:

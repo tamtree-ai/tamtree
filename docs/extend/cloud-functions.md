@@ -201,7 +201,7 @@ Which identity to use depends on where Tamtree runs:
 | Tamtree runs on | Identity | What to do |
 |---|---|---|
 | EC2, ECS or EKS | The instance, task or service-account role | Add the policy from step 1 to that role. Set no keys. |
-| Anywhere else: a laptop, a plain VM, Lightsail, Docker Compose | An IAM user with an access key | Steps 1–3 below. A Lightsail instance cannot have an IAM role, so it needs a key too. |
+| Anywhere else: a laptop, a plain VM, Lightsail, Docker Compose | An IAM user with an access key | Steps 1–3 below. A Lightsail instance does come with a role, `AmazonLightsailInstanceRole`, but it belongs to AWS and you cannot give it permissions, so Lightsail needs a key too. |
 
 ### 1. Create an IAM user for Tamtree
 
@@ -283,7 +283,18 @@ Tamtree's principal.
     passes both variables to the api and the workers. Leave
     `TAMTREE_AWS_PRINCIPAL_ARN` unset: Tamtree asks AWS and gets the same ARN.
     On a server, `scripts/deploy_remote.sh` never copies `.env`, so edit the
-    host's copy by hand.
+    host's copy by hand. Then check what the container runs as:
+
+    ```sh
+    docker compose exec tamtree python -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'])"
+    ```
+
+    It should print your IAM user. On Lightsail,
+    `…:assumed-role/AmazonLightsailInstanceRole/…` means the key did not reach
+    the container, so it fell back to the role AWS gives every instance.
+    Tamtree never shows that role as its principal, and a role's Test says
+    what is wrong. Fix the host's `.env`, then run
+    `docker compose up -d --force-recreate tamtree`.
 
     **Check first that these two variables are free.** Cloud Functions shares
     them with two other parts of Tamtree: an `s3://` object store signs with
@@ -325,11 +336,26 @@ To run it:
 1. **Give Tamtree an identity of its own**, holding only the step 1 policy.
    One that also signs for your object store or backups means a leak of
    either exposes both.
-2. **Set `TAMTREE_DEPLOYMENT_PROFILE=hosted`.** Among other things, it refuses
-   roles in Tamtree's own account (see [below](#roles-in-tamtrees-own-account)).
-   If you have only one AWS account, test with a role in a second account, or
-   on an instance left at `self_host`.
-3. **Pin `TAMTREE_AWS_PRINCIPAL_ARN`** to the identity's ARN.
+2. **Decide whether to set `TAMTREE_DEPLOYMENT_PROFILE=hosted`.** It is for
+   an instance whose tenants do not trust each other, and it needs a
+   **per-workspace App Runtime**:
+    - Code steps, and Run Code in the editor, run only on the workspace's own
+      App Runtime, never in the shared worker. Curated Media, custom-code
+      knowledge prep and the plugin-set screens are refused, and so is `*` as
+      a chat widget's allowed site.
+    - The worker does not start without the App Runtime mTLS files:
+      `TAMTREE_APP_RUNTIME_CA_FILE`, `TAMTREE_APP_RUNTIME_CERT_FILE` and
+      `TAMTREE_APP_RUNTIME_KEY_FILE`.
+
+    A single server, Lightsail included, has no per-workspace runtimes, so it
+    stays at `self_host`. For role connections, that changes one thing: roles
+    in Tamtree's own account are allowed (see
+    [below](#roles-in-tamtrees-own-account)). Workspaces are still kept apart,
+    because the External IDs do that under either profile. Under `hosted`, if
+    you have only one AWS account, test with a role in a second one.
+3. **Pin `TAMTREE_AWS_PRINCIPAL_ARN`** to the identity's ARN. If the key
+   ever stops reaching the process, customers still see the right principal,
+   and calls fail with a message naming the problem.
 4. **Replace a key now and then.** An IAM user can hold two keys, so you can
    swap one without downtime: create the new key, put it in `.env`, run
    `docker compose up -d`, then delete the old one:

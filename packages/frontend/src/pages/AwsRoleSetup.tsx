@@ -44,8 +44,9 @@ export function AwsRoleSetup({ credentialId }: { credentialId: string }) {
               <CopyRow label="Tamtree’s AWS principal" value={setup.data.principal_arn} />
             ) : (
               <Notice tone="warn" title="This Tamtree has no AWS identity to share">
-                Set TAMTREE_AWS_PRINCIPAL_ARN, or run Tamtree with an AWS role, before a role can
-                trust it.
+                Its operator must give it one before a role can trust it: an IAM user’s
+                AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or an EC2, ECS or EKS role. A
+                Lightsail instance’s own role does not count.
               </Notice>
             )}
             {setup.data.quick_create_url ? (

@@ -179,6 +179,58 @@ async def test_the_principal_is_reported_as_the_role_not_the_session(
     )
 
 
+LIGHTSAIL = "arn:aws:sts::852566774854:assumed-role/AmazonLightsailInstanceRole/i-04afb68f53111e94e"
+
+
+def _sts_as(monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
+    """Every STS client is `caller`, and every AssumeRole is refused."""
+    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+
+    class FakeSts:
+        def get_caller_identity(self) -> dict[str, Any]:
+            return {"Arn": caller}
+
+        def assume_role(self, **kwargs: Any) -> dict[str, Any]:
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "AssumeRole")
+
+    monkeypatch.setattr(
+        "tamtree_nodes.functions.aws_identity.boto3.client", lambda service, **kw: FakeSts()
+    )
+
+
+async def test_a_lightsail_instance_role_is_never_shown_as_the_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The keys never reached the box, so boto3 fell back to the role AWS gives
+    # every Lightsail instance. Customers must not be told to trust it.
+    _sts_as(monkeypatch, LIGHTSAIL)
+    assert await aws_identity.caller_principal_arn() is None
+
+
+async def test_a_refusal_under_a_lightsail_role_blames_the_identity_not_the_trust_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _sts_as(monkeypatch, LIGHTSAIL)
+    ok, message = await aws_identity.probe_role(
+        role_arn=ROLE, external_id="tamtree-abc", region="us-east-1"
+    )
+    assert not ok
+    assert "AmazonLightsailInstanceRole" in message
+    assert "AWS_ACCESS_KEY_ID" in message
+    assert "sts:ExternalId" not in message
+
+
+async def test_a_refusal_under_tamtrees_own_identity_still_names_the_trust_condition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _sts_as(monkeypatch, "arn:aws:iam::123456789012:user/tamtree-server")
+    ok, message = await aws_identity.probe_role(
+        role_arn=ROLE, external_id="tamtree-abc", region="us-east-1"
+    )
+    assert not ok
+    assert "sts:ExternalId = tamtree-abc" in message
+
+
 # -- D-CF10 (T22): a role in Tamtree's own account, on hosted Tamtree ----------------
 
 OWN = "arn:aws:iam::111122223333:role/internal-tooling"

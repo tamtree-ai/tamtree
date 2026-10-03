@@ -504,4 +504,12 @@ describe('step_waiting (§17.13)', () => {
     expect(until('2026-10-01T10:00:00Z')).toBe('Waiting for callback · 3 d left');
     expect(until('2026-09-28T09:00:00Z')).toBe('Waiting for callback · time is up');
   });
+
+  it('reads a fresh 60-minute wait as 60, and the last seconds as 1', () => {
+    const at = Date.parse('2026-09-28T10:00:00Z');
+    const until = (iso: string) => waitingLabel({ kind: 'callback', deadline: iso }, at);
+    // The deadline is stamped a few seconds after the step suspended.
+    expect(until('2026-09-28T11:00:04Z')).toBe('Waiting for callback · 60 min left');
+    expect(until('2026-09-28T10:00:20Z')).toBe('Waiting for callback · 1 min left');
+  });
 });

@@ -78,8 +78,8 @@ from tamtree_engine.graph import (
     ExecutionPlan,
     coerce_variable_updates,
     data_edges,
-    missing_pins,
     partial_run_nodes,
+    upstream_to_run,
 )
 from tamtree_engine.models import (
     ApprovalPark,
@@ -1254,15 +1254,9 @@ class PipelineActivities:
                     node_id=start_node_id,
                 )
             included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-            unpinned = missing_pins(definition, manifests, boundary)
-            if unpinned:
-                raise TamtreeRunError.of(
-                    "workflow.invalid_definition",
-                    f"cannot run from {start_node_id!r}: upstream steps {unpinned} have no"
-                    " pinned output",
-                    node_id=start_node_id,
-                )
-            included = included | boundary
+            # Upstream steps with no pin run first rather than refusing the run;
+            # the pinned ones stay precompleted (`_is_pinned`).
+            included = included | boundary | upstream_to_run(definition, manifests, start_node_id)
 
         def _is_pinned(node: NodeInstance) -> bool:
             # A trigger's pin is the run's *input*, not a faked output. The
@@ -1278,9 +1272,9 @@ class PipelineActivities:
             # Only for a whole-flow run. On a partial run ("run from here") the
             # upstream pins *are* the data, so a *pinned* trigger on that
             # boundary is still precompleted, or the `$node('trigger')`
-            # references below it resolve to nothing. An *unpinned* one is not
-            # refused (`missing_pins`): it falls through to `included` and runs,
-            # passing through the request's input or one empty item.
+            # references below it resolve to nothing. An *unpinned* one is in
+            # `upstream_to_run`: it runs, passing through the request's input
+            # or one empty item.
             if start_node_id is None and manifests[node.type].kind == "trigger":
                 return False
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))

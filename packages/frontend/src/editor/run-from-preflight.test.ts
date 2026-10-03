@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { missingDataReason, stepsMissingData } from './run-from-preflight';
+import { runFirstNotice, stepsRunFirst } from './run-from-preflight';
 import type { NodeManifest, PortSpec } from './types';
 
 const port = (name: string, type: PortSpec['type'] = 'main'): PortSpec => ({
@@ -47,45 +47,49 @@ const EDGES = [
   edge('call', 'after'),
   edge('model', 'call', 'ai_model'),
 ];
+const PIN = [{ json: { id: 1 } }];
 
-describe('stepsMissingData', () => {
-  it('never counts an unpinned trigger — it runs as part of the partial run', () => {
-    expect(stepsMissingData('fetch', TYPES, MANIFESTS, EDGES, {})).toEqual([]);
+describe('stepsRunFirst', () => {
+  it('runs an unpinned trigger first', () => {
+    expect(stepsRunFirst('fetch', TYPES, MANIFESTS, EDGES, {})).toEqual(['trigger']);
   });
 
-  it('names an unpinned action feeding the run, until it is pinned', () => {
-    expect(stepsMissingData('call', TYPES, MANIFESTS, EDGES, {})).toEqual(['fetch']);
-    expect(
-      stepsMissingData('call', TYPES, MANIFESTS, EDGES, { fetch: [{ json: { id: 1 } }] }),
-    ).toEqual([]);
+  it('walks back through every unpinned step, and stops at a pin', () => {
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, {})).toEqual(['fetch', 'trigger']);
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { fetch: PIN })).toEqual([]);
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { trigger: PIN })).toEqual(['fetch']);
   });
 
-  it('treats an empty pin as no pin, as the server does', () => {
-    expect(stepsMissingData('call', TYPES, MANIFESTS, EDGES, { fetch: [] })).toEqual(['fetch']);
+  it('treats an empty pin as no pin, as the engine does', () => {
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { fetch: [], trigger: PIN })).toEqual([
+      'fetch',
+    ]);
   });
 
   it('ignores attachment edges — a model is not data the run waits on', () => {
-    expect(stepsMissingData('call', TYPES, MANIFESTS, EDGES, {})).not.toContain('model');
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, {})).not.toContain('model');
   });
 
-  it('includes sources feeding any downstream step, not only the start', () => {
+  it('includes steps feeding any downstream step, not only the start', () => {
     const types = new Map([...TYPES, ['side', 't.action']]);
     const edges = [...EDGES, edge('side', 'after')];
-    expect(
-      stepsMissingData('call', types, MANIFESTS, edges, { fetch: [{ json: {} }] }),
-    ).toEqual(['side']);
+    expect(stepsRunFirst('call', types, MANIFESTS, edges, { fetch: PIN })).toEqual(['side']);
   });
 });
 
-describe('missingDataReason', () => {
-  it('says nothing when nothing is missing', () => {
-    expect(missingDataReason([])).toBeUndefined();
+describe('runFirstNotice', () => {
+  it('says nothing when only a trigger runs first', () => {
+    expect(runFirstNotice(['trigger'], TYPES, MANIFESTS)).toBeUndefined();
+    expect(runFirstNotice([], TYPES, MANIFESTS)).toBeUndefined();
   });
 
-  it('names the step and the way out', () => {
-    expect(missingDataReason(['fetch'])).toBe(
-      'fetch has no data for this step yet. Run the whole workflow once, then open it and choose Pin output.',
+  it('names the steps that run first, leaving the trigger out', () => {
+    expect(runFirstNotice(['fetch', 'trigger'], TYPES, MANIFESTS)).toBe(
+      'fetch has no data yet, so it runs first.',
     );
-    expect(missingDataReason(['a', 'b'])).toMatch(/^a, b have no data .* open each one/);
+    const types = new Map([...TYPES, ['side', 't.action']]);
+    expect(runFirstNotice(['fetch', 'side'], types, MANIFESTS)).toBe(
+      'fetch, side have no data yet, so they run first.',
+    );
   });
 });

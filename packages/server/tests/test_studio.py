@@ -1435,7 +1435,11 @@ async def test_run_from_node_runs_an_unpinned_trigger(api: httpx.AsyncClient) ->
     assert by_node["greet"]["origin"] == "executed"
 
 
-async def test_run_from_node_requires_pins_on_upstream_actions(api: httpx.AsyncClient) -> None:
+async def test_run_from_node_runs_unpinned_upstream_actions_first(
+    api: httpx.AsyncClient,
+) -> None:
+    """Two steps back from a trigger, nothing pinned: the run is not refused.
+    The unpinned steps before the start step run first, then it does."""
     definition = dict(
         DRAFT_DEFINITION,
         nodes=[
@@ -1457,17 +1461,23 @@ async def test_run_from_node_requires_pins_on_upstream_actions(api: httpx.AsyncC
         "/api/flows", json={"name": "three steps", "definition": definition}, headers=CSRF
     )
     assert created.status_code == 201, created.text
-    response = await api.post(
+    started = await api.post(
         f"/api/flows/{created.json()['id']}/test-run",
         json={"start_node_id": "again"},
         headers=CSRF,
     )
-    assert response.status_code == 422
-    error = response.json()["error"]
-    assert error["code"] == "validation_error"
-    assert error["detail"] == ["step 'greet' has no pinned output"]
-    # The editor shows the message, so the message names the step.
-    assert error["message"].startswith("greet has no data for this step yet")
+    assert started.status_code == 202, started.text
+
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    assert {step["node_id"]: step["origin"] for step in steps} == {
+        "start": "executed",
+        "greet": "executed",
+        "again": "executed",
+    }
+    output = (await api.get(f"/api/runs/{finished['id']}/nodes/again/output")).json()
+    assert output["ports"]["main"][0]["json"] == {"greeting": "hello", "again": "yes"}
 
 
 async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:

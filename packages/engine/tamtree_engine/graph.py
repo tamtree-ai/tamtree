@@ -29,8 +29,8 @@ __all__ = [
     "coerce_variable_updates",
     "compute_execution_order",
     "data_edges",
-    "missing_pins",
     "partial_run_nodes",
+    "upstream_to_run",
     "validate_flow",
 ]
 
@@ -309,28 +309,36 @@ def partial_run_nodes(
     return included, boundary
 
 
-def missing_pins(
+def upstream_to_run(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
-    boundary: set[str],
-) -> list[str]:
-    """The boundary sources a "run from node X" cannot start without: those
-    with no pinned output, sorted. A trigger is never one of them — it has no
-    inputs and its `execute` is a pass-through for every kind (an injected
-    payload, or one empty item), so an unpinned trigger simply runs as part of
-    the partial run instead. Without that, "run from here" on the step right
-    after a fresh Manual Trigger is refused, and so is a trigger whose test data
-    was deliberately left empty (an empty fixture is no pin at all)."""
-    types = {node.id: node.type for node in definition.nodes}
-    missing: list[str] = []
-    for node_id in boundary:
-        if definition.pinned_data.get(node_id):
+    start_node_id: str,
+) -> set[str]:
+    """The steps a "run from node X" runs *before* X: every upstream step over
+    data edges with no pinned output, walked back from the partial subgraph's
+    boundary and stopping at pinned steps (their pins are the data).
+
+    The editor's "Run from here" means "test this step". Refusing it because
+    an earlier step has never produced data told the author to run the whole
+    workflow and pin outputs first, a chore the engine can do itself. An
+    unpinned trigger is one of these too: it has no inputs and passes through
+    the request's input, or one empty item. With every pin in place the set is
+    empty and the run is the old partial run exactly."""
+    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    incoming: dict[str, list[str]] = {}
+    for edge in data_edges(definition, manifests):
+        incoming.setdefault(edge.to_node, []).append(edge.from_node)
+    upstream: set[str] = set()
+    frontier = [node_id for node_id in boundary if not definition.pinned_data.get(node_id)]
+    while frontier:
+        node_id = frontier.pop()
+        if node_id in upstream or node_id in included:
             continue
-        manifest = manifests.get(types.get(node_id, ""))
-        if manifest is not None and manifest.kind == "trigger":
-            continue
-        missing.append(node_id)
-    return sorted(missing)
+        upstream.add(node_id)
+        frontier.extend(
+            source for source in incoming.get(node_id, []) if not definition.pinned_data.get(source)
+        )
+    return upstream
 
 
 def compute_execution_order(

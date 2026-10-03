@@ -30,8 +30,8 @@ from tamtree_engine.graph import (
     check_step_timeouts,
     compute_execution_order,
     data_edges,
-    missing_pins,
     partial_run_nodes,
+    upstream_to_run,
     validate_flow,
 )
 from tamtree_engine.lifecycle import (
@@ -385,7 +385,6 @@ __all__ = [
     "draft_definition_key",
     "evaluate",
     "gc_orphan_binaries",
-    "missing_pins",
     "nested_trigger_input_key",
     "partial_run_nodes",
     "resolve",
@@ -395,6 +394,7 @@ __all__ = [
     "step_output_key",
     "tool_calls_key",
     "trigger_input_key",
+    "upstream_to_run",
     "validate_flow",
     "validate_transition",
 ]

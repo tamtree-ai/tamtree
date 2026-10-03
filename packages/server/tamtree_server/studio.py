@@ -53,10 +53,10 @@ from tamtree_engine import (
     RunInput,
     WorkspaceObjectStore,
     draft_definition_key,
-    missing_pins,
     partial_run_nodes,
     run_options_key,
     trigger_input_key,
+    upstream_to_run,
 )
 from tamtree_engine.activities.pipeline import (
     CREW_NODE_TYPES,
@@ -1679,33 +1679,16 @@ async def rollback_flow_version(
 def _check_partial_run(
     definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
 ) -> set[str]:
-    """Run-from-node preflight (P3.4): the start node must exist, and every
-    upstream step feeding the partial subgraph must have pinned output —
-    those steps will not execute, so their data can only come from pins. An
-    unpinned trigger is the exception (`missing_pins`): it runs as part of the
-    partial run, as the engine plans it. Returns the ids of the steps that will
-    execute."""
+    """Run-from-node preflight (P3.4): the start node must exist. It and its
+    downstream execute; so does every upstream step with no pinned output
+    (`upstream_to_run`), which the engine plans the same way. Pinned upstream
+    steps do not execute, since their pins are the data. Returns the ids of the
+    steps that will execute."""
     if all(node.id != start_node_id for node in definition.nodes):
         raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-    unpinned = missing_pins(definition, manifests, boundary)
-    if unpinned:
-        # Named in the message, not only in `detail`: the editor shows the
-        # message, and "which step?" is the whole question.
-        names = ", ".join(unpinned)
-        one = len(unpinned) == 1
-        subject, pronoun = (f"{names} has", "it") if one else (f"{names} have", "each one")
-        raise ApiError(
-            422,
-            "validation_error",
-            f"{subject} no data for this step yet. Run the whole workflow once,"
-            f" then open {pronoun} and choose Pin output.",
-            detail=[f"step {node_id!r} has no pinned output" for node_id in unpinned],
-        )
-    # Past the check, an unpinned boundary step can only be a trigger.
-    unpinned_triggers = {node_id for node_id in boundary if not definition.pinned_data.get(node_id)}
-    return set(included) | unpinned_triggers
+    included, _ = partial_run_nodes(definition, manifests, start_node_id)
+    return set(included) | upstream_to_run(definition, manifests, start_node_id)
 
 
 async def _refuse_unpublished_children(

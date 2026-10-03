@@ -1497,6 +1497,13 @@ describe('the sticky footer (C5)', () => {
     fireEvent.focus(screen.getByRole('button', { name: 'Run from here' }));
     expect(onRunScopeHover).toHaveBeenCalledWith(true);
   });
+
+  it('names the earlier steps it will run first, and stays pressable', () => {
+    const notice = 'fetch has no data yet, so it runs first.';
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), runFromNotice: notice } });
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run from here' })).toBeEnabled();
+  });
 });
 
 describe('renaming a step in the header (T1.3)', () => {

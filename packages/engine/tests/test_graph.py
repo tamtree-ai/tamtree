@@ -13,8 +13,8 @@ from tamtree_engine import (
     ValidationIssue,
     check_step_timeouts,
     compute_execution_order,
-    missing_pins,
     partial_run_nodes,
+    upstream_to_run,
     validate_flow,
 )
 from tamtree_engine.graph import coerce_variable, coerce_variable_updates
@@ -282,19 +282,19 @@ def test_partial_run_nodes_downstream_set_and_pinned_boundary() -> None:
     assert boundary == set()
 
 
-def test_missing_pins_names_unpinned_actions_but_never_a_trigger() -> None:
+def test_upstream_to_run_walks_back_through_unpinned_steps_to_the_pins() -> None:
     _, definition = _load(GRAPHS_DIR / "valid_branch.json")
-    # Right after the trigger: an unpinned trigger runs, so nothing is missing.
-    _, boundary = partial_run_nodes(definition, MANIFESTS, "route")
-    assert boundary == {"trigger"}
-    assert missing_pins(definition, MANIFESTS, boundary) == []
-
-    _, boundary = partial_run_nodes(definition, MANIFESTS, "yes")
-    assert missing_pins(definition, MANIFESTS, boundary) == ["no", "route"]
+    # Right after the trigger: an unpinned trigger simply runs.
+    assert upstream_to_run(definition, MANIFESTS, "route") == {"trigger"}
+    # Both branch sources feed `join`, and nothing is pinned: all of it runs.
+    assert upstream_to_run(definition, MANIFESTS, "yes") == {"trigger", "route", "no"}
+    # A pin stops the walk: `route` is the data, so nothing behind it runs.
     pinned = definition.model_copy(
         update={"pinned_data": {"route": [Item.model_validate({"json": {"x": 1}})]}}
     )
-    assert missing_pins(pinned, MANIFESTS, boundary) == ["no"]
+    assert upstream_to_run(pinned, MANIFESTS, "yes") == {"no"}
+    # From the trigger itself there is nothing upstream.
+    assert upstream_to_run(definition, MANIFESTS, "trigger") == set()
 
 
 def test_pinned_data_must_reference_flow_nodes() -> None:

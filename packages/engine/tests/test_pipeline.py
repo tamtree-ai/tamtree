@@ -1129,20 +1129,19 @@ async def test_partial_run_runs_an_unpinned_trigger_on_its_boundary(client: Clie
     assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hello Ada (Ada)"}]
 
 
-async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
+async def test_partial_run_runs_unpinned_upstream_steps_first(client: Client) -> None:
+    """Run from `capture` with nothing pinned: `template` has never produced
+    data, so it runs first (and the trigger behind it) instead of the run being
+    refused. "Run from here" means "test this step", not "pin everything
+    before it first"."""
     ctx, store = _runtime(LINEAR_FLOW)
     run = await _start_draft_run(store, LINEAR_FLOW, "run-nopin", "capture")
     async with create_worker(client, ctx, TQ_DEFAULT):
         result = await client.execute_workflow(
             PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
         )
-    # The author's to fix (pin the upstream step), so a failed run — not a
-    # failed workflow — classified and naming the missing pin.
-    assert result.status == "failed"
-    assert result.run_error is not None
-    assert result.run_error.code == "workflow.invalid_definition"
-    assert "pinned" in (result.error or "").lower()
-    assert CaptureNode.received == {}
+    assert result.status == "succeeded"
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hello Ada (Ada)"}]
 
 
 # -- §6.7 workflow variables (Phase 6) ----------------------------------------

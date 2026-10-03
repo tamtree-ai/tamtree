@@ -130,6 +130,7 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
+import { missingDataReason, stepsMissingData } from './run-from-preflight';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -5258,6 +5259,18 @@ function FlowCanvasInner({
     return Math.max(0, downstreamOf(selectedId, edges, new Set<string>()).size - 1);
   }, [selectedId, edges]);
 
+  /* The steps feeding a "Run from here" that have no data to give it. The
+     server refuses such a run; saying so on the footer, by name, before the
+     press beats a toast after it — and on a Cloud Function step, after the
+     author has already confirmed a call to their real function. */
+  const runFromMissingReason = useMemo(() => {
+    if (!selectedId) return undefined;
+    const nodeTypes = new Map(nodes.map((node) => [node.id, node.data.instance.type]));
+    return missingDataReason(
+      stepsMissingData(selectedId, nodeTypes, manifests, edges, pinnedData),
+    );
+  }, [selectedId, nodes, manifests, edges, pinnedData]);
+
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while
      a pointer rests on one button, and recomputing a graph walk on every edge
@@ -6844,7 +6857,7 @@ function FlowCanvasInner({
         runFromDisabledReason={
           selectedChild
             ? `This step belongs to ${selectedChild.childName}. Run the workflow that calls it.`
-            : undefined
+            : runFromMissingReason
         }
         runPending={runPending}
         /* §6: the **child's** variables when a child's step is selected. This is

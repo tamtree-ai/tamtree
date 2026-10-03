@@ -6,6 +6,8 @@
 #   scripts/deploy_remote.sh              # build HEAD, ship it, migrate, restart
 #   scripts/deploy_remote.sh --check      # show what would happen; change nothing
 #   scripts/deploy_remote.sh --rollback   # back to the previously deployed image
+#   scripts/deploy_remote.sh --docs       # publish the built site/ (make deploy-docs
+#                                         # builds it first); the app is untouched
 #
 # Options:
 #   --yes          do not ask for confirmation
@@ -19,6 +21,12 @@
 #   DEPLOY_HOST         ssh target                      (default ubuntu@lightsail)
 #   DEPLOY_REMOTE_DIR   compose directory on the host   (default /opt/tamtree/deploy/docker)
 #   DEPLOY_KEEP_IMAGES  app images kept for rollback    (default 3)
+#   DEPLOY_DOCS_DIR     docs folder on the host         (default /opt/tamtree/docs-site)
+#   DEPLOY_DOCS_URL     checked after --docs            (default https://docs.<app domain minus its first label>)
+#
+# Docs hosting itself (a Caddy site serving DEPLOY_DOCS_DIR) is set up on the
+# host by hand; --docs only refreshes the files, and refuses a folder that is
+# neither empty nor already a docs build, because it syncs with --delete.
 #
 # What it does, and why this way:
 #   1. Builds the app image here, for the host's architecture. The host is a
@@ -52,12 +60,14 @@ cd "$(dirname "$0")/.."
 DEPLOY_HOST="${DEPLOY_HOST:-ubuntu@lightsail}"
 REMOTE_DIR="${DEPLOY_REMOTE_DIR:-/opt/tamtree/deploy/docker}"
 KEEP_IMAGES="${DEPLOY_KEEP_IMAGES:-3}"
+DOCS_DIR="${DEPLOY_DOCS_DIR:-/opt/tamtree/docs-site}"
 
-MODE=deploy YES=0 FORCE=0 ALLOW_DIRTY=0 ANY_BRANCH=0 SKIP_BACKUP=0
+MODE=deploy DOCS=0 YES=0 FORCE=0 ALLOW_DIRTY=0 ANY_BRANCH=0 SKIP_BACKUP=0
 for arg in "$@"; do
   case "$arg" in
     --check) MODE=check ;;
     --rollback) MODE=rollback ;;
+    --docs) DOCS=1 ;;
     --yes | -y) YES=1 ;;
     --force) FORCE=1 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
@@ -160,8 +170,20 @@ print("\n".join(c["secrets"][n]["file"] for n in sorted(used)))')"
   # and `admin off` rules out `caddy reload`. So compare what caddy is running
   # with the file, validate the new one in a throwaway container, and restart.
   # A bad Caddyfile leaves the running caddy (and the deployed app) alone.
+  #
+  # A host that serves a generated Caddyfile.local instead (via a host-only
+  # compose file) keeps its generator beside it; run that first so the repo's
+  # Caddyfile changes still reach the generated copy.
   refresh_caddy() {
-    if docker compose exec -T caddy cat /etc/caddy/Caddyfile | cmp -s - Caddyfile; then return 0; fi
+    local want=Caddyfile
+    if [ -x Caddyfile.local.sh ]; then
+      ./Caddyfile.local.sh >/dev/null || {
+        say "! Caddyfile.local.sh failed — caddy keeps its current config"
+        return 0
+      }
+      want=Caddyfile.local
+    fi
+    if docker compose exec -T caddy cat /etc/caddy/Caddyfile | cmp -s - "$want"; then return 0; fi
     if ! docker compose run --rm --no-deps -T --entrypoint caddy caddy \
       validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
       say "! the new Caddyfile does not validate — caddy keeps its old config. Run:"
@@ -293,6 +315,7 @@ esac
 echo "   host runs ${CURRENT:-nothing} on ${PLATFORM}, serving https://${DOMAIN}"
 
 if [ "$MODE" = rollback ]; then
+  [ "$DOCS" = 0 ] || fail "--docs and --rollback do not combine: the docs keep no history"
   [ -n "$PREVIOUS" ] || fail "the host has no previous deploy recorded"
   echo "   rollback: ${CURRENT} -> ${PREVIOUS} (app container only; database untouched)"
   confirm "Roll back?"
@@ -310,6 +333,33 @@ fi
 if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 0 ]; then
   refuse "uncommitted changes to tracked files — commit them, or pass --allow-dirty"
 fi
+
+if [ "$DOCS" = 1 ]; then
+  DOCS_URL="${DEPLOY_DOCS_URL:-https://docs.${DOMAIN#*.}}"
+  [ -f site/index.html ] || fail "no site/index.html — build it first: make docs-build (make deploy-docs does both)"
+  # rsync --delete empties whatever folder it is pointed at, so only ever sync
+  # into an existing docs build or an empty folder.
+  ssh -o BatchMode=yes "$DEPLOY_HOST" "d=$(printf '%q' "$DOCS_DIR"); test -d \"\$d\" && { test -f \"\$d/index.html\" || [ -z \"\$(ls -A \"\$d\")\" ]; }" ||
+    fail "${DOCS_DIR} on the host is missing or is not a docs folder — docs hosting is not set up there"
+  echo "   docs:    site/ ($(du -sh site | cut -f1 | tr -d " ")), built from ${BRANCH:-detached HEAD} @ ${SHA}"
+  echo "   target:  ${DEPLOY_HOST}:${DOCS_DIR} -> ${DOCS_URL}"
+  echo "   changes: $(rsync -rlt --delete --dry-run --itemize-changes site/ "${DEPLOY_HOST}:${DOCS_DIR}/" | wc -l | tr -d ' ') files to add, update or delete"
+  [ "$MODE" = check ] && exit 0
+  confirm "Publish the docs?"
+
+  step "sync site/ (--delete: the host mirrors this build)"
+  rsync -rlt --delete --stats site/ "${DEPLOY_HOST}:${DOCS_DIR}/" |
+    { grep -E '^Number of (regular )?files transferred|^Total transferred file size' || true; }
+  step "verify"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${DOCS_URL}/" 2>/dev/null || true)"
+  case "$code" in
+    200) echo "   ${DOCS_URL} -> 200" ;;
+    401) echo "   ${DOCS_URL} -> 401 (password-protected, as expected)" ;;
+    *) echo "   ${DOCS_URL} -> ${code:-no answer}: files are synced; check DNS, the certificate or a firewall rule" >&2 ;;
+  esac
+  exit 0
+fi
+
 if [ "$CURRENT" = "$NEW_IMAGE" ] && [ "$FORCE" = 0 ]; then
   echo "   already running ${NEW_IMAGE}; nothing to do (--force to redeploy it)"
   exit 0

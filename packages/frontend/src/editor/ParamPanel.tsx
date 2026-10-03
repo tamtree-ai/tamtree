@@ -2036,6 +2036,23 @@ export function ParamPanel({
   const slots = (manifest.credentials ?? []).filter(
     (requirement) => !isCloudFunction || cloudSlotTypes.includes(requirement.type),
   );
+  // Which connections are listed depends on "Where it runs", so the list sits
+  // right under it in the Function card: above it, changing the provider
+  // emptied a list the user had already looked at. Rendered at the top only
+  // when no card holds the provider field.
+  const cloudConnectionRow = isCloudFunction ? (
+    <CloudConnectionRow
+      key={`${instance.id}:credential:cloud`}
+      types={cloudSlotTypes}
+      menuOrder={CLOUD_FUNCTION_CONNECTION_MENU[cloudProvider] ?? cloudSlotTypes}
+      bound={instance.credentials}
+      onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
+    />
+  ) : null;
+  const holdsProvider = (fields: ParamField[]) =>
+    fields.some((field) => field.name === 'provider');
+  const cloudConnectionInCard =
+    isCloudFunction && plan.cards.some(({ fields }) => holdsProvider(fields));
   // Node-level settings and the note field both render inside Advanced, so
   // Advanced exists whenever either can be edited even if every param
   // happened to bucket into Setup.
@@ -2282,6 +2299,13 @@ export function ParamPanel({
     />
   );
 
+  const renderRows = (fields: ParamField[]) =>
+    orderSetup(fields).map((row) => (
+      <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+        {row.map(renderField)}
+      </FieldRowGroupView>
+    ));
+
   return (
     <StepPanelShell>
       <StepPanelHeader
@@ -2405,13 +2429,7 @@ export function ParamPanel({
           )}
 
           {isCloudFunction ? (
-            <CloudConnectionRow
-              key={`${instance.id}:credential:cloud`}
-              types={cloudSlotTypes}
-              menuOrder={CLOUD_FUNCTION_CONNECTION_MENU[cloudProvider] ?? cloudSlotTypes}
-              bound={instance.credentials}
-              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
-            />
+            !cloudConnectionInCard && cloudConnectionRow
           ) : (
             slots.map((requirement) => (
               <CredentialSlotRow
@@ -2534,11 +2552,15 @@ export function ParamPanel({
                   ) : undefined
                 }
               >
-                {orderSetup(held.primary).map((row) => (
-                  <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                    {row.map(renderField)}
-                  </FieldRowGroupView>
-                ))}
+                {isCloudFunction && holdsProvider(held.primary) ? (
+                  <>
+                    {renderRows(held.primary.filter((field) => field.name === 'provider'))}
+                    {cloudConnectionRow}
+                    {renderRows(held.primary.filter((field) => field.name !== 'provider'))}
+                  </>
+                ) : (
+                  renderRows(held.primary)
+                )}
                 {held.settings.length > 0 && (
                   <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
                 )}

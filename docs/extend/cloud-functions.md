@@ -154,10 +154,27 @@ valid until they expire, at most an hour. To cut those off at once too, use
 
 ## For whoever runs Tamtree
 
-Hosted Tamtree already has an AWS identity; skip this section. A self-hosted
-Tamtree needs one of its own: the **principal** that your customers' roles
-trust, and that assumes them. Until it has one, the setup screen cannot show a
-principal, and every role connection's Test fails.
+If you use hosted Tamtree, skip this section: its operator has done it. This
+section is for whoever runs a Tamtree instance, self-hosted or hosted for
+others.
+
+Tamtree needs an AWS identity of its own: the **principal** that your
+customers' roles trust, and that assumes them. Until it has one, the setup
+screen cannot show a principal, and every role connection's Test fails.
+
+One identity serves every workspace:
+
+```mermaid
+flowchart LR
+  T["Tamtree<br/>one AWS identity"]
+  T -- "AssumeRole + External ID A" --> RA["Customer A's role"] --> FA["A's functions"]
+  T -- "AssumeRole + External ID B" --> RB["Customer B's role"] --> FB["B's functions"]
+```
+
+Each customer's role trusts that identity **only together with its own External
+ID**, so workspace A can never assume customer B's role. Each call gets keys
+that expire within an hour. Tamtree does not have to run on AWS for this: any
+host works, as long as it has an AWS identity.
 
 The rules:
 
@@ -168,16 +185,23 @@ The rules:
   role names are fixed for this reason, so the policy can match them by prefix.
 - **Both the api and the worker use it.** The api runs **Test** and shows the
   principal on the setup screen; the worker makes the calls.
-- **`TAMTREE_AWS_PRINCIPAL_ARN`** pins the principal shown on the setup screen.
-  When it is blank, Tamtree asks AWS who it is, which gives the right answer for
-  everything below.
+- **`TAMTREE_AWS_PRINCIPAL_ARN` is optional.** When it is blank, Tamtree asks
+  AWS who it is and shows that ARN on the setup screen. Set it only to pin that
+  value:
+    - **when the identity is a role with an IAM path**, such as
+      `role/service/tamtree-api`. AWS's answer leaves the path out, so the ARN
+      Tamtree works out from it would not match the role, and neither would the
+      trust policies your customers create from it;
+    - **on hosted Tamtree**, so the ARN every customer's trust policy names
+      cannot change with a redeploy, and the setup screen still shows it while
+      AWS is unreachable.
 
 Which identity to use depends on where Tamtree runs:
 
 | Tamtree runs on | Identity | What to do |
 |---|---|---|
 | EC2, ECS or EKS | The instance, task or service-account role | Add the policy from step 1 to that role. Set no keys. |
-| Anywhere else: a laptop, a plain VM, Docker Compose | An IAM user with an access key | Steps 1–3 below. |
+| Anywhere else: a laptop, a plain VM, Lightsail, Docker Compose | An IAM user with an access key | Steps 1–3 below. A Lightsail instance cannot have an IAM role, so it needs a key too. |
 
 ### 1. Create an IAM user for Tamtree
 
@@ -228,21 +252,23 @@ Tamtree's principal.
     ```sh
     # terminal 1: the api
     export AWS_PROFILE=tamtree
-    export TAMTREE_AWS_PRINCIPAL_ARN=arn:aws:iam::<account>:user/tamtree-server
     make dev
     ```
 
     ```sh
     # terminal 2: the worker
     export AWS_PROFILE=tamtree
-    export TAMTREE_AWS_PRINCIPAL_ARN=arn:aws:iam::<account>:user/tamtree-server
     make worker
     ```
 
-    A process started without them has no identity: its setup screen shows no
-    principal, or its role calls fail.
+    `AWS_PROFILE` is not a Tamtree setting. It tells the AWS SDK which key in
+    `~/.aws` to use. A process started without it uses your `default` profile
+    instead. If that is a root login, every role call fails, because AWS refuses
+    `AssumeRole` from root. If it is a different IAM user, Tamtree shows that
+    user as its principal. No `TAMTREE_AWS_PRINCIPAL_ARN` is needed: with the
+    profile set, AWS reports `tamtree-server` anyway.
 
-=== "Docker Compose"
+=== "Docker Compose (any server, Lightsail included)"
 
     The containers cannot see your `~/.aws` folder, so give them the key
     itself. Add it to `deploy/docker/.env`, the file the [quickstart](../quickstart.md)
@@ -256,22 +282,79 @@ Tamtree's principal.
     Then `docker compose up -d` again. The shared `x-app-env` block already
     passes both variables to the api and the workers. Leave
     `TAMTREE_AWS_PRINCIPAL_ARN` unset: Tamtree asks AWS and gets the same ARN.
+    On a server, `scripts/deploy_remote.sh` never copies `.env`, so edit the
+    host's copy by hand.
 
-    These two variables are also what an `s3://` object store signs with. If
-    you already use them for AWS S3, add the step 1 policy to that IAM user
-    instead of creating `tamtree-server`. If they hold MinIO keys, they cannot
-    also be an AWS identity: run Tamtree on EC2 with an instance role, or use
-    [access keys](cloud-functions-access-keys.md) connections instead.
+    **Check first that these two variables are free.** Cloud Functions shares
+    them with two other parts of Tamtree: an `s3://` object store signs with
+    them, and so does the backup job when its restic target is S3-compatible
+    ([single server](../ops/single-server.md)). The containers have one AWS
+    identity, so all three get the same key. To see what is set already, run
+    this in `deploy/docker/`:
+
+    ```sh
+    grep -E '^(AWS_ACCESS_KEY_ID|TAMTREE_OBJECT_STORE|RESTIC_REPOSITORY)=' .env
+    ```
+
+    | What is set | What to do |
+    |---|---|
+    | No `AWS_ACCESS_KEY_ID`, and neither of the other two uses S3 | Add the key as above. |
+    | An AWS IAM user's key, for AWS S3 | Do not create `tamtree-server`. Add the step 1 policy to that IAM user instead. |
+    | Keys for MinIO, Cloudflare R2, Backblaze B2 or another S3-compatible store | They cannot also be an AWS identity. Run Tamtree on EC2 with an instance role, or use [access keys](cloud-functions-access-keys.md) connections. |
 
 Open a role connection's edit page: **Tamtree's AWS principal** should show the
 ARN from step 2. Its Test now works once the customer's role exists.
+
+### Hosting Tamtree for others
+
+Role connections work the same on a hosted, multi-tenant Tamtree, on AWS or
+off it. What differs is the identity you give it, and how you look after it:
+
+| | A role (EC2, ECS, EKS) | An IAM user's key (Lightsail, a VM, anywhere else) |
+|---|---|---|
+| Credential | Short-lived; AWS replaces it | Long-lived, in `.env`; you replace it |
+| If the host leaks | Nothing that works off the host | The key works from anywhere until you delete it |
+| Principal ARN | From AWS; pin it if the role has a path | `…:user/tamtree-server`, which never changes |
+
+Either way, the identity alone opens no customer's role. Each role also needs
+its connection's External ID, which only Tamtree's database holds. A leaked key
+together with a database dump does open them.
+
+To run it:
+
+1. **Give Tamtree an identity of its own**, holding only the step 1 policy.
+   One that also signs for your object store or backups means a leak of
+   either exposes both.
+2. **Set `TAMTREE_DEPLOYMENT_PROFILE=hosted`.** Among other things, it refuses
+   roles in Tamtree's own account (see [below](#roles-in-tamtrees-own-account)).
+   If you have only one AWS account, test with a role in a second account, or
+   on an instance left at `self_host`.
+3. **Pin `TAMTREE_AWS_PRINCIPAL_ARN`** to the identity's ARN.
+4. **Replace a key now and then.** An IAM user can hold two keys, so you can
+   swap one without downtime: create the new key, put it in `.env`, run
+   `docker compose up -d`, then delete the old one:
+
+    ```sh
+    aws iam create-access-key --profile my-aws --user-name tamtree-server
+    # update .env on the host, then docker compose up -d
+    aws iam delete-access-key --profile my-aws --user-name tamtree-server \
+      --access-key-id <the old AccessKeyId>
+    ```
+
+5. **Choose the identity you mean to keep before customers create roles.**
+   Every customer's role trusts the principal by its ARN. Moving later, say
+   from a Lightsail key to an ECS task role, changes that ARN, and every role
+   connection fails until its customer updates the trust. Rerunning the step 2
+   `aws cloudformation deploy` command with the new `TamtreePrincipalArn`
+   updates the trust on that customer's stack.
 
 ### One-click Launch in AWS
 
 **`TAMTREE_AWS_TEMPLATE_URL`** turns the CLI command on the setup screen into a
 one-click **Launch in AWS** button. CloudFormation quick-create needs the
 template in S3: publish `tamtree-lambda-role.yaml` there and set this to its
-URL.
+URL. On Docker Compose, set it in `deploy/docker/.env`, as you would
+`TAMTREE_AWS_PRINCIPAL_ARN`.
 
 ### Roles in Tamtree's own account
 

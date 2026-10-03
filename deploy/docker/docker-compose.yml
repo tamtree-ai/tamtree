@@ -54,6 +54,12 @@ x-app-env: &app-env
   # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  # Cloud Functions' AWS role connections (docs/extend/cloud-functions.md). The
+  # identity is the AWS chain above; these only pin the principal shown to
+  # customers and publish the one-click template. Both are read by the api and
+  # the worker, so .env alone would not reach them.
+  TAMTREE_AWS_PRINCIPAL_ARN: ${TAMTREE_AWS_PRINCIPAL_ARN:-}
+  TAMTREE_AWS_TEMPLATE_URL: ${TAMTREE_AWS_TEMPLATE_URL:-}
   # OpenRouter ranking attribution, read by LiteLLM on every openrouter/… call.
   # LiteLLM defaults these to its OWN project (HTTP-Referer: https://litellm.ai,
   # X-Title: liteLLM), which credits litellm.ai for your traffic on OpenRouter's

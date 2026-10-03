@@ -208,8 +208,9 @@ class Settings(BaseSettings):
     )
     # §17.13 Cloud Functions on AWS. The principal a customer's role trusts —
     # this Tamtree's own AWS identity. Blank asks STS who we are
-    # (GetCallerIdentity), which is right for a self-host on an instance role;
-    # hosted Tamtree pins it so the published value never drifts.
+    # (GetCallerIdentity), which is right for an IAM user or a role without a
+    # path. Pin it for a role with an IAM path (STS's answer drops the path) and
+    # on hosted Tamtree, so the published value never drifts.
     aws_principal_arn: str = Field(default="", validation_alias="TAMTREE_AWS_PRINCIPAL_ARN")
     # Where the role template is published for CloudFormation quick-create,
     # which only accepts an S3 URL. Blank: the setup screen hands out the

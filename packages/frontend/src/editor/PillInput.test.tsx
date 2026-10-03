@@ -120,6 +120,16 @@ describe('PillInput imperative + input constraints', () => {
     expect(onChange).toHaveBeenCalledWith('Hi {{ $node("n1").json["email_body"] }}');
   });
 
+  it('replaces a box holding only spaces, so a lone reference keeps its type (F1 gate)', () => {
+    const onChange = vi.fn();
+    const ref = createRef<PillInputHandle>();
+    render(
+      <PillInput ref={ref} value="  " onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'Manual Trigger' }} />,
+    );
+    ref.current!.insertRef(stepSource('n1'), '["order_id"]');
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["order_id"] }}');
+  });
+
   it('5. paste strips to plain text (preventDefault + reads text/plain)', () => {
     const { container } = render(
       <PillInput value="" onChange={() => {}} ariaLabel="Prompt" nodeNames={{}} />,

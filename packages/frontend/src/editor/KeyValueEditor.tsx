@@ -106,6 +106,10 @@ export interface KeyValueEditorProps {
    *  question (it knows which step is upstream); the row only draws the
    *  answer. */
   directRead?: (value: string) => DirectRead | null;
+  /** These values land as data, so a plain value that reads like a number,
+   *  `true`/`false` or `null` says it will be sent as text, and offers to send
+   *  it typed. See `KeyValueParamSpec.typedValues`. */
+  typedValues?: boolean;
   /** The caller draws the title itself — as a disclosure summary, say — so the
    *  editor keeps `label` for its aria strings only and does not print a second
    *  heading one line under the first. The count travels with the title in that
@@ -153,6 +157,7 @@ export function KeyValueEditor({
   accessor,
   resolvedValues,
   directRead,
+  typedValues = false,
   hideLabel = false,
   mode: controlledMode,
   onModeChange,
@@ -297,6 +302,7 @@ export function KeyValueEditor({
                     accessor={accessor}
                     resolvedValues={resolvedValues}
                     directRead={directRead}
+                    typedValues={typedValues}
                     nodeNames={nodeNames}
                     upstreamSteps={upstreamSteps}
                     upstreamNames={upstreamNames}
@@ -362,6 +368,7 @@ function PairRow({
   accessor,
   resolvedValues,
   directRead,
+  typedValues,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -385,6 +392,7 @@ function PairRow({
   accessor?: KvAccessorSpec;
   resolvedValues?: Record<string, unknown>;
   directRead?: (value: string) => DirectRead | null;
+  typedValues?: boolean;
   onPatch: (next: Partial<KvRow>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -567,6 +575,9 @@ function PairRow({
             <div className="px-3 pb-1.5 empty:hidden">
               <ResolvedValue name={row.name} values={resolvedValues} />
               <DirectReadHint hint={directRead?.(row.value) ?? null} />
+              {typedValues && !fxMode && (
+                <SentAsTextHint value={row.value} onSendTyped={() => onPatch({ json: true })} />
+              )}
             </div>
           </div>
         </div>
@@ -650,6 +661,40 @@ function ResolvedValue({ name, values }: { name: string; values?: Record<string,
  * It offers the alternative as a copyable accessor and stops there: removing
  * the row is the author's call, from the row's own menu.
  */
+/**
+ * A plain value that reads like a number, `true`/`false` or `null` is still
+ * sent as text — `0.8` arrives as `"0.8"` (F1 gate, 2026-10-02). Said under the
+ * row, with the one-click way to send it typed: Value is JSON, which stores
+ * the parsed value. Silent for anything else, so ordinary text gets no note.
+ */
+function SentAsTextHint({ value, onSendTyped }: { value: string; onSendTyped: () => void }) {
+  const typed = typedReading(value);
+  if (!typed) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-0.5 text-sm text-ink-3">
+      <span>
+        Sent as the text <span className="font-mono text-ink-2">"{value.trim()}"</span>.
+      </span>
+      <button
+        type="button"
+        onClick={onSendTyped}
+        className="touch-target font-medium text-brand-ink underline-offset-2 hover:underline"
+      >
+        Send as {typed}
+      </button>
+    </p>
+  );
+}
+
+/** What a plain value would be if it were not text, in words — or null. */
+function typedReading(value: string): string | null {
+  const trimmed = value.trim();
+  if (/^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return 'a number';
+  if (trimmed === 'true' || trimmed === 'false') return 'true/false';
+  if (trimmed === 'null') return 'null';
+  return null;
+}
+
 function DirectReadHint({ hint }: { hint: DirectRead | null }) {
   if (!hint) return null;
   return (

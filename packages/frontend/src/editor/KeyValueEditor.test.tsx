@@ -12,7 +12,8 @@ function setup(
     shape = 'map' as KvShape,
     noun = 'field',
     accessor,
-  }: { shape?: KvShape; noun?: string; accessor?: KvAccessorSpec } = {},
+    typedValues,
+  }: { shape?: KvShape; noun?: string; accessor?: KvAccessorSpec; typedValues?: boolean } = {},
 ) {
   const onChange = vi.fn();
   const utils = render(
@@ -23,6 +24,7 @@ function setup(
       value={value}
       onChange={onChange}
       accessor={accessor}
+      typedValues={typedValues}
       upstreamNames={['Fetch orders']}
       upstreamSteps={[{ id: 'fetch', name: 'Fetch orders' }]}
     />,
@@ -315,5 +317,31 @@ describe('KeyValueEditor direct-read hint (§G4)', () => {
       />,
     );
     expect(screen.queryByText(/runs right before this step/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor rows — a plain value that reads as typed (F1 gate)', () => {
+  it('says a number-looking value goes as text, and sends it typed in one click', () => {
+    const { onChange } = setup(
+      [{ key: 'threshold', value: '0.8' }],
+      { shape: 'rows', noun: 'input', typedValues: true },
+    );
+    expect(screen.getByText(/Sent as the text/)).toHaveTextContent('Sent as the text "0.8".');
+    fireEvent.click(screen.getByRole('button', { name: 'Send as a number' }));
+    expect(onChange).toHaveBeenLastCalledWith([{ key: 'threshold', value: 0.8 }]);
+  });
+
+  it('names true/false and null in their own words', () => {
+    setup({ a: 'true', b: 'null' }, { typedValues: true });
+    expect(screen.getByRole('button', { name: 'Send as true/false' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send as null' })).toBeInTheDocument();
+  });
+
+  it('stays silent on ordinary text and on editors whose values are text', () => {
+    setup({ email: 'ada@example.com', version: 'v2' }, { typedValues: true });
+    expect(screen.queryByText(/Sent as the text/)).not.toBeInTheDocument();
+    // An HTTP header is meant to be text: no `typedValues`, no note.
+    setup({ 'Content-Length': '12' }, { noun: 'header' });
+    expect(screen.queryByText(/Sent as the text/)).not.toBeInTheDocument();
   });
 });

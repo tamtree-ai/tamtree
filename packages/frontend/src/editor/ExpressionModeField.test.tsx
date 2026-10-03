@@ -116,6 +116,23 @@ describe('ExpressionModeField', () => {
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });
 
+  it('insert-data in ƒx mode replaces a box holding only spaces (F1 gate)', () => {
+    const { onChange } = renderField({
+      fxMode: true,
+      value: ' ',
+      upstreamSteps: [{ id: 'n1', name: 'Trigger' }],
+      contracts: { n1: stepContract([contractField('greeting', { sample: 'hi' })]) },
+    });
+    const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    box.focus();
+    box.setSelectionRange(1, 1);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    fireEvent.click(
+      within(screen.getByRole('option', { name: /greeting/ })).getByTitle(/^Insert /),
+    );
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["greeting"] }}');
+  });
+
   it('empty variables offer Flow settings as the picker footer, next to the group not inside it', () => {
     const onEditVariables = vi.fn();
     renderField({

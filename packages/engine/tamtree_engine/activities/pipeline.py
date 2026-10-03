@@ -78,6 +78,7 @@ from tamtree_engine.graph import (
     ExecutionPlan,
     coerce_variable_updates,
     data_edges,
+    missing_pins,
     partial_run_nodes,
 )
 from tamtree_engine.models import (
@@ -1253,9 +1254,7 @@ class PipelineActivities:
                     node_id=start_node_id,
                 )
             included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-            unpinned = sorted(
-                node_id for node_id in boundary if not definition.pinned_data.get(node_id)
-            )
+            unpinned = missing_pins(definition, manifests, boundary)
             if unpinned:
                 raise TamtreeRunError.of(
                     "workflow.invalid_definition",
@@ -1276,11 +1275,12 @@ class PipelineActivities:
             # pass-through for every kind, and a webhook's `filter` is evaluated
             # at ingress, before a run exists.
             #
-            # Only for a whole-flow run. A partial run ("run from here") has no
-            # ingress and injects nothing — its upstream pins *are* the data,
-            # which is the contract `studio.py` checks before it will start one,
-            # so a trigger on that boundary must still be precompleted or the
-            # `$node('trigger')` references below it resolve to nothing.
+            # Only for a whole-flow run. On a partial run ("run from here") the
+            # upstream pins *are* the data, so a *pinned* trigger on that
+            # boundary is still precompleted, or the `$node('trigger')`
+            # references below it resolve to nothing. An *unpinned* one is not
+            # refused (`missing_pins`): it falls through to `included` and runs,
+            # passing through the request's input or one empty item.
             if start_node_id is None and manifests[node.type].kind == "trigger":
                 return False
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))

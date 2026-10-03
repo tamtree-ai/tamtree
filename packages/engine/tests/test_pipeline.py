@@ -1113,6 +1113,22 @@ async def test_partial_run_injects_pins_and_skips_upstream(client: Client) -> No
     assert await store.get_json(step_output_key("ws-1", "run-partial", "emit")) is None
 
 
+async def test_partial_run_runs_an_unpinned_trigger_on_its_boundary(client: Client) -> None:
+    """Run from the step right after a trigger with no test data: the trigger
+    is not refused for want of a pin — it runs, passing through its own
+    output, and the start step reads it like any other run would."""
+    ctx, store = _runtime(LINEAR_FLOW)
+    run = await _start_draft_run(store, LINEAR_FLOW, "run-from-trigger", "template")
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-from-trigger", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    emitted = await store.get_json(step_output_key("ws-1", "run-from-trigger", "emit"))
+    assert emitted == {"main": [{"json": {"value": "Ada"}, "binary": None}]}
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hello Ada (Ada)"}]
+
+
 async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
     ctx, store = _runtime(LINEAR_FLOW)
     run = await _start_draft_run(store, LINEAR_FLOW, "run-nopin", "capture")

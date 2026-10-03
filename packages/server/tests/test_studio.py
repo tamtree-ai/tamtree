@@ -1415,17 +1415,59 @@ async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> Non
     assert item == {"seed": "s1", "greeting": "hello"}  # pin flowed into the set node
 
 
-async def test_run_from_node_requires_pins_on_upstream(api: httpx.AsyncClient) -> None:
+async def test_run_from_node_runs_an_unpinned_trigger(api: httpx.AsyncClient) -> None:
+    """The step right after a Manual Trigger with no test data: the trigger
+    runs as part of the partial run instead of the run being refused — the
+    case a fresh two-step flow hits on its very first "Run from here"."""
     flow = await _create_flow(api)  # no pins
-    response = await api.post(
+    started = await api.post(
         f"/api/flows/{flow['id']}/test-run",
         json={"start_node_id": "greet"},
+        headers=CSRF,
+    )
+    assert started.status_code == 202, started.text
+
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    by_node = {step["node_id"]: step for step in steps}
+    assert by_node["start"]["origin"] == "executed"
+    assert by_node["greet"]["origin"] == "executed"
+
+
+async def test_run_from_node_requires_pins_on_upstream_actions(api: httpx.AsyncClient) -> None:
+    definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            *DRAFT_DEFINITION["nodes"],
+            {
+                "id": "again",
+                "type": "tamtree.set",
+                "position": [2.0, 0.0],
+                "params": {"fields": {"again": "yes"}},
+            },
+        ],
+        connections=[
+            *DRAFT_DEFINITION["connections"],
+            {"from_node": "greet", "to_node": "again"},
+        ],
+        nodes_in_order=["start", "greet", "again"],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "three steps", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    response = await api.post(
+        f"/api/flows/{created.json()['id']}/test-run",
+        json={"start_node_id": "again"},
         headers=CSRF,
     )
     assert response.status_code == 422
     error = response.json()["error"]
     assert error["code"] == "validation_error"
-    assert error["detail"] == ["step 'start' has no pinned output"]
+    assert error["detail"] == ["step 'greet' has no pinned output"]
+    # The editor shows the message, so the message names the step.
+    assert error["message"].startswith("greet has no data for this step yet")
 
 
 async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:

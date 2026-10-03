@@ -13,6 +13,7 @@ from tamtree_engine import (
     ValidationIssue,
     check_step_timeouts,
     compute_execution_order,
+    missing_pins,
     partial_run_nodes,
     validate_flow,
 )
@@ -279,6 +280,21 @@ def test_partial_run_nodes_downstream_set_and_pinned_boundary() -> None:
     included, boundary = partial_run_nodes(definition, MANIFESTS, "trigger")
     assert included == {"trigger", "route", "yes", "no", "join"}
     assert boundary == set()
+
+
+def test_missing_pins_names_unpinned_actions_but_never_a_trigger() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    # Right after the trigger: an unpinned trigger runs, so nothing is missing.
+    _, boundary = partial_run_nodes(definition, MANIFESTS, "route")
+    assert boundary == {"trigger"}
+    assert missing_pins(definition, MANIFESTS, boundary) == []
+
+    _, boundary = partial_run_nodes(definition, MANIFESTS, "yes")
+    assert missing_pins(definition, MANIFESTS, boundary) == ["no", "route"]
+    pinned = definition.model_copy(
+        update={"pinned_data": {"route": [Item.model_validate({"json": {"x": 1}})]}}
+    )
+    assert missing_pins(pinned, MANIFESTS, boundary) == ["no"]
 
 
 def test_pinned_data_must_reference_flow_nodes() -> None:

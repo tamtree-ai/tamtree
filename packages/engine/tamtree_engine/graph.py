@@ -29,6 +29,7 @@ __all__ = [
     "coerce_variable_updates",
     "compute_execution_order",
     "data_edges",
+    "missing_pins",
     "partial_run_nodes",
     "validate_flow",
 ]
@@ -306,6 +307,30 @@ def partial_run_nodes(
         if edge.to_node in included and edge.from_node not in included
     }
     return included, boundary
+
+
+def missing_pins(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    boundary: set[str],
+) -> list[str]:
+    """The boundary sources a "run from node X" cannot start without: those
+    with no pinned output, sorted. A trigger is never one of them — it has no
+    inputs and its `execute` is a pass-through for every kind (an injected
+    payload, or one empty item), so an unpinned trigger simply runs as part of
+    the partial run instead. Without that, "run from here" on the step right
+    after a fresh Manual Trigger is refused, and so is a trigger whose test data
+    was deliberately left empty (an empty fixture is no pin at all)."""
+    types = {node.id: node.type for node in definition.nodes}
+    missing: list[str] = []
+    for node_id in boundary:
+        if definition.pinned_data.get(node_id):
+            continue
+        manifest = manifests.get(types.get(node_id, ""))
+        if manifest is not None and manifest.kind == "trigger":
+            continue
+        missing.append(node_id)
+    return sorted(missing)
 
 
 def compute_execution_order(

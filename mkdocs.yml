@@ -38,6 +38,9 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight
+  # `??? note` collapsible blocks, for optional detours (a CLI alternative to a
+  # console path) that most readers should be able to skip past.
+  - pymdownx.details
   # `=== "Python"` / `=== "TypeScript"` tab blocks, used where a page has to
   # show the same thing in two languages without doubling its length.
   - pymdownx.tabbed:
@@ -72,6 +75,7 @@ nav:
       - Custom tools: extend/custom-tools.md
       - Apps: extend/apps.md
       - Calling your AWS Lambda functions:
+          - Start here (new to AWS): extend/cloud-functions-start.md
           - With an AWS role: extend/cloud-functions.md
           - With AWS access keys: extend/cloud-functions-access-keys.md
       - Code-first flows and crews: extend/code-first-crews.md

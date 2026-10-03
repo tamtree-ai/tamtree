@@ -1,8 +1,9 @@
 # Calling an AWS Lambda function with AWS access keys
 
 *For: everyone building flows that call code in their own AWS account ·
-Assumes: the AWS CLI, signed in to the account your functions live in, with
-permission to create IAM users.*
+Assumes: the AWS CLI with a profile for the account your functions live in,
+allowed to create IAM users. New to AWS? Do steps 1–5 of
+[Your first AWS Lambda function, from zero](cloud-functions-start.md) first.*
 
 A **Cloud Function** step calls a function in your own cloud account and turns
 its reply into items. On AWS Lambda it needs a **connection**. This page covers
@@ -29,7 +30,12 @@ Tamtree ──access key + secret──▶ Lambda in your account ──Invoke�
 
 Give Tamtree a user of its own, never your own keys or the account's root keys.
 This policy lets it list your functions and call only those whose names start
-with `tamtree-`:
+with `tamtree-`.
+
+Write your own values in place of each `<…>`, angle brackets included: your
+profile (e.g. `my-aws`) for `<your-profile>`, and your region (e.g.
+`ap-southeast-2`) for `<your-region>`. Run the commands one block at a time,
+from any folder:
 
 ```sh
 ACCOUNT=$(aws sts get-caller-identity --profile <your-profile> --query Account --output text)

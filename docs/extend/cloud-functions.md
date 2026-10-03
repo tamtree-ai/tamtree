@@ -1,8 +1,9 @@
 # Calling an AWS Lambda function with an AWS role
 
 *For: everyone building flows that call code in their own AWS account; the last
-section is for whoever runs a self-hosted Tamtree · Assumes: the AWS CLI, signed
-in to the account your functions live in.*
+section is for whoever runs a self-hosted Tamtree · Assumes: the AWS CLI with a
+profile for the account your functions live in. New to AWS? Do steps 1–5 of
+[Your first AWS Lambda function, from zero](cloud-functions-start.md) first.*
 
 A **Cloud Function** step calls a function in your own cloud account and turns
 its reply into items. On AWS Lambda it needs a **connection**, which can be one
@@ -50,7 +51,8 @@ the stack's parameters and create it.
 
 With the **CLI command**, download the template, then run the command from the
 folder you saved it in. **Add `--profile` and `--region`** for the account your
-functions live in:
+functions live in. Write your own values in place of each `<…>`, angle
+brackets included: e.g. `--profile my-aws --region ap-southeast-2`.
 
 ```sh
 aws cloudformation deploy --profile <your-profile> --region <your-region> \
@@ -152,19 +154,126 @@ valid until they expire, at most an hour. To cut those off at once too, use
 
 ## For whoever runs Tamtree
 
-A self-hosted Tamtree needs an AWS identity of its own, the principal the
-customer's role trusts:
+Hosted Tamtree already has an AWS identity; skip this section. A self-hosted
+Tamtree needs one of its own: the **principal** that your customers' roles
+trust, and that assumes them. Until it has one, the setup screen cannot show a
+principal, and every role connection's Test fails.
 
-- **`TAMTREE_AWS_PRINCIPAL_ARN`** sets it. When it is blank, Tamtree asks STS who
-  it is, which is right on an instance or task role.
-- **It must be an IAM user or role.** AWS refuses `AssumeRole` from an account's
-  root credentials.
-- **It needs permission to assume the roles.** Allow `sts:AssumeRole` on
+The rules:
+
+- **It must be an IAM user or role.** AWS refuses `AssumeRole` from an
+  account's root credentials, including a root `aws login` profile.
+- **It needs permission to assume the roles:** `sts:AssumeRole` on
   `arn:aws:iam::*:role/tamtree-functions-*`, or on the accounts you expect. The
   role names are fixed for this reason, so the policy can match them by prefix.
-- **`TAMTREE_AWS_TEMPLATE_URL`** turns the CLI command into a one-click
-  **Launch in AWS** button. CloudFormation quick-create needs the template in S3:
-  publish `tamtree-lambda-role.yaml` there and set this to its URL.
+- **Both the api and the worker use it.** The api runs **Test** and shows the
+  principal on the setup screen; the worker makes the calls.
+- **`TAMTREE_AWS_PRINCIPAL_ARN`** pins the principal shown on the setup screen.
+  When it is blank, Tamtree asks AWS who it is, which gives the right answer for
+  everything below.
+
+Which identity to use depends on where Tamtree runs:
+
+| Tamtree runs on | Identity | What to do |
+|---|---|---|
+| EC2, ECS or EKS | The instance, task or service-account role | Add the policy from step 1 to that role. Set no keys. |
+| Anywhere else: a laptop, a plain VM, Docker Compose | An IAM user with an access key | Steps 1–3 below. |
+
+### 1. Create an IAM user for Tamtree
+
+Run these with your own admin profile (`my-aws` in the
+[getting-started guide](cloud-functions-start.md#step-4-create-a-cli-profile)).
+Create the user in the account Tamtree belongs to, which need not be the
+account your functions are in:
+
+```sh
+aws iam create-user --profile my-aws --user-name tamtree-server
+
+aws iam put-user-policy --profile my-aws --user-name tamtree-server \
+  --policy-name tamtree-assume-function-roles \
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Resource":"arn:aws:iam::*:role/tamtree-functions-*"}]}'
+
+aws iam create-access-key --profile my-aws --user-name tamtree-server
+```
+
+The last command prints an `AccessKeyId` and a `SecretAccessKey`. Copy both now:
+AWS never shows the secret again.
+
+### 2. Create the `tamtree` CLI profile
+
+Save the key as a profile of its own, so Tamtree never runs as your admin user:
+
+```sh
+aws configure --profile tamtree
+```
+
+It asks four questions. Paste the access key ID and the secret access key, type
+your region (e.g. `ap-southeast-2`), and press Enter for the output format.
+Then check it:
+
+```sh
+aws sts get-caller-identity --profile tamtree --query Arn --output text
+```
+
+It should print `arn:aws:iam::<account>:user/tamtree-server`. That ARN is
+Tamtree's principal.
+
+### 3. Start Tamtree with it
+
+=== "From source (`make dev`)"
+
+    Set the profile in **every** terminal that starts Tamtree: the one for
+    `make dev` (the api) and the one for `make worker`.
+
+    ```sh
+    # terminal 1: the api
+    export AWS_PROFILE=tamtree
+    export TAMTREE_AWS_PRINCIPAL_ARN=arn:aws:iam::<account>:user/tamtree-server
+    make dev
+    ```
+
+    ```sh
+    # terminal 2: the worker
+    export AWS_PROFILE=tamtree
+    export TAMTREE_AWS_PRINCIPAL_ARN=arn:aws:iam::<account>:user/tamtree-server
+    make worker
+    ```
+
+    A process started without them has no identity: its setup screen shows no
+    principal, or its role calls fail.
+
+=== "Docker Compose"
+
+    The containers cannot see your `~/.aws` folder, so give them the key
+    itself. Add it to `deploy/docker/.env`, the file the [quickstart](../quickstart.md)
+    created:
+
+    ```sh
+    AWS_ACCESS_KEY_ID=<the AccessKeyId>
+    AWS_SECRET_ACCESS_KEY=<the SecretAccessKey>
+    ```
+
+    Then `docker compose up -d` again. The shared `x-app-env` block already
+    passes both variables to the api and the workers. Leave
+    `TAMTREE_AWS_PRINCIPAL_ARN` unset: Tamtree asks AWS and gets the same ARN.
+
+    These two variables are also what an `s3://` object store signs with. If
+    you already use them for AWS S3, add the step 1 policy to that IAM user
+    instead of creating `tamtree-server`. If they hold MinIO keys, they cannot
+    also be an AWS identity: run Tamtree on EC2 with an instance role, or use
+    [access keys](cloud-functions-access-keys.md) connections instead.
+
+Open a role connection's edit page: **Tamtree's AWS principal** should show the
+ARN from step 2. Its Test now works once the customer's role exists.
+
+### One-click Launch in AWS
+
+**`TAMTREE_AWS_TEMPLATE_URL`** turns the CLI command on the setup screen into a
+one-click **Launch in AWS** button. CloudFormation quick-create needs the
+template in S3: publish `tamtree-lambda-role.yaml` there and set this to its
+URL.
+
+### Roles in Tamtree's own account
 
 A self-host may use a role in its own account. Hosted Tamtree refuses one, at
 save, at Test and at call: such a role belongs to the operator, and one that

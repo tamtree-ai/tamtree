@@ -118,7 +118,10 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
   // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
   // rather than "Failed" — so the record's plain word is the fallback, not the
   // other way round.
-  const headline = summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : 'Run failed');
+  // With neither, the POST was refused and no run exists ("No runs yet" in
+  // the drawer agrees), so this is not a run that failed — it never started.
+  const headline =
+    summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
   const error = progress?.error ?? triggerError ?? null;
   const Icon = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.idle;
   const tone = runStatusTone(status).soft;

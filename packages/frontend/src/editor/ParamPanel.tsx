@@ -1521,6 +1521,8 @@ export interface ParamPanelProps {
   /** Why "Run from here" is unavailable, said out loud on the disabled button.
    *  A control that refuses without explaining is worse than no control. */
   runFromDisabledReason?: string;
+  /** Earlier steps a run from here will run first, named (see the footer). */
+  runFromNotice?: string;
   /** §17.10 per-node settings (retries, on_error, timeout) — the Advanced
    *  section's "Error handling & retries" group. Omit and the group is hidden
    *  (non-canvas callers that can't persist a settings change). */
@@ -1616,6 +1618,7 @@ export function ParamPanel({
   onRunFrom,
   runFromDisabled,
   runFromDisabledReason,
+  runFromNotice,
   onSettingsChange,
   onNoteInput,
   onNoteCommit,
@@ -2677,6 +2680,7 @@ export function ParamPanel({
         runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
+        runFromNotice={runFromNotice}
         downstreamCount={downstreamCount}
         upstreamName={upstreamNames[0] ?? null}
         runState={runState}

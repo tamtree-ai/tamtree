@@ -31,6 +31,7 @@ from tamtree_engine.graph import (
     compute_execution_order,
     data_edges,
     partial_run_nodes,
+    upstream_to_run,
     validate_flow,
 )
 from tamtree_engine.lifecycle import (
@@ -393,6 +394,7 @@ __all__ = [
     "step_output_key",
     "tool_calls_key",
     "trigger_input_key",
+    "upstream_to_run",
     "validate_flow",
     "validate_transition",
 ]

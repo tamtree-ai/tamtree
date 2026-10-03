@@ -30,6 +30,7 @@ __all__ = [
     "compute_execution_order",
     "data_edges",
     "partial_run_nodes",
+    "upstream_to_run",
     "validate_flow",
 ]
 
@@ -306,6 +307,38 @@ def partial_run_nodes(
         if edge.to_node in included and edge.from_node not in included
     }
     return included, boundary
+
+
+def upstream_to_run(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    start_node_id: str,
+) -> set[str]:
+    """The steps a "run from node X" runs *before* X: every upstream step over
+    data edges with no pinned output, walked back from the partial subgraph's
+    boundary and stopping at pinned steps (their pins are the data).
+
+    The editor's "Run from here" means "test this step". Refusing it because
+    an earlier step has never produced data told the author to run the whole
+    workflow and pin outputs first, a chore the engine can do itself. An
+    unpinned trigger is one of these too: it has no inputs and passes through
+    the request's input, or one empty item. With every pin in place the set is
+    empty and the run is the old partial run exactly."""
+    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    incoming: dict[str, list[str]] = {}
+    for edge in data_edges(definition, manifests):
+        incoming.setdefault(edge.to_node, []).append(edge.from_node)
+    upstream: set[str] = set()
+    frontier = [node_id for node_id in boundary if not definition.pinned_data.get(node_id)]
+    while frontier:
+        node_id = frontier.pop()
+        if node_id in upstream or node_id in included:
+            continue
+        upstream.add(node_id)
+        frontier.extend(
+            source for source in incoming.get(node_id, []) if not definition.pinned_data.get(source)
+        )
+    return upstream
 
 
 def compute_execution_order(

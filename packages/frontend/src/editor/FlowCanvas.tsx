@@ -130,6 +130,7 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
+import { runFirstNotice, stepsRunFirst } from './run-from-preflight';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -579,6 +580,8 @@ export interface EditorSidePanelProps {
   /** Why "Run from here" is unavailable, when it is. A child's step is run by
    *  its parent, and saying so beats a control that is simply missing. */
   runFromDisabledReason?: string;
+  /** Earlier steps with no data that "Run from here" will run first. */
+  runFromNotice?: string;
   /** The flow this step belongs to, when that is *not* the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. A step panel that looks
    *  identical whichever document you are editing is how somebody edits the
@@ -1125,6 +1128,7 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
+  runFromNotice,
   belongsToFlow,
   runPending,
   variables,
@@ -1263,6 +1267,7 @@ export function EditorSidePanel({
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
+      runFromNotice={runFromNotice}
       onSettingsChange={onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
@@ -5258,6 +5263,22 @@ function FlowCanvasInner({
     return Math.max(0, downstreamOf(selectedId, edges, new Set<string>()).size - 1);
   }, [selectedId, edges]);
 
+  /* The earlier steps a "Run from here" runs first, because they have no data
+     to give it (`upstream_to_run`). They may send or call something, so the
+     footer names them before the press and the hover dim includes them. */
+  const nodeTypes = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node.data.instance.type])),
+    [nodes],
+  );
+  const runFirst = useMemo(
+    () => (selectedId ? stepsRunFirst(selectedId, nodeTypes, manifests, edges, pinnedData) : []),
+    [selectedId, nodeTypes, manifests, edges, pinnedData],
+  );
+  const runFromNotice = useMemo(
+    () => runFirstNotice(runFirst, nodeTypes, manifests),
+    [runFirst, nodeTypes, manifests],
+  );
+
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while
      a pointer rests on one button, and recomputing a graph walk on every edge
@@ -5269,9 +5290,9 @@ function FlowCanvasInner({
         setRunScope(null);
         return;
       }
-      setRunScope(downstreamOf(selectedId, edges, new Set<string>()));
+      setRunScope(new Set([...downstreamOf(selectedId, edges, new Set<string>()), ...runFirst]));
     },
-    [selectedId, edges],
+    [selectedId, edges, runFirst],
   );
 
   /* The dim itself. Its own effect rather than a branch of the run-progress one
@@ -6846,6 +6867,7 @@ function FlowCanvasInner({
             ? `This step belongs to ${selectedChild.childName}. Run the workflow that calls it.`
             : undefined
         }
+        runFromNotice={selectedChild ? undefined : runFromNotice}
         runPending={runPending}
         /* §6: the **child's** variables when a child's step is selected. This is
            the one that fails silently — a panel offering the parent's list looks

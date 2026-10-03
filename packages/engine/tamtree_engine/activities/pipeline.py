@@ -79,6 +79,7 @@ from tamtree_engine.graph import (
     coerce_variable_updates,
     data_edges,
     partial_run_nodes,
+    upstream_to_run,
 )
 from tamtree_engine.models import (
     ApprovalPark,
@@ -1253,17 +1254,9 @@ class PipelineActivities:
                     node_id=start_node_id,
                 )
             included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-            unpinned = sorted(
-                node_id for node_id in boundary if not definition.pinned_data.get(node_id)
-            )
-            if unpinned:
-                raise TamtreeRunError.of(
-                    "workflow.invalid_definition",
-                    f"cannot run from {start_node_id!r}: upstream steps {unpinned} have no"
-                    " pinned output",
-                    node_id=start_node_id,
-                )
-            included = included | boundary
+            # Upstream steps with no pin run first rather than refusing the run;
+            # the pinned ones stay precompleted (`_is_pinned`).
+            included = included | boundary | upstream_to_run(definition, manifests, start_node_id)
 
         def _is_pinned(node: NodeInstance) -> bool:
             # A trigger's pin is the run's *input*, not a faked output. The
@@ -1276,11 +1269,12 @@ class PipelineActivities:
             # pass-through for every kind, and a webhook's `filter` is evaluated
             # at ingress, before a run exists.
             #
-            # Only for a whole-flow run. A partial run ("run from here") has no
-            # ingress and injects nothing — its upstream pins *are* the data,
-            # which is the contract `studio.py` checks before it will start one,
-            # so a trigger on that boundary must still be precompleted or the
-            # `$node('trigger')` references below it resolve to nothing.
+            # Only for a whole-flow run. On a partial run ("run from here") the
+            # upstream pins *are* the data, so a *pinned* trigger on that
+            # boundary is still precompleted, or the `$node('trigger')`
+            # references below it resolve to nothing. An *unpinned* one is in
+            # `upstream_to_run`: it runs, passing through the request's input
+            # or one empty item.
             if start_node_id is None and manifests[node.type].kind == "trigger":
                 return False
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))

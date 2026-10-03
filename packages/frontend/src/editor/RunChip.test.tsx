@@ -89,9 +89,10 @@ describe('RunChip', () => {
     expect(screen.getByText(/5s/)).toBeInTheDocument();
   });
 
-  it('surfaces a trigger error the same way when no run ever started', () => {
+  it('surfaces a trigger error as a run that never started', () => {
     mount(<RunChip triggerError="Monthly budget reached" />);
-    expect(screen.getByRole('status')).toHaveTextContent('Run failed');
+    expect(screen.getByRole('status')).toHaveTextContent("Couldn't start");
+    expect(screen.getByRole('status')).not.toHaveTextContent('Run failed');
     openDetails();
     expect(screen.getByText('Monthly budget reached')).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();

@@ -37,6 +37,9 @@ export interface StepPanelFooterProps {
   runLabel?: string;
   runFromDisabled?: boolean;
   runFromDisabledReason?: string;
+  /** Earlier steps with no data that this run will run first, named. Said
+   *  before the press because they may have side effects of their own. */
+  runFromNotice?: string;
   /** How many steps after this one a run from here would re-run. `0` means
    *  this is a leaf, and the strip says so rather than printing "0 steps". */
   downstreamCount?: number;
@@ -69,6 +72,7 @@ export function StepPanelFooter({
   runLabel = 'Run from here',
   runFromDisabled,
   runFromDisabledReason,
+  runFromNotice,
   downstreamCount,
   upstreamName,
   runState,
@@ -91,8 +95,12 @@ export function StepPanelFooter({
     <footer className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 py-2.5">
       {onRunFrom && runFromDisabled && (
         <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
-          {runFromDisabledReason ??
-            'Earlier steps need pinned outputs before this step can run on its own'}
+          {runFromDisabledReason ?? "This step can't be run from here right now"}
+        </p>
+      )}
+      {onRunFrom && !runFromDisabled && runFromNotice && (
+        <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
+          {runFromNotice}
         </p>
       )}
 

@@ -262,6 +262,18 @@ export function ExpressionModeField({
       });
       return;
     }
+    // Only whitespace in the box: replace it, as the pill view does, so the
+    // value is exactly one `{{ … }}` and keeps its type.
+    if (current !== '' && current.trim() === '') {
+      onChange(raw);
+      if (el) {
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(raw.length, raw.length);
+        });
+      }
+      return;
+    }
     if (!el) {
       onChange(text + raw);
       return;

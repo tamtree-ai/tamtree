@@ -588,6 +588,17 @@ export function PillInput({
       setCaretAtSerializedOffset(el, mention.from + raw.length, multilineRef.current);
       return;
     }
+    // A box holding only whitespace — a space left behind when it was cleared
+    // — is replaced, not added to: " {{ … }}" is text to the engine, while
+    // "{{ … }}" keeps the value's type (F1 gate, 2026-10-02).
+    if (current !== '' && current.trim() === '') {
+      buildDom(el, raw, nodeNamesRef.current, lookupRef.current, manifestsRef.current);
+      lastEmittedRef.current = raw;
+      onChangeRef.current(raw);
+      el.focus();
+      setCaretAtSerializedOffset(el, raw.length, multilineRef.current);
+      return;
+    }
     const doc = el.ownerDocument;
     const fragment = doc.createDocumentFragment();
     for (const seg of parseSegments(raw)) {

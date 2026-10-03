@@ -29,6 +29,11 @@ export interface KeyValueParamSpec {
   noun: string;
   /** The sentence an empty editor shows. */
   emptyHint?: string;
+  /** The values land as data — fields, a body, `inputs` — not as header or
+   *  query text, so a plain `0.8` deserves a word: it goes as the text "0.8".
+   *  The row then offers "Send as a number" (Value is JSON). Off for headers,
+   *  query parameters and metadata, where text is what is wanted. */
+  typedValues?: boolean;
 }
 
 const PARAMS: Record<string, KeyValueParamSpec> = {
@@ -38,11 +43,13 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'map',
     noun: 'field',
     emptyHint: 'No fields yet — add one to set a value on every item.',
+    typedValues: true,
   },
   'tamtree.set_variable:assignments': {
     shape: 'map',
     noun: 'variable',
     emptyHint: 'No variables yet — add one to carry a value through the rest of the run.',
+    typedValues: true,
   },
   'tamtree.aggregate:fields': {
     shape: 'map',
@@ -64,11 +71,13 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'map',
     noun: 'field',
     emptyHint: 'No body fields yet — add one, or switch to JSON to paste a body you have.',
+    typedValues: true,
   },
   'tamtree.respond_to_webhook:body': {
     shape: 'map',
     noun: 'field',
     emptyHint: 'No body fields yet — add one, or switch to JSON to paste a body you have.',
+    typedValues: true,
   },
   'tamtree.respond_to_webhook:headers': {
     shape: 'map',
@@ -100,6 +109,7 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'map',
     noun: 'field',
     emptyHint: 'No fields yet — add one to shape what this pass hands back to its caller.',
+    typedValues: true,
   },
   // The one list: a sheet row is its cells in order, with no names anywhere.
   'tamtree.google_sheets_append:values': {
@@ -113,6 +123,7 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'rows',
     noun: 'input',
     emptyHint: 'No inputs yet — add one to pass a named value into your code as `inputs`.',
+    typedValues: true,
   },
   // The App node's are the same rows for the same reason: the App reads them
   // as `inputs`, exactly as a Code step's code does.
@@ -120,6 +131,7 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'rows',
     noun: 'input',
     emptyHint: 'No inputs yet — add one to pass a named value into the App as `inputs`.',
+    typedValues: true,
   },
   // §17.13: a Cloud Function receives the same `inputs` a Code step and an App
   // do, in the envelope, so it gets the same rows.
@@ -127,6 +139,7 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'rows',
     noun: 'input',
     emptyHint: 'No inputs yet — add one to send a named value to the function as `inputs`.',
+    typedValues: true,
   },
   // Raw mode's body is the request itself, an object of named values, so it
   // gets the rows Return's `data` has. A body that is not an object (a list,
@@ -135,6 +148,7 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'map',
     noun: 'field',
     emptyHint: 'No fields yet — add one to send it to the function as part of the body.',
+    typedValues: true,
   },
 };
 

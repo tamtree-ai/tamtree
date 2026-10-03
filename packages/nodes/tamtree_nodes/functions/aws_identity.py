@@ -92,15 +92,19 @@ def _sts(region: str, keys: AwsCredentials | None = None) -> Any:
     )
 
 
-def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
+def _assume_response(
+    role_arn: str, external_id: str, region: str, session_name: str
+) -> dict[str, Any]:
     sts = _sts(region)
     try:
-        issued = sts.assume_role(
-            RoleArn=role_arn,
-            RoleSessionName=session_name,
-            ExternalId=external_id,
-            DurationSeconds=_SESSION_S,
-        )["Credentials"]
+        return dict(
+            sts.assume_role(
+                RoleArn=role_arn,
+                RoleSessionName=session_name,
+                ExternalId=external_id,
+                DurationSeconds=_SESSION_S,
+            )
+        )
     except ClientError as error:
         code = error.response.get("Error", {}).get("Code", "")
         if code in ("AccessDenied", "AccessDeniedException"):
@@ -118,6 +122,10 @@ def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> 
         raise IdentityUnavailable(
             f"this Tamtree has no AWS identity to assume {role_arn} from ({type(error).__name__})"
         ) from error
+
+
+def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
+    issued = _assume_response(role_arn, external_id, region, session_name)["Credentials"]
     expires = issued.get("Expiration")
     return AwsCredentials(
         access_key_id=issued["AccessKeyId"],
@@ -125,6 +133,13 @@ def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> 
         session_token=issued["SessionToken"],
         expires_at=expires if isinstance(expires, datetime) else datetime.now(UTC),
     )
+
+
+def _assumed_arn(role_arn: str, external_id: str, region: str, session_name: str) -> str:
+    """Who the connection Test reached: the assumed-role session's ARN, the
+    role's counterpart to the access-keys Test naming whose keys they are."""
+    response = _assume_response(role_arn, external_id, region, session_name)
+    return str(response.get("AssumedRoleUser", {}).get("Arn") or role_arn)
 
 
 async def aws_credentials_for(
@@ -157,9 +172,12 @@ async def aws_credentials_for(
     raise IdentityUnavailable(f"a {credential_type} connection has no AWS identity")
 
 
+# The role usually exists by the time someone reads this — the stack is
+# deployed and only the paste is missing — so that case comes first.
 NO_ROLE_ARN = (
-    "this AWS role connection has no role ARN yet. Create the role with "
-    "'Set up the role in AWS' on the connection, then paste its ARN here"
+    "this AWS role connection has no role ARN yet. If you have created the role, paste the "
+    "stack's RoleArn output here; if not, create it with 'Set up the role in AWS' on the "
+    "connection"
 )
 
 
@@ -204,7 +222,9 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
     except IdentityUnavailable as error:
         return False, str(error)
     try:
-        await asyncio.to_thread(_assume, role_arn, external_id, region, "tamtree-connection-test")
+        reached = await asyncio.to_thread(
+            _assumed_arn, role_arn, external_id, region, "tamtree-connection-test"
+        )
     except FunctionTrustError as error:
         return False, f"{error} Add {error.missing}."
     except IdentityUnavailable as error:
@@ -212,7 +232,7 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
     try:
         await asyncio.to_thread(_assume_without_external_id, role_arn, region)
     except FunctionTrustError:
-        return True, "connected — the role requires this connection's External ID"
+        return True, f"connected as {reached} — the role requires this connection's External ID"
     except IdentityUnavailable as error:
         return False, f"could not finish the check: {error}"
     return False, (

@@ -102,8 +102,9 @@ role](../extend/cloud-functions.md), deploying the stack into account B with
 
 1. **Test** the connection before pasting the role ARN: it must say there is no
    role ARN yet.
-2. After pasting it, **Test** must say *connected — the role requires this
-   connection's External ID*.
+2. After pasting it, **Test** must say *connected as* the assumed-role session
+   in account B (`…:assumed-role/tamtree-functions-…/tamtree-connection-test`),
+   *— the role requires this connection's External ID*.
 3. Prove the refusal yourself. This must fail with `AccessDenied`:
 
    ```sh

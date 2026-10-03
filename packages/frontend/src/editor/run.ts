@@ -47,7 +47,9 @@ export function waitingLabel(waiting: RunWaiting, now: number): string {
   const left = Date.parse(waiting.deadline) - now;
   if (!Number.isFinite(left)) return what;
   if (left <= 0) return `${what} · time is up`;
-  const minutes = Math.ceil(left / 60_000);
+  // Rounded, not ceiled: the deadline lands a few seconds after "now + max
+  // wait", and ceil read a 60-minute wait as "61 min left". Never "0 min".
+  const minutes = Math.max(1, Math.round(left / 60_000));
   if (minutes < 120) return `${what} · ${minutes} min left`;
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${what} · ${hours} h left`;

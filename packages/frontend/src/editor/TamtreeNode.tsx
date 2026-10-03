@@ -308,6 +308,9 @@ export const TamtreeNode = memo(function TamtreeNode({
   const waiting = runStatus === 'running' && !data.runStale ? (data.runWaiting ?? null) : null;
   const now = useNow(30_000);
   const waitingText = waiting ? waitingLabel(waiting, now) : null;
+  // Two lines, what then how long: on one line the tile's 150px cut it to
+  // "Waiting for callback · 61 m…", dropping the part that changes.
+  const [waitingWhat, waitingLeft] = waitingText ? waitingText.split(' · ') : [];
   const elapsed = useTickingElapsed(
     runStatus === 'running' && !data.runStale && !waiting ? startedAt : null,
   );
@@ -774,10 +777,17 @@ export const TamtreeNode = memo(function TamtreeNode({
           <span
             role="status"
             title={waitingText}
-            className="max-w-[150px] truncate text-xs font-semibold tabular-nums"
+            className="flex max-w-[150px] flex-col text-xs font-semibold leading-tight"
             style={{ color: 'var(--brand-ink)' }}
           >
-            {waitingText}
+            <span className="truncate">{waitingWhat}</span>
+            {waitingLeft && (
+              <>
+                {/* Read as one sentence by screen readers and text matchers. */}
+                <span className="sr-only"> · </span>
+                <span className="truncate tabular-nums">{waitingLeft}</span>
+              </>
+            )}
           </span>
         )}
 

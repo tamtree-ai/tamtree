@@ -349,6 +349,7 @@ async def test_aws_secret_in_params_rejected(api: tuple[httpx.AsyncClient, str])
             "provider": "bedrock",
             "model": "m",
             "params": {"aws_region_name": "us-east-1"},
+            "aws_credential": {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"},
         },
         headers=CSRF,
     )
@@ -387,6 +388,32 @@ async def test_aws_credential_required_fields(api: tuple[httpx.AsyncClient, str]
     assert unknown.status_code == 422, unknown.text
 
 
+async def test_bedrock_without_own_keys_rejected(api: tuple[httpx.AsyncClient, str]) -> None:
+    """No fallback to the host's AWS identity: a Bedrock profile is saved with
+    the workspace's own key pair or not at all — on create, and on an update
+    that would leave it keyless (switching an unkeyed profile to Bedrock)."""
+    client, _ = api
+    keyless = await client.post(
+        "/api/models",
+        json={"name": "keyless", "provider": "bedrock", "model": "m"},
+        headers=CSRF,
+    )
+    assert keyless.status_code == 422, keyless.text
+    assert "AWS access key" in keyless.text
+    bearer = await client.post(
+        "/api/models",
+        json={"name": "bearer", "provider": "bedrock", "model": "m", "api_key": "sk-x"},
+        headers=CSRF,
+    )
+    assert bearer.status_code == 422, bearer.text
+
+    profile = await _create(client, "switch")  # openai, no key
+    switched = await client.put(
+        f"/api/models/{profile['id']}", json={"provider": "bedrock"}, headers=CSRF
+    )
+    assert switched.status_code == 422, switched.text
+
+
 async def test_aws_credential_removal(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
@@ -398,8 +425,18 @@ async def test_aws_credential_removal(
         model="m",
         aws_credential={"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"},
     )
+    # A Bedrock profile cannot drop its keys — it would be left calling with none.
+    refused = await client.put(
+        f"/api/models/{profile['id']}", json={"aws_credential": {}}, headers=CSRF
+    )
+    assert refused.status_code == 422, refused.text
+    # Moving off Bedrock in the same request can.
     removed = (
-        await client.put(f"/api/models/{profile['id']}", json={"aws_credential": {}}, headers=CSRF)
+        await client.put(
+            f"/api/models/{profile['id']}",
+            json={"provider": "openai", "aws_credential": {}},
+            headers=CSRF,
+        )
     ).json()
     assert removed["has_credential"] is False
     async with admin_engine.begin() as conn:

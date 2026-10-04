@@ -145,6 +145,30 @@ async def test_a_gateway_failure_keeps_the_retrieval_order() -> None:
     assert [c.chunk.id for c in result] == ["c0", "c1"]
 
 
+async def test_a_keyless_bedrock_profile_never_reaches_the_gateway() -> None:
+    """The one LiteLLM call outside the Router keeps the no-host-credential
+    rule too: no key pair, no call — the retrieval order stands."""
+    profile = {**_CHAT_PROFILE, "provider": "bedrock", "api_key": None}
+    with patch("litellm.arerank", side_effect=AssertionError("must not be called")):
+        result = await LiteLlmReranker().rerank("ws", "q", _candidates(3), top_n=2, profile=profile)
+    assert [c.chunk.id for c in result] == ["c0", "c1"]
+
+
+async def test_bedrock_keys_reach_the_gateway() -> None:
+    seen: dict[str, Any] = {}
+
+    async def _call(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return await _arerank([{"index": 0, "relevance_score": 0.5}])()
+
+    keys = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+    profile = {**_CHAT_PROFILE, "provider": "bedrock", "api_key": None, "credential_params": keys}
+    with patch("litellm.arerank", _call):
+        await LiteLlmReranker().rerank("ws", "q", _candidates(3), top_n=1, profile=profile)
+    assert seen["aws_access_key_id"] == "AKIA"
+    assert seen["aws_secret_access_key"] == "s"
+
+
 def _completion(content: str) -> Any:
     async def _call(**_: Any) -> Any:
         from types import SimpleNamespace

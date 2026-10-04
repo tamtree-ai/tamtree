@@ -507,6 +507,35 @@ async def _drop_credential(
         )
 
 
+async def _credential_type(
+    conn: AsyncConnection, workspace_id: str, credential_id: str | None
+) -> str | None:
+    if credential_id is None:
+        return None
+    row = (
+        await conn.execute(
+            text("SELECT type FROM credentials WHERE id = :id AND workspace_id = :ws"),
+            {"id": credential_id, "ws": workspace_id},
+        )
+    ).first()
+    return None if row is None else str(row.type)
+
+
+def _guard_bedrock_credential(provider: str, credential_type: str | None) -> None:
+    """A Bedrock profile must carry this workspace's own AWS keys.
+
+    Without them LiteLLM signs with the host's AWS credential chain — the
+    operator's account and bill, not the workspace's. The model layer refuses
+    such a call (`tamtree_ai.models.missing_credential`); this stops the profile
+    being saved in a shape that can only fail."""
+    if provider == "bedrock" and credential_type != "aws_sigv4":
+        raise ApiError(
+            422,
+            "validation_error",
+            "A Bedrock model needs your own AWS access key ID and secret access key.",
+        )
+
+
 def _guard_chat_only_default(is_default: bool, modality: str) -> None:
     """Only a chat model may be the workspace default.
 
@@ -742,6 +771,10 @@ async def create_profile(
     _reject_aws_params(body.params)
     _validate_base_url(body.params)
     _guard_chat_only_default(body.is_default, body.modality)
+    _guard_bedrock_credential(
+        body.provider,
+        "aws_sigv4" if body.aws_credential else "api_key" if body.api_key else None,
+    )
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
@@ -809,6 +842,19 @@ async def update_profile(
             await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)
 
         credential_id = str(current.credential_id) if current.credential_id else None
+        # Judged on the effective provider and credential, like the default
+        # guard above: a rename of a keyless Bedrock profile is refused too.
+        if body.api_key == "" or body.aws_credential == {}:
+            effective_credential_type = None
+        elif body.api_key is not None:
+            effective_credential_type = "api_key"
+        elif body.aws_credential is not None:
+            effective_credential_type = "aws_sigv4"
+        else:
+            effective_credential_type = await _credential_type(
+                conn, ctx.workspace_id, credential_id
+            )
+        _guard_bedrock_credential(body.provider or current.provider, effective_credential_type)
         if body.api_key == "" or body.aws_credential == {}:
             await _drop_credential(conn, ctx.workspace_id, credential_id)
             credential_id = None

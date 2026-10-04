@@ -37,10 +37,17 @@ from litellm.router import Router
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator
 
 from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.models import (
+    FAKE_PROVIDER,
+    MissingCredentialError,
+    ModelProfile,
+    build_router,
+    missing_credential,
+)
 
 __all__ = [
     "CascadingChatModel",
+    "MissingCredentialChatModel",
     "ScriptedToolModel",
     "TamtreeChatModel",
     "get_cascading_chat_model",
@@ -310,12 +317,60 @@ def get_chat_model(profile: ModelProfile, router: Router | None = None) -> BaseC
     thing that makes a crew run park on a §6.8 approval gate — has no other way
     to reach a real dev-stack run. Only `tamtree seed --dev` writes such a
     profile (the CLI refuses under `TAMTREE_ENV=prod`), so this never fires in
-    production."""
+    production.
+
+    A profile that may not be called (`missing_credential` — a Bedrock profile
+    with no AWS key of its own) gets a `MissingCredentialChatModel` rather than
+    an exception here: the harness builds every candidate of a route before the
+    first call, so raising would take the whole route down instead of letting
+    the cascade fail over past this one profile."""
     if profile.provider == FAKE_PROVIDER:
         script = profile.params.get("scripted_tool")
         if isinstance(script, dict):
             return ScriptedToolModel.from_script(script)
+    if (reason := missing_credential(profile)) is not None:
+        return MissingCredentialChatModel(model=profile.name, reason=reason)
     return TamtreeChatModel(router=router or build_router([profile]), model=profile.name)
+
+
+class MissingCredentialChatModel(BaseChatModel):
+    """Stands in for a profile that may not be called. Every call raises
+    `MissingCredentialError` before any network — the cascade records it as
+    this profile's failed attempt and moves to the next one."""
+
+    model: str
+    reason: str
+
+    @property
+    def _llm_type(self) -> str:
+        return "tamtree-missing-credential"
+
+    def bind_tools(
+        self,
+        tools: Sequence[dict[str, Any] | type | Callable[..., Any] | BaseTool],
+        *,
+        tool_choice: str | dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, AIMessage]:
+        return self.bind(**kwargs)
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        raise MissingCredentialError(self.reason)
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        raise MissingCredentialError(self.reason)
 
 
 def _never_escalate(_text: str) -> bool:
@@ -525,10 +580,16 @@ def get_cascading_chat_model(
     """Build a cascading chat model from an ordered profile list. A single
     shared Router is built across ALL profiles (routed by name) so failover
     reuses connection pools; pass one in where the worker already built it."""
-    shared = router or build_router(profiles)
-    models: list[BaseChatModel] = [
-        TamtreeChatModel(router=shared, model=profile.name) for profile in profiles
-    ]
+    reasons = {profile.name: missing_credential(profile) for profile in profiles}
+    callable_profiles = [profile for profile in profiles if reasons[profile.name] is None]
+    shared = router or (build_router(callable_profiles) if callable_profiles else None)
+    models: list[BaseChatModel] = []
+    for profile in profiles:
+        reason = reasons[profile.name]
+        if reason is not None or shared is None:
+            models.append(MissingCredentialChatModel(model=profile.name, reason=reason or ""))
+        else:
+            models.append(TamtreeChatModel(router=shared, model=profile.name))
     return CascadingChatModel(models=models, should_escalate=should_escalate)
 
 

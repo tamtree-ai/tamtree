@@ -41,11 +41,13 @@ install_openrouter_cost_capture()
 
 __all__ = [
     "FAKE_PROVIDER",
+    "MissingCredentialError",
     "ModelProfile",
     "TestConnectionResult",
     "billed_cost",
     "billed_cost_of_response",
     "build_router",
+    "missing_credential",
     "test_connection",
 ]
 
@@ -89,7 +91,34 @@ class TestConnectionResult(BaseModel):
     dim: int | None = None
 
 
+class MissingCredentialError(ValueError):
+    """A profile that must bring its own credential has none stored. Raised
+    before any call, so the provider is never reached at all."""
+
+
+def missing_credential(profile: ModelProfile) -> str | None:
+    """Why this profile may not be called, or `None` when it may.
+
+    A Bedrock profile with no stored access key would have LiteLLM sign the
+    request with the **host's** AWS credential chain (`AWS_*` env, shared
+    profile, instance role) — so a workspace's model would run on, and bill,
+    the operator's AWS account, and the provider error it got back named the
+    operator's IAM identity. There is no fallback: a Bedrock profile calls with
+    its workspace's own keys or not at all."""
+    if profile.provider != "bedrock":
+        return None
+    creds = profile.credential_params
+    if creds.get("aws_access_key_id") and creds.get("aws_secret_access_key"):
+        return None
+    return (
+        f"{profile.name} has no AWS access key. Add your own AWS access key ID and"
+        " secret access key to this model to use Bedrock."
+    )
+
+
 def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
+    if (reason := missing_credential(profile)) is not None:
+        raise MissingCredentialError(reason)
     params = dict(profile.params)
     api_base = None
     for key in _BASE_URL_KEYS:

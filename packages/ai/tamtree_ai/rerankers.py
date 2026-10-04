@@ -35,7 +35,13 @@ from typing import Any, ClassVar
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
 from tamtree_plugin_sdk.vectorstore import ScoredChunk
 
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.models import (
+    FAKE_PROVIDER,
+    MissingCredentialError,
+    ModelProfile,
+    build_router,
+    missing_credential,
+)
 
 __all__ = ["RERANKERS", "LiteLlmReranker", "LlmReranker"]
 
@@ -100,12 +106,17 @@ class LiteLlmReranker:
             import litellm
 
             resolved = ModelProfile.model_validate(profile)
+            # The one LiteLLM call that skips the Router, so it repeats the
+            # Router's no-host-credential rule (`missing_credential`) itself.
+            if (reason := missing_credential(resolved)) is not None:
+                raise MissingCredentialError(reason)
             response = await litellm.arerank(
                 model=f"{resolved.provider}/{resolved.model}",
                 query=query,
                 documents=[_snippet(candidate) for candidate in candidates],
                 top_n=top_n,
                 **({"api_key": resolved.api_key} if resolved.api_key else {}),
+                **resolved.credential_params,
             )
             results = _rerank_results(response)
         except Exception:

@@ -8,13 +8,21 @@
  * them, which a bare `Label` + control pair left to each caller to remember.
  */
 
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 
-import { Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
-import { cn } from '../../lib/utils';
-import { listModelCollections } from '../../lib/model-collections';
-import { PROVIDERS, providerFor } from '../../lib/model-providers';
+import {
+  Field,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../ui";
+import { cn } from "../../lib/utils";
+import { listModelCollections } from "../../lib/model-collections";
+import { PROVIDERS, providerFor } from "../../lib/model-providers";
 import {
   MODALITIES,
   MODALITY_HINT,
@@ -22,29 +30,30 @@ import {
   type ModelProfile,
   type ModelProfileCreate,
   type Modality,
-} from '../../lib/models';
+} from "../../lib/models";
 
 /** Per-provider hint for the free-text Model field — the id format differs
  * enough between providers that one generic example misleads. OpenRouter is
  * the one users reliably get wrong: it wants the `vendor/model` id, not the
  * bare model name. */
 const MODEL_PLACEHOLDERS: Record<string, string> = {
-  bedrock: 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0',
-  openrouter: 'e.g. anthropic/claude-sonnet-4.5 — vendor/model, from openrouter.ai/models',
+  bedrock: "e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  openrouter:
+    "e.g. anthropic/claude-sonnet-4.5 — vendor/model, from openrouter.ai/models",
 };
-const DEFAULT_MODEL_PLACEHOLDER = 'e.g. claude-sonnet-5';
+const DEFAULT_MODEL_PLACEHOLDER = "e.g. claude-sonnet-5";
 
 export const EMPTY_MODEL_PROFILE_FORM = {
-  name: '',
-  provider: 'anthropic',
-  modality: 'chat',
-  model: '',
-  apiKey: '',
-  baseUrl: '',
-  region: '',
-  awsAccessKeyId: '',
-  awsSecretAccessKey: '',
-  awsSessionToken: '',
+  name: "",
+  provider: "anthropic",
+  modality: "chat",
+  model: "",
+  apiKey: "",
+  baseUrl: "",
+  region: "",
+  awsAccessKeyId: "",
+  awsSecretAccessKey: "",
+  awsSessionToken: "",
   /** Which collections this model is in. A flat set — the model form answers
    *  "which collections", the collection's own page answers "in what order". */
   collectionIds: [] as string[],
@@ -52,14 +61,26 @@ export const EMPTY_MODEL_PROFILE_FORM = {
 
 export type ModelProfileFormState = typeof EMPTY_MODEL_PROFILE_FORM;
 
-export function modelProfileFormCanSave(form: ModelProfileFormState): boolean {
-  return form.name.trim() !== '' && form.model.trim() !== '';
+/**
+ * A Bedrock profile needs the workspace's own AWS key pair — there is no
+ * fallback to the AI worker's AWS identity. On an edit, `hasStoredKey` means the
+ * pair is already saved and blank fields keep it.
+ */
+export function modelProfileFormCanSave(
+  form: ModelProfileFormState,
+  { hasStoredKey = false }: { hasStoredKey?: boolean } = {},
+): boolean {
+  if (form.name.trim() === "" || form.model.trim() === "") return false;
+  if (form.provider !== "bedrock") return true;
+  const keyId = form.awsAccessKeyId.trim() !== "";
+  const secret = form.awsSecretAccessKey.trim() !== "";
+  return keyId === secret && (keyId || hasStoredKey);
 }
 
 /**
- * Build the request body shared by create and update. A Bedrock profile with
- * an access key brings per-workspace SigV4 creds (stored encrypted); left
- * empty it falls back to the worker's AWS credential chain. Region is the
+ * Build the request body shared by create and update. A Bedrock profile
+ * brings the workspace's own SigV4 creds (stored encrypted) — never the
+ * worker's AWS credential chain. Region is the
  * only param that ever rides in plaintext `params` — the secrets go in
  * `aws_credential`. On an update, blank credential fields simply aren't
  * sent, so the stored key is kept.
@@ -77,14 +98,18 @@ export function composeModelProfileBody(
    */
   { collections = false }: { collections?: boolean } = {},
 ): ModelProfileCreate {
-  const isBedrock = form.provider === 'bedrock';
+  const isBedrock = form.provider === "bedrock";
   const awsCredential =
     isBedrock && form.awsAccessKeyId.trim()
       ? {
           aws_access_key_id: form.awsAccessKeyId.trim(),
           aws_secret_access_key: form.awsSecretAccessKey.trim(),
-          ...(form.awsSessionToken.trim() ? { aws_session_token: form.awsSessionToken.trim() } : {}),
-          ...(form.region.trim() ? { aws_region_name: form.region.trim() } : {}),
+          ...(form.awsSessionToken.trim()
+            ? { aws_session_token: form.awsSessionToken.trim() }
+            : {}),
+          ...(form.region.trim()
+            ? { aws_region_name: form.region.trim() }
+            : {}),
         }
       : null;
   return {
@@ -110,19 +135,22 @@ export function composeModelProfileBody(
 
 /** Prefill the form from an existing profile. Credential fields stay blank —
  * the stored key is kept unless the user retypes one. */
-export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfileFormState {
+export function modelProfileFormFromProfile(
+  profile: ModelProfile,
+): ModelProfileFormState {
   const params = profile.params ?? {};
   return {
     name: profile.name,
     provider: profile.provider,
-    modality: profile.modality || 'chat',
+    modality: profile.modality || "chat",
     model: profile.model,
-    apiKey: '',
-    baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
-    region: typeof params.aws_region_name === 'string' ? params.aws_region_name : '',
-    awsAccessKeyId: '',
-    awsSecretAccessKey: '',
-    awsSessionToken: '',
+    apiKey: "",
+    baseUrl: typeof params.base_url === "string" ? params.base_url : "",
+    region:
+      typeof params.aws_region_name === "string" ? params.aws_region_name : "",
+    awsAccessKeyId: "",
+    awsSecretAccessKey: "",
+    awsSessionToken: "",
     collectionIds: profile.collection_ids ?? [],
   };
 }
@@ -154,7 +182,7 @@ function CollectionChips({
   onToggle: (id: string) => void;
 }) {
   const collections = useQuery({
-    queryKey: ['model-collections'],
+    queryKey: ["model-collections"],
     queryFn: listModelCollections,
   });
   const eligible = (collections.data?.items ?? []).filter(
@@ -171,18 +199,27 @@ function CollectionChips({
       {eligible.length === 0 ? (
         <p className="text-sm text-ink-3">
           {collections.isLoading ? (
-            'Loading…'
+            "Loading…"
           ) : (
             <>
-              No collections take {MODALITY_LABEL[modality as Modality] ?? modality} models yet.{' '}
-              <Link to="/model-collections" className="font-semibold text-brand hover:underline">
+              No collections take{" "}
+              {MODALITY_LABEL[modality as Modality] ?? modality} models yet.{" "}
+              <Link
+                to="/model-collections"
+                className="font-semibold text-brand hover:underline"
+              >
                 Make one →
               </Link>
             </>
           )}
         </p>
       ) : (
-        <div id={`${formId}-collections`} role="group" aria-label="Collections" className="flex flex-wrap gap-1.5">
+        <div
+          id={`${formId}-collections`}
+          role="group"
+          aria-label="Collections"
+          className="flex flex-wrap gap-1.5"
+        >
           {eligible.map((collection) => {
             const on = selected.includes(collection.id);
             return (
@@ -192,11 +229,11 @@ function CollectionChips({
                 aria-pressed={on}
                 onClick={() => onToggle(collection.id)}
                 className={cn(
-                  'rounded-full border px-3 py-1 text-sm transition-[border-color,background-color]',
-                  'focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
+                  "rounded-full border px-3 py-1 text-sm transition-[border-color,background-color]",
+                  "focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]",
                   on
-                    ? 'border-brand bg-brand-soft font-semibold text-brand-ink'
-                    : 'border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:bg-nested',
+                    ? "border-brand bg-brand-soft font-semibold text-brand-ink"
+                    : "border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:bg-nested",
                 )}
               >
                 {collection.name}
@@ -233,8 +270,9 @@ export function ModelProfileFields({
   showCollections?: boolean;
 }) {
   const provider = providerFor(form.provider);
-  const isBedrock = form.provider === 'bedrock';
-  const modelPlaceholder = MODEL_PLACEHOLDERS[form.provider] ?? DEFAULT_MODEL_PLACEHOLDER;
+  const isBedrock = form.provider === "bedrock";
+  const modelPlaceholder =
+    MODEL_PLACEHOLDERS[form.provider] ?? DEFAULT_MODEL_PLACEHOLDER;
 
   return (
     <form
@@ -246,8 +284,8 @@ export function ModelProfileFields({
     >
       {editingName && (
         <p className="mb-4 text-sm text-ink-2">
-          Editing <span className="font-medium text-ink">{editingName}</span>. Leave the
-          credential fields blank to keep the saved key.
+          Editing <span className="font-medium text-ink">{editingName}</span>.
+          Leave the credential fields blank to keep the saved key.
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
@@ -261,14 +299,19 @@ export function ModelProfileFields({
               {...field}
               placeholder="e.g. Fast drafts"
               value={form.name}
-              onChange={(event) => onChange({ ...form, name: event.target.value })}
+              onChange={(event) =>
+                onChange({ ...form, name: event.target.value })
+              }
             />
           )}
         </Field>
         {/* Plain-children `Field`: the id belongs on `SelectTrigger`, not on the
             composite's root, so the function form has nothing to hand it. */}
         <Field htmlFor={`${formId}-provider`} label="Provider">
-          <Select value={form.provider} onValueChange={(value) => onChange({ ...form, provider: value })}>
+          <Select
+            value={form.provider}
+            onValueChange={(value) => onChange({ ...form, provider: value })}
+          >
             <SelectTrigger id={`${formId}-provider`}>
               <SelectValue placeholder="Choose a provider" />
             </SelectTrigger>
@@ -287,20 +330,25 @@ export function ModelProfileFields({
               {...field}
               placeholder={modelPlaceholder}
               value={form.model}
-              onChange={(event) => onChange({ ...form, model: event.target.value })}
+              onChange={(event) =>
+                onChange({ ...form, model: event.target.value })
+              }
             />
           )}
         </Field>
         <Field
           htmlFor={`${formId}-modality`}
           label="What is this model for?"
-          hint={MODALITY_HINT[form.modality as Modality] ?? ''}
+          hint={MODALITY_HINT[form.modality as Modality] ?? ""}
         >
           <Select
             value={form.modality}
             onValueChange={(value) => onChange({ ...form, modality: value })}
           >
-            <SelectTrigger id={`${formId}-modality`} aria-label="What is this model for?">
+            <SelectTrigger
+              id={`${formId}-modality`}
+              aria-label="What is this model for?"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -335,41 +383,58 @@ export function ModelProfileFields({
                 type="password"
                 placeholder="Paste the provider's API key"
                 value={form.apiKey}
-                onChange={(event) => onChange({ ...form, apiKey: event.target.value })}
+                onChange={(event) =>
+                  onChange({ ...form, apiKey: event.target.value })
+                }
               />
             )}
           </Field>
         ) : isBedrock ? (
           <>
-            <Field htmlFor={`${formId}-aws-key`} label="AWS access key ID (optional)">
+            <Field htmlFor={`${formId}-aws-key`} label="AWS access key ID">
               {(field) => (
                 <Input
                   {...field}
                   placeholder="AKIA…"
                   value={form.awsAccessKeyId}
-                  onChange={(event) => onChange({ ...form, awsAccessKeyId: event.target.value })}
+                  onChange={(event) =>
+                    onChange({ ...form, awsAccessKeyId: event.target.value })
+                  }
                 />
               )}
             </Field>
-            <Field htmlFor={`${formId}-aws-secret`} label="AWS secret access key">
+            <Field
+              htmlFor={`${formId}-aws-secret`}
+              label="AWS secret access key"
+            >
               {(field) => (
                 <Input
                   {...field}
                   type="password"
                   placeholder="Paste the secret access key"
                   value={form.awsSecretAccessKey}
-                  onChange={(event) => onChange({ ...form, awsSecretAccessKey: event.target.value })}
+                  onChange={(event) =>
+                    onChange({
+                      ...form,
+                      awsSecretAccessKey: event.target.value,
+                    })
+                  }
                 />
               )}
             </Field>
-            <Field htmlFor={`${formId}-aws-token`} label="AWS session token (optional)">
+            <Field
+              htmlFor={`${formId}-aws-token`}
+              label="AWS session token (optional)"
+            >
               {(field) => (
                 <Input
                   {...field}
                   type="password"
                   placeholder="For temporary credentials"
                   value={form.awsSessionToken}
-                  onChange={(event) => onChange({ ...form, awsSessionToken: event.target.value })}
+                  onChange={(event) =>
+                    onChange({ ...form, awsSessionToken: event.target.value })
+                  }
                 />
               )}
             </Field>
@@ -379,7 +444,9 @@ export function ModelProfileFields({
                   {...field}
                   placeholder="e.g. us-east-1"
                   value={form.region}
-                  onChange={(event) => onChange({ ...form, region: event.target.value })}
+                  onChange={(event) =>
+                    onChange({ ...form, region: event.target.value })
+                  }
                 />
               )}
             </Field>
@@ -400,7 +467,9 @@ export function ModelProfileFields({
                 {...field}
                 placeholder="e.g. http://localhost:11434"
                 value={form.baseUrl}
-                onChange={(event) => onChange({ ...form, baseUrl: event.target.value })}
+                onChange={(event) =>
+                  onChange({ ...form, baseUrl: event.target.value })
+                }
               />
             )}
           </Field>
@@ -408,9 +477,10 @@ export function ModelProfileFields({
       </div>
       {isBedrock && (
         <p className="mt-3 text-xs text-ink-3">
-          Enter an access key to use this workspace’s own AWS credentials (stored encrypted).
-          Leave it blank to fall back to the AI worker’s credentials (IAM role or <code>AWS_*</code>{' '}
-          environment). Enable model access for the model in your Bedrock console first.
+          Bedrock runs on your own AWS account: enter an access key from an IAM
+          user that may call <code>bedrock:InvokeModel</code> (stored
+          encrypted). Enable model access for the model in your Bedrock console
+          first.
         </p>
       )}
       {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}

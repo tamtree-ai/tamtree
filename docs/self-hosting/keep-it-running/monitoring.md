@@ -5,7 +5,7 @@ Get metrics, dashboards and alerts from a Tamtree deployment: on one server with
 !!! info "Before you start"
     For operators running Tamtree in production. On one server you need SSH access to it; on Kubernetes you need kube-prometheus-stack, or another Prometheus Operator, already installed. About 15 minutes.
 
-This page covers metrics and alerts, which answer "is it up, how fast is it, how often does it fail?". To find out why one particular run was slow, use traces and the run page instead: see [Sending traces to another platform](tracing.md) and [Watching your workflows run](../../user-guide/runs/watching-runs.md).
+Metrics and alerts tell you whether Tamtree is up and how well runs are going. To find out why one particular run was slow, use traces and the run page instead: see [Sending traces to another platform](tracing.md) and [Watching your workflows run](../../user-guide/runs/watching-runs.md).
 
 ## On one server
 
@@ -15,7 +15,7 @@ export COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
 docker compose --profile monitoring up -d
 ```
 
-This starts Prometheus, Grafana, and exporters for Postgres and Redis. Grafana listens on port 3000, with its password in `secrets/grafana_password.txt`, and Prometheus on port 9090. Both listen on 127.0.0.1 only, so reach them through an SSH tunnel:
+This starts Prometheus, Grafana, and exporters for Postgres and Redis. Grafana listens on port 3000, and Prometheus on port 9090. Sign in to Grafana as `admin`, with the password in `secrets/grafana_password.txt`. Both listen on 127.0.0.1 only, so reach them through an SSH tunnel:
 
 ```sh
 ssh -L 3000:localhost:3000 -L 9090:localhost:9090 you@your-server
@@ -68,14 +68,18 @@ The chart does not install the dashboards. Import the JSON from `deploy/monitori
 
 ## Metrics are kept per process
 
-Tamtree's metrics library keeps its numbers separately in each process, and `tamtree all` runs the API and the workers as separate processes. The API's `/metrics` endpoint therefore shows only what the API itself counted.
+Tamtree's metrics library keeps its numbers separately in each process, and the API's `/metrics` endpoint shows only what the API itself counted. Runs, run duration, steps, tokens and cost are recorded when a run or step finishes, which happens mostly in the workers. The worker has no web server of its own: it serves its metrics only when `TAMTREE_METRICS_PORT` (Compose) or `config.metricsPort` (Helm) is set to a port. Both default to `0`, which means off.
 
-Run, step and token counters are counted in the worker, so they do not appear on the API's endpoint. The worker has no web server of its own and serves metrics only when `TAMTREE_METRICS_PORT` (Compose) or `config.metricsPort` (Helm) is set to a port. Both setups now set it, and Prometheus collects from the worker as a second target.
+| Setup | Worker metrics |
+|---|---|
+| Kubernetes | Set `config.metricsPort: 9100`, as in the values above. Each role runs in its own pod, and the chart then adds a PodMonitor that collects from the workers. |
+| Compose, all-in-one (`tamtree all`) | Not available. Leave `TAMTREE_METRICS_PORT` at `0`. |
+| Compose with the `scale` overlay | Set `TAMTREE_METRICS_PORT=9100`, and add one Prometheus target per worker service in `deploy/monitoring/prometheus.yml`. |
 
-!!! warning "Some counters may still be missing"
-    In testing, after turning on the worker's endpoint and completing a run, `tamtree_runs_total`, `tamtree_steps_total` and `tamtree_tokens_total` still did not appear on either endpoint. A labelled counter appears only after it is first increased, so either they are increased in a process neither target reads, or Tamtree needs a fix.
+!!! warning "Do not set `TAMTREE_METRICS_PORT` on the all-in-one setup"
+    `tamtree all` runs the API and the workers in one container, sharing one network. With a metrics port set, the API takes the port first and every worker then fails with `Address already in use` and restarts forever. The container still reports healthy, because its health check asks the API, so Tamtree looks fine while running nothing.
 
-    Until this is fixed, **the overview dashboard's run, step and token panels may be empty on a system that is working.** The `pg_*`, `redis_*` and `up` metrics, run duration and cost were all seen working. An empty panel looks the same as a quiet system, so keep this in mind when you read the dashboard.
+On the all-in-one setup, then, **the overview dashboard's run, duration, step, token and cost panels stay empty**, and the two alerts built on them, `TamtreeRunFailureRatioHigh` and `TamtreeRunLatencyDegraded`, cannot fire. An empty panel looks the same as a quiet system. If you need these numbers, move to the [`scale` overlay](../index.md#setups) or to Kubernetes.
 
 ## What raises an alert
 
@@ -92,16 +96,16 @@ Eight alert rules come with Tamtree. Each has a `summary` and a `runbook` note s
 | `RedisMemoryNearLimit` | Redis is above 85% of its memory limit |
 | `TemporalDown` | Temporal has been unreachable for 5 minutes |
 
-`TamtreeRunFailureRatioHigh` is calculated from `tamtree_runs_total`, one of the counters that [may be missing](#metrics-are-kept-per-process). While that counter is absent, this alert cannot fire.
+The two run alerts need the workers' metrics; see [Metrics are kept per process](#metrics-are-kept-per-process).
 
 Three things you might expect are not alerted on. There are no rules for them at all, because a rule that can never fire would look like coverage.
 
 | Not alerted | Why | What to do instead |
 |---|---|---|
-| Upcoming monthly partitions | The query works, but `postgres_exporter` v0.20 no longer loads custom queries, so the number cannot reach Prometheus | Tamtree creates partitions on a daily schedule; check it is keeping up with the query in [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions) |
-| How recent the last backup is | `backup.sh` writes a marker file, and turning a file into a metric needs node_exporter's textfile collector, which is not included | check the backup container's logs |
-| Temporal task backlog | This Temporal version does not publish `schedule_to_start` under the expected name | `TemporalDown` covers an outage |
+| Upcoming monthly partitions | The Postgres exporter included (v0.20) no longer supports custom queries, so the number cannot reach Prometheus | Tamtree creates partitions on a daily schedule; check it is keeping up with the query in [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions) |
+| How recent the last backup is | `backup.sh` writes the time of each successful backup to `/var/backups/tamtree/last_success` in the `backup-staging` volume, and turning a file into a metric needs node_exporter's textfile collector, which is not included | check `docker compose logs backup` after each night's run, or alert on that file's age with your own tooling |
+| Temporal task backlog | The Temporal version included does not publish the queue-wait metric under the name the rule would need | `TemporalDown` covers an outage |
 
 ## Nothing leaves the server
 
-Prometheus has no `remote_write`. Grafana's usage reporting, update checks and news feed are off, anonymous access is off, and the admin password is read from a file so it never appears in an environment variable. To send metrics to a vendor, add that yourself; it is not the default.
+Prometheus has no `remote_write`. Grafana's usage reporting, update checks and news feed are turned off, as is anonymous access, and the admin password is read from a file so it never appears in an environment variable. To send metrics to a vendor, set that up yourself.

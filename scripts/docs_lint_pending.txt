@@ -14,12 +14,6 @@ contributing/ship-it/deployment-review.md
 contributing/ship-it/gates.md
 contributing/ship-it/releasing.md
 contributing/ship-it/testing-cloud-functions.md
-developer-guide/package/declarative-extensions.md
-developer-guide/package/extension-contracts.md
-developer-guide/package/manifest-and-capabilities.md
-developer-guide/package/plugins.md
-developer-guide/package/publishing.md
-developer-guide/package/versioning.md
 self-hosting/advanced/saas-reference.md
 self-hosting/choose-a-setup/almost-free.md
 self-hosting/choose-a-setup/cloud-providers.md

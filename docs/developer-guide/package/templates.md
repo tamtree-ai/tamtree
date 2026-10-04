@@ -149,7 +149,7 @@ If your package needs a code plugin, your users upgrade through their operator, 
 
 Resources import again. A declarative extension must have its `version` raised, or the import is refused: every workflow using it finds it by name, so a change without a new version would quietly change what they do. Workflows and agents import again as drafts, as always.
 
-[Versioning and compatibility](versioning.md#how-each-artifact-upgrades) has the full rule, and how code plugins upgrade differently.
+[Versioning and compatibility](versioning.md#how-each-kind-upgrades) has the full rule, and how code plugins upgrade differently.
 
 ## Next
 

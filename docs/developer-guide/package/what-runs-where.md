@@ -54,7 +54,7 @@ Every level works on Cloud except running customer Python inside Tamtree (level 
 
 ### What "verified" will mean
 
-The bar is an OSI-approved permissive licence, no outside runtime dependencies, contract tests passing, and the smallest manifest permissions the family allows. [Publishing](publishing.md#what-verified-will-mean-r7) states it for authors. A script can check every line of it, so an author can aim at it without negotiating.
+The bar is an OSI-approved permissive licence, no outside runtime dependencies, contract tests passing, and the smallest manifest permissions the family allows. [Publishing](publishing.md#what-verified-will-mean) states it for authors. A script can check every line of it, so an author can aim at it without negotiating.
 
 ### Why declarative extensions are safe on Cloud
 

@@ -1,45 +1,45 @@
 # Extension contracts
 
-*For: anyone writing a code plugin. · Assumes: you have picked a family — if not,
-start at [the decision tree](index.md).*
+Look up what your plugin class must provide for each extension family: which protocol, which members, whether YAML is allowed, and how the registry finds it.
 
-Everything extensible in Tamtree is an **entry-point group**. There are fifteen,
-they are the complete set (no ad-hoc groups exist), and this page is the
-per-group contract: which Protocol you satisfy, which members it wants, which
+!!! info "Before you start"
+    For anyone writing a code plugin. You should have picked a family; if not, start at [Package and share](index.md). Use this page as a reference. Takes about 15 minutes to read.
+
+## What it is
+
+Everything extensible in Tamtree is an entry-point group. There are fifteen, and there are no others. For each group, this page gives the contract: which Protocol you satisfy, which members it wants, which
 tiers the family accepts, and what the registry keys your implementation on.
 
 Two things to know before reading any entry.
 
-**Protocols are structural.** There is no base class to inherit and no IDE
-"implement members" affordance — your class satisfies the Protocol by having the
-right attributes, and nothing announces when it does not. This page and the SDK
-source are the only discovery paths, which is why the page exists.
+Protocols are structural. There is no base class to inherit and no IDE
+"implement members" affordance: your class satisfies the Protocol by having the
+right attributes, and nothing announces when it does not. This page and the SDK source are the only places to find out what is required.
 
-**The boot check verifies presence, not shape.** `PluginRegistry.register` runs
+Start-up checks that members exist, not that they have the right shape. `PluginRegistry.register` runs
 `isinstance` against the Protocol, so a missing member is refused at boot and
 *named* in the error. A member with the wrong signature passes boot and fails at
-use. The `*Contract` base in the last column is what catches that — subclass it,
+use. The `*Contract` base in the last column is what catches that: subclass it,
 override its factory, and let mypy see the pair. `tamtree new plugin` renders
 both by default for this reason.
 
 ## The families
 
-**Registry key** is the column people get wrong. Registration always keys on
+The registry key is the column people get wrong. Registration always keys on
 `getattr(instance, "name", <entry-point name>)`, but three families *resolve* by a
 different attribute. Where the two differ, set `name` to the resolving id or every
 lookup misses in silence.
 
-**Tier** is the family capability matrix, and it is enforced rather than
-documented: `tamtree new extension --declarative` refuses a code-only family and
+The tier column says which kinds a family accepts, and it is enforced: `tamtree new extension --declarative` refuses a code-only family and
 gives the reason. Where a family accepts `declarative`, [the YAML
-tier](declarative-extensions.md) is usually the better choice — it installs at
+tier](declarative-extensions.md) is usually the better choice: it installs at
 runtime and works on Cloud.
 
 | Group | Protocol | Members | Tier | Registry key | Contract base |
 |---|---|---|---|---|---|
-| `tamtree.nodes` | `Node` | `execute`, `manifest` | declarative + code | `manifest.name` — **set `name` to match** | `NodeContract` |
-| `tamtree.knowledge_sources` | `KnowledgeSource` | `fetch`, `kind` | declarative + code | `kind` — **set `name` to match** | `KnowledgeSourceContract` |
-| `tamtree.skill_sources` | `SkillSource` | `fetch`, `kind` | code only | `kind` — **set `name` to match** | `SkillSourceContract` |
+| `tamtree.nodes` | `Node` | `execute`, `manifest` | declarative + code | `manifest.name`: **set `name` to match** | `NodeContract` |
+| `tamtree.knowledge_sources` | `KnowledgeSource` | `fetch`, `kind` | declarative + code | `kind`: **set `name` to match** | `KnowledgeSourceContract` |
+| `tamtree.skill_sources` | `SkillSource` | `fetch`, `kind` | code only | `kind`: **set `name` to match** | `SkillSourceContract` |
 | `tamtree.guardrails` | `GuardrailDetector` | `check`, `name`, `passes` | code only | `name` (a Protocol member) | `GuardrailDetectorContract` |
 | `tamtree.eval_judges` | `EvalJudge` | `name`, `score` | code only | `name` (a Protocol member) | `EvalJudgeContract` |
 | `tamtree.embedding_providers` | `EmbeddingProvider` | `dim`, `embed`, `name` | declarative + code | `name` (a Protocol member) | `EmbeddingProviderContract` |
@@ -51,24 +51,24 @@ runtime and works on Cloud.
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
-| `tamtree.credential_types` | *(none — data)* | — | declarative + code | `spec.type`, which must equal it | *(none)* |
+| `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
 
 Two groups carry no extension family and are not in the table:
 
-- **`tamtree.plugins`** is the carrier for a *conditional* registration: a
+- `tamtree.plugins` carries for a *conditional* registration: a
   `register(registrar)` callable rather than an entry point naming an instance.
   The callable receives a [`PluginRegistrar`](#reach-host-resources-with-registrarhost).
   The [`ee/` hooks](#the-ee-hooks) below also travel through this group, but only
   from the application's own packages; a plugin cannot register one.
-- **`tamtree.model_providers`** is **reserved** (D9) and refused if you use it.
+- `tamtree.model_providers` is reserved for Tamtree's own model support, and is refused if you use it.
   Chat models are served by a `ModelProfile` over LiteLLM, and no in-process case
   for a chat model exists. `tamtree.embedding_providers` and `tamtree.rerankers`
-  are the two families that *do* have one — a bundled ONNX model, a local runtime
-  — which is why they exist and this does not.
+  are the two families that *do* have one: a bundled ONNX model, a local runtime
+ , which is why they exist and this does not.
 
 **Triggers are the one family stated only in the prose matrix.** A trigger is a
 `NodeManifest.kind`, not an entry-point group, so it has no row here. Its
-declarative half is the `Node` resource's `trigger` block —
+declarative half is the `Node` resource's `trigger` block , 
 [polling triggers](declarative-extensions.md#react-to-the-vendor-a-polling-trigger).
 
 ⚠️ **`tamtree.tools` gets no boot check.** It is the one live family absent from
@@ -179,7 +179,7 @@ CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., 
 ## Two mistakes that pass boot and fail at use
 
 **`fetch` is a coroutine that returns an async iterator.** The obvious
-implementation — `async def fetch(...)` with a bare `yield` — is an async
+implementation (`async def fetch(...)` with a bare `yield`) is an async
 *generator*, and the caller does `await source.fetch(...)`, which raises
 `TypeError: object async_generator can't be used in 'await' expression`. Do the
 awaits in the outer coroutine and return an inner generator:
@@ -203,7 +203,7 @@ with no error at any point.
 ## Enumerating without downloading
 
 A source that lists many remote objects should not read them all to list them. A
-bucket listing yields keys, a sitemap yields URLs, a glob walk yields paths — in
+bucket listing yields keys, a sitemap yields URLs, a glob walk yields paths: in
 each case the point of the listing is to *avoid* fetching. Emit those as **child
 documents with no `content_ref`**, and a later per-child ingest reads each one:
 
@@ -228,25 +228,25 @@ async def fetch(self, config, ctx) -> AsyncIterator[SourceDocument]:
 
 Three things to know:
 
-- **`source_kind` is required when there is no `content_ref`.** Dispatch keys on
+- `source_kind` is required when there is no `content_ref`. Dispatch keys on
   it, so a discovered child without one is unroutable; `emit_child` refuses it at
   emit time rather than leaving a row stuck at `pending`. It must name a source
   this instance actually serves.
-- **`source_config` is yours** — whatever the later fetch needs. The platform
+- **`source_config` is yours**: whatever the later fetch needs. The platform
   merges its own keys over it, so you cannot set `content_ref` through it.
-- **Emission is idempotent on `(parent, uri)`.** Re-running discovery updates each
+- Emission is idempotent on `(parent, uri)`. Re-running discovery updates each
   child rather than duplicating it, so a re-sync needs no diffing on your side.
   Deciding what *disappeared* is still yours: only you know what that means for
   your vendor.
 
-`fetch` itself must always yield the **fetched** shape — those documents are parsed
+`fetch` itself must always yield the **fetched** shape: those documents are parsed
 and chunked immediately, so there is nothing to defer to, and one with no
 `content_ref` is an error.
 
 ## Reach host resources with `registrar.host`
 
 A plugin that needs a credential, an HTTP client, the object store or the usage
-ledger gets them from **`registrar.host`** — the reason an adapter no longer has
+ledger gets them from **`registrar.host`**: the reason an adapter no longer has
 to live inside `packages/server` to be useful. A `register` function receives a
 `PluginRegistrar` (contracts 2.0): `host`, and `register(group, name,
 implementation)`, bound to your plugin's manifest, so there is no `plugin=`.
@@ -267,30 +267,29 @@ def register(registrar: PluginRegistrar) -> None:
 Test it without a registry: pass `tamtree_plugin_sdk.testing.RecordingRegistrar()`
 and assert on `registrar.get(group, name)`.
 
-**Always handle `host is None`.** Ephemeral registries — `tamtree seed`, template
-validation, local `tamtree run` — have no service behind them.
+**Always handle `host is None`.** Ephemeral registries: `tamtree seed`, template
+validation, local `tamtree run`: have no service behind them.
 
 | Call | Notes |
 |---|---|
 | `await host.credential(workspace_id, id)` | Scoped: you cannot read another workspace's credential. `KeyError` when absent. |
-| `host.http()` | The egress-policed client. Using a vendor SDK instead bypasses the policy — declare an `egress_allowlist` if you do. |
+| `host.http()` | The egress-policed client. Using a vendor SDK instead bypasses the policy: declare an `egress_allowlist` if you do. |
 | `host.object_store()` | `put_bytes` / `get_bytes` / `put_json` / `get_json`. |
 | `await host.ledger(UsageEntry(...))` | Best-effort; never raises at you. |
-| `host.setting(key)` | **Allowlisted keys only** — anything else is `None`, never an error. Declare yours in the manifest ([declared settings](manifest-and-capabilities.md#declared-settings)). |
+| `host.setting(key)` | **Allowlisted keys only**: anything else is `None`, never an error. Declare yours in the manifest ([declared settings](manifest-and-capabilities.md#declared-settings)). |
 | `host.db()` | The `AsyncEngine`. **Requires `permissions = ["database"]`.** |
 
 `database` is the one permission that is more than paperwork in practice: a raw
 engine can defeat row-level security, so `db()` refuses unless your
 `tamtree-plugin.toml` declares it, and the refusal names you. Be honest with
-yourself about needing it — a plugin that declares `database` is installable only
+yourself about needing it: a plugin that declares `database` is installable only
 on self-host or a verified image, never on Cloud.
 
 ## The `ee/` hooks
 
 Four **application** hooks, registered by the application with
 `registry.register_hook(...)` rather than by family. Same boot check, same
-presence-not-shape caveat. Since contracts 2.0 they are **not plugin contract**
-(D17, S7): their Protocols live in the kernel (`tamtree_kernel.hooks`), their
+presence-not-shape caveat. Since contracts 2.0, when the SDK was separated from the kernel, they are not part of the plugin contract: their Protocols live in the kernel (`tamtree_kernel.hooks`), their
 contract bases in `tamtree_kernel.testing`, and a plugin's registrar refuses
 `register_hook` by name. They are listed here for `ee/` and self-hosters, who
 implement them in the application.
@@ -319,19 +318,17 @@ async def record(self, entry: AuditEntry) -> None: ...               # OSS defau
 
 > The member lists in both tables are checked against the live Protocols by
 > `packages/server/tests/test_docs_interface_reference.py`, so this page fails CI
-> rather than rotting — including when a family or hook is added with no entry
+> rather than rotting, including when a family or hook is added with no entry
 > here at all, which is the failure nobody notices.
 
 ## Quarantine
 
-Prompt-bearing content that enters through a plugin — skills from a skill source,
-imported agent instructions — is scanned and held in **quarantine until clean**
-(D6). A source cannot bypass the scan, whichever family it belongs to.
+Content that ends up in a prompt and enters through a plugin, such as skills from a skill source or imported agent instructions, is scanned and kept in quarantine until it is clean. No source can skip the scan, whatever family it belongs to.
 
-## See also
+## Next
 
-- [Code plugins](plugins.md) — the walkthrough that uses these contracts.
-- [Manifest and capabilities](manifest-and-capabilities.md) — the `kinds` and
+- [Code plugins](plugins.md): the walkthrough that uses these contracts.
+- [Manifest and capabilities](manifest-and-capabilities.md): the `kinds` and
   `permissions` you must declare for the group you register into.
-- [Versioning and compatibility](versioning.md) — what happens to
+- [Versioning and compatibility](versioning.md): what happens to
   these contracts across a Tamtree upgrade.

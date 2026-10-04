@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -173,6 +173,9 @@ docs-reference: ## regenerate docs/reference/ from the code it describes (manife
 
 docs-check: docs-reference ## fail if the committed docs/reference/ are stale (CI determinism gate)
 	git diff --exit-code docs/reference/
+
+docs-lint: ## check docs/ prose against docs/contributing/ship-it/writing-docs.md (dashes, internal codes, Before-you-start box)
+	python3 scripts/docs_lint.py
 
 plugins-recycle: ## O2/H12: install the declared plugin set into running processes (self-host)
 	@echo "== 1/4 render the build input from the declared plugin set =========="

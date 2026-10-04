@@ -3,20 +3,20 @@
 Install a ready-made workflow, with the agents, skills and settings it needs, and connect it to your own accounts and models.
 
 !!! info "Before you start"
-    For people who build workflows. Installing needs the editor [role](../../get-started/key-ideas.md#member-and-role). Have the credentials and model profiles the template needs ready, or add them first. To build a template for others, see [Template packages](../../developer-guide/package/templates.md). Takes about 10 minutes.
+    For people who build workflows. Installing needs the editor [role](../../get-started/key-ideas.md#member-and-role). Have the [credentials](credentials.md) and [model profiles](../models/add-a-model.md) the template needs ready, or add them first; adding a model profile needs an admin. To build a template for others, see [Template packages](../../developer-guide/package/templates.md). Takes about 10 minutes.
 
 ## What it is
 
-A [template](../../get-started/key-ideas.md#template) is a ready-made setup: one or more workflows, plus the agents, personas, skills and trust rules they use. It never brings anyone's credentials, web addresses or data. Instead, it lists what it needs, and you connect each need to your own: your Slack credential, your model, your knowledge base.
+A [template](../../get-started/key-ideas.md#template) is a ready-made setup: one or more workflows, plus the agents, personas, skills and trust rules they use. It never brings anyone's credentials, web addresses or data. Instead, it lists what it needs, such as a Slack credential or a chat model, and you connect each need to one of your own.
 
-Everything installs as drafts. Nothing runs until you publish it.
+Everything installs as drafts. A workflow only runs on its own once you publish it and turn it on.
 
 ```mermaid
 flowchart LR
     T["Template"] --> N["What it needs:<br/>a Slack credential,<br/>a chat model…"]
     N -- "you pick your own" --> B["Connected"]
     B --> D["Installed as drafts"]
-    D -- "you publish" --> L["Live"]
+    D -- "you publish<br/>and turn on" --> L["Live"]
 ```
 
 ## Find a template
@@ -40,13 +40,17 @@ Open a template to see a *Preview*, *About* and *Readme*, and on the right its *
 5. If the template reaches outside services or adds extensions, it lists them. Read the list and tick *I understand what this package can do*.
 6. Click **Install as drafts**.
 
+Tamtree checks the template for leaked secrets once more on your side, whoever published it, and checks that every extension it needs (extra step types or knowledge sources from plugins) is installed on your Tamtree. If anything is missing, nothing is installed.
+
 When it finishes, the window says *Template installed*. **View package** shows what arrived; **Done** closes the window.
 
 ## After installing
 
-Everything arrives as drafts. Open each workflow, try it with **Run**, and publish it when you are happy. Publishing goes through the workflow's [evaluations](../runs/evals.md), as for any other workflow. Nothing in a template turns itself on.
+Everything arrives as drafts. For each workflow:
 
-Before installing, Tamtree checks the template again for leaked secrets, and checks that every extension it needs exists on your instance. If anything is missing, nothing is installed.
+1. Open it and try it with **Run**.
+2. Click **Publish**. If [evaluation](../runs/evals.md) suites are attached to it, it must pass them; with none attached, it publishes straight away.
+3. Open the menu next to **Publish** and turn on **Active**, so its trigger starts runs. Until then, a webhook does not answer and a schedule does not fire.
 
 To install a template from a file or web address someone sent you, use **Import from file or URL** on the Templates page.
 

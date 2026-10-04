@@ -28,7 +28,7 @@ flowchart LR
 
 ## Create an agent
 
-1. Open **Agents** and click **New agent**.
+1. Open **Agents** in the left menu and click **New agent**.
 2. Fill in the sections below. Only a name is required.
 3. Click **Create agent**.
 
@@ -36,15 +36,15 @@ flowchart LR
 |---|---|
 | Model | The model the agent thinks with. Leave it on *Workspace default*, pick a profile, or choose **＋ New model profile…** to add one. |
 | Instructions (System Prompt) | The agent's *Name* and its instructions: what it reads before every reply. Describe its job, how it should work, and what it must not do. |
-| Tools | What the agent is allowed to do. Click **Add tool**. With no tools, the agent can only read and write text. Each tool has a switch, *Let this agent use {tool} without asking*; while it is off, every call waits for a person to approve it. |
-| Skills | Written know-how it follows. Click **Add skill**. A skill is fixed at the version you attach; see [Skills](skills.md). |
+| Tools | What the agent is allowed to do. Click **Add tool**. With no tools, the agent can only read and write text. Each tool has a switch, *Let this agent use {tool} without asking*. It starts off, and while it is off every call waits for a person to approve it. Tools come from [MCP servers](tools-and-mcp.md) your admin connected, or are built in. |
+| Skills | Written know-how it follows. Click **Add skill**. The agent keeps the version of the skill you attached. To use a newer version, remove the skill and add it again; see [Skills](skills.md). |
 | Knowledge | Documents it can search before answering. Click **Add knowledge**; see [Knowledge bases](knowledge-bases.md). |
 | Voice & rules | *How it sounds*: *Its own voice*, or a [persona](personas-and-policies.md). *Always applied* lists the mandatory trust rules, which every agent follows. *Optional policies* holds the extra rules you add with **Add policy**. |
-| Advanced settings | *How much this agent remembers*: *No memory*, *This conversation only*, *Summary + long-term* or *Full long-term memory*. And *Let it create helpers on the fly*. |
+| Advanced settings | *How much this agent remembers*, from *No memory* through *This conversation only* and *Summary + long-term* to *Full long-term memory*, which keeps [facts about the people it talks to](../../get-started/key-ideas.md#memory) between conversations. And *Let it create helpers on the fly*. |
 
 Only approved tools appear in the tool picker. A workspace admin approves tools from [MCP servers](tools-and-mcp.md) and the built-in ones. Only skills that passed their safety check can be attached.
 
-The pickers search first: type a name, or browse by where things come from. Tools are grouped by MCP server, and the box on a server's heading attaches all its tools at once. A server you have not opened yet loads its list first, so nothing is attached without you seeing it.
+In each picker, type a name to search, or browse. Tools are grouped by MCP server. To attach all of a server's tools at once, tick the box on the server's heading; Tamtree shows you the server's tools before it attaches them.
 
 ## Versions
 
@@ -52,15 +52,15 @@ Each time you save a change to the agent's instructions, model or anything it us
 
 The agent's page shows its current version (such as `v4`) and a *Version history* card with the latest versions and what changed in each; **Show all** lists every version. Open a version to see its full setup.
 
-**Restore this version** saves that version's setup as a new version; nothing is deleted. Tamtree checks everything it uses again, as for a normal save. If a tool or knowledge base that version used can no longer be attached, because it was removed, suspended or quarantined, restoring fails with a message saying why, instead of quietly leaving it out.
+**Restore this version** saves that version's setup as a new version; nothing is deleted. Tamtree checks that everything that version used can still be attached. If a tool or knowledge base was removed or suspended since, or a skill was [quarantined](skills.md#how-a-skill-gets-to-an-agent), restoring fails and the message names the missing item.
 
 ## Where agents are used
 
-An agent can work in two places, and they do different jobs.
-
-In a crew, an agent is the lead or a member. It runs in full: it can call tools in a loop, hand work to members, remember, search knowledge and stop to ask a person. In the crew editor, **Add member** adds one. A member can be *Based on* an existing agent. Fields marked *Same as base* come from that agent, and anything you change applies to that member only.
+In a crew, an agent is the lead or a member, and can do everything: call tools in a loop, hand work to members, remember, search knowledge and stop to ask a person. In the crew editor, **Add member** adds one. A member can be *Based on* an existing agent. Fields marked *Same as base* come from that agent, and anything you change applies to that member only.
 
 In a pipeline, the Agent step makes one call and gets one reply. The agent's instructions, persona, policies, skills and model shape that call. Leave the step's *Input* empty and it works on whatever the step before it handed over, for example to summarise it and pass the summary on. The Agent step has no tools, memory, conversation history or approvals yet. Use a crew when the job needs any of those.
+
+To have an agent answer customers, make it the lead of a crew and put the crew behind a [chat widget](../workspace/widget.md) or a chat trigger.
 
 ## Who uses this agent
 

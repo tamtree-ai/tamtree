@@ -141,34 +141,25 @@ For production, run a real Temporal cluster:
 
 ## Using AWS Bedrock
 
-Bedrock is a first-class model provider. Every Bedrock model profile carries
-**its workspace's own AWS access key**, stored in the encrypted credential
-store — the same on a self-host as on pooled multi-tenant SaaS.
+Bedrock needs nothing on the server. Each Bedrock model profile carries its
+workspace's own AWS access key, the same on a self-host as on pooled
+multi-tenant SaaS. Step by step: [Using a model on AWS Bedrock](models/bedrock.md).
 
-1. **Create an IAM user in the AWS account that should pay for the calls**,
-   with `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`, and
-   an access key for it. Enable model access for the model in the Bedrock
-   console.
-2. **Create the model profile** in Studio → Models: provider *Bedrock (AWS)*,
-   model = the exact Bedrock model id or cross-region inference profile (e.g.
-   `us.anthropic.claude-sonnet-4-5-20250929-v1:0`), the access key ID and secret
-   access key, and the region. A blank region means `us-east-1`, never the
-   worker's `AWS_REGION`. Test connection makes one call with those keys.
-
-> **No fallback to the worker's AWS identity.** A Bedrock profile with no key
-> pair is refused when it is saved and again when it is called — Tamtree never
-> lets LiteLLM sign with the worker's credential chain (`AWS_*` environment,
-> instance profile, IRSA). Those credentials belong to the operator, so a
-> fallback would run a workspace's model on the operator's account and bill.
-> AWS credentials on the worker are still read for an `s3://` object store and
-> for Cloud Function roles, never for Bedrock.
+> **No fallback to the server's AWS identity, keys or region.** A Bedrock
+> profile with no key pair is refused when it is saved and again when it is
+> called. Tamtree never lets LiteLLM sign with the worker's credential chain
+> (`AWS_*` environment, instance profile, IRSA), and a blank region means
+> `us-east-1`, never the worker's `AWS_REGION`. Those credentials belong to
+> the operator, so a fallback would run a workspace's model on the operator's
+> account and bill. AWS credentials on the worker are still read for an `s3://`
+> object store and for Cloud Function roles, never for Bedrock.
 >
 > The same holds for every provider. The api and worker **drop** the
 > environment variables LiteLLM would otherwise fill a blank setting from
 > (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_BASE`,
 > `AWS_BEARER_TOKEN_BEDROCK` and the rest of `HOST_MODEL_ENV` in
 > `packages/ai/tamtree_ai/models.py`) at startup and log which ones they
-> ignored. Put a key on the model profile instead.
+> ignored. Put a key on the model profile instead ([Models](models/index.md)).
 
 ## Using OpenRouter
 

@@ -18,10 +18,10 @@
  * measurement it produces has no business in the form.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, MoreHorizontal, PlugZap, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Cpu, MoreHorizontal, PlugZap, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
 
 import {
   Badge,
@@ -46,17 +46,17 @@ import {
   Tooltip,
   SwitchRow,
   useToast,
-} from "../components/ui";
+} from '../components/ui';
 import {
   ModelProfileFields,
   composeModelProfileBody,
   modelProfileFormCanSave,
   modelProfileFormFromProfile,
   type ModelProfileFormState,
-} from "../components/create/ModelProfileFields";
-import { useLeaveGuard, usePageHeader } from "../layouts/AppShell";
-import { listAgents } from "../lib/agents";
-import { providerLabel } from "../lib/model-providers";
+} from '../components/create/ModelProfileFields';
+import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { listAgents } from '../lib/agents';
+import { providerLabel } from '../lib/model-providers';
 import {
   deleteModelProfile,
   listModelProfiles,
@@ -64,22 +64,19 @@ import {
   testModelProfile,
   updateModelProfile,
   type TestConnectionResult,
-} from "../lib/models";
-import { ModelRail } from "./ModelRail";
+} from '../lib/models';
+import { ModelRail } from './ModelRail';
 
-const FORM_ID = "model-detail-form";
+const FORM_ID = 'model-detail-form';
 
 export function ModelDetailPage() {
-  const { id = "" } = useParams();
+  const { id = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const profiles = useQuery({
-    queryKey: ["model-profiles"],
-    queryFn: listModelProfiles,
-  });
-  const agents = useQuery({ queryKey: ["agents"], queryFn: listAgents });
+  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const agents = useQuery({ queryKey: ['agents'], queryFn: listAgents });
 
   const profile = useMemo(
     () => profiles.data?.items.find((item) => item.id === id) ?? null,
@@ -97,30 +94,25 @@ export function ModelDetailPage() {
     setForm(modelProfileFormFromProfile(profile));
   }
 
-  const [result, setResult] = useState<TestConnectionResult | undefined>(
-    undefined,
-  );
+  const [result, setResult] = useState<TestConnectionResult | undefined>(undefined);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["model-profiles"] });
-    void queryClient.invalidateQueries({ queryKey: ["models"] });
+    void queryClient.invalidateQueries({ queryKey: ['model-profiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['models'] });
   };
 
   const save = useMutation({
     mutationFn: () => {
-      if (!form) throw new Error("Nothing to save.");
-      return updateModelProfile(
-        id,
-        composeModelProfileBody(form, { collections: true }),
-      );
+      if (!form) throw new Error('Nothing to save.');
+      return updateModelProfile(id, composeModelProfileBody(form, { collections: true }));
     },
     onSuccess: (updated) => {
       setForm(modelProfileFormFromProfile(updated));
       invalidate();
-      toast("Saved.", "success");
+      toast('Saved.', 'success');
     },
-    onError: () => toast("Could not save this model.", "error"),
+    onError: () => toast('Could not save this model.', 'error'),
   });
 
   /* Its own mutation rather than part of `save`: the switch is a one-click
@@ -128,20 +120,19 @@ export function ModelDetailPage() {
      would make "make this the default" wait for a Save it has no business
      waiting for. */
   const setDefault = useMutation({
-    mutationFn: (isDefault: boolean) =>
-      updateModelProfile(id, { is_default: isDefault }),
+    mutationFn: (isDefault: boolean) => updateModelProfile(id, { is_default: isDefault }),
     onSuccess: invalidate,
-    onError: () => toast("Could not change the workspace default.", "error"),
+    onError: () => toast('Could not change the workspace default.', 'error'),
   });
 
   const remove = useMutation({
     mutationFn: () => deleteModelProfile(id),
     onSuccess: () => {
       invalidate();
-      toast("Model removed.", "success");
-      navigate("/models", { replace: true });
+      toast('Model removed.', 'success');
+      navigate('/models', { replace: true });
     },
-    onError: () => toast("Could not remove this model.", "error"),
+    onError: () => toast('Could not remove this model.', 'error'),
   });
 
   /* A blank credential field means "keep the stored key", so it is never a
@@ -153,22 +144,20 @@ export function ModelDetailPage() {
     form !== null &&
     (form.name.trim() !== profile.name.trim() ||
       form.provider !== profile.provider ||
-      form.modality !== (profile.modality || "chat") ||
+      form.modality !== (profile.modality || 'chat') ||
       form.model.trim() !== profile.model.trim() ||
-      form.apiKey.trim() !== "" ||
-      form.awsAccessKeyId.trim() !== "" ||
-      form.awsSecretAccessKey.trim() !== "" ||
-      form.awsSessionToken.trim() !== "" ||
-      form.baseUrl.trim() !==
-        modelProfileFormFromProfile(profile).baseUrl.trim() ||
-      form.region.trim() !==
-        modelProfileFormFromProfile(profile).region.trim() ||
+      form.apiKey.trim() !== '' ||
+      form.awsAccessKeyId.trim() !== '' ||
+      form.awsSecretAccessKey.trim() !== '' ||
+      form.awsSessionToken.trim() !== '' ||
+      form.baseUrl.trim() !== modelProfileFormFromProfile(profile).baseUrl.trim() ||
+      form.region.trim() !== modelProfileFormFromProfile(profile).region.trim() ||
       /* As a set: which collections, not what order they came back in. The
          server returns them ordered by collection name and the chips append in
          click order, so comparing sequences would call an untouched form dirty
          the moment someone toggled a chip off and back on. */
-      [...form.collectionIds].sort().join(" ") !==
-        [...profile.collection_ids].sort().join(" "));
+      [...form.collectionIds].sort().join(' ') !==
+        [...profile.collection_ids].sort().join(' '));
 
   /* Saves before it probes when the form is dirty. The probe runs on a worker
      against the *stored* credential — `ModelResolver.test_connection` re-reads
@@ -179,13 +168,8 @@ export function ModelDetailPage() {
   const test = useMutation({
     mutationFn: async () => {
       if (dirty) {
-        if (
-          !form ||
-          !modelProfileFormCanSave(form, {
-            hasStoredKey: profile?.has_credential,
-          })
-        ) {
-          toast("Fill in the required fields before testing.", "error");
+        if (!form || !modelProfileFormCanSave(form, { hasStoredKey: profile?.has_credential })) {
+          toast('Fill in the required fields before testing.', 'error');
           return null;
         }
         /* `save` toasts its own failure; swallow it here so a save error is
@@ -198,20 +182,20 @@ export function ModelDetailPage() {
     onSuccess: (probed) => {
       if (probed) setResult(probed);
     },
-    onError: () => toast("Could not reach this model.", "error"),
+    onError: () => toast('Could not reach this model.', 'error'),
   });
 
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  usePageHeader({ title: "Model", icon: Cpu, back: "/models" });
+  usePageHeader({ title: 'Model', icon: Cpu, back: '/models' });
   const guardLeave = dirty
     ? (event: React.MouseEvent) => {
-        if (!window.confirm("Discard your changes?")) event.preventDefault();
+        if (!window.confirm('Discard your changes?')) event.preventDefault();
       }
     : null;
   useLeaveGuard(guardLeave);
@@ -222,11 +206,7 @@ export function ModelDetailPage() {
     return (
       <div className="p-8">
         <p className="text-sm text-danger-ink">Couldn’t load this model.</p>
-        <Button
-          className="mt-3"
-          variant="ghost"
-          onClick={() => void profiles.refetch()}
-        >
+        <Button className="mt-3" variant="ghost" onClick={() => void profiles.refetch()}>
           Retry
         </Button>
       </div>
@@ -241,11 +221,7 @@ export function ModelDetailPage() {
             title="This model no longer exists."
             detail="It may have been removed from another tab."
             action={
-              <Button
-                className="mt-4"
-                variant="secondary"
-                onClick={() => navigate("/models")}
-              >
+              <Button className="mt-4" variant="secondary" onClick={() => navigate('/models')}>
                 Back to models
               </Button>
             }
@@ -260,22 +236,14 @@ export function ModelDetailPage() {
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           sticky
-          back={{
-            to: "/models",
-            label: "Models",
-            onClick: guardLeave ?? undefined,
-          }}
+          back={{ to: '/models', label: 'Models', onClick: guardLeave ?? undefined }}
           eyebrow={
             <MetaBar
               items={[
                 `${providerLabel(profile.provider)} · ${profile.model}`,
                 modalityLabel(profile.modality),
-                profile.has_credential ? "Key saved" : "No key",
-                profile.is_default && (
-                  <Badge key="default" tone="brand">
-                    Workspace default
-                  </Badge>
-                ),
+                profile.has_credential ? 'Key saved' : 'No key',
+                profile.is_default && <Badge key="default" tone="brand">Workspace default</Badge>,
               ]}
             />
           }
@@ -294,12 +262,12 @@ export function ModelDetailPage() {
                 onClick={() => test.mutate()}
               >
                 {test.isPending
-                  ? "Testing…"
+                  ? 'Testing…'
                   : /* Says so when it will save first, so the button never
                        commits the form behind your back. */
                     dirty
-                    ? "Save & test"
-                    : "Test connection"}
+                    ? 'Save & test'
+                    : 'Test connection'}
               </Button>
               <Menu>
                 <Tooltip content={`More actions for ${profile.name}`}>
@@ -324,14 +292,12 @@ export function ModelDetailPage() {
               <Button
                 disabled={
                   !dirty ||
-                  !modelProfileFormCanSave(form, {
-                    hasStoredKey: profile?.has_credential,
-                  }) ||
+                  !modelProfileFormCanSave(form, { hasStoredKey: profile?.has_credential }) ||
                   save.isPending
                 }
                 onClick={() => save.mutate()}
               >
-                {save.isPending ? "Saving…" : "Save changes"}
+                {save.isPending ? 'Saving…' : 'Save changes'}
               </Button>
             </>
           }
@@ -357,7 +323,7 @@ export function ModelDetailPage() {
                     save.isError
                       ? save.error instanceof Error
                         ? save.error.message
-                        : "Something went wrong."
+                        : 'Something went wrong.'
                       : null
                   }
                 />
@@ -401,19 +367,14 @@ export function ModelDetailPage() {
         left={
           <span>
             You have unsaved changes.
-            {!modelProfileFormCanSave(form, {
-              hasStoredKey: profile.has_credential,
-            }) &&
+            {!modelProfileFormCanSave(form, { hasStoredKey: profile.has_credential }) &&
               (form.name.trim() && form.model.trim()
-                ? " A Bedrock model needs both an AWS access key ID and a secret access key."
-                : " A model needs both a name and a model id.")}
+                ? ' A Bedrock model needs both an AWS access key ID and a secret access key.'
+                : ' A model needs both a name and a model id.')}
           </span>
         }
         actions={
-          <Button
-            variant="ghost"
-            onClick={() => setForm(modelProfileFormFromProfile(profile))}
-          >
+          <Button variant="ghost" onClick={() => setForm(modelProfileFormFromProfile(profile))}>
             Discard
           </Button>
         }

@@ -1,80 +1,56 @@
-# Extend Tamtree
+# Developer guide
 
-*For: Builders — you are building **on** Tamtree, not on the product itself.*
+Build on Tamtree with code: call it from your own service, script it from a terminal, keep a workspace in Git, write workflows in Python, add new steps and tools, and package what you build for others.
 
-Everything here assumes you have code open. If you are looking for how to do
-something in the studio, start from the [Quickstart](../get-started/try-it.md); if you
-are shipping an extension for other people to install, you want
-[Packaging and distribution](package/index.md) instead.
+!!! info "Before you start"
+    For developers building on top of Tamtree. To use Tamtree in the app without code, see the [User guide](../user-guide/index.md). To change Tamtree itself, see [Contributing](../contributing/index.md). Takes about 5 minutes to read.
 
-## Four ways in
+## Ways in
 
-| You want to… | Use | Page |
+| You want to | Use | Read |
 |---|---|---|
-| Call Tamtree from your own service | the `/v1` REST + SSE API, or a generated client | [API](connect/api.md) · [Client SDKs](connect/client-sdks.md) |
-| Script Tamtree from a terminal or CI | the `tamtree` CLI | [CLI](connect/cli.md) |
-| Keep a workspace in Git and review changes as diffs | `pull` / `push` / `diff` | [Config as code](connect/config-as-code.md) |
-| Add capability Tamtree doesn't have | a node, a tool, or an MCP server | [Authoring nodes & tools](add-capabilities/nodes-and-tools.md) · [Custom tools](add-capabilities/custom-tools.md) · [MCP](../user-guide/agents-and-ai/tools-and-mcp.md) |
-| Write flows in Python instead of the editor | the authoring SDK | [Code-first flows and crews](build-in-code/code-first.md) |
-| Run code you already deploy in your own cloud account | the Cloud Function step | AWS Lambda: [start here if you are new to AWS](../user-guide/your-code/cloud-functions-start.md) · [with an AWS role](../user-guide/your-code/aws-role.md) · [with access keys](../user-guide/your-code/aws-access-keys.md) |
+| Call Tamtree from your own service | the `/v1` REST and SSE API, or a generated client | [API](connect/api.md), [Client SDKs](connect/client-sdks.md) |
+| Script Tamtree from a terminal or CI | the `tamtree` command | [Using the CLI](connect/cli.md) |
+| Keep a workspace in Git and review changes as diffs | `pull`, `push` and `diff` | [Config as code](connect/config-as-code.md) |
+| Write workflows in Python instead of the editor | the authoring SDK | [Code-first flows and crews](build-in-code/code-first.md) |
+| Give Tamtree a capability it does not have | a step, a tool or an MCP server | [Writing nodes and tools](add-capabilities/nodes-and-tools.md), [Custom tools](add-capabilities/custom-tools.md), [Your workflows as MCP tools](add-capabilities/mcp-server.md) |
+| Run code you already deploy in your own cloud account | the Cloud Function step | [Calling your own code](../user-guide/your-code/index.md) |
+| Put a Tamtree chat in your product | the widget | [Embedding the widget](embed/widget-embed.md) |
+| Ship something other people install | a template, a declarative extension or a plugin | [Package and share](package/index.md) |
 
-These compose rather than compete. A realistic setup uses all four: flows
-authored in Git, pushed by CI, extended by one custom node, and triggered from
-your application over `/v1`.
+These work together. A realistic setup uses several: workflows kept in Git, pushed by CI, extended with one custom step, and started from your application over `/v1`.
 
-## The shape of the platform
+```mermaid
+flowchart LR
+    G["Git repo<br/>(config as code)"] -- "tamtree push, from CI" --> T["Tamtree instance"]
+    A["Your app"] -- "/v1 API or SDK" --> T
+    P["Your plugin<br/>(custom step)"] -- "installed by the operator" --> T
+    T -- "callbacks" --> A
+```
 
-A few facts that explain most of the design decisions you will meet:
+## How the platform is shaped
 
-- **Two surfaces, one instance.** `/v1` is the public, versioned,
-  API-key-authenticated contract. `/api/*` is the studio's own surface,
-  session-authenticated and versioned with the app. Build against `/v1`.
-- **Everything arrives as a draft.** Pushing config, installing a template, and
-  compiling a code project all land as drafts. Publishing is a separate step and
-  is blocked unless every attached eval suite passes its threshold.
-- **Secrets never travel.** Config as code moves credential *names*, never
-  credential values. Moving a workspace between instances is a re-bind, not a
-  key copy.
-- **Local is not a toy.** The Compose stack is the same engine, the same
-  validation and the same gates as a production instance, so a laptop is a full
-  development environment and `local` is just another CLI context.
+- **Two APIs, one instance.** `/v1` is the public, versioned contract, authenticated with API keys. `/api/*` is the app's own interface, authenticated with a session and changed with the app. Build against `/v1`.
+- **Everything arrives as a draft.** Pushing config, installing a template and compiling a code project all create drafts. Publishing is a separate step, and is blocked unless every attached evaluation suite passes its threshold.
+- **Secrets never travel.** Config as code moves credential names, never their values. Moving a workspace between instances means connecting credentials again, not copying keys.
+- **Your laptop is a full environment.** The Docker Compose setup runs the same engine, validation and checks as production, and `local` is just another CLI context.
 
 ## What starts a run
 
-| Trigger | Page |
+| Starts it | Read |
 |---|---|
-| An HTTP request | [Triggers](../user-guide/starting/triggers.md), and [Answering a webhook caller](../user-guide/starting/webhook-replies.md) if the caller wants a real response |
-| A schedule, or a URL that has something new | [Triggers](../user-guide/starting/triggers.md) · [Polling triggers](../user-guide/starting/polling.md) |
+| An HTTP request | [Triggers](../user-guide/starting/triggers.md), and [Replying to a webhook](../user-guide/starting/webhook-replies.md) if the caller wants a real answer |
+| A schedule, or a web address that has something new | [Triggers](../user-guide/starting/triggers.md), [Checking for new data](../user-guide/starting/polling.md) |
 | Your code, over the API | [API](connect/api.md) |
-| Another flow, or an agent calling it as a tool | [MCP](../user-guide/agents-and-ai/tools-and-mcp.md) |
+| Another workflow, or an MCP client calling it as a tool | [Workflows that work together](../user-guide/workflows/workflows-together.md), [Your workflows as MCP tools](add-capabilities/mcp-server.md) |
 
-A run can also **stop and wait for a person** —
-[Stopping to ask a person](../user-guide/runs/approvals.md) — and everything a run did is readable
-afterwards from [Watching your workflows run](../user-guide/runs/watching-runs.md).
+A run can stop and wait for a person ([Stopping to ask a person](../user-guide/runs/approvals.md)), and everything it did can be read afterwards ([Watching your workflows run](../user-guide/runs/watching-runs.md)).
 
-## The platform around your flows
+## Read these early
 
-| Subject | Page |
-|---|---|
-| Who is allowed to do what, and how tenancy is enforced | [Workspaces and access](../user-guide/workspace/members-and-access.md) |
-| The people your workflows serve, and deleting one on request | [End users and privacy](embed/end-users-and-privacy.md) |
-| What ran, what a person thought of it, and turning that into a fix | [Insights, feedback and proposals](../user-guide/runs/feedback-and-proposals.md) |
-
-## Two things worth reading early
-
-- **[Expressions](../user-guide/workflows/expressions.md)** — `{{ }}` is in every parameter of every
-  step, and one rule about it (`["key"]`, not `.key`) accounts for most of the
-  time people lose.
-- **[Testing your work](build-in-code/testing.md)** — flows are testable with no stack, no
-  keys and no cost. Knowing that changes how you build them.
+- [Using values from earlier steps](../user-guide/workflows/expressions.md). `{{ }}` works in every setting of every step, and one rule (`["key"]`, not `.key`) causes most of the time people lose. [Expressions in depth](build-in-code/expressions.md) has the rest.
+- [Testing your work](build-in-code/testing.md). Workflows can be tested with no running instance, no keys and no cost, which changes how you build them.
 
 ## Reference
 
-The [Reference](../reference/node-types.md) section is generated from the code
-and gated on drift, so it is the one place that cannot go stale:
-[node types](../reference/node-types.md),
-[expression scope](../reference/expression-scope.md),
-[run events](../reference/run-events.md),
-[resource schemas](../reference/schemas.md),
-[environment variables](../reference/env-vars.md), and the exhaustive
-[CLI](../reference/cli.md).
+The [Reference](../reference/node-types.md) section is generated from the code, and a check fails the build when it falls behind, so it is always current: [node types](../reference/node-types.md), [expression scope](../reference/expression-scope.md), [run events](../reference/run-events.md), [resource schemas](../reference/schemas.md), [environment variables](../reference/env-vars.md) and every [CLI](../reference/cli.md) command.

@@ -1,16 +1,19 @@
-# CLI reference
+# Using the CLI
 
-*For: Builders, Packagers, Core · Assumes: Tamtree installed, or the
-[Compose quickstart](../../get-started/try-it.md) running.*
+Drive Tamtree from a terminal or CI: sign in to an instance, move workspace config, run workflows, create projects and package them.
 
-`tamtree` is one binary with three jobs: it **runs the services** (api, webhook,
-workers), it **drives an instance** from your terminal (contexts, sync, runs,
-evals, chat), and it **scaffolds and packages** the things you build (tools,
-crews, plugins, extensions, templates).
+!!! info "Before you start"
+    For developers, packagers and operators. You need Tamtree installed, or the [Docker setup](../../get-started/try-it.md) running. [CLI reference](../../reference/cli.md) lists every flag; this page is organised by what you want to do. Takes about 15 minutes to read.
 
-Every remote-facing verb targets a **context** — a named instance URL, API key,
-and default workspace. Set one up once and the rest of this page works against
-it.
+## What it is
+
+`tamtree` is one command with three jobs:
+
+- it runs Tamtree's services (the API, the webhook receiver and the workers);
+- it drives an instance from your terminal (contexts, sync, runs, evaluations, chat);
+- it creates and packages the things you build (tools, crews, plugins, extensions, templates).
+
+Every command that talks to an instance uses a context: a named instance address, API key and default workspace. Set one up once and the rest of this page works against it.
 
 ```sh
 tamtree login https://tamtree.example --context prod --workspace $WS_ID
@@ -18,185 +21,149 @@ tamtree use prod
 tamtree context ls
 ```
 
-!!! tip "Where the key goes"
-    `login` stores the key in your OS keyring when one is available, otherwise in
-    `~/.tamtree/config.yaml` with `0600` permissions. It is never echoed and never
-    written into your project directory. Override the config location with
-    `TAMTREE_CONFIG_DIR`; force the file path (the CI posture) with
-    `TAMTREE_CONTEXT_KEYRING=off`.
+```mermaid
+flowchart LR
+    C["tamtree"] -- "context: local" --> L["Laptop<br/>Docker Compose"]
+    C -- "context: staging" --> S["Staging instance"]
+    C -- "context: prod" --> P["Production instance"]
+```
 
-## The whole surface at a glance
+!!! tip "Where the key is kept"
+    `login` stores the key in your operating system's keyring when there is one, otherwise in `~/.tamtree/config.yaml` with `0600` permissions. It is never printed and never written into your project folder. `TAMTREE_CONFIG_DIR` changes where the config lives; `TAMTREE_CONTEXT_KEYRING=off` forces the file, which is what CI usually wants.
+
+## Every command at a glance
 
 | Group | Commands |
 |---|---|
-| [Contexts](#contexts) | `login` · `use` · `context ls` |
-| [Config as code](#config-as-code) | `pull` · `push` · `diff` |
-| [Scaffolding](#scaffolding) | `new tool` · `new crew` · `new plugin` · `new extension` |
-| [Compile & validate](#compile-and-validate) | `compile` · `validate` |
-| [The inner loop](#the-inner-loop) | `dev` · `run` · `chat` · `replay` · `eval run` |
-| [Packaging](#packaging) | `template package` · `template install` · `plugin test` · `extension eject` |
-| [Running the services](#running-the-services) | `api` · `webhook` · `worker` · `all` |
-| [Instance operations](#instance-operations) | `db upgrade` · `db provision-roles` · `seed` · `keys rotate-root` · `keys rotate-dek` · `plugin export-requirements` · `plugin rollout` |
+| [Contexts](#contexts) | `login`, `use`, `context ls` |
+| [Config as code](#config-as-code) | `pull`, `push`, `diff` |
+| [Creating projects](#creating-projects) | `new tool`, `new crew`, `new plugin`, `new extension` |
+| [Compile and validate](#compile-and-validate) | `compile`, `validate` |
+| [Day-to-day work](#day-to-day-work) | `dev`, `run`, `chat`, `replay`, `eval run` |
+| [Packaging](#packaging) | `template package`, `template install`, `plugin test`, `extension eject` |
+| [Running the services](#running-the-services) | `api`, `webhook`, `worker`, `all` |
+| [Instance operations](#instance-operations) | `db upgrade`, `db provision-roles`, `seed`, `keys rotate-root`, `keys rotate-dek`, `plugin export-requirements`, `plugin rollout` |
 
-`tamtree <command> --help` prints the authoritative options for any command, and
-**[reference/cli.md](../../reference/cli.md)** is the same tree generated from the
-parser — every flag, every default. This page is the one organised by what you
-are trying to do.
-
----
+`tamtree <command> --help` prints the options for any command, and [CLI reference](../../reference/cli.md) is the same list generated from the code, with every flag and default.
 
 ## Contexts
 
-Named contexts work like `kubectl` contexts or `gh` hosts. `local` is not
-special-cased — the Compose instance on your laptop is just another context, which
-is what makes "works locally, works on Cloud" a re-bind rather than a rewrite.
+Contexts work like `kubectl` contexts or `gh` hosts. `local` is not special: the Docker setup on your laptop is just another context. That is why moving from your laptop to a hosted instance means switching context, not rewriting anything.
 
 | Command | What it does |
 |---|---|
-| `tamtree login <url> [--key K] [--context NAME] [--workspace WS]` | Store an instance URL + API key under a context name (default `default`) and make it current. Falls back to `$TAMTREE_API_KEY`, then an interactive prompt. |
-| `tamtree use <name>` | Make a context current. |
-| `tamtree context ls` | List contexts; the current one is marked `*`. |
+| `tamtree login <url> [--key K] [--context NAME] [--workspace WS]` | Saves an instance address and API key under a context name (`default` unless you give one) and makes it current. Without `--key`, it uses `$TAMTREE_API_KEY`, then asks. |
+| `tamtree use <name>` | Makes a context current. |
+| `tamtree context ls` | Lists contexts; the current one is marked `*`. |
 
-Every remote verb (`pull`, `push`, `diff`, `run`, `validate`, `dev`, `chat`,
-`replay`, `eval run`) accepts `--context <name>` to target one explicitly without
-switching.
+Every command that talks to an instance (`pull`, `push`, `diff`, `run`, `validate`, `dev`, `chat`, `replay`, `eval run`) takes `--context <name>` to use a context without switching to it.
 
-**Gotcha.** A pre-context `config.json` written by an older `tamtree login` is
-still honored when `config.yaml` has no matching context, so an existing login
-keeps working without a re-login.
+A `config.json` written by an older version of `tamtree login` still works when `config.yaml` has no matching context, so you do not need to log in again after upgrading.
 
 ## Config as code
 
-Whole-workspace export and import as YAML — the dev → staging → prod promotion
-path. Covered in full on **[Config as code](config-as-code.md)**.
+Export and import a whole workspace as YAML files, to move changes from development to staging to production. [Config as code](config-as-code.md) covers it in full.
 
 | Command | What it does |
 |---|---|
-| `tamtree pull [--dir DIR] [--context NAME]` | Fetch the workspace's config as a YAML tree (default `./tamtree-workspace`). |
-| `tamtree diff [--dir DIR] [--context NAME]` | Show what a push would create or update. Exits `1` when there is anything to push — the CI check. |
-| `tamtree push [--dir DIR] [--context NAME]` | Upsert the local tree into the workspace **as drafts**. |
+| `tamtree pull [--dir DIR] [--context NAME]` | Downloads the workspace's config as a folder of YAML files (`./tamtree-workspace` unless you give one). |
+| `tamtree diff [--dir DIR] [--context NAME]` | Shows what a push would create or change. It exits with `1` when there is anything to push, which makes it a CI check. |
+| `tamtree push [--dir DIR] [--context NAME]` | Uploads the local folder into the workspace, as drafts. |
 
-Both `pull` and `push` require the key's `admin` scope.
+`pull` and `push` both need a key with the `admin` scope.
 
-## Scaffolding
+## Creating projects
 
-`tamtree new` renders a working project you can run and test immediately, not a
-skeleton you have to finish first.
+`tamtree new` creates a working project you can run and test straight away, not an outline to finish first.
 
-| Command | What it renders |
+| Command | What it creates |
 |---|---|
-| `tamtree new tool <name> [--mcp] [--dir D]` | A custom-tool project. `--mcp` renders an MCP-server project — the supported path for custom tools on Tamtree Cloud (see [Cloud extensibility](../package/what-runs-where.md)). |
-| `tamtree new crew <name> [--python] [--dir D]` | A code-first crew project: `pyproject.toml`, authoring code under `src/`, `tamtree.yaml`, a `dist/` for compiled YAML, and a testkit skeleton. |
-| `tamtree new plugin <name> --family FAMILY [--dir D]` | A **code-tier** extension package for one extension family, e.g. `--family knowledge_sources`. |
-| `tamtree new extension <name> --declarative --family FAMILY [--dir D]` | A **declarative-tier** (YAML) extension for one family. |
+| `tamtree new tool <name> [--mcp] [--dir D]` | A custom tool project. `--mcp` creates an MCP server project instead, the supported way to add custom tools on Tamtree Cloud (see [What runs where](../package/what-runs-where.md)). |
+| `tamtree new crew <name> [--python] [--dir D]` | A code-first crew project: `pyproject.toml`, authoring code under `src/`, `tamtree.yaml`, a `dist/` folder for compiled YAML, and a test outline. |
+| `tamtree new plugin <name> --family FAMILY [--dir D]` | A code extension package for one extension family, such as `--family knowledge_sources`. |
+| `tamtree new extension <name> --declarative --family FAMILY [--dir D]` | A declarative (YAML) extension for one family. |
 
-**Gotcha.** Not every family accepts every tier. Which families are code-tier,
-declarative-tier, or both comes from the capability matrix in the architecture
-spec — asking for a forbidden family/tier pair is refused with the reason, rather
-than scaffolding something that cannot load.
+Not every family accepts both kinds. If you ask for a combination a family does not support, Tamtree refuses with the reason, instead of creating something that cannot load. [Extension contracts](../package/extension-contracts.md) lists which families take which kind.
 
 ## Compile and validate
 
 | Command | What it does |
 |---|---|
-| `tamtree compile [path]` | Compile a code project's authoring Python into canonical flow YAML under `dist/`. Defaults to the current directory. |
-| `tamtree validate [path] [--against URL \| --context NAME]` | Check a compiled flow's node `type_version` pins and `apiVersion` against a target instance. `path` may be a project root (validates `dist/flows/`), a `flows/` directory, or a single flow YAML file. |
+| `tamtree compile [path]` | Compiles a code project's authoring Python into workflow YAML under `dist/`. Uses the current folder unless you give a path. |
+| `tamtree validate [path] [--against URL \| --context NAME]` | Checks a compiled workflow's step versions (`type_version`) and `apiVersion` against an instance. `path` can be a project folder (it validates `dist/flows/`), a `flows/` folder or one workflow YAML file. |
 
-Two properties are worth relying on:
+Two things you can rely on:
 
-- **Compilation is deterministic.** The same source and the same installed node
-  manifests produce byte-identical YAML, so `tamtree compile && git diff --exit-code dist/`
-  is a valid CI gate and compiled artifacts diff cleanly in review.
-- **Compilation is local-only.** Authoring Python runs on your machine or in CI and
-  nowhere else; the only thing that crosses the API is the compiled YAML. No
-  Tamtree service ever imports your authoring code.
+- Compiling always gives the same result. The same source and the same installed step definitions produce byte-identical YAML, so `tamtree compile && git diff --exit-code dist/` works as a CI check, and compiled files show clean differences in review.
+- Compiling only happens on your side. Your authoring Python runs on your machine or in CI, nowhere else, and only the compiled YAML is sent to Tamtree. No Tamtree service ever imports your authoring code.
 
-`validate --against` is what turns "compiles here, unknown node version there"
-into a pre-push lint error instead of a deploy surprise. It uses the API key you
-stored with `tamtree login` for that URL, or `$TAMTREE_API_KEY`.
+`validate --against` catches "compiles here, but the instance has a different step version" before you push, not after you deploy. It uses the API key stored by `tamtree login` for that address, or `$TAMTREE_API_KEY`.
 
-## The inner loop
+## Day-to-day work
 
 | Command | What it does |
 |---|---|
-| `tamtree dev [dir] [--context NAME] [--interval S] [--once]` | Watch a Git-sync tree or code project; on change, validate and live-push drafts to the context workspace. `--once` does a single validate-and-push pass and exits — the CI form. Default debounce 1.0s. |
-| `tamtree run <flow> [--input JSON] [--watch] [--no-wait] [--timeout S] [--context NAME]` | Run a flow. `flow` is a path to a local flow-definition JSON file, or a flow id/name on the instance. `--input` supplies the trigger payload, as a JSON object or `@file.json`. `--watch` streams the run's think/act/observe events with per-step token and cost. Default timeout 600s. |
-| `tamtree chat <flow> [--context NAME]` | A terminal chat harness against a crew flow on the instance, with human-in-the-loop approval prompts inline. |
-| `tamtree replay <run> --from <node-id> [--watch] [--timeout S] [--context NAME]` | Re-execute a run from one node, reusing the upstream results. Default timeout 120s. |
-| `tamtree eval run <suite> --flow F [--min-score N] [--json] [--timeout S] [--context NAME]` | Run an eval suite against a published flow and gate on its weighted score. Exits non-zero below `--min-score` (default `1.0`) — the CI gate primitive. `--json` prints a machine-readable verdict. Default timeout 300s. |
+| `tamtree dev [dir] [--context NAME] [--interval S] [--once]` | Watches a config folder or code project, and on each change validates it and pushes drafts to the context's workspace. `--once` does one pass and exits, for CI. Waits 1.0 s after the last change by default. |
+| `tamtree run <flow> [--input JSON] [--watch] [--no-wait] [--timeout S] [--context NAME]` | Runs a workflow. `flow` is a local workflow JSON file, or a workflow id or name on the instance. `--input` is the trigger's data, as a JSON object or `@file.json`. `--watch` shows the run's think, act and observe events as they happen, with each step's tokens and cost. Default timeout 600 s. |
+| `tamtree chat <flow> [--context NAME]` | A chat in your terminal with a crew workflow on the instance, with approval prompts shown inline. |
+| `tamtree replay <run> --from <node-id> [--watch] [--timeout S] [--context NAME]` | Runs a run again from one step, reusing the results of the steps before it. Default timeout 120 s. |
+| `tamtree eval run <suite> --flow F [--min-score N] [--json] [--timeout S] [--context NAME]` | Runs an evaluation suite against a published workflow and checks its weighted score. Exits with an error below `--min-score` (`1.0` by default), which makes it a CI check. `--json` prints the result for machines. Default timeout 300 s. |
 
-**Gotcha — `dev` failures do not push.** An invalid edit prints the validator's
-plain-language error and keeps watching; nothing reaches the workspace until it
-validates.
+Things to know:
 
-**Gotcha — `eval run` needs a published flow.** Evals gate promotion, so the suite
-runs against the published version, not your working draft.
-
-**A flow whose trigger expects data needs `--input`.** Without it the Manual
-Trigger produces one empty item, and expressions like `{{ $json['topic'] }}`
-resolve to nothing — the run generally succeeds and does the wrong work rather
-than failing. Pass the fields the trigger expects:
+- `dev` never pushes something invalid. An invalid edit prints the validator's error in plain words and keeps watching; nothing reaches the workspace until it validates.
+- `eval run` needs a published workflow. Evaluations decide whether a version may go live, so the suite runs against the published version, not your draft.
+- A workflow whose trigger expects data needs `--input`. Without it, the Manual Trigger sends one empty item, and expressions such as `{{ $json['topic'] }}` come out empty. The run usually succeeds and does the wrong work instead of failing. Pass the fields the trigger expects:
 
 ```bash
 tamtree run topic-to-video --input '{"topic": "sea otters"}'
 tamtree run topic-to-video --input @topic.json     # same, from a file
 ```
 
-It must be a JSON **object**: it becomes one item's fields. A list or a bare
-string is refused before the run starts.
+The input must be a JSON object, which becomes the fields of one item. A list or a plain string is refused before the run starts.
 
 ## Packaging
 
 | Command | What it does |
 |---|---|
-| `tamtree template package <flow> --workspace WS [-o OUT]` | Export a flow and its closure as a template zip, secret-scanned. |
-| `tamtree template install <package> --workspace WS [--credential SLOT=ID] [--model SLOT=ID] [--accept-grants]` | Install a template package as drafts, binding its declared slots. Both binding flags are repeatable. |
-| `tamtree plugin test [path]` | Validate the plugin manifest and run the SDK contract tests. Green here is the conformance bar. |
-| `tamtree extension eject --family F --name N [--file YAML] [--workspace WS] [--out DIR]` | Convert a declarative extension into a code-tier plugin project. **One-way** — there is no un-eject. |
+| `tamtree template package <flow> --workspace WS [-o OUT]` | Exports a workflow and everything it uses as a template zip, checked for leaked secrets. |
+| `tamtree template install <package> --workspace WS [--credential SLOT=ID] [--model SLOT=ID] [--accept-grants]` | Installs a template package as drafts, connecting each slot it declares to one of your credentials or models. You can repeat both flags. |
+| `tamtree plugin test [path]` | Checks the plugin's manifest and runs the SDK's contract tests. Passing here is what counts as conformant. |
+| `tamtree extension eject --family F --name N [--file YAML] [--workspace WS] [--out DIR]` | Turns a declarative extension into a code plugin project. This is one-way; you cannot turn it back. |
 
-**Gotcha — `--accept-grants`.** `template install` asks you to confirm what the
-package will be able to do (external endpoints it calls, credentials it wants,
-extensions it adds) only when there is something to confirm. A package that
-declares nothing external installs without the flag.
+`template install` asks you to confirm what the package will be able to do (outside addresses it calls, credentials it wants, extensions it adds) with `--accept-grants`, but only when there is something to confirm. A package that declares nothing outside installs without the flag.
 
 ## Running the services
 
-One image, many roles — the role is the command. Compose runs a single
-`tamtree all` container; Kubernetes runs one Deployment per role.
+The same image runs every role, and the command picks the role. Docker Compose runs one `tamtree all` container; Kubernetes runs one Deployment per role.
 
 | Command | What it runs |
 |---|---|
-| `tamtree api [--host H] [--port P] [--reload]` | The REST + SSE API. Defaults `127.0.0.1:8000`. |
-| `tamtree webhook [--host H] [--port P] [--reload]` | The thin webhook trigger ingress. Defaults `127.0.0.1:8001`. |
-| `tamtree worker [--queues Q,...] [--namespace N] [--debug]` | A Temporal worker. Default queues `tq-default,tq-crew,tq-heavy,tq-io`. |
-| `tamtree all` | A supervisor running api + webhook + runs/system workers as child processes. |
+| `tamtree api [--host H] [--port P] [--reload]` | The REST and SSE API, on `127.0.0.1:8000` by default. |
+| `tamtree webhook [--host H] [--port P] [--reload]` | The small service that receives webhook triggers, on `127.0.0.1:8001` by default. |
+| `tamtree worker [--queues Q,...] [--namespace N] [--debug]` | A Temporal worker. Default queues: `tq-default,tq-crew,tq-heavy,tq-io`. |
+| `tamtree all` | A supervisor that runs the API, the webhook receiver and the run and system workers as child processes. |
 
-**Gotcha — drop `tq-crew` at your peril.** If a worker's `--queues` omits
-`tq-crew`, crew runs (chat and crew-as-node) never get a poller and sit `queued`
-forever. Narrow the queue set deliberately, and make sure something serves each
-queue.
+!!! warning "Keep tq-crew served"
+    If a worker's `--queues` leaves out `tq-crew`, crew runs (chats and Crew steps) never get picked up and stay `queued` for ever. Narrow the queues on purpose, and make sure something serves every queue.
 
-**Gotcha — `--debug` is dev-only.** It attaches a debugpy listener and is refused
-under `TAMTREE_ENV=prod`.
+`--debug` attaches a debugpy listener for development, and is refused when `TAMTREE_ENV=prod`.
 
 ## Instance operations
 
 | Command | What it does |
 |---|---|
-| `tamtree db upgrade` | Apply Alembic migrations to head. Run as a job — never at app boot. |
-| `tamtree db provision-roles` | Give the non-owner runtime roles a `LOGIN` and password from the runtime URLs. |
-| `tamtree seed --dev [--ollama]` | Install idempotent dev fixtures. `--dev` is required and the command refuses to run against a production environment. `--ollama` also adds a local Ollama model profile. |
-| `tamtree keys rotate-root` | Re-wrap every workspace DEK under the current root key. |
-| `tamtree keys rotate-dek --workspace WS` | Rotate one workspace's data encryption key. |
-| `tamtree plugin export-requirements [--out F] [--check]` | Render the declared plugin set as the image build's requirements file. `--check` exits `1` on drift and writes nothing — the gate form. |
-| `tamtree plugin rollout [--wait] [--timeout S] [--interval S]` | Report which components are running the declared plugin set; `--wait` polls until every component has converged. |
+| `tamtree db upgrade` | Applies Alembic migrations up to the latest. Run it as a separate job, never when the app starts. |
+| `tamtree db provision-roles` | Gives the runtime database roles a `LOGIN` and password, from the runtime connection addresses. |
+| `tamtree seed --dev [--ollama]` | Adds development sample data, safely repeatable. `--dev` is required, and it refuses to run against production. `--ollama` also adds a local Ollama model profile. |
+| `tamtree keys rotate-root` | Re-encrypts every workspace's data key under the current root key. |
+| `tamtree keys rotate-dek --workspace WS` | Replaces one workspace's data encryption key. |
+| `tamtree plugin export-requirements [--out F] [--check]` | Writes the declared plugin set as the requirements file the image build uses. `--check` exits with `1` if it is out of date and writes nothing, for CI. |
+| `tamtree plugin rollout [--wait] [--timeout S] [--interval S]` | Reports which components run the declared plugin set; `--wait` keeps checking until every one does. |
 
-## See also
+## Next
 
-- **[Config as code](config-as-code.md)** — what `pull`/`push`/`diff` move, and
-  the promotion path they implement.
-- **[API reference](api.md)** — the same surface over HTTP, plus the
-  generated Python and TypeScript clients.
-- **[Contributing](../../contributing/get-set-up.md)** — the local product loop the service
-  commands sit inside.
-- **[reference/cli.md](../../reference/cli.md)** — the exhaustive generated list.
+- [Config as code](config-as-code.md) covers what `pull`, `push` and `diff` move, and how to promote changes.
+- [API](api.md) covers the same features over HTTP, and [Client SDKs](client-sdks.md) the generated clients.
+- [Get set up](../../contributing/get-set-up.md) covers running Tamtree from source, where the service commands fit in.
+- [CLI reference](../../reference/cli.md) lists every command and flag.

@@ -1,19 +1,19 @@
 # Config as code
 
-*For: Builders, Core · Assumes: an API key with the `admin` scope, and a
-[context](cli.md#contexts) pointing at the instance.*
+Keep a whole workspace in Git as YAML files, review changes as diffs, and push them from development to production as drafts.
+
+!!! info "Before you start"
+    For developers and teams that review changes in Git. You need an API key with the `admin` scope and a [context](cli.md#contexts) pointing at the instance. Takes about 15 minutes.
 
 ## What it is
 
-Git sync exports a whole workspace's **config-tier state** as a tree of YAML
-files, and imports that tree back as the desired state. It is the same
-`apiVersion` / `kind` / `metadata` / `spec` envelope that template packages use,
-but it behaves as a *sync* rather than a one-time install: resources reference
-each other **by name**, the whole workspace travels rather than one flow's
-closure, and an import **upserts** — creating what is absent, adding a new draft
-version to what already exists.
+Git sync exports a workspace's whole configuration as a folder of YAML files, and imports that folder back as the state the workspace should be in. The files use the same `apiVersion`, `kind`, `metadata` and `spec` format as template packages, but sync works differently from installing a template:
 
-Three commands, one directory:
+- resources refer to each other by name;
+- the whole workspace moves, not just one workflow and what it uses;
+- an import creates what is missing and adds a new draft version to what already exists.
+
+Each command takes the folder's path:
 
 ```sh
 tamtree pull --dir tamtree-workspace   # instance  → disk
@@ -21,16 +21,21 @@ tamtree diff --dir tamtree-workspace   # what would a push change?
 tamtree push --dir tamtree-workspace   # disk → instance, as drafts
 ```
 
-## When you'd use it
+```mermaid
+flowchart LR
+    D["Dev workspace"] -- "tamtree pull" --> G["Git repo<br/>YAML files"]
+    G -- "pull request,<br/>review the diff" --> G
+    G -- "tamtree diff, then push" --> S["Staging workspace"]
+    G -- "tamtree diff, then push" --> P["Production workspace"]
+```
 
-- **Review workflow changes in a pull request** instead of in an audit log.
-- **Promote dev → staging → prod** by pushing the same tree to a different
-  context.
-- **Keep a workspace reproducible** — a fresh instance plus one `push` gets you
-  back the flows, agents, skills, policies, model profiles, personas, and
-  knowledge-base configuration.
+## When to use it
 
-## Walkthrough
+- Review workflow changes in a pull request.
+- Promote changes from development to staging to production by pushing the same folder to a different context.
+- Rebuild a workspace's setup. A fresh instance plus one `push` brings back the workflows, agents, skills, policies, model profiles, personas and knowledge base settings, as drafts. Credentials, documents and published state do not come back; see below.
+
+## Walk through it
 
 ```sh
 # 1. Point at the source instance and take a snapshot.
@@ -43,14 +48,14 @@ git -C tamtree-workspace commit -m "workspace snapshot"
 # 2. Edit YAML, review the change as a diff.
 $EDITOR tamtree-workspace/flows/support-escalation.yaml
 
-# 3. Preview against the target, then apply.
+# 3. Open a pull request, have it reviewed, merge it.
+# 4. Preview against the target, then apply.
 tamtree login https://tamtree.example --context prod --workspace $PROD_WS
 tamtree diff --context prod --dir tamtree-workspace
 tamtree push --context prod --dir tamtree-workspace
 ```
 
-`diff` prints one line per file and exits `1` whenever a push would change
-something — which makes it a drift check you can run in CI:
+`diff` prints one line per file. It exits with `1` whenever a push would create or change something, so you can use it in CI to catch drift; read `1` as "there is something to push", not as a failure. Lines marked `!` exist only on the instance and do not make a push change anything:
 
 ```
 + flows/new-triage.yaml — new, a push will create it
@@ -58,23 +63,23 @@ something — which makes it a drift check you can run in CI:
 ! flows/retired.yaml — only on the instance (a push never deletes)
 ```
 
-## The directory layout
+## The folder layout
 
-`tamtree pull` writes one directory per resource kind:
+`tamtree pull` writes one folder per kind of resource:
 
-| Directory | Kind | Notes |
+| Folder | Kind | Notes |
 |---|---|---|
 | `flows/` | `Flow` | |
 | `agents/` | `Agent` | |
-| `skills/` | — | Raw `SKILL.md` markdown, not an envelope |
+| `skills/` | none | plain `SKILL.md` files, not in the envelope format |
 | `policies/` | `Policy` | |
 | `models/` | `ModelProfile` | |
 | `personas/` | `Persona` | |
-| `knowledge/` | `KnowledgeBase` | Configuration only — documents never travel |
-| `knowledge-sources/` | `KnowledgeSource` | Declarative extensions |
-| `nodes/` | `Node` | Declarative extensions |
+| `knowledge/` | `KnowledgeBase` | settings only; documents never move |
+| `knowledge-sources/` | `KnowledgeSource` | declarative extensions |
+| `nodes/` | `Node` | declarative extensions |
 
-Every file except skills is an envelope:
+Every file except skills uses the envelope format:
 
 ```yaml
 apiVersion: tamtree.dev/v1
@@ -91,59 +96,39 @@ spec:
   policies: [no-approval-promises]
 ```
 
-References are **names, not ids**. Import resolves each name against the target
-workspace and refuses the push with `sync_ref_missing` if one is absent — which
-is why pushing a whole directory works in one shot: the importer resolves the
-closure in a single transaction.
+References are names, not ids. The import looks up each name in the target workspace, and refuses the push with `sync_ref_missing` if one does not exist. A credential named in the files must already exist in the target workspace, with the same name, before you push. Because the import resolves everything in a single transaction, pushing a whole folder works in one go.
+
+## After you push
+
+A push only creates drafts, and triggers stay off. In the target workspace, publish each changed workflow and turn it on, in the editor ([Publish and turn it on](../../user-guide/workflows/editor-basics.md#publish-and-turn-it-on)) or over the API (`publish_flow`). Callbacks belong to each workspace's copy of a workflow and are not synced, so set them in each environment.
 
 ## How it works
 
-Under the hood the CLI zips the tree and calls two endpoints, both requiring the
-`admin` scope:
+The CLI zips the folder and calls two endpoints, both of which need the `admin` scope:
 
 | Endpoint | Used by |
 |---|---|
-| `GET /v1/sync/export` | `pull`, and `diff` (to fetch the remote side) |
+| `GET /v1/sync/export` | `pull`, and `diff` to fetch the instance's side |
 | `POST /v1/sync/import` | `push` |
 
-Four rules hold on every sync:
+Four rules apply to every sync:
 
-- **Secrets never travel.** No secret material appears in any serialized
-  resource; credentials and model profiles are referenced by name, and the
-  content is scanned at both export and import.
-- **Everything arrives as a draft.** Activation stays behind the promotion gate,
-  so a push can never publish something unevaluated.
-- **Triggers arrive inert**, because drafts do not register triggers.
-- **Imported skills go through the quarantine scan**, fail-closed — a skill that
-  quarantines aborts the whole sync.
+- Secrets never move. No secret appears in any exported file; credentials and model profiles are referred to by name, and the content is scanned for secrets on export and on import.
+- Everything arrives as a draft. Publishing still goes through the evaluation check, so a push can never publish something untested.
+- Triggers arrive switched off, because drafts do not register triggers.
+- Imported skills go through the [safety check](../../user-guide/agents-and-ai/skills.md#how-a-skill-gets-to-an-agent). If it quarantines any skill, the whole sync stops. A secret found in the content also stops the sync.
 
-A push is **additive**: it never prunes remote resources that are absent locally.
-That is why `diff` reports remote-only files with `!` rather than as deletions.
+A push only adds and updates. It never removes something from the instance because it is missing from your folder, which is why `diff` marks instance-only files with `!` instead of showing them as deletions.
 
-## Gotchas
+## Things to know
 
-- **`push` and `diff` walk seven directories, not nine.** The local file walk
-  covers `flows/`, `agents/`, `skills/`, `policies/`, `models/`, `personas/` and
-  `knowledge/`. A `pull` can write `knowledge-sources/` and `nodes/` — the server
-  exports and imports both — but those files are **not** picked up by a
-  subsequent `push`, `diff`, or `tamtree dev`. Declarative extensions currently
-  need another route back to the instance.
-- **Snapshot limits.** A snapshot is capped at 5 MB and 2000 files. Large
-  knowledge bases do not travel here; the configuration does, the documents
-  don't.
-- **The push target is a workspace, not an instance.** The context's workspace is
-  the destination; pushing the same tree to two workspaces on the same instance is
-  a supported way to keep a staging copy.
-- **`diff` exits non-zero on purpose.** Treat exit `1` as "there is something to
-  push", not as a failure, unless drift is what you are gating on.
+- `push` and `diff` read seven folders, not nine: `flows/`, `agents/`, `skills/`, `policies/`, `models/`, `personas/` and `knowledge/`. `pull` can write `knowledge-sources/` and `nodes/`, and the server exports and imports both, but a later `push`, `diff` or `tamtree dev` does not pick those files up. Declarative extensions need another way back to the instance for now.
+- A snapshot can be at most 5 MB and 2,000 files. Large knowledge bases do not move this way: their settings do, their documents do not.
+- You push to a workspace, not an instance. The context's workspace is the destination, so pushing the same folder to two workspaces on one instance is a supported way to keep a staging copy.
 
-## See also
+## Next
 
-- **[CLI reference](cli.md)** — every flag on `pull`, `push`, `diff`, and the
-  `tamtree dev` watch loop that pushes on save.
-- **[Template packages](../package/templates.md)** — the other direction:
-  packaging one flow's closure for distribution, with slot binding.
-- **[API reference](api.md)** — authentication and scopes.
-- **[reference/schemas.md](../../reference/schemas.md)** — the JSON Schema for
-  every envelope on this page, generated from the models the server validates
-  against. Point your editor at `schemas/` and the YAML completes itself.
+- [Using the CLI](cli.md) covers every flag on `pull`, `push` and `diff`, and `tamtree dev`, which pushes each time you save.
+- [Template packages](../package/templates.md) covers the other direction: packaging one workflow and what it uses for others to install.
+- [API](api.md) covers authentication and scopes.
+- [Resource schemas](../../reference/schemas.md) has the JSON Schema for every file format on this page. Point your editor at `schemas/` and it completes the YAML for you.

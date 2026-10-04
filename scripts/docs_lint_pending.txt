@@ -19,12 +19,7 @@ developer-guide/add-capabilities/custom-tools.md
 developer-guide/add-capabilities/nodes-and-tools.md
 developer-guide/build-in-code/code-first.md
 developer-guide/build-in-code/testing.md
-developer-guide/connect/api.md
-developer-guide/connect/cli.md
-developer-guide/connect/client-sdks.md
-developer-guide/connect/config-as-code.md
 developer-guide/embed/end-users-and-privacy.md
-developer-guide/index.md
 developer-guide/package/declarative-extensions.md
 developer-guide/package/extension-contracts.md
 developer-guide/package/index.md

@@ -1,6 +1,6 @@
 # Get set up
 
-Build and run Tamtree from source, run the checks CI runs, and find where each part of the code lives.
+Build and run Tamtree from source, run the checks before you commit, and find where each part of the code lives.
 
 !!! info "Before you start"
     For people changing Tamtree itself. You need Docker, [uv](https://docs.astral.sh/uv/), Node.js with pnpm, and a clone of the repository. About 15 minutes, most of it the first `make bootstrap`.
@@ -15,7 +15,7 @@ make worker      # both Temporal workers (no hot reload — restart after engine
 
 `make bootstrap` installs the Python and JavaScript dependencies, starts Postgres, Redis and Temporal in Docker, runs the migrations, creates the database logins Tamtree runs as, and adds development data: a sign-in it prints at the end, and the example workflow gallery. You can run it again safely, and it refuses to run when `TAMTREE_ENV=prod`.
 
-Run `make dev` and `make worker` in two terminals. The workers do not reload on their own, so restart `make worker` after you change engine code. `make help` lists every target.
+Run `make dev` and `make worker` in two terminals; `make worker` starts the worker for runs and the system worker. The workers do not reload on their own, so restart `make worker` after you change engine code. `make help` lists every target.
 
 ## Run the checks before every commit
 
@@ -28,18 +28,18 @@ make kernel-smoke   # zero-plugin boot (release-blocking)
 - `make test` runs pytest and the JavaScript test suites.
 - `make kernel-smoke` starts the API and a worker with no plugins installed. It blocks a release.
 
-Import-linter enforces the package boundaries described in [Repository map](find-your-way/repo-map.md). If a feature seems to need an edit to the kernel to get past it, the design is usually what needs to change.
+Import-linter enforces the package boundaries described in [Repository map](find-your-way/repo-map.md). If a feature seems to need an edit to the kernel (`packages/kernel`, the contracts every other package builds on) to get past it, rethink the design first; [Where a change goes](find-your-way/where-a-change-goes.md) shows the usual routes.
 
 Two more targets need a running instance:
 
-- `make security-smoke` sends hostile Code step payloads to it. It also blocks a release.
-- `make journey` walks through building, running and inspecting a workflow. It is useful, but not a gate.
+- `make security-smoke` sends hostile payloads to the Code step, which runs user-written code. It also blocks a release, but CI does not run it, so run it yourself when you touch code execution.
+- `make journey` walks through building, running and inspecting a workflow. It is a useful check that CI does not require.
 
 [Gates and boundaries](ship-it/gates.md) lists every CI job, all nine import-linter rules and the coverage floor for each package.
 
 ## Regenerate what you change
 
-Several files are generated from the code and committed. Regenerate them **in the same change** that alters what they describe, or CI's check fails:
+Several files are generated from the code and committed. Regenerate them **in the same change** that alters what they describe, or CI's check fails. [Where a change goes](find-your-way/where-a-change-goes.md#core-surfaces) says which change needs which; for example, a new setting in `settings.py` needs `make docs-reference`.
 
 | Generated | Regenerate | Check |
 |---|---|---|
@@ -62,9 +62,9 @@ The docs have their own gate. `make docs-build` runs `mkdocs build --strict`, so
 
 ## Next
 
-- [How Tamtree works](find-your-way/how-tamtree-works.md): the moving parts, in plain words.
+- [How Tamtree works](find-your-way/how-tamtree-works.md): the moving parts and how a run travels through them.
 - [Where a change goes](find-your-way/where-a-change-goes.md): which extension family or core file your feature belongs in.
-- [Adding a node type](deep-dives/adding-a-node.md): one change followed through every layer, the closest thing to a first-contribution guide.
+- [Adding a node type](deep-dives/adding-a-node.md): one change followed through every layer; a good first contribution.
 - [Writing nodes and tools](../developer-guide/add-capabilities/nodes-and-tools.md): writing a node as a plugin.
 - [`CONTRIBUTING.md`](https://github.com/tamtree/tamtree/blob/main/CONTRIBUTING.md) at the repository root: the full contributor guide, including the licence policy.
 - [Releasing](ship-it/releasing.md).

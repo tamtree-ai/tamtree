@@ -3,7 +3,7 @@
 Test workflows and extensions with pytest, with nothing else running, no API keys and no cost.
 
 !!! info "Before you start"
-    For developers and packagers. You need pytest, and a workflow or step you want to test. Takes about 15 minutes.
+    For developers and packagers. You need pytest, the `tamtree-testkit` package, and a workflow or step you want to test. Takes about 15 minutes.
 
 ## What it is
 
@@ -26,7 +26,7 @@ flowchart LR
 
 ## `tamtree_testkit`
 
-`run_flow` runs a compiled workflow on a temporary engine held in memory, with no Postgres, Redis, Temporal server or API keys, and gives back a typed result to check. It is the same engine, with the same validation and the same step code, so a plugin's tests can run in any CI, on any machine, for free.
+`run_flow` runs a compiled workflow on a temporary engine held in memory, with no Postgres, Redis, Temporal server or API keys, and gives back a typed result to check. It is the same engine, with the same validation and the same step code, so a plugin's tests run anywhere, without keys or cost.
 
 ```python
 from tamtree_testkit import run_flow
@@ -38,7 +38,7 @@ def test_committed_pipeline_runs():
     assert items[0]["json"]["sentiment"] == "neutral"
 ```
 
-`run_flow` takes a path to a workflow YAML or JSON file (it unwraps the `spec:` envelope for you), or a `FlowDefinition`. You can build a workflow in code and run it without writing a file:
+`run_flow` takes a path to a workflow YAML or JSON file, such as one `tamtree compile` wrote to `dist/flows/` (it unwraps the `spec:` envelope for you), or a `FlowDefinition`. `output()` takes a step's id. In the builder, a step's id is the `name` you gave it, or the last part of its type when you gave none, so `nodes.sentiment(...)` is `sentiment`; a repeated id gets `-2`, `-3` and so on. `sentiment` in these examples is a custom step from a plugin, so it must be installed (see below). You can build a workflow in code and run it without writing a file:
 
 ```python
 from tamtree_authoring import Pipeline, node, nodes
@@ -63,7 +63,7 @@ def test_sentiment_classifies_a_complaint():
 | `.ok` | true only if the run ended `succeeded` |
 | `.status` | how the run ended |
 | `.output(node_id, port="main")` | the items a step produced (empty if none) |
-| `.answer` | a crew lead's final answer, where there is one |
+| `.answer` | the final answer of a crew lead that ran as a Crew step, where there is one |
 | `.error`, `.failed_node_id` | why it stopped, and at which step |
 
 Check `.ok` with `.error` as the message: `assert result.ok, result.error` shows the engine's own explanation when a test fails, instead of a bare `False`.
@@ -72,7 +72,7 @@ This runner reports step outputs and how the run ended. It does not add up costs
 
 ### Agent steps without a model bill
 
-`fake_model` scripts a chat model's replies, including tool calls, and stands in for the model behind every Agent step in the workflow. A workflow with an agent in it then gives the same result every time, and costs nothing:
+`fake_model` scripts a chat model's replies and stands in for the model behind every Agent and Crew step in the workflow. Pass plain strings for plain answers, or LangChain `AIMessage` objects carrying `tool_calls` for tool calls. Replies play back in order, across all the agent steps, and running out of replies is an error. A workflow with an agent in it then gives the same result every time, and costs nothing:
 
 ```python
 from tamtree_testkit import fake_model, run_flow
@@ -94,7 +94,7 @@ uv run pytest packages/nodes/tests/test_goldens.py           # check
 UPDATE_GOLDENS=1 uv run pytest packages/nodes/tests/test_goldens.py   # re-record
 ```
 
-Re-record only when you meant to change the output, and read the diff before you commit it. A golden file you regenerate without reading tests nothing.
+Re-record only when you meant to change the output, and read the diff before you commit it. For your own workflows, follow the same pattern: save each workflow's outputs from a good run as a JSON file, and assert that a new run matches it.
 
 ## Testing a plugin
 
@@ -104,7 +104,7 @@ Re-record only when you meant to change the output, and read the diff before you
 tamtree plugin test            # in the plugin directory
 ```
 
-Run it as well as your own tests, not instead of them. Contract tests show your extension loads and fits the contract; they cannot show it does the right thing.
+Run it alongside your own tests. Contract tests show your extension loads and fits the contract; they cannot show it does the right thing.
 
 ## End-to-end tests
 
@@ -121,7 +121,7 @@ pnpm --filter e2e test
 - `run_flow` runs pipelines only. A crew workflow needs a conversation and a place to keep it, so test a crew end to end against an instance. The example in `examples/packages/support-triage-suite` splits its tests this way and is worth reading before you design your own.
 - Install custom steps before you compile or test. `nodes.sentiment` comes from the installed step definitions, so run `pip install -e ../plugin` before `tamtree compile` and before the tests.
 - A trigger produces no data here. The runner cannot fill in a trigger's output, so add a Set Fields step (`nodes.set`) after it, as the example above does.
-- `tamtree eval run` is a different thing. The test kit checks that a workflow works; evaluations score how good its answers are, and decide whether a version may go live. You want both.
+- `tamtree eval run` is a different thing. The test kit checks that a workflow works; evaluations score how good its answers are, and decide whether a version may go live.
 
 ## Next
 

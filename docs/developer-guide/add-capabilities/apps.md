@@ -26,14 +26,12 @@ The difference from a Code step is where the code lives:
 | Where it runs | the workspace's runtime pod | its own pod, one per pinned version |
 | Versions | the workflow's version | `app@version`, chosen by the step |
 
-Use a Code step for a few lines of glue. Use an App when the code has dependencies, tests, a repository and a review process: when it is software, not a snippet.
+Use a Code step for a few lines of glue. Use an App when the code has dependencies, tests, a repository and a review process.
 
 !!! note "Apps need an App Runtime"
     An App step needs an App Runtime set up for the workspace. That needs the workspace to be entitled to Apps, and a cluster that meets the minimum isolation level. Without one, the step refuses to run instead of falling back to a weaker sandbox. See [Self-hosting](../../self-hosting/index.md).
 
 ## How your function is called
-
-Most mistakes happen here, so read this first.
 
 ```python title="main.py"
 def price_order(items):
@@ -43,11 +41,9 @@ def price_order(items):
 Four rules:
 
 1. Callable functions are top-level functions in `main.py` (`main.js` for JavaScript), at the root of the published folder. The manifest names them by bare name, so they need a fixed home.
-2. Your function receives whichever of `items`, `inputs` and `variables` it declares, in that order. `def price_order(items)` is the usual case, and does not have to accept two arguments it ignores. Tamtree inspects a Python function to see what it asks for; a JavaScript function gets all three and ignores what it does not need.
+2. Your function receives whichever of `items`, `inputs` and `variables` it declares, by those exact parameter names, in that order; `def f(inputs)` gets only `inputs`. `def price_order(items)` is the usual case, and does not have to accept two arguments it ignores. Tamtree inspects a Python function to see what it asks for; a JavaScript function gets all three and ignores what it does not need.
 3. `items` arrive wrapped, as `{"json": {...}}`, the same shape a Code step sees. Your data is one level down, at `item["json"]`.
 4. What you return becomes the step's items. Return plain dicts; the step wraps them again on the way out. Returning `None` is an error.
-
-Rules 3 and 4 are the ones that catch people: you receive wrapped items and return plain dicts.
 
 ```python
 def greet(items):
@@ -87,11 +83,11 @@ Test data comes in two forms. `--item '{...}'` is one item's data, wrapped for y
 A failing App exits with `1`, prints what it managed to print, and then the error: the same two parts the run's page shows for a hosted failure.
 
 !!! warning "Three ways a local run differs from the hosted one"
-    **Packages are not installed.** A published App gets the dependencies Tamtree locked, built into its image; your laptop has no lockfile. So an App whose `tamtree.yaml` lists packages is refused locally, instead of failing with a confusing `ModuleNotFoundError`. Point `--site-packages` at a folder that already has them (your virtualenv's `site-packages` works), or publish and let the build install them. `--site-packages` is for Python; a JavaScript App with dependencies has to be published.
+    Packages are not installed. A published App gets the dependencies Tamtree locked, built into its image; your laptop has no lockfile. So an App whose `tamtree.yaml` lists packages is refused locally, instead of failing with a confusing `ModuleNotFoundError`. Point `--site-packages` at a folder that already has them (your virtualenv's `site-packages` works), or publish and let the build install them. `--site-packages` is for Python; a JavaScript App with dependencies has to be published.
 
-    **Network access is your machine's**, not the workspace's allowlist. `--no-network` turns network access off, the strictest a local run can be.
+    Network access is your machine's, not the workspace's allowlist (see below). `--no-network` turns network access off, the strictest a local run can be.
 
-    **The sandbox is your computer's.** Where the operating system has no namespaces, as on macOS, the sandbox is weaker, exactly as on a self-hosted worker. A local run matches the calling rules and your code, not the isolation.
+    The sandbox is your computer's. Where the operating system has no namespaces, as on macOS, the sandbox is weaker, exactly as on a self-hosted worker. A local run matches the calling rules and your code, not the isolation.
 
 ## Publish an App
 
@@ -105,6 +101,7 @@ my-app/
 
 ```python title="main.py"
 def greet(items):
+    # the smallest possible App: one fixed item out for each item in
     return [{"name": "Prasad", "greeting": "hello"} for _ in items]
 ```
 
@@ -142,7 +139,7 @@ Tamtree resolves dependencies before the build, and installs them from a lockfil
 tamtree login https://tamtree.example.com --context prod
 ```
 
-The key needs `read:apps` and `publish:app`. Creating an App also needs `admin`: adding a new App is a decision a person should make, so a key that only publishes cannot create a second App to publish into.
+`login` asks for the API key, or takes it from `--key` or `$TAMTREE_API_KEY`. The key needs `read:apps` and `publish:app`. Creating an App also needs `admin`: adding a new App is a decision a person should make, so a key that only publishes cannot create a second App to publish into.
 
 ### 3. Create the App
 
@@ -173,7 +170,7 @@ Without `--wait`, the command returns as soon as the version is recorded. Builds
 
 ### 5. Add an App step to a workflow
 
-In the editor, add an App step and pick your App, its version and the function. In a workflow file it looks like this:
+In the editor, add an App step and pick your App, its version and the function. If you keep workflows as files, the step looks like this, and you send it with `tamtree push` ([Config as code](../connect/config-as-code.md)):
 
 ```json
 {
@@ -207,7 +204,7 @@ Run the workflow. The step's items are what your function returned:
 tamtree app publish <app-id> ./my-app --entrypoint greet --wait
 ```
 
-Then change the step to the new version. Publishing alone changes nothing that is running; that is the point of pinning. A merge to main can publish v7 while every workflow keeps running v6 until someone changes the pin.
+Then change the step to the new version, and publish the workflow so its trigger uses the new pin. Publishing the App alone changes nothing that is running. A merge to main can publish v7 while every workflow keeps running v6 until someone changes the pin.
 
 Both versions can run side by side. Each pinned version gets its own Deployment, Service and NetworkPolicy.
 
@@ -234,11 +231,11 @@ Files under `.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, `build` and 
 
 ## How an App is isolated
 
-An App runs in its own pod, as a non-root user, with all Linux capabilities dropped, a read-only root filesystem, a seccomp profile, and a NetworkPolicy that only lets in its own workspace's runtime pod. The workspace runtime passes calls on; your code never talks to the engine directly.
+An App runs in its own pod, as a non-root user, with all Linux capabilities dropped, a read-only root filesystem, a seccomp profile, and a NetworkPolicy that only lets in its own workspace's runtime pod. Calls out to the internet follow the workspace's code allowlist, set under **Settings → Code security** ([Settings](../../user-guide/workspace/settings.md#code-security)), as for Code steps. The workspace runtime passes calls on; your code never talks to the engine directly.
 
-Inside the pod, the App runs under the same sandbox a Code step uses. One path runs both kinds of code, written in two places. An App is not trusted more because it was published.
+Inside the pod, the App runs under the same sandbox a Code step uses. An App is not trusted more because it was published.
 
-That is the same code, not a copy. The sandbox, `run_code` and the calling rules are one published package, `tamtree-exec`, built on the Python standard library only. The App pod installs it, the server's Code step imports it, and `tamtree app run` uses it on your machine, so a fix to the sandbox reaches all three at once.
+The sandbox, `run_code` and the calling rules are one published package, `tamtree-exec`, built on the Python standard library only. The App pod installs it, the server's Code step imports it, and `tamtree app run` uses it on your machine, so a fix to the sandbox reaches all three at once.
 
 ## Next
 

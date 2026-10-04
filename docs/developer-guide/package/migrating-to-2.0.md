@@ -1,12 +1,14 @@
 # Migrating to contracts 2.0
 
-*For: anyone with a plugin built against contracts 1.x, and operators upgrading
-an instance that loads one. · Assumes: your plugin works today.*
+Update a plugin built for contracts 1.x so it loads on a Tamtree that requires contracts 2.0.
+
+!!! info "Before you start"
+    For anyone with a plugin built against contracts 1.x, and operators upgrading an instance that loads one. Your plugin should work today. Takes about 30 minutes.
 
 Contracts 2.0 is the first incompatible release of the plugin contract. It
-comes from the SDK separation (D17): the contract moved out of the kernel into
+comes from separating the SDK from the kernel: the contract moved out of the kernel into
 its own published package, **`tamtree-plugin-sdk`**, and it got narrower on the
-way. A 1.x plugin is **refused at boot**, with both version numbers named, until
+way. A 1.x plugin is refused at boot, with both version numbers named, until
 it is migrated. Nothing loads half-migrated.
 
 Most plugins need four mechanical changes and nothing else.
@@ -123,8 +125,8 @@ The full list, with the reasoning for each, is the 2.0.0 entry in
 
 ## See also
 
-- [Code plugins](plugins.md) — the walkthrough, written for 2.0.
-- [Extension contracts](extension-contracts.md) — every family, its Protocol
+- [Code plugins](plugins.md): the walkthrough, written for 2.0.
+- [Extension contracts](extension-contracts.md): every family, its Protocol
   and its contract base.
-- [Versioning and compatibility](versioning.md) — how the contract
+- [Versioning and compatibility](versioning.md): how the contract
   version works.

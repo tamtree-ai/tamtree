@@ -513,3 +513,62 @@ async def test_an_unchanged_source_re_syncs_cleanly(
     for _ in range(2):
         async with _tx(app_engine, ws) as conn:
             await import_workspace(conn, ws, registry, _source_snapshot(_SOURCE_SPEC))
+
+
+async def test_a_role_backed_model_binds_to_each_workspace_s_own_connection(
+    ws_app: FastAPI, app_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A Bedrock model that signs in through a shared AWS role connection
+    exports the connection's *name*, and an import binds it to the target
+    workspace's connection of that name: never a copied secret, never the
+    source workspace's row, and the connection itself is left as it was."""
+    ws_a, _ = await _register(ws_app, admin_engine, "role-a")
+    ws_b, _ = await _register(ws_app, admin_engine, "role-b")
+    connections: dict[str, str] = {}
+    for ws in (ws_a, ws_b):
+        connections[ws] = str(uuid.uuid4())
+        async with _tx(app_engine, ws) as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO credentials (id, workspace_id, name, type, data_enc)"
+                    " VALUES (:id, :ws, 'aws-prod', 'aws_role', :data)"
+                ),
+                {"id": connections[ws], "ws": ws, "data": b"sealed"},
+            )
+    snapshot = {
+        "models/bedrock-haiku.yaml": _env(
+            "ModelProfile",
+            "bedrock-haiku",
+            {
+                "provider": "bedrock",
+                "model": "us.anthropic.claude-haiku-4-5",
+                "params": {"aws_region_name": "eu-west-1"},
+                "is_default": False,
+                "credential": "aws-prod",
+            },
+        )
+    }
+
+    async with _tx(app_engine, ws_a) as conn:
+        await import_workspace(conn, ws_a, registry, snapshot)
+    async with _tx(app_engine, ws_a) as conn:
+        export_a = await export_workspace(conn, registry)
+    assert yaml.safe_load(export_a["models/bedrock-haiku.yaml"])["spec"]["credential"] == (
+        "aws-prod"
+    )
+
+    async with _tx(app_engine, ws_b) as conn:
+        await import_workspace(conn, ws_b, registry, export_a)
+    async with _tx(app_engine, ws_b) as conn:
+        bound = (
+            await conn.execute(
+                text(
+                    "SELECT p.credential_id, c.type, c.data_enc FROM model_profiles p"
+                    " JOIN credentials c ON c.id = p.credential_id"
+                    " WHERE p.name = 'bedrock-haiku'"
+                )
+            )
+        ).one()
+        assert await export_workspace(conn, registry) == export_a
+    assert str(bound.credential_id) == connections[ws_b]
+    assert (bound.type, bytes(bound.data_enc)) == ("aws_role", b"sealed")

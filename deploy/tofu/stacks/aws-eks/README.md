@@ -88,13 +88,14 @@ Every one of these is a variable with the reasoning at its definition.
 `tofu destroy` will **not** work first time, and that is intentional:
 
 ```sh
-# RDS refuses to be deleted while deletion protection is on.
-tofu apply -var db_deletion_protection=false
+# RDS refuses to be deleted while deletion protection is on, and
+# s3 refuses to be deleted while it holds objects. Pass both variables together:
+# a second apply with only one of them turns the other guard back on.
+tofu apply -var db_deletion_protection=false -var bucket_force_destroy=true
 
-# S3 refuses to be deleted while it holds objects.
-tofu apply -var bucket_force_destroy=true
-
-tofu destroy
+# Remove the ingress controller first so its load balancer does not outlive the network.
+tofu destroy -target=helm_release.ingress_nginx
+tofu destroy -var db_deletion_protection=false -var bucket_force_destroy=true
 ```
 
 Both defaults exist because the alternative is a stack where a mistyped

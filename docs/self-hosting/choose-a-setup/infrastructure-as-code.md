@@ -3,7 +3,7 @@
 Build a running Tamtree in a fresh cloud account with one of four OpenTofu stacks, then keep it upgraded and tear it down safely. Two stacks build a single server; two build a managed Kubernetes cluster with managed databases and storage.
 
 !!! info "Before you start"
-    For operators who manage infrastructure with OpenTofu or Terraform. You need a cloud account, its command-line tool signed in, a domain, and [OpenTofu](https://opentofu.org) installed. A single-server stack takes about 30 minutes; a Kubernetes stack about an hour, most of it waiting for the cloud.
+    For operators who manage infrastructure with OpenTofu or Terraform. You need a cloud account with an API token or a signed-in command-line tool, a domain, and [OpenTofu](https://opentofu.org) installed. A single-server stack takes about 30 minutes; a Kubernetes stack about an hour, most of it waiting for the cloud.
 
 ## Pick a stack
 
@@ -14,7 +14,10 @@ Build a running Tamtree in a fresh cloud account with one of four OpenTofu stack
 | [`aws-eks`](#aws-eks) | Kubernetes | RDS, ElastiCache, S3 |
 | [`gcp-gke`](#gcp-gke) | Kubernetes | Cloud SQL, Memorystore, GCS |
 
-Choose by size, using the bands in [Sizing](../size-and-cost/sizing.md). One server carries a team comfortably. Kubernetes starts to pay for itself when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
+Choose by size, using the bands in [Sizing](../size-and-cost/sizing.md). One server carries a team. Kubernetes starts to pay for itself when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
+
+!!! note "Not yet applied against a real cloud"
+    CI checks every stack for consistency (see [What CI checks](#what-ci-checks-and-what-it-cannot)), but no stack in this repository has been applied against a live cloud API yet. Read your first `plan` before you apply it.
 
 ??? note "Why OpenTofu and not Terraform"
     Terraform 1.6 and later is licensed BUSL-1.1, which Tamtree's licence policy forbids, and the licence audit fails on it. Terraform 1.5.7 and earlier is MPL-2.0 but no longer gets security patches. OpenTofu is MPL-2.0, maintained, and runs this HCL unchanged.
@@ -31,7 +34,7 @@ The stacks generate the root key, the JWT secret, the database role passwords, t
     - **Treat the state like a password vault,** and decide on purpose who can read the backend.
     - **Save the root key somewhere else too:** `tofu output -raw root_key`. Without it, the credentials stored in a restored backup cannot be read. The same goes for the restic password on the single-server stacks.
 
-The single-server stacks have one more exposure. Secrets reach the server as cloud-init user data, which most providers keep readable from the instance metadata service for the life of the server. Anything on that server that can reach `169.254.169.254` can read your root key. If that is not acceptable, use a Kubernetes stack with a real secret manager and `secrets.existingSecret`.
+The single-server stacks have one more exposure. Secrets reach the server as cloud-init user data, which most providers keep readable from the instance metadata service for the life of the server. Anything on that server that can reach `169.254.169.254` can read your root key. If that is not acceptable, use a Kubernetes stack and keep the secrets in a secret manager, passed to the chart with `secrets.existingSecret` (see [Running on Kubernetes](kubernetes.md)).
 
 ## Sign in to your provider
 
@@ -52,7 +55,7 @@ aws sso login --profile my-profile
 gcloud auth application-default login
 ```
 
-A token saved in a file ends up in backups, in screen shares and, sooner or later, in a repository. That is why `.gitignore` excludes `*.tfvars`, keeping only `*.tfvars.example` in Git.
+A token saved in a file tends to end up in a backup or a repository. That is why `.gitignore` excludes `*.tfvars`, keeping only `*.tfvars.example` in Git.
 
 ## The single-server stacks
 
@@ -70,7 +73,7 @@ tofu init && tofu plan && tofu apply
 It creates:
 
 - a `cpx31` server, with 4 vCPU and 8 GB (the team size);
-- a 40 GB volume mounted at `/var/lib/docker`, so images and the database do not share the root disk, protected with `prevent_destroy` so rebuilding the server never deletes the database;
+- a 40 GB volume mounted at `/var/lib/docker`, so images, Docker volumes and the database do not share the root disk, protected with `prevent_destroy` so rebuilding the server never deletes the database;
 - a cloud firewall;
 - a first boot that clones the repository, generates every secret, and starts the production Compose setup behind Caddy.
 
@@ -87,10 +90,8 @@ tofu init && tofu plan && tofu apply
 
 It builds the same kind of server, with two extra settings:
 
-- **`use_managed_pg`** replaces the Postgres container with a managed cluster. Temporal's two databases move with it, because on this tier they cannot sit on a separate instance, and the bundled Postgres is removed from the server.
+- **`use_managed_pg`** replaces the Postgres container with a managed cluster. Temporal's two databases move to the same cluster, because a second cluster would double the bill, and the bundled Postgres is removed from the server.
 - **`use_spaces_backup`** creates a private Spaces bucket with versioning turned on and sends restic backups to it. Spaces keys are separate from the API token; create them under **API → Spaces Keys**.
-
-It uses a reserved IP address, which you can create and point DNS at before the server exists. On Hetzner the address exists only after `apply`.
 
 ## The Kubernetes stacks
 
@@ -147,7 +148,7 @@ It creates:
 
 **One zone by default, to save money.** GKE charges a flat $0.10 an hour per cluster whatever its layout. Its free tier, $74.40 a month in credits per billing account, covers zonal and Autopilot clusters only. A regional cluster (`regional = true`) therefore pays the full fee of about $73 a month that a first zonal cluster does not, and also multiplies `node_count` by the number of zones in the region. [What it costs](../size-and-cost/costs.md) prices both.
 
-**The object storage here uses a key.** Tamtree talks to object storage over the S3 protocol, with `boto3` as its only client. GCS is reached through its S3-compatible XML API, which accepts HMAC keys, and Workload Identity issues OAuth tokens that `boto3` cannot send. The stack creates one HMAC key limited to a single bucket and says so in its outputs. Workload Identity is still turned on and bound, because other services you add later will want it, and turning it on afterwards means recreating the node pools. Finding 31 in [Deployment review](../../contributing/ship-it/deployment-review.md) has the details.
+**The object storage here uses a key.** Tamtree talks to object storage over the S3 protocol, with `boto3` as its only client. GCS is reached through its S3-compatible XML API, which accepts HMAC keys, and Workload Identity issues OAuth tokens that `boto3` cannot send. The stack creates one HMAC key limited to a single bucket and says so in its outputs. Workload Identity is still turned on and bound, because other services you add later will want it, and turning it on afterwards means recreating the node pools. The contributor notes have the full account, as finding 31 in [Deployment review](../../contributing/ship-it/deployment-review.md).
 
 ### The first apply may take two steps
 
@@ -171,16 +172,16 @@ Both Kubernetes stacks take a `temporal_mode`:
 | `bundled` | The Tamtree chart's single-container Temporal | An afternoon's evaluation |
 | `cloud` | Refused when you run `plan` | Nothing yet |
 
-`cloud` is refused because Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither: it connects with an address, a namespace and a data converter, and no setting passes a credential. A cluster built that way would look healthy while every worker failed to connect, and the failure would look like a network problem. Refusing at `plan` time tells you in five minutes. Supporting Temporal Cloud needs a change in Tamtree itself.
+`cloud` is refused because Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither: it connects with an address, a namespace and a data converter, and no setting passes a credential. A cluster built that way would look healthy while every worker failed to connect, and the failure would look like a network problem. Refusing at `plan` time means you find out before anything is built. Supporting Temporal Cloud needs a change in Tamtree itself.
 
 `self_hosted` puts two more databases on your managed Postgres, `temporal` and `temporal_visibility`. Temporal creates and migrates their schemas. They grow faster than Tamtree's own database (5.76 MB per 1,000 runs, measured in [Sizing](../size-and-cost/sizing.md)), so a backup that dumps only `tamtree` does not include your run history. See [Backup and restore](../keep-it-running/backup-restore.md).
 
 !!! warning "Choose the shard count once"
-    `temporal_num_history_shards` is fixed when the cluster is created. Changing it on a live cluster breaks task routing, and the only way out is a new cluster and a replay. The default, 512, suits every size these stacks build.
+    `temporal_num_history_shards` is fixed when the cluster is created. Changing it on a live cluster breaks task routing, and the only way out is a new Temporal cluster, with your workflow history moved across to it. The default, 512, suits every size these stacks build.
 
 ## Store the state remotely
 
-The stacks ship with no backend block, so state stays on your machine by default. That keeps the first apply simple, since you do not need a bucket before you start, but move it before you rely on the deployment.
+The stacks ship with no backend block, so state stays on your machine by default. That keeps the first apply simple, since you do not need a bucket before you start, but move it before you rely on the deployment. After adding a backend block, run `tofu init -migrate-state` to copy the local state into it.
 
 An S3-compatible backend works with AWS S3, Cloudflare R2, MinIO, Hetzner Object Storage and others:
 
@@ -228,11 +229,11 @@ tofu providers lock -platform=darwin_arm64 \
                     -platform=linux_arm64       # every platform your team uses
 ```
 
-Use the second form on a team with mixed machines. A lockfile made on one architecture makes `init` fail on another, and the error looks like a broken lockfile when it is only an incomplete one.
+Use the second form on a team with mixed machines. A lockfile made on one architecture makes `init` fail on another, because it lacks the checksums for the other platforms.
 
 ## Upgrade
 
-An upgrade is a change to a version variable, then a plan and an apply. Because everything is pinned, there is no special procedure.
+On the Kubernetes stacks, an upgrade is a change to a version variable, then a plan and an apply. Because everything is pinned, there is no special procedure.
 
 ```sh
 # Application: chart and image move together on a release.
@@ -244,7 +245,7 @@ Read the plan before you apply. Some changes replace a resource instead of updat
 
 | Change | What happens |
 |---|---|
-| `chart_version`, `image_tag` | A rolling update. Migrations and `provision-roles` run as chart hooks. |
+| `chart_version`, `image_tag` | A rolling update. Migrations and `provision-roles` run as chart hooks, jobs the chart runs before the new version starts. |
 | `kubernetes_version` | The control plane, then the nodes. Move one minor version at a time. |
 | `postgres_version`, major | An in-place major upgrade or a replacement. **Take a snapshot first.** |
 | `node_machine_type` / `node_instance_types` | Replaces the node pool. Pods move to the new nodes; PodDisruptionBudgets keep it orderly. |
@@ -255,40 +256,30 @@ The chart handles Tamtree's own order inside the release: migrations, then `prov
 
 ## Tear down
 
-Neither Kubernetes stack can be destroyed in one step. Two guards stop it, so that a mistyped workspace name cannot delete a production database:
+Neither Kubernetes stack can be destroyed in one step. Two guards stop it, so that running `destroy` in the wrong OpenTofu workspace cannot delete a production database:
 
 - `db_deletion_protection` (on by default) refuses to delete the database;
 - `bucket_force_destroy` (off by default) stops OpenTofu from emptying the object storage bucket, so destroying a bucket with files in it fails.
 
-Turn both off, then destroy:
+Turn both off in one apply, remove the ingress controller, then destroy. The commands are the same for `aws-eks` and `gcp-gke`:
 
 ```sh
-# aws-eks
-tofu apply -var db_deletion_protection=false
-tofu apply -var bucket_force_destroy=true
-tofu destroy
-
-# gcp-gke
-tofu apply -var db_deletion_protection=false
-tofu apply -var bucket_force_destroy=true
-tofu destroy
+tofu apply -var db_deletion_protection=false -var bucket_force_destroy=true
+tofu destroy -target=helm_release.ingress_nginx
+tofu destroy -var db_deletion_protection=false -var bucket_force_destroy=true
 ```
 
-Two things often survive a destroy:
+Pass both variables together each time. A second `apply` with only one of them sets the other back to its default and turns its guard on again.
 
-- **A load balancer,** if the Service that created it was removed after the network it depended on. Delete the `ingress-nginx` release first.
-- **On GCP, the private services peering,** which cannot release its reserved range until the Cloud SQL instance is fully gone.
+Removing `ingress-nginx` first stops its load balancer outliving the destroy, which happens when the Service that created it is removed after the network it depended on. On GCP, `destroy` can also wait on the private services peering, which cannot release its reserved range until the Cloud SQL instance is fully gone.
 
-On Hetzner, the volume's `prevent_destroy` stops a destroy until you remove it from the configuration. That is the guard doing its job.
+On Hetzner, the volume's `prevent_destroy` stops a destroy. To delete the volume on purpose, remove the `prevent_destroy = true` line from the volume's `lifecycle` block in `deploy/tofu/stacks/hetzner-single-vm/main.tf` first.
 
 ## What CI checks, and what it cannot
 
 CI runs `tofu fmt -check`, `init -backend=false`, `validate` and `tflint` on every module and stack, and renders the chart values each Kubernetes stack produces against the real chart. CI never holds cloud credentials, so `plan` and `apply` are yours to run, in your own account.
 
-Validation proves the configuration is consistent and that every argument and module input exists. It cannot prove that a machine type is offered in your region, that an API is turned on, that your quota allows the node pool, or that a provider behaves the way its schema says. Those problems appear at `plan`, so run one and read it before you apply.
-
-!!! warning "Not yet applied against a real cloud"
-    No stack in this repository has been applied against a live cloud API. Read your first `plan` with that in mind.
+Validation proves the configuration is consistent and that every argument and module input exists. It cannot prove that a machine type is offered in your region, that an API is turned on, that your quota allows the node pool, or that a provider behaves the way its schema says. Those problems appear at `plan`, so run one and read it before you apply. No stack has yet been applied against a live cloud API.
 
 ## Next
 

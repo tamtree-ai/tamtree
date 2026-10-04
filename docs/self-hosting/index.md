@@ -104,7 +104,7 @@ The bundled `temporalio/auto-setup` container is for development: one process th
 
 In production, run a real Temporal cluster:
 
-- Use the [official Temporal Helm chart](https://github.com/temporalio/helm-charts), or Temporal Cloud, with its own Postgres or Cassandra. Temporal writes a lot of history and must be kept apart from the app's database.
+- Use the [official Temporal Helm chart](https://github.com/temporalio/helm-charts), with its own Postgres or Cassandra. Temporal writes a lot of history and must be kept apart from the app's database. Temporal Cloud does not work yet: it requires mTLS or an API key, and Tamtree's Temporal client supports neither.
 - Point `TAMTREE_TEMPORAL_ADDRESS` at its frontend service, and set `temporal.enabled=false` in the Helm values.
 - The `temporal-namespaces` setup job creates the two namespaces, `tamtree-runs` and `tamtree-system`. Make sure they exist with the retention you want.
 

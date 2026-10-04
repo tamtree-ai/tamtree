@@ -15,7 +15,5 @@ contributing/ship-it/gates.md
 contributing/ship-it/releasing.md
 contributing/ship-it/testing-cloud-functions.md
 self-hosting/advanced/saas-reference.md
-self-hosting/keep-it-running/backup-restore.md
-self-hosting/keep-it-running/monitoring.md
 self-hosting/size-and-cost/costs.md
 self-hosting/size-and-cost/sizing.md

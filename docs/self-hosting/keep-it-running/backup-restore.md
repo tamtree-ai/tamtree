@@ -1,21 +1,21 @@
 # Backup and restore
 
-A backup that has never been restored is not a backup. This page tells you how
-to take one, how to put it back, and what it does not cover.
+Back up a Tamtree server every night, restore it when you need to, and know what the backup leaves out.
 
-The mechanism is one sidecar container: `pg_dump` for both databases, then
-[restic](https://restic.net/) to an encrypted, deduplicated repository that
-lives somewhere other than this machine.
+!!! info "Before you start"
+    For operators running Tamtree with Docker Compose. You need somewhere off the server to keep backups: an S3-compatible bucket, an SFTP server, or a disk mounted from another machine. About 20 minutes to set up; plan an hour for your first practice restore.
 
-!!! warning ""Both databases" means Temporal's too — check yours does"
-    Temporal keeps its own `temporal` and `temporal_visibility` databases, and
-    they grow **faster than the application's own** (5.76 MB per 1 000 runs
-    against 1.96 — [Sizing](../size-and-cost/sizing.md)). A backup that dumps only `tamtree` is
-    not backing up your run history.
+## How it works
 
-    This matters most on the managed-database paths, where Temporal's databases
-    sit on the same managed instance and are covered by the provider's PITR
-    rather than by this sidecar — see [Infrastructure as code](../choose-a-setup/infrastructure-as-code.md).
+One container, the backup sidecar, runs next to Tamtree. Every night it dumps the databases with `pg_dump`, then sends the dumps and any locally stored files to [restic](https://restic.net/), a backup tool that encrypts the data and stores each piece only once. The restic repository lives somewhere other than this server.
+
+```mermaid
+flowchart LR
+    A[("tamtree database")] --> D["backup sidecar<br/>pg_dump, 03:00 daily"]
+    T[("temporal database")] --> D
+    F["files in a file:// store"] --> D
+    D --> R[("restic repository<br/>off the server, encrypted")]
+```
 
 ```sh
 cd deploy/docker
@@ -25,97 +25,77 @@ docker compose --profile backup up -d                          # nightly
 docker compose --profile backup run --rm backup backup.sh      # now
 ```
 
-## Setting it up
+The schedule is `0 3 * * *` (03:00 every day) unless you set `BACKUP_CRON`. restic keeps 7 daily, 4 weekly and 6 monthly snapshots; change that with `BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY` and `BACKUP_KEEP_MONTHLY`.
 
-Two things must be true before the first run, and both are easy to get wrong in
-a way that only shows up when you need the backup.
+## Set it up
 
-**The repository must not be on this machine.** A backup on the same disk as the
-database protects you from `DROP TABLE` and from nothing else. Set
-`RESTIC_REPOSITORY` to an S3-compatible bucket, an SFTP target, or a mounted
-volume from another host:
+Get two things right before the first run. Both fail in a way you only notice when you need the backup.
 
-```sh
-RESTIC_REPOSITORY=s3:https://s3.us-east-1.amazonaws.com/my-tamtree-backups
-AWS_ACCESS_KEY_ID=…
-AWS_SECRET_ACCESS_KEY=…
-```
+1. **Put the repository off this server.** A backup on the same disk as the database protects you from a dropped table and nothing else. Set `RESTIC_REPOSITORY` to an S3-compatible bucket, an SFTP target, or a volume mounted from another machine. Compose refuses to start the sidecar without it.
 
-**Keep a copy of `secrets/restic_password.txt` somewhere else.** It encrypts the
-repository. Without it the backups are unreadable — which is the one failure a
-backup system must not have. `./secrets/init.sh` generates it; where you put the
-second copy is your call, but "on the machine being backed up" is not an answer.
+    ```sh
+    RESTIC_REPOSITORY=s3:https://s3.us-east-1.amazonaws.com/my-tamtree-backups
+    AWS_ACCESS_KEY_ID=…
+    AWS_SECRET_ACCESS_KEY=…
+    ```
+
+2. **Keep a copy of `secrets/restic_password.txt` somewhere else.** It is the key that encrypts the repository, and without it every backup is unreadable. `./secrets/init.sh` generates it. Keep the second copy anywhere except the server being backed up.
 
 ## What is backed up
 
-| | Covered | Notes |
+| | Backed up | Notes |
 |---|---|---|
-| App database | **Yes** | `pg_dump -Fc`, taken as the **owner** role |
-| Temporal database | **Yes** | in-flight workflow state; without it a restore has data but no running work |
-| Object store (`file://`) | **Yes** | the volume, mounted read-only into the sidecar |
-| Object store (`s3://`) | **No** | use your provider's versioning/replication — see below |
-| Cluster roles and passwords | **No** | not in a dump; recreated by `provision-roles` |
-| Redis | **No, deliberately** | see below |
-| `secrets/*.txt` | **No** | back these up separately, by hand, somewhere else |
+| Tamtree's database | Yes | `pg_dump -Fc`, taken as the database owner |
+| Temporal's `temporal` database | Yes | the state of runs in progress; without it a restore has your data but no running work |
+| Temporal's `temporal_visibility` database | No | the sidecar dumps `temporal` only |
+| Files in a `file://` object store | Yes | the volume, mounted read-only into the sidecar |
+| Files in an `s3://` object store | No | use your provider's versioning or replication |
+| Database logins and passwords | No | not in a dump; `provision-roles` recreates them |
+| Redis | No, on purpose | see below |
+| `secrets/*.txt` | No | copy these by hand to somewhere off the server |
 
-### Why Redis is not backed up
+Temporal's databases grow faster than Tamtree's own: 5.76 MB per 1,000 runs, against 1.96 MB (see [Sizing](../size-and-cost/sizing.md)). A backup that dumps only `tamtree` leaves out your run history.
 
-Redis is never the system of record here. It carries the live event stream —
-bounded, transport-only, with the durable copy in Postgres. Losing Redis costs
-you the tail of an in-progress live view, and nothing else. Restoring a stale
-Redis would be worse than starting empty, because it would replay events whose
-durable state has moved on.
+!!! warning "A failed Temporal dump does not fail the backup"
+    If the `temporal` dump fails, the sidecar logs `WARNING: Temporal dump failed` and carries on with the Tamtree dump alone. The backup still counts as a success. Check the sidecar's logs (`docker compose logs backup`) after the first runs and now and then afterwards.
 
-Do not "fix" this by adding Redis to the backup.
+With a managed database, such as `use_managed_pg` on the [DigitalOcean stack](../choose-a-setup/cloud-providers.md#use_managed_pg-a-managed-database), Temporal's databases sit on the same managed cluster. The provider's point-in-time recovery covers them, and the sidecar keeps dumping `tamtree` and `temporal` as well.
 
-### The dump is taken as the owner, and that matters
+??? note "Why Redis is left out"
+    Redis never holds the only copy of anything. It carries the live stream of run events, which is short and has its durable copy in Postgres. Losing Redis costs the end of a live view that was open at the time. Restoring an old Redis would be worse than starting empty, because it would replay events whose state in Postgres has moved on. Do not add Redis to the backup.
 
-Migration 0048 creates the `threads` schema owned by `tamtree_threads`, with no
-grant to the app or engine roles. A dump taken as a runtime role **succeeds and
-silently omits every conversation**.
+??? note "Why the dump runs as the owner"
+    The `threads` schema, where conversations are stored, belongs to the `tamtree_threads` login and is not visible to the app or engine logins. A dump taken as one of those logins succeeds and leaves out every conversation.
 
-`backup.sh` refuses to run as a runtime role, and then greps the dump's table of
-contents for the `threads` schema and for `plugin_set_revisions` before
-declaring success. Both are invisible until a restore, which is exactly why they
-are checked at backup time.
+    So `backup.sh` refuses to run with a runtime login, and before it reports success it checks that the dump contains the `threads` schema and the `plugin_set_revisions` table. Neither gap would show until a restore, so the backup checks for them.
 
-## RPO and RTO
+## How much you can lose, and how long a restore takes
 
-| Tier | Mechanism | RPO | RTO | Notes |
+The recovery point (RPO) is how much recent work a restore can lose. The recovery time (RTO) is how long it takes to be running again.
+
+| Setup | How | RPO | RTO | Notes |
 |---|---|---|---|---|
-| **Budget** (single VM) | this sidecar, nightly | **24 h** | ~1 h | restic encrypted, off-box target required |
-| **Mid** (managed Postgres) | provider PITR for both databases + restic for objects | **≤5 min** (DB), 24 h (objects unless the bucket is versioned) | provider-dependent, typically minutes | keep the sidecar running for objects only |
-| **Enterprise** (k8s + managed everything) | RDS/CloudSQL PITR + multi-AZ, S3 versioning + lifecycle, Temporal on its own PG with the same PITR | minutes | minutes–hours | reference configuration in the Terraform stacks |
+| One server | this sidecar, nightly | 24 hours | about 1 hour | restic encrypts; the repository must be off the server |
+| One server with managed Postgres | provider point-in-time recovery for both databases, restic for files | 5 minutes or less for the databases; 24 hours for files unless the bucket is versioned | depends on the provider, usually minutes | keep the sidecar running |
+| Kubernetes with managed services | RDS or Cloud SQL point-in-time recovery across zones, S3 versioning and lifecycle rules, Temporal on its own Postgres with the same recovery | minutes | minutes to hours | the [OpenTofu stacks](../choose-a-setup/infrastructure-as-code.md) set this up |
 
-!!! warning "The RTO column is an estimate, not a measurement"
-    The restore path has been exercised end to end, but on a small dataset. How
-    long *your* restore takes is dominated by dump size and network throughput
-    to the repository, neither of which generalises. Measure it on your own data
-    — that is what the restore drill below is for — and replace this number with
-    what you observe.
+!!! warning "The restore times are estimates"
+    The restore has been tested end to end, but on a small dataset. Your restore time depends mostly on the size of the dumps and how fast you can download from the repository. Measure it with a [restore drill](#practise-restoring) on your own data, and use that number instead.
 
-### The consistency window, stated honestly
+### The databases are not dumped at the same instant
 
-Nightly logical dumps of two databases plus a directory of files are **not** an
-atomic snapshot. The app database and the Temporal database are dumped seconds
-apart, and objects later still.
+Nightly dumps of two databases and a folder of files do not form one consistent snapshot. Tamtree's database and Temporal's are dumped seconds apart, and the files later still.
 
-A restore can therefore land in a state where Temporal wants to replay an
-activity whose app-database effects are older than the workflow expects. What
-protects you:
+After a restore, Temporal may therefore retry a step whose effects in Tamtree's database are older than it expects. Two things limit the damage:
 
-- **Idempotency keys** (24 h TTL) mean a replayed side-effecting tool call
-  deduplicates rather than repeating.
-- **Restoring to a quiet hour** shrinks the window to near-nothing.
-- **The honest RPO is 24 hours** on the budget tier. This is not PITR and does
-  not pretend to be.
+- **Idempotency keys** last 24 hours, so a retried tool call that changes something outside Tamtree is recognised and not repeated.
+- **Backing up at a quiet hour** makes the gap close to nothing.
 
-If you need a tighter window than "last night", you need continuous archiving,
-not a bigger cron schedule — see WAL-G below.
+On a single server the RPO really is 24 hours; this is not point-in-time recovery. If you need less than "last night", a more frequent schedule will not get you there; you need continuous archiving. See [Continuous archiving with WAL-G](#continuous-archiving-with-wal-g).
 
-## Restoring
+## Restore
 
-Stop the application first. The restore rewrites the databases underneath it.
+The restore deletes the databases and recreates them, so stop the application first.
 
 ```sh
 cd deploy/docker
@@ -127,62 +107,42 @@ docker compose run --rm provision-roles      # roles are NOT in the dump
 docker compose up -d --wait
 ```
 
-`restore.sh --snapshot <id>` restores a specific snapshot;
-`docker compose --profile backup run --rm backup restic snapshots` lists them.
+`restore.sh` restores the latest snapshot. To pick another, list them with `docker compose --profile backup run --rm backup restic snapshots` and pass `restore.sh --snapshot <id>`.
 
-The script recreates each target database empty and restores into it. It does
-not use `pg_restore --clean`, because Postgres refuses to drop a partition's
-inherited primary key — every partitioned table would emit errors that
-`pg_restore` counts and exits non-zero on, and tolerating those means tolerating
-real errors too.
+The script:
 
-### After a restore, check four things
+1. drops each target database and creates it again, empty;
+2. restores Tamtree's database, then Temporal's if the snapshot has it;
+3. copies back any `file://` files and gives them to the app's user;
+4. runs the database migrations, so a backup from the previous release restores into the current one.
 
-1. **Serve a request.** Run `scripts/deploy_smoke.py` against it. A restore that
-   has not served a request has not been tested.
-2. **Roles exist.** `provision-roles` is not optional — cluster roles live
-   outside the dump, and a production boot refuses a superuser runtime URL.
-3. **The plugin set.** A restored instance claims the *source* instance's
-   desired plugin set, because `plugin_set_revisions` is instance-scoped state
-   that travels with the dump. If this image does not carry those plugins,
-   `tamtree plugin rollout` reports divergent until you rebuild or re-declare.
-   Stale `plugin_set_boot_reports` rows from the source's components are
-   harmless noise — they are overwritten at boot.
-4. **Partition coverage.** A restore re-runs the same two-month partition
-   bootstrap, so a dump whose rows fall outside the target's partitions will not
-   load until you create the matching ones. See
-   [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions).
+If the Temporal restore fails, the script logs a warning and carries on: your data is back but runs that were in progress are not.
 
-### Restoring onto a different machine
+??? note "Why it restores into an empty database"
+    `pg_restore --clean` into an existing database does not work here: Postgres refuses to drop a partition's inherited primary key, so every partitioned table reports errors and `pg_restore` exits with a failure. Ignoring those errors would also hide real ones. Restoring into an empty database avoids both problems.
 
-Everything above, plus: copy `secrets/` across (or generate new secrets and
-accept that credentials encrypted under the old `root_key` are unrecoverable),
-and remember that `TAMTREE_PUBLIC_URL` and `DOMAIN` describe the *new* host.
+### Check four things after a restore
 
-## Restore drills
+1. **It serves a request.** Run `scripts/deploy_smoke.py --base-url <your URL>` against it.
+2. **The logins exist.** `provision-roles` is required: database logins are not in the dump, and in production Tamtree refuses to start with a superuser login.
+3. **The plugin set.** A restored instance asks for the plugins the source instance was running, because the plugin set is stored in the database. If this image does not include those plugins, `tamtree plugin rollout` reports a mismatch until you rebuild the image or declare a new plugin set. Old `plugin_set_boot_reports` rows from the source instance are harmless; they are overwritten when each component starts.
+4. **The monthly partitions.** An older backup may end before the current month. Run the check in [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions) and confirm the current month and the next two exist.
 
-Quarterly, and after every major upgrade. A drill is not "check the snapshot
-exists" — it is a restore into a scratch environment, followed by a smoke run.
+### Restore onto a different machine
 
-CI runs a reduced version of this on every change: seed, back up, destroy,
-restore, and assert the seeded data came back (`restore-smoke`). That gate
-exists because the failure mode of a backup system is silence.
+Do everything above, and also:
 
-## WAL-G: the upgrade path, documented not shipped
+- Copy `secrets/` across. If you generate new secrets instead, credentials encrypted with the old root key cannot be recovered.
+- Set `TAMTREE_PUBLIC_URL` and `DOMAIN` for the new machine.
 
-When a 24-hour RPO is too wide, the answer is continuous WAL archiving —
-[WAL-G](https://github.com/wal-g/wal-g) is the usual choice for self-hosted
-Postgres. It ships base backups plus a continuous stream of WAL segments, giving
-point-in-time recovery to any moment within the retention window.
+## Practise restoring
 
-What it costs: a sidecar that must keep up with write volume, an archive that
-grows continuously rather than nightly, `archive_mode` and `archive_command` on
-the server, and a restore procedure with materially more moving parts. It is not
-a drop-in replacement for the nightly dump; it is a different operational
-posture.
+Restore into a scratch environment every three months and after every major upgrade, then run the smoke test against it. Checking that a snapshot exists is not enough.
 
-Tamtree does not ship it because the budget tier this shape targets is better
-served by a simple thing that works than by a sophisticated thing that is
-misconfigured. If you need PITR, you are probably at the point where managed
-Postgres with provider PITR is the better trade — no sidecar, and someone else
-carries the pager.
+CI runs a smaller version on every change (`restore-smoke`): it adds test data, backs up, deletes everything, restores, and checks the data came back.
+
+## Continuous archiving with WAL-G
+
+When losing up to 24 hours is too much, the answer is continuous archiving of the Postgres write-ahead log. [WAL-G](https://github.com/wal-g/wal-g) is the usual tool for self-hosted Postgres. It stores a base backup plus a constant stream of log segments, so you can restore to any moment within the retention period.
+
+Tamtree does not ship it. It needs a sidecar that keeps up with the write volume, an archive that grows all the time, `archive_mode` and `archive_command` set on the database server, and a restore with many more steps. For a single server, a simple backup that works is better than an advanced one that is set up wrong. If you need point-in-time recovery, a managed Postgres with the provider's recovery is usually the better choice: no sidecar, and someone else is on call for it.

@@ -253,6 +253,7 @@ nav:
       - Get set up: contributing/get-set-up.md
       - Find your way:
           - contributing/find-your-way/index.md
+          - How Tamtree works: contributing/find-your-way/how-tamtree-works.md
           - Repository map: contributing/find-your-way/repo-map.md
           - Where a change goes: contributing/find-your-way/where-a-change-goes.md
       - Deep dives:

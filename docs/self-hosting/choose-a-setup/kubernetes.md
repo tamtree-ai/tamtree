@@ -29,7 +29,7 @@ flowchart LR
 
 No cluster yet? [Infrastructure as code](infrastructure-as-code.md) builds one: the `aws-eks` and `gcp-gke` stacks create the cluster, the managed database, cache and object storage, and install this chart on top, already connected. This page is for when the cluster is yours and only the chart is Tamtree's.
 
-Before you choose Kubernetes, read [What it costs](../size-and-cost/costs.md). The checked minimum on EKS is about $285 a month, against about €13 for one server carrying the same team load, and the control plane plus one NAT gateway cost more than the computers running Tamtree. Kubernetes is worth that when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
+Before you choose Kubernetes, read [What it costs](../size-and-cost/costs.md). The checked minimum on EKS is about $288 a month, against about €13 for one server carrying the same team load, and the control plane plus one NAT gateway ($105.85) cost almost as much as the two machines running Tamtree ($119.72). Kubernetes is worth that when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
 
 ## Choose a size
 

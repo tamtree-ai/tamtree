@@ -14,6 +14,3 @@ contributing/ship-it/deployment-review.md
 contributing/ship-it/gates.md
 contributing/ship-it/releasing.md
 contributing/ship-it/testing-cloud-functions.md
-self-hosting/advanced/saas-reference.md
-self-hosting/size-and-cost/costs.md
-self-hosting/size-and-cost/sizing.md

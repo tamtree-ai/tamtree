@@ -1,84 +1,71 @@
-# Polling triggers
+# Checking for new data
 
-A **Poll for new data** trigger checks an HTTP endpoint on a schedule, works out
-which items are new since the last check, and starts one run for them. Use it to
-watch a feed, an API list endpoint, or any URL that returns JSON when the source
-can't call a webhook itself.
+Start a workflow when something new appears at a web address, for a source that cannot call a webhook itself.
 
-This page covers what is specific to polling. For the trigger catalog, ingress
-filters, and the *Trigger activity* health panel, see [Triggers](triggers.md).
+!!! info "Before you start"
+    For people who build workflows. Read [Triggers](triggers.md) first; it covers *Only start when* and the *Trigger activity* panel, which work the same here. Takes about 10 minutes.
+
+## What it is
+
+A Poll for new data trigger checks a web address on a schedule. Each time, it works out which items are new since the last check and starts a run for them. Use it to watch a feed, a list from another service, or any address that returns JSON.
+
+```mermaid
+flowchart LR
+    C["Every N minutes:<br/>fetch the address"] --> P["Pick out<br/>the list of items"]
+    P --> D{"Seen this<br/>item before?"}
+    D -- "yes" --> I["Ignore it"]
+    D -- "no" --> R["Start a run<br/>with the new items"]
+```
 
 ## How it works
 
-1. On activation, the trigger registers a schedule that fires every
-   *How often to check* minutes.
-2. Each fire fetches the *Address to check*, selects the item list, and compares
-   it against what it has already seen.
-3. Genuinely new items start a run — either **one run for all new items**
-   (batch) or **one run per item** — with the items as the flow's trigger input.
+1. When you turn the workflow on, the trigger starts checking every *How often to check* minutes.
+2. Each check fetches the *Address to check*, picks out the list of items, and compares it with the items it has already seen.
+3. New items start a run, either one run for all of them or one run for each, depending on *Start a run*. The new items are the data the first step receives.
 
-## Configuration
+## Settings
 
-| Field | Meaning |
+| Setting | What to enter |
 |---|---|
-| **Address to check** | The HTTP address fetched on each check. |
-| **How often to check** | Minutes between checks (subject to an instance minimum). |
-| **Where the items are** | An expression selecting the list of items, e.g. `{{ $json['items'] }}`. Leave empty to treat the whole response as one item; a top-level list becomes its elements. |
-| **Unique field** | The field on each item identifying "already seen" (default `id`). Items without it are keyed by a hash of their content. |
-| **Start a run** | *Once for all new items* (batch) or *Once per new item*. |
-| **Spread the check time** | Run each check at a random moment up to N seconds after it is due (max 300). Worth setting on a popular interval. |
-| **Only start when** (optional) | A condition each item must meet to start a run, e.g. `{{ $json['status'] == 'open' }}`. See [ingress filters](triggers.md#only-start-when-ingress-filters). |
-| **Fields this trigger sends** (optional) | A JSON Schema describing the items, so later steps can offer their fields before the first check. Not enforced. |
-| **Credentials** (optional) | HTTP auth resolved from the credential store — API key, basic auth, or bearer token. Only credential *references* are stored on the trigger, never secrets. |
+| Address to check | The web address to fetch each time. |
+| How often to check | Minutes between checks. Your instance sets a minimum. |
+| Where the items are | An [expression](../workflows/expressions.md) that picks out the list, such as `{{ $json['items'] }}`. Leave it empty to treat the whole response as one item; if the response is itself a list, each entry becomes an item. |
+| Unique field | The field that identifies an item, so Tamtree knows whether it has seen it before. The default is `id`. Items without it are identified by their whole content. |
+| Start a run | *Once for all new items*, or *Once per new item*. |
+| Spread the check time | Checks at a random moment up to N seconds after it is due, at most 300. Worth setting on a common interval. |
+| Only start when (optional) | A condition each item must meet to start a run, such as `{{ $json['status'] == 'open' }}`. See [Start only for some requests](triggers.md#start-only-for-some-requests). |
+| Fields this trigger sends (optional) | A description of the items, so later steps can offer their fields before the first check. Tamtree does not enforce it. |
+| Credentials (optional) | A saved API key, username and password, or bearer token, for addresses that need you to sign in. The trigger stores only which [credential](../../get-started/key-ideas.md#credential) to use, never the secret itself. |
 
-!!! note "Expression field access is subscript-only"
-    In *Where the items are*, reach a field with `{{ $json['items'] }}`, not
-    `{{ $json.items }}`.
+In *Where the items are*, read a field with `{{ $json['items'] }}`, not `{{ $json.items }}`.
 
-## First activation — no historical backfill
+## The first check starts nothing
 
-The **first** successful check *baselines* the feed: it records everything
-currently there as already seen and starts **nothing**. Only items that appear
-**after** activation start runs. Activating a trigger over an endpoint that
-already lists thousands of rows will not start thousands of runs.
+The first successful check after you turn the workflow on records everything already at the address as seen, and starts no runs. Only items that appear after that start runs. Turning on a trigger for an address that already lists thousands of rows does not start thousands of runs.
 
-## Deduplication
+## How it spots new items
 
-The trigger remembers the newest **5,000** item keys. A feed that turns over
-faster than that window may re-run an item it had forgotten — size the *Unique
-field* and check interval accordingly. There is no cursor/high-water mark for
-generic polling; dedupe is by remembered keys.
+The trigger remembers the most recent 5,000 items it has seen, by their unique field. If the address changes faster than that, an item that has dropped out of memory can start a run again. Choose the unique field and how often to check with that in mind.
 
-A single check that returns **more than 5,000 items** fails with an error
-recorded on the trigger: a response larger than the dedupe window cannot be
-tracked reliably, and processing it anyway would re-run forgotten items on
-every later check. Point *Where the items are* at a smaller (e.g. paginated
-or most-recent) listing instead.
+A single check that returns more than 5,000 items fails, and the error shows on the trigger. Tamtree cannot keep track of a list bigger than its memory, and processing it anyway would run forgotten items again on every later check. Point *Where the items are* at a smaller list instead, such as one page of results, or only the most recent items.
 
-An item dropped by *Only start when* still counts as **seen**. It has been
-looked at and decided about, so it is not looked at again — otherwise every
-later check would re-examine every item the filter had ever rejected, for as
-long as they stayed in the feed. A consequence worth knowing: widening a filter
-does not reach back for items it previously rejected. Only items that arrive
-after the change are judged by the new condition.
+An item that *Only start when* turned away still counts as seen, so it is not checked again. Otherwise every check would look again at every item the condition ever rejected, for as long as it stayed at the address. This means that if you widen the condition later, it will not go back for items it already rejected. Only items that arrive after the change are checked against the new condition.
 
-## Per-item mode limits
+## Limit on runs per check
 
-*Once per new item* starts at most **25 runs per check**; if a single check
-finds more, the overflow is folded into the 25th run so a burst never starts an
-unbounded number of runs.
+With *Once per new item*, one check starts at most 25 runs. If a check finds more new items than that, the extra items all go into the 25th run, so a sudden burst cannot start an unlimited number of runs.
 
 ## When a check fails
 
-A failed check (unreachable address, bad credentials, oversized response) is
-retried a few times and then **recorded on the trigger** — it never blocks other
-triggers, other workspaces, or the studio. The next interval tries again. Error
-messages are sanitized and never echo the address or any secret.
+When a check fails, for example because the address cannot be reached, the credentials are wrong or the response is too big, Tamtree tries again a few times and then shows the error on the trigger. A failed check never holds up other triggers, other workspaces or the app. The next check tries again as normal. Error messages never show the address or any secret.
 
 ## Limits and safety
 
-- Each workspace has a cap on how many polling triggers it may run and a minimum
-  check interval, so one busy trigger can't starve others.
-- Responses over the configured size cap are rejected.
-- Addresses are fetched through the same SSRF/egress policy as every other
-  outbound request.
+- Each workspace has a maximum number of Poll for new data triggers and a shortest allowed time between checks, so one busy trigger cannot crowd out others.
+- Responses above the size limit are rejected.
+- Tamtree applies the same rules about which addresses it may reach as it does for every other outgoing request.
+
+## Next
+
+- [Triggers](triggers.md) covers the other ways to start a workflow.
+- [Data between steps](../workflows/data-between-steps.md) shows how to work with the items a check produces.

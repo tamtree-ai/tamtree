@@ -1,80 +1,51 @@
-# MCP (client & server)
+# Tools and MCP servers
 
-Tamtree speaks the [Model Context Protocol](https://modelcontextprotocol.io) in
-both directions.
+Give your agents tools from an outside MCP server, review those tools before any agent uses them, and decide which calls need a person's approval.
 
-## As an MCP client — use external tools in your agents
+!!! info "Before you start"
+    For people who set up agents. Connecting a server and reviewing tools needs the admin [role](../../get-started/key-ideas.md#member-and-role). To publish your own workflows as tools for other programs, see [Your workflows as MCP tools](../../developer-guide/add-capabilities/mcp-server.md). Takes about 10 minutes.
 
-Register an external MCP server by URL; its tools are synced into the workspace,
-appear in the agent tool picker, and can be attached to any agent. **The server
-is the record** — it has its own detail page listing its tools, their review
-state, and its credential.
+## What it is
 
-### Reviewing tools
+A [tool](../../get-started/key-ideas.md#tool) is something an agent can do besides write text. Many tools come from MCP servers: outside services that offer tools through the [Model Context Protocol](https://modelcontextprotocol.io). You connect a server once, by its address, and its tools appear in Tamtree. The app lists servers and their tools on the **Tools & MCP** page.
 
-Registration is a controlled action. Every tool carries a `review_status` —
-`pending_review`, `approved`, or `suspended` — and only **approved** tools can be
-attached to an agent or test-run. Tamtree watches for **rug-pulls** (a server
-silently changing a tool's schema or behaviour after approval): a changed tool
-returns to review and cannot run until it is approved again.
+Each server has its own page, listing its tools, whether each one is approved, and the credential it signs in with.
 
-Reviewing is meant to be cheap, not skipped:
-
-- A server's tools can be reviewed in **bulk** where the server declares them
-  read-only, in one action, rather than one at a time.
-- MCP's own annotations (`readOnlyHint` and friends) are **captured at sync and
-  never trusted**. They sort and pre-select a human's review; they never
-  auto-downgrade a tool's `side_effecting` flag on their own.
-
-### Approvals per tool
-
-Attaching a tool to an agent does not mean the agent may call it unattended. Each
-attachment carries **`allow_autonomous`**, off by default: a call pauses for
-human approval unless you switch "run without asking" on for that agent's use of
-that tool. The switch lives on the agent page, next to the tool.
-
-### Credentials
-
-A server that expects auth is linked to a credential. If that credential is
-deleted or rotated, you can **relink** the server to another one without losing
-its synced tools or their review state — the tools are keyed to the server, not
-to the credential.
-
-## As an MCP server — publish your flows as tools
-
-Published flows are exposed as MCP tools at:
-
-```
-POST /v1/mcp
+```mermaid
+flowchart LR
+    S["MCP server"] -- "sync" --> P["Tools: pending review"]
+    P -- "an admin approves" --> A["Approved"]
+    A -- "attached to an agent" --> G["Agent can use it"]
+    A -- "server changes the tool" --> P
 ```
 
-An MCP client (Claude Desktop, an IDE, another agent) that authenticates with a
-Tamtree API key can list and call your published flows as tools. The endpoint is
-a standard MCP server over the `/v1` surface.
+## Connect a server
 
-## Authentication
+1. Open **Tools & MCP** and click **Connect MCP server**. You can also do this from an agent's tool picker, with **Connect an MCP server**, without leaving the agent.
+2. Enter a *Name* and the *Server URL*.
+3. Under *Authentication*, pick the *Method*: *None — public server*, *API key*, *Bearer token* or *OAuth 2.0 — sign in*. For a key or token, pick or add a [credential](../../get-started/key-ideas.md#credential). <!-- docs-lint: quote -->
+4. Click **Connect & sync**. The server's tools load straight away. For OAuth the button is **Save & sign in**: the provider's sign-in page opens in a new tab, and once you have signed in, click **Sync** on the server's page.
 
-`/v1/mcp` uses the same API-key auth as the rest of `/v1`:
+## Review the tools
 
-```
-Authorization: Bearer ttk_<workspace>_<secret>
-```
+Every tool starts as pending review; the **Needs review** tab on **Tools & MCP** lists them. Only an approved tool can be attached to an agent or tried out. A tool can also be suspended, which stops it being used.
 
-Mint a key in the studio (**Settings → API keys**) or via `POST /api/keys`. Keys
-carry scopes; listing and calling flows-as-tools both need the `run:flow` scope
-(or `admin`). A key without it sees an empty tool list, and a call returns an
-MCP error rather than ending the session. The key's rate limit, daily quota and
-concurrency cap apply exactly as on the rest of `/v1`, with the same `429`
-response. See the [API reference](../../developer-guide/connect/api.md).
+If a server changes a tool after you approved it, Tamtree puts the tool back to review and pauses it. The server's page says *N tools changed and need your review*, with a **Review** button, and lists them under *Changed — paused*. Agents cannot use them until an admin approves them again with **Approve changes**. This stops a server from quietly changing what an approved tool does. <!-- docs-lint: quote -->
 
-!!! note
-    Each call runs the flow as a normal run — it goes through the same
-    concurrency quota, budget kill-switch, and audit trail as any other trigger.
+Reviewing should be quick, not skipped:
 
-## Building an MCP tool server
+- When a server marks tools as read-only, you can approve them all at once.
+- Servers can describe their own tools, for example as read-only. Tamtree records these descriptions and uses them to sort and pre-select the review list, but never trusts them: a server's description alone never marks a tool as safe.
 
-`tamtree new tool <name> --mcp` scaffolds a working MCP server project — a typed
-sample tool, a pytest skeleton, and a debugger launch config. This is the
-supported path for custom tools on a hosted instance, because the server is your
-process rather than code loaded into a shared one; see
-[Cloud extensibility](../../developer-guide/package/what-runs-where.md).
+## Ask before a tool runs
+
+Attaching a tool to an agent does not let the agent call it unattended. By default, each call pauses and waits for a person to approve it. To let an agent use a tool without asking, turn on the switch *Let this agent use {tool} without asking* next to that tool on the agent's page. The switch applies to that agent and that tool only. A server's page groups the tools that still ask under *Asks a person*.
+
+## Change a server's credential
+
+If a server's credential is deleted or replaced, link the server to another credential. Its tools and their review status stay as they are, because they belong to the server, not to the credential.
+
+## Next
+
+- [Agents](agents.md) shows how to attach tools to an agent.
+- [Custom tools](../../developer-guide/add-capabilities/custom-tools.md) shows developers how to build a tool.

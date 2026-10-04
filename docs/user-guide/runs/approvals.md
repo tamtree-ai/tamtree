@@ -163,7 +163,7 @@ another.
 
 This is deliberately the opposite shape from trusting a tool globally. Reviewing
 a tool once should be cheap; deciding an agent may act with it unattended should
-be a separate, explicit decision — see [MCP](../agents-and-ai/tools-and-mcp.md#approvals-per-tool).
+be a separate, explicit decision — see [MCP](../agents-and-ai/tools-and-mcp.md#ask-before-a-tool-runs).
 
 ## See also
 

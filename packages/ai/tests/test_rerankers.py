@@ -168,6 +168,8 @@ async def test_bedrock_keys_reach_the_gateway() -> None:
     assert seen["aws_access_key_id"] == "AKIA"
     assert seen["aws_secret_access_key"] == "s"
     assert seen["aws_region_name"] == "us-east-1"  # the default, not the host's AWS_REGION
+    # Blank, so LiteLLM never fills it from the host's AWS_SESSION_TOKEN.
+    assert seen["aws_session_token"] == ""
 
 
 def _completion(content: str) -> Any:

@@ -51,7 +51,7 @@ install_openrouter_cost_capture()
 #: and Cloud Function roles use them, and every Bedrock call passes its own
 #: keys and region explicitly (`missing_credential`, `BEDROCK_DEFAULT_REGION`).
 #: The one standard name a Bedrock call could still inherit, `AWS_SESSION_TOKEN`,
-#: is blanked per call instead (`_litellm_params`).
+#: is blanked per call instead (`bedrock_call_params`).
 HOST_MODEL_ENV = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -109,6 +109,7 @@ __all__ = [
     "MissingCredentialError",
     "ModelProfile",
     "TestConnectionResult",
+    "bedrock_call_params",
     "bedrock_region",
     "billed_cost",
     "billed_cost_of_response",
@@ -199,6 +200,23 @@ def bedrock_region(profile: ModelProfile) -> str:
     )
 
 
+def bedrock_call_params(profile: ModelProfile) -> dict[str, str]:
+    """What a Bedrock call adds on top of the profile's stored credential, on
+    every path to LiteLLM (the Router's deployments and the direct rerank).
+
+    The region is the profile's own (`bedrock_region`). The session token is
+    blank unless the profile stores one: LiteLLM fills a `None` token from
+    `AWS_SESSION_TOKEN`, which belongs to the host (the object store may use
+    it), and a host token on a workspace's long-term keys fails every call.
+    An empty token is signed as none. Only the token: LiteLLM picks the role,
+    profile and web-identity paths on `is not None`, so `""` there would
+    select them."""
+    return {
+        "aws_region_name": bedrock_region(profile),
+        "aws_session_token": profile.credential_params.get("aws_session_token") or "",
+    }
+
+
 def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
     if (reason := missing_credential(profile)) is not None:
         raise MissingCredentialError(reason)
@@ -218,13 +236,7 @@ def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
     if profile.api_key is not None:
         litellm_params["api_key"] = api_key_str(profile.api_key)
     if profile.provider == "bedrock":
-        litellm_params["aws_region_name"] = bedrock_region(profile)
-        # LiteLLM fills a `None` token from `AWS_SESSION_TOKEN`, which belongs to
-        # the host (the object store may use it), and a host token on a
-        # workspace's long-term keys fails every call. An empty token is signed
-        # as none. Only the token: LiteLLM picks the role, profile and
-        # web-identity paths on `is not None`, so `""` there would select them.
-        litellm_params.setdefault("aws_session_token", "")
+        litellm_params.update(bedrock_call_params(profile))
     if profile.provider == FAKE_PROVIDER:
         # Same Router path, zero network: LiteLLM short-circuits the call.
         # A profile param `mock_response` scripts the reply (P4.2 structured

@@ -6,9 +6,11 @@ all through LiteLLM's `mock_response` so nothing touches the network."""
 # collect the imported names as tests.
 import os
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
+from litellm.llms.bedrock.base_aws_llm import BaseAWSLLM
 from tamtree_ai.models import (
     BEDROCK_DEFAULT_REGION,
     FAKE_PROVIDER,
@@ -383,3 +385,76 @@ def test_host_model_env_is_dropped_and_aws_store_env_kept(
     assert os.environ["AWS_ACCESS_KEY_ID"] == "s3-key"
     assert os.environ["AWS_REGION"] == "eu-west-3"
     assert forget_host_model_env() == []
+
+
+#: LiteLLM's own AWS names. Each, set on the host, used to turn a workspace's
+#: keyed Bedrock call into the host's (profile, role, web identity...).
+_LITELLM_AWS_ENV = (
+    "AWS_REGION_NAME",
+    "AWS_SESSION_NAME",
+    "AWS_PROFILE_NAME",
+    "AWS_ROLE_NAME",
+    "AWS_WEB_IDENTITY_TOKEN",
+    "AWS_STS_ENDPOINT",
+    "AWS_EXTERNAL_ID",
+)
+
+
+def test_bedrock_session_token_is_blank_unless_the_profile_has_one() -> None:
+    [keyed] = model_list([_keyless_bedrock().model_copy(update={"credential_params": _KEYS})])
+    assert keyed["litellm_params"]["aws_session_token"] == ""
+    # Never `""` for the role, profile or web identity: LiteLLM tests those
+    # `is not None`, so an empty string would select the host's path.
+    for name in ("aws_role_name", "aws_profile_name", "aws_web_identity_token"):
+        assert name not in keyed["litellm_params"]
+    [stored] = model_list(
+        [
+            _keyless_bedrock().model_copy(
+                update={"credential_params": {**_KEYS, "aws_session_token": "tok"}}
+            )
+        ]
+    )
+    assert stored["litellm_params"]["aws_session_token"] == "tok"
+    assert "aws_session_token" not in model_list([_profile()])[0]["litellm_params"]
+
+
+async def test_keyed_bedrock_call_signs_with_its_own_keys_whatever_the_host_sets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With every AWS name LiteLLM reads set on the host, a keyed profile still
+    signs with its own key pair and no session token. Before, the host's web
+    identity (or profile, or role) was assumed instead, and a host
+    `AWS_SESSION_TOKEN` rode along on the workspace's keys."""
+    for name in _LITELLM_AWS_ENV:
+        monkeypatch.setenv(name, f"host-{name.lower()}")
+    # A standard name the object store may use, so it stays in the environment.
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "host-session-token")
+    assert set(_LITELLM_AWS_ENV) <= set(forget_host_model_env())
+    assert os.environ["AWS_SESSION_TOKEN"] == "host-session-token"
+
+    seen: dict[str, Any] = {}
+    real_get_credentials = BaseAWSLLM.get_credentials
+
+    def spy_credentials(self: BaseAWSLLM, *args: Any, **kwargs: Any) -> Any:
+        seen["credentials"] = real_get_credentials(self, *args, **kwargs)
+        return seen["credentials"]
+
+    async def capture_post(self: object, url: str, *args: Any, **kwargs: Any) -> None:
+        seen["headers"] = dict(kwargs.get("headers") or {})
+        raise RuntimeError("captured")  # no network
+
+    router = build_router([_keyless_bedrock().model_copy(update={"credential_params": _KEYS})])
+    with (
+        patch.object(BaseAWSLLM, "get_credentials", spy_credentials),
+        patch("litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler.post", capture_post),
+        pytest.raises(Exception),  # noqa: B017 - the captured post's error, wrapped by LiteLLM
+    ):
+        await router.acompletion(
+            model="Bedrock_Haiku", messages=[{"role": "user", "content": "hi"}], num_retries=0
+        )
+    credentials = seen["credentials"]
+    assert (credentials.access_key, credentials.secret_key) == ("AKIA", "s")
+    assert not credentials.token
+    headers = {name.lower() for name in seen["headers"]}
+    assert "authorization" in headers
+    assert "x-amz-security-token" not in headers

@@ -18,7 +18,8 @@ Warns on weaker patterns a person should look at but may keep: stock words
 
 Code blocks, inline code, link targets and bare URLs are not prose and are
 skipped. A line that quotes the app's own text, dash included, can end with
-`<!-- docs-lint: quote -->` to skip the dash check on that line only. adr/ (immutable), architecture.md (normative spec) and reference/
+`<!-- docs-lint: quote -->` to skip the dash and internal-code checks on that
+line only. adr/ (immutable), architecture.md (normative spec) and reference/
 (generated) are out of scope.
 
 Pages listed in scripts/docs_lint_pending.txt have not been rewritten yet:
@@ -36,7 +37,7 @@ REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs"
 PENDING_FILE = REPO / "scripts" / "docs_lint_pending.txt"
 MKDOCS_YML = REPO / "mkdocs.yml"
-NAV_ENTRY = re.compile(r"^\s*-\s+(?:[^:\n]+:\s+)?(\S+\.md)\s*$")
+NAV_ENTRY = re.compile(r"^\s*-\s+(?:.*?:\s+)?\"?(\S+?\.md)\"?\s*$")
 
 OUT_OF_SCOPE = ("adr/", "reference/", "architecture.md")
 READER_TABS = ("get-started/", "user-guide/", "developer-guide/", "self-hosting/")
@@ -135,7 +136,7 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
         where = f"docs/{rel}:{number}"
         if DASH.search(line) and not quote:
             errors.append(f"{where}: dash in prose; use a full stop, comma, colon or brackets")
-        if codes_apply:
+        if codes_apply and not quote:
             for pattern, name in CODES:
                 if pattern.search(line):
                     errors.append(f"{where}: internal {name} in a reader page")

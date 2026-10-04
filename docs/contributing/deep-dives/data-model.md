@@ -113,6 +113,37 @@ deletes the matching object-store prefixes, prunes LangGraph checkpoints to
 the last 20 per thread, and sweeps expired `idempotency_keys` rows. Full
 detail: architecture.md §10.4.
 
+## Access control: roles and row-level security
+
+Two enforcement layers sit under the workspace boundary, and they are independent on purpose:
+
+| Layer | Stops | Where |
+|---|---|---|
+| RBAC | a member doing something above their role | one central route × role matrix |
+| RLS | any query reaching another workspace's rows | Postgres row-level security |
+
+RBAC is about permission; RLS is about isolation. A bug in the first is a privilege escalation inside one tenant. A bug in the second would be a cross-tenant leak, which is why the app never connects as a superuser in production, and boot refuses to start if the runtime role turns out to have `BYPASSRLS`.
+
+Every `/api` route is classified in one central matrix by the minimum role that may call it, and a single dependency enforces it at app assembly:
+
+- Default deny. A route with no matrix entry is refused outright.
+- The matrix and the mounted routes are asserted in exact bijection. Adding a route without classifying it fails CI, not code review.
+- Handler rules layer on top and are stricter, never looser. Mandatory policy mutations, for example, require owner or admin plus an audit record even though the route's matrix minimum is `editor`. Only an owner grants or revokes `admin` and `owner`, including by invite, and the last owner can be neither demoted nor removed.
+
+A member's session JWT carries their role. A role change or removal bumps the user's token version, which revokes every live session of that user, so role changes are not eventually consistent. Invites are single-use, expiring tokens (`tti_…`), redeemed at register or login; the plaintext link is returned exactly once.
+
+The workspace endpoints live on `/api/*`, the studio surface: session-authenticated and versioned with the app. There is no `/v1` equivalent; workspace administration is deliberately not part of the integration contract.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET`/`PATCH`/`POST`/`DELETE /api/workspaces` | read, update, create, delete a workspace |
+| `POST /api/workspaces/leave` | leave one |
+| `GET`/`POST` `/api/workspaces/members`, `PATCH`/`DELETE` `/api/workspaces/members/{user_id}` | list, add, re-role, remove |
+| `GET`/`POST` `/api/workspaces/invites`, `DELETE /api/workspaces/invites/{id}` | mint, list and revoke invite links |
+| `GET /api/audit` | the audit read surface |
+
+RLS is enforced by connecting as a non-owner role. In development a single superuser connection makes RLS inert, which is why the production boot guard exists. Test isolation against a real runtime role.
+
 ## See also
 
 - [Architecture](../../architecture.md) §10 — column-level schema, normative.

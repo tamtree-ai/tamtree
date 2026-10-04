@@ -1,9 +1,9 @@
 # Calling an AWS Lambda function with AWS access keys
 
-*For: everyone building flows that call code in their own AWS account ·
-Assumes: the AWS CLI with a profile for the account your functions live in,
-allowed to create IAM users. New to AWS? Do steps 1–5 of
-[Your first AWS Lambda function, from zero](cloud-functions-start.md) first.*
+Let a Cloud Function step call functions in your AWS account with the access key of an IAM user.
+
+!!! info "Before you start"
+    For people building workflows that call code in their own AWS account. You need the AWS command-line tool with a profile for the account your functions live in, allowed to create IAM users. New to AWS? Do steps 1 to 5 of [Your first AWS Lambda function, from zero](cloud-functions-start.md) first.
 
 A **Cloud Function** step calls a function in your own cloud account and turns
 its reply into items. On AWS Lambda it needs a **connection**. This page covers

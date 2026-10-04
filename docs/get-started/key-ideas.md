@@ -58,7 +58,7 @@ A workflow you are editing is a draft. Publishing saves the current draft as a p
 
 ### Template
 
-A ready-made setup you install into your workspace. A template brings a working workflow plus the agents, skills and model profiles it needs, all as drafts you can change. It never carries anyone's credentials; you connect your own.
+A ready-made setup you install into your workspace. A template brings a working workflow plus the agents and skills it needs, all as drafts you can change. It never carries anyone's credentials or model profiles; when you install it, you pick your own.
 
 ## Running workflows
 

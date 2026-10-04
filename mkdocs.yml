@@ -187,6 +187,9 @@ nav:
       - Workspace:
           - user-guide/workspace/index.md
           - Members and access: user-guide/workspace/members-and-access.md
+          - Credentials: user-guide/workspace/credentials.md
+          - Settings: user-guide/workspace/settings.md
+          - Installing a template: user-guide/workspace/install-a-template.md
           - Chat widget: user-guide/workspace/widget.md
   - Developer guide:
       - developer-guide/index.md
@@ -209,6 +212,7 @@ nav:
           - Apps: developer-guide/add-capabilities/apps.md
       - Embed in your product:
           - developer-guide/embed/index.md
+          - Embedding the widget: developer-guide/embed/widget-embed.md
           - End users and privacy: developer-guide/embed/end-users-and-privacy.md
       - Package and share:
           - developer-guide/package/index.md
@@ -243,6 +247,7 @@ nav:
       - Advanced:
           - self-hosting/advanced/index.md
           - SaaS reference architecture: self-hosting/advanced/saas-reference.md
+          - "Cloud Functions: Tamtree's AWS identity": self-hosting/advanced/cloud-functions-setup.md
   - Contributing:
       - contributing/index.md
       - Get set up: contributing/get-set-up.md

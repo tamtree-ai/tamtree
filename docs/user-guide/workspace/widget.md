@@ -1,214 +1,79 @@
-# Embeddable widget
+# Chat widget
 
-The Tamtree widget lets you drop a chat surface backed by a crew flow into any
-website — a support assistant on your marketing site, an internal helper in a
-wiki page.
+Put a chat window on any website, answered by one of your crews: a support assistant on your marketing site, or an internal helper in a wiki.
 
-!!! note "Availability"
-    The embeddable widget ships in v0.1. It builds on the public `/v1` run
-    stream, which is cross-origin and header-authenticated by design, so no new
-    service is needed — the widget talks to the same Tamtree API as everything
-    else.
+!!! info "Before you start"
+    For people who want visitors to chat with a crew. You need a [crew](../../get-started/key-ideas.md#crew) workflow, and someone who can paste a snippet into the website. The developer side of embedding is in [Embedding the widget](../../developer-guide/embed/widget-embed.md). Takes about 10 minutes.
 
-## Build a widget
+## What it is
 
-In the studio, open **Widgets** (under *Connect*) and create one:
+A [widget](../../get-started/key-ideas.md#widget) is a chat window you add to a website with a short snippet. Visitors type in it, and a crew answers. Its look and settings are kept in Tamtree, so when you change them, every site with the snippet picks up the change without pasting it again.
 
-1. **Name** it and pick the **crew workflow** it drives (chat widgets run on a
-   crew).
-2. Tune the **display** — mode (bubble / window / fullscreen / inline), accent
-   color, header title, greeting, composer placeholder, and the
-   [transparency tier](#transparency) (minimal / grounded).
-3. Add the **origins** allowed to embed it (one per line, e.g.
-   `https://example.com`), or `*` to allow any.
-4. Save, then copy an **embed snippet**.
-
-The display config lives server-side, keyed by the widget id — editing it in the
-builder updates every embed without re-pasting the snippet.
-
-## The embed
-
-The builder gives you three variants of the same embed. The default is a single
-script tag:
-
-```html
-<script
-  src="https://your-tamtree-host/widget.js"
-  data-widget-id="<widget-id>"
-  data-api-base="https://your-tamtree-host"
-  defer
-></script>
+```mermaid
+flowchart LR
+    V["Visitor on<br/>your website"] -- "message" --> W["Widget"]
+    W --> T["Tamtree"] --> C["Your crew"]
+    C -- "reply" --> W
 ```
 
-- `data-widget-id` — the widget to load (its display config + crew).
-- `data-api-base` — the Tamtree host the widget talks to; defaults to the
-  script's own origin, so it can be omitted when the bundle is served from that
-  host.
+The app lists widgets on the **Widgets** page.
 
-The **React** variant mounts the same loader from a component; the **iframe**
-variant embeds a first-party hosted page (`/widget/<widget-id>/embed`) for hosts
-that can't run arbitrary scripts.
+## Create a widget
 
-!!! tip "The iframe variant is the security-recommended embed"
-    The script and React variants run the widget's code **inside your page's
-    origin**: whatever `widget.js` does, it does with your page's cookies, DOM
-    and storage. If the Tamtree host or its build pipeline were ever
-    compromised, every site embedding the script would be too. The iframe
-    variant runs in the Tamtree host's own origin, so the browser keeps it
-    apart from your page. Prefer it wherever its fixed frame fits your layout.
-    The script embed also trusts `data-api-base` as written in your page;
-    that is inherent to script embeds.
+1. Open **Widgets** and click **New widget**. If you have no crew yet, the page says *You need a crew workflow first*.
+2. Under *Identity*, give it a *Name*, such as *Support chat*, and pick the *Crew workflow* that answers. You cannot change the crew later.
+3. Under *Appearance*, choose:
+    - *Display mode*: *Bubble*, *Window*, *Fullscreen* or *Inline*;
+    - *Accent colour*, *Header title*, *Greeting*, and the *Composer placeholder* (the hint in the message box);
+    - *Transparency*: *Minimal* or *Grounded* (see below).
+4. Under *Access*, list the *Allowed origins*: the websites that may show the widget, one per line, such as `https://example.com`. Leave it empty, or use `*`, to allow any site. Hosted Tamtree does not accept `*`. Turn *Answer visitors* on.
+5. Optionally, under *Advanced settings*, set the *Rate limit (messages per visitor, per minute)*.
+6. Click **Create widget**.
 
-The widget bundle is served by the API at `GET /widget.js` (built from
-`@tamtree/widget`); the production image builds and serves it automatically.
+The *Preview* on the right shows how it will look as you change the form.
 
-## Cross-origin & security
+## Add it to your website
 
-- **Origin allowlist (SEC-E4).** A visitor session is only minted for a request
-  whose `Origin` is on the widget's allowlist; the message and stream endpoints
-  re-check the origin against the session token on every connect. The iframe
-  variant is served from your Tamtree host, so add that host's origin to the
-  allowlist for it. `*` (any site) is accepted on a self-hosted deployment
-  but refused on hosted Tamtree.
-- **Visitor tokens.** `POST /v1/widgets/{id}/session` mints a short-lived,
-  HMAC-signed `vt_` token bound to `{widget, visitor, workspace, origin}` — not a
-  full API key. Because auth is header/token-based (not cookies), no
-  third-party-cookie handling is involved.
-- **Stream tickets.** `EventSource` cannot send an `Authorization` header, so
-  the widget never puts its `vt_` token in the stream URL. It first exchanges
-  the token, as a header, at `POST /v1/widgets/{id}/stream-ticket` for a
-  one-use ticket that is valid for 60 seconds and bound to one run. A ticket
-  that ends up in a proxy or CDN log is worthless by the time anyone reads it.
-  When the connection drops, the widget fetches a fresh ticket and resumes
-  where it left off.
-- **Rate limits.** Each visitor has a per-minute message budget (the widget's
-  `rate_limit_rpm`). Minting sessions is limited per client IP, so a new
-  visitor id does not reset that budget, and every widget also has a ceiling
-  across all its visitors (`TAMTREE_WIDGET_MAX_RPM`).
-- **No secrets in any payload.** The public config, bundle, and stream carry no
-  workspace secrets; markdown is rendered through an allowlist sanitizer.
+After you create the widget, the *Embed snippet* box shows the code to paste, in three forms: *Script*, *React* and *iframe*. Click **Copy** and give it to whoever edits the website.
 
-## File upload
+Prefer the *iframe* form where it fits your page. It keeps the widget separate from the rest of your site, which is safer. If you use it, add your Tamtree address to *Allowed origins* as well. [Embedding the widget](../../developer-guide/embed/widget-embed.md) explains the differences.
 
-Visitors can attach files to a chat message. The composer's attach control
-uploads each file to `POST /v1/widgets/{id}/upload` (visitor-token + origin
-re-check, per-visitor rate limit) and lists the returned reference on the next
-message; the crew then sees images as image blocks and text/CSV/Markdown inline,
-with a named reference for PDFs and anything else.
+To change the widget later, open it, edit the form and click **Save changes**. The page says: *Changes here go live wherever the snippet is already pasted.* To remove it, use **…** → **Delete**.
 
-Uploads are handled as an untrusted channel:
+## How much visitors see: Transparency
 
-- **Allowlist.** Only `image/png|jpeg|gif|webp`, `text/plain|markdown|csv`, and
-  `application/pdf` are accepted (anything else → `415`).
-- **Size cap.** A hard per-file limit (`TAMTREE_WIDGET_MAX_UPLOAD_BYTES`, default
-  5 MiB) is enforced before storage (`413`).
-- **Secret scan.** Text uploads are scanned for credential-like content and
-  rejected on a hit (`422`) — a visitor cannot smuggle a secret into the crew's
-  context via an attachment.
-- **Ownership.** A stored upload is namespaced by workspace + widget + visitor, so
-  one visitor can never reference another visitor's (or another widget's) file.
+*Transparency* sets how much of the crew's work a visitor sees while it is answering. Nothing else changes.
 
-## Transparency
+- *Minimal* (the default) shows replies only, with a typing indicator while the crew thinks, uses tools and reads results.
+- *Grounded* shows a one-line status that follows what the crew is doing, such as "Using knowledge_search…". If a [trust rule](../agents-and-ai/personas-and-policies.md) took a reply back and rewrote it, the visitor sees a short note, *This answer was reviewed and corrected*, instead of the text changing without explanation. There is no log or history, only what is happening at that moment.
 
-The **Transparency** field on the display config (`minimal` by default, or
-`grounded`) governs how much of the crew's working is shown to the visitor
-while a turn is in flight — nothing else.
+Choose *Grounded* when visitors benefit from knowing the crew is doing real work, such as looking something up or a task with several steps. Choose *Minimal* when the crew answers quickly enough that showing its steps would only add noise.
 
-- **`minimal`** — replies only. A typing indicator covers the gaps while the
-  crew thinks, calls tools, and reads results.
-- **`grounded`** — the typing indicator is replaced by a one-line status
-  ("Using knowledge_search…") that follows the crew's current step, and a
-  reply that a guardrail retracted and regenerated gets a short, non-alarming
-  note ("This answer was reviewed and corrected") instead of silently
-  swapping out from under the visitor. Neither is a trace log: there is no
-  scrollback and no history kept, just what is happening right now.
+*Transparency* never changes what a visitor may do; see the next section.
 
-Reach for `grounded` on a flow where visitors benefit from knowing the crew is
-doing real work (a knowledge-base lookup, a multi-step task) rather than just
-waiting; `minimal` suits a flow that answers quickly enough that narrating the
-steps would only add noise.
+## When the crew needs a person
 
-**This tier never governs authority.** The human-in-the-loop affordances below
-— choice buttons on an `input` interrupt, the "checking with our team" banner
-and its cancel on an `approval` one — ship identically at both tiers, and
-tool-approval authority reaches the visitor at neither. Turning on `grounded`
-makes the crew's working more visible; it does not open any new door.
+A crew can pause in two ways, and they are meant for different people.
 
-## Human-in-the-loop
+The crew can ask the visitor something, such as "Is this for general reference, or your own situation?" The question appears as a normal message, sometimes with buttons to tap. The visitor can always type their own answer instead.
 
-A crew run can pause for a person in two different ways, and the widget treats
-them differently because **they are not addressed to the same person**. Getting
-this distinction right is the difference between a good confirmation step and a
-security hole, so it is worth reading before you design a flow that pauses.
+The crew can also wait for your team to approve something risky, such as a refund. The visitor only sees *Checking with our team before going ahead…*, never what is being checked. Someone in your workspace approves or rejects it on the run's page in Tamtree; see [Stopping to ask a person](../runs/approvals.md). The visitor can never approve it themselves, in any setting: their message is what asked for the risky action in the first place, so letting them approve it would remove the check.
 
-### `input` — the crew asking the visitor
+While the crew is working or waiting, the visitor can stop their own request with *Cancel this request*.
 
-`request_human_input()` asks the person in the chat. The question appears as an
-ordinary assistant message and the composer stays open for a free-text reply.
+## Files visitors can attach
 
-Pass `choices` to offer tappable options instead of making them type:
-
-```python
-request_human_input(
-    "Before I look that up — is this for general reference, or are you "
-    "describing your own situation?",
-    choices=["General reference", "My own situation"],
-)
-```
-
-Each option renders as a button; tapping one sends that text as the visitor's
-reply. **The reply is still free text** — `choices` is a UI affordance, not a
-constraint, and a visitor can always type something that is not on the list. Your
-flow must handle an off-list answer. Omit `choices` entirely and you get today's
-free-text behavior, unchanged.
-
-### `approval` — an operator reviewing a tool call
-
-When a flow gates a side-effecting tool, the run parks for an **operator**, in
-the inbox. The visitor sees only that a review is happening ("Checking with our
-team before going ahead…") and never what is being reviewed — the tool name and
-its arguments stay operator-side.
-
-The widget offers the visitor **no way to approve, reject, or edit** such a call,
-at any configuration, and this is not a gap waiting to be filled. The approval
-gate exists to put a *second, trusted* party between an untrusted request and a
-side effect. On a widget run the visitor is that untrusted party by definition:
-their message is what triggered the tool call. Letting them wave it through would
-not merely look worse, it would remove the control entirely (SEC-F3).
-
-!!! warning "Do not rebuild approval out of `input`"
-    It is tempting to skip the inbox by asking the visitor for approval directly
-    — `request_human_input("Shall I issue the refund?", choices=["Yes", "No"])`
-    — and then calling the tool on a "Yes". This hands the untrusted party the
-    exact authority the gate was there to withhold, while *looking* like a
-    review happened. If a tool needs approval, gate the tool; use `input` for
-    things that are genuinely the visitor's own to decide, such as what they
-    meant or what they want.
-
-### Cancel — the visitor's own stop
-
-While a run is working or parked, the visitor can withdraw **their own** request.
-The approval banner offers this as *Cancel this request*, and it works for either
-pause kind — someone may want out of a slow turn generally, not only a pending
-review. It is served by `POST /v1/widgets/{id}/cancel`, which re-checks origin
-and visitor token and confirms the run belongs to that visitor's own thread; a
-run they do not own is indistinguishable from one that does not exist.
-
-This is a genuinely different authority from approving a tool call. Stopping
-something you asked for is yours; letting a side effect through is not.
+Visitors can attach files to a message: images (PNG, JPEG, GIF, WebP), text, Markdown, CSV and PDF, up to 5 MB each unless your operator changes the limit. Tamtree refuses text files that look like they contain passwords or keys. Each visitor can only ever use their own files.
 
 ## Look and feel
 
-Beyond the accent color and header text, the widget's presentation needs no
-configuration. Panel open/close, message entrance, launcher pulse, the unread
-badge, smooth scrolling and hover/press feedback are always on, and all of it
-respects `prefers-reduced-motion` — a visitor who has asked their system for
-less motion gets a plain, instant shell instead. There is nothing to enable and
-no motion setting to get wrong.
+Apart from the colour and header, the widget needs no setup. It animates opening and closing, new messages and the unread badge, and it turns the motion off for visitors who have asked their device for less motion.
 
 ## Safety
 
-The widget is an untrusted channel (§6.8): it is subject to the same guardrails
-and human-in-the-loop rules as any crew run — risky actions route through the
-inbox (see above), and per-flow guardrails apply to every message. Set a
-per-visitor rate limit on the widget to bound abuse.
+Messages from a widget are treated as coming from someone you do not know. The same [trust rules](../agents-and-ai/personas-and-policies.md) and approvals apply as for any crew run, and the workflow's own rules apply to every message. Set a rate limit to limit abuse.
+
+## Next
+
+- [Embedding the widget](../../developer-guide/embed/widget-embed.md) covers the snippet forms, security and upload limits in detail.
+- [Agents](../agents-and-ai/agents.md) shows how to set up the crew's lead agent.

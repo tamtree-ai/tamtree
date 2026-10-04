@@ -7,12 +7,15 @@ all through LiteLLM's `mock_response` so nothing touches the network."""
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from tamtree_ai.models import (
     FAKE_PROVIDER,
     FAKE_RESPONSE,
+    MissingCredentialError,
     ModelProfile,
     _sanitize_error,
     build_router,
+    missing_credential,
     model_list,
 )
 from tamtree_ai.models import TestConnectionResult as ProbeResult
@@ -264,3 +267,33 @@ def test_sanitize_error_strips_endpoint_urls() -> None:
     assert "secret.internal" not in message
     assert "[endpoint]" in message
     assert "AuthenticationError: invalid key" in message
+
+
+# -- no fallback to the host's AWS identity ------------------------------------
+
+
+def _keyless_bedrock() -> ModelProfile:
+    return _profile(name="Bedrock_Haiku", provider="bedrock", model="us.anthropic.claude-haiku-4-5")
+
+
+def test_bedrock_without_own_keys_is_refused_before_any_call() -> None:
+    """Without a stored key pair LiteLLM would sign with the host's AWS
+    credential chain — the operator's account. The Router refuses to build."""
+    for credential_params in ({}, {"aws_access_key_id": "AKIA"}, {"aws_region_name": "us-east-1"}):
+        profile = _keyless_bedrock().model_copy(update={"credential_params": credential_params})
+        assert missing_credential(profile) is not None
+        with pytest.raises(MissingCredentialError, match="no AWS access key"):
+            build_router([profile])
+    keyed = _keyless_bedrock().model_copy(
+        update={"credential_params": {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}}
+    )
+    assert missing_credential(keyed) is None
+    assert missing_credential(_profile()) is None  # only Bedrock signs with the host chain
+
+
+async def test_probe_of_a_keyless_bedrock_profile_names_the_fix_not_the_host() -> None:
+    with patch("litellm.Router.acompletion", side_effect=AssertionError("must not be called")):
+        result = await probe_connection(_keyless_bedrock())
+    assert result.ok is False
+    assert "no AWS access key" in result.message
+    assert "arn:aws" not in result.message

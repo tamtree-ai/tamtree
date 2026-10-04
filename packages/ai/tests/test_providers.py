@@ -22,9 +22,16 @@ from langchain_core.messages import (
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from litellm.router import Router
 from pydantic import ValidationError
-from tamtree_ai.models import FAKE_PROVIDER, FAKE_RESPONSE, ModelProfile, build_router
+from tamtree_ai.models import (
+    FAKE_PROVIDER,
+    FAKE_RESPONSE,
+    MissingCredentialError,
+    ModelProfile,
+    build_router,
+)
 from tamtree_ai.providers import (
     CascadingChatModel,
+    MissingCredentialChatModel,
     ScriptedToolModel,
     TamtreeChatModel,
     _to_chunk,
@@ -652,3 +659,38 @@ async def test_scripted_model_streams_content_with_usage_on_the_final_chunk() ->
     chunks = [chunk async for chunk in model.astream([_tool_result_message("")])]
     assert "".join(str(chunk.content) for chunk in chunks) == "all done"
     assert any(chunk.usage_metadata is not None for chunk in chunks)
+
+
+# -- a profile that may not be called ------------------------------------------
+
+
+def _keyless_bedrock() -> ModelProfile:
+    return ModelProfile(
+        id="22222222-2222-2222-2222-222222222222",
+        name="bedrock",
+        provider="bedrock",
+        model="us.anthropic.claude-haiku-4-5",
+    )
+
+
+async def test_keyless_bedrock_model_raises_on_call_not_on_build() -> None:
+    """Built without error (the harness builds every route candidate up front),
+    refused on the call — before any network, with the fix in the message."""
+    model = get_chat_model(_keyless_bedrock())
+    assert isinstance(model, MissingCredentialChatModel)
+    with pytest.raises(MissingCredentialError, match="no AWS access key"):
+        await model.bind_tools([]).ainvoke(_ping())
+
+
+async def test_cascade_fails_over_past_a_keyless_bedrock_profile() -> None:
+    for cascading in (
+        CascadingChatModel(
+            models=[get_chat_model(_keyless_bedrock()), get_chat_model(_fake_profile())]
+        ),
+        get_cascading_chat_model([_keyless_bedrock(), _fake_profile()]),
+    ):
+        result = await cascading.ainvoke(_ping())
+        assert result.content == FAKE_RESPONSE
+        outcome = cascading.last_outcome
+        assert outcome is not None
+        assert [record.outcome for record in outcome.attempts] == ["error", "accepted"]

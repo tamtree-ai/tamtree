@@ -141,39 +141,31 @@ For production, run a real Temporal cluster:
 
 ## Using AWS Bedrock
 
-Bedrock is a first-class model provider. On a self-host / single-tenant /
-dedicated deployment, the AI worker authenticates to Bedrock with **one AWS
-identity** shared by the whole install.
+Bedrock is a first-class model provider. Every Bedrock model profile carries
+**its workspace's own AWS access key**, stored in the encrypted credential
+store — the same on a self-host as on pooled multi-tenant SaaS.
 
-1. **Create the model profile** in Studio → Models: provider *Bedrock (AWS)*,
+1. **Create an IAM user in the AWS account that should pay for the calls**,
+   with `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`, and
+   an access key for it. Enable model access for the model in the Bedrock
+   console.
+2. **Create the model profile** in Studio → Models: provider *Bedrock (AWS)*,
    model = the exact Bedrock model id or cross-region inference profile (e.g.
-   `us.anthropic.claude-sonnet-4-5-20250929-v1:0`). Region is optional if
-   `AWS_REGION` is set on the worker. Enable model access for that model in the
-   Bedrock console first.
-2. **Put the AWS credentials on the worker** (the `tamtree all` container, or
-   the split `worker-runs`), not on `api`:
-   - **Kubernetes (preferred):** an IAM role via instance profile / IRSA on the
-     worker ServiceAccount
-     ([`serviceaccount.yaml`](https://github.com/tamtree/tamtree/blob/main/deploy/helm/tamtree/templates/serviceaccount.yaml)).
-     The chart also already injects `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
-     from its Secret into every worker via `envFrom`, so if you populate those
-     for S3 they cover Bedrock too — provided the IAM principal holds
-     `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`.
-   - **Compose:** add the `AWS_*` vars to the shared `x-app-env` anchor in
-     `deploy/docker/docker-compose.yml` (the Compose `.env` is
-     substitution-only — it is not injected into containers, so the anchor is
-     the place to add them).
+   `us.anthropic.claude-sonnet-4-5-20250929-v1:0`), the access key ID and secret
+   access key, and the region. Test connection makes one call with those keys.
 
-> **Tenancy constraint.** Worker-level AWS credentials are a single operator
-> identity shared by every workspace — appropriate for self-host,
-> single-tenant, or dedicated-tier deployments only. Pooled multi-tenant SaaS
-> requires **per-workspace** AWS credentials, attached to the model profile in
-> the encrypted credential store.
+> **No fallback to the worker's AWS identity.** A Bedrock profile with no key
+> pair is refused when it is saved and again when it is called — Tamtree never
+> lets LiteLLM sign with the worker's credential chain (`AWS_*` environment,
+> instance profile, IRSA). Those credentials belong to the operator, so a
+> fallback would run a workspace's model on the operator's account and bill.
+> AWS credentials on the worker are still read for an `s3://` object store and
+> for Cloud Function roles, never for Bedrock.
 
 ## Using OpenRouter
 
 OpenRouter is a first-class model provider — one key reaching many vendors'
-models. Unlike Bedrock it needs nothing on the worker: the key lives on the
+models. Like Bedrock it needs nothing on the worker: the key lives on the
 model profile in the encrypted credential store, so it works on pooled
 multi-tenant SaaS as well as self-host.
 

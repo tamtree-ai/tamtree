@@ -5,19 +5,23 @@ Package workflows, agents and their settings as a template other people install 
 !!! info "Before you start"
     For anyone shipping workflows other people install. You need a workflow that works in your own workspace. To install a template instead, see [Installing a template](../../user-guide/workspace/install-a-template.md). Takes about 20 minutes.
 
-A template package is a **zip of resources plus a contract about its
-environment**. It carries flows, agents, personas, skills, policies and
-declarative extensions: and it carries **no credentials, no endpoints and no
-data**. Everything external is a slot the importer binds to their own
-resource at install.
+## What it is
 
-That is what makes a package portable: authored on one instance, bound and run on
-another, with nothing but slots in between.
+A template package is a zip of resources, plus a list of what it needs from the environment it is installed into. It carries workflows, agents, personas, skills, policies and declarative extensions. It carries no credentials, no addresses and no data. Everything outside the package is a slot that the person installing it connects to one of their own resources.
+
+```mermaid
+flowchart LR
+    A["Your workspace"] -- "tamtree template package" --> Z["suite.zip<br/>resources + slots"]
+    Z -- "tamtree template install" --> B["Their workspace"]
+    B -. "connect each slot to<br/>their own model, credential,<br/>MCP server, knowledge base" .-> Z
+```
 
 ```sh
 tamtree template package <flow-id> --workspace <workspace-id> -o suite.zip
 tamtree template install suite.zip --workspace <other-workspace-id> --accept-grants
 ```
+
+You package from one workflow: Tamtree adds everything it uses, such as its agents, skills, personas and declarative extensions.
 
 ## What is in the zip
 
@@ -31,9 +35,7 @@ knowledge/product-docs.yaml         ← config only; documents never ship
 knowledge-sources/acme-tickets.yaml ← a declarative extension, along for the ride
 ```
 
-Every file is an ordinary `apiVersion / kind / metadata / spec` resource: the
-same YAML `tamtree pull` writes and `tamtree push` sends, so a package is
-something you can keep in Git. Unknown keys are refused rather than ignored.
+Every file is an ordinary `apiVersion / kind / metadata / spec` resource, the same YAML `tamtree pull` writes and `tamtree push` sends, so you can keep a package in Git. Unknown keys are refused.
 
 ## `template.yaml`
 
@@ -44,7 +46,7 @@ metadata:
   name: support-triage-suite
   version: 1.0.0
   description: A complete support-triage package.
-  license: Apache-2.0          # optional marketplace metadata (R10)
+  license: Apache-2.0          # optional marketplace metadata
   publisher: acme
 spec:
   requires:
@@ -65,50 +67,41 @@ spec:
     - flows/intake.yaml
 ```
 
-## The six requirement families
+`contracts: {plugin: "^1.0"}` is the range of plugin contract versions the package works with; see [Versioning and compatibility](versioning.md).
 
-| Family | Binds to | Referenced from a resource by | Notes |
+## The six kinds of requirement
+
+| Kind | Connects to | A resource refers to it by | Notes |
 |---|---|---|---|
-| `models` | the importer's model profile | `slot` | declares a capability (`chat`, `chat+tools`, `embeddings`), never a model name |
-| `credentials` | the importer's credential | `slot` | declares a type (`slack_api`), never a value |
-| `mcp` | a registered MCP server | `slot` | `tools:` are verified present at bind time |
-| `knowledge` | an existing KB, or a config-only empty one | `slot` | `embedder:` must name a declared model slot |
-| `plugins` | nothing: validated | *not a slot* | checked against the running registry at import; a missing or version-incompatible plugin fails the install |
-| `tools` | nothing: informational | *not a slot* | tools are environment-bound (endpoints, credentials), so they never travel; the importer reconnects equivalents |
+| `models` | the installer's model profile | `slot` | names a capability (`chat`, `chat+tools`, `embeddings`), never a model |
+| `credentials` | the installer's credential | `slot` | names a type (`slack_api`), never a value |
+| `mcp` | a connected MCP server | `slot` | the `tools:` listed must exist on that server when it is connected |
+| `knowledge` | an existing knowledge base, or a new empty one with these settings | `slot` | `embedder:` must name a declared model slot |
+| `plugins` | nothing; checked | not a slot | checked against the plugins installed on the instance; a missing or incompatible plugin fails the install |
+| `tools` | nothing; for information | not a slot | tools depend on the environment (addresses, credentials), so they never travel; the installer connects equivalent tools of their own |
 
-**Slot names are unique across every slot-bearing family**, so a resource's
-`slot: primary` resolves to exactly one requirement. Declaring the same name in
-two families is refused at parse time, naming both.
+Slot names are unique across all kinds, so a resource's `slot: primary` points at exactly one requirement. Using the same name in two kinds is refused when the file is read, and the message names both.
 
-Two validations worth knowing because they catch real authoring mistakes:
+Packaging also refuses:
 
-- a `knowledge` slot whose `embedder` does not name a declared `models` slot is
-  refused, with the fix in the message;
-- a raw URL or endpoint anywhere a slot belongs fails the packaging lint. If you
-  find yourself wanting to hardcode a host, you want a slot.
+- a `knowledge` slot whose `embedder` does not name a declared `models` slot (the message says how to fix it);
+- a raw address where a slot belongs. If you want to hard-code a host in a workflow or agent, you want a slot instead. A declarative extension's own operation host is fine: it is part of the extension, and installers see it in the permissions prompt.
 
-### Credential types travel on the package, not as a resource
+### Credential types
 
-`spec.credential_types` is a list on the package rather than an eighth resource
-kind: a credential type is install-time vocabulary, not something a user
-creates and edits. Giving it a kind would imply a CRUD surface that deliberately
-does not exist.
+`spec.credential_types` is a list on the package, not a separate kind of resource. A credential type only describes what a slot expects at install time; nobody creates or edits one.
 
-## Packaging
+## Package it
 
 ```sh
 tamtree template package <flow-id> --workspace <workspace-id> -o suite.zip
 ```
 
-Packaging runs the secret scan. A key, token or raw URL that made it into a
-resource fails here rather than in someone else's workspace: which is why
-`journey.sh` in the worked example can block a release on it.
+Packaging runs the secret scan, so a key, token or raw address left in a resource fails here, on your side. The worked example's `journey.sh` uses this to block a release.
 
-Fill in `license`, `publisher`, `homepage` and `repository` before you publish.
-All four are optional and append-only, so every `template.yaml` written before
-they existed still validates; a non-SPDX licence warns rather than refuses.
+Before you publish, fill in `license`, `publisher`, `homepage` and `repository`. All four are optional and were added later, so older `template.yaml` files still validate. A licence that is not an SPDX identifier gives a warning, not an error.
 
-## Installing
+## Install it
 
 ```sh
 tamtree template install suite.zip --workspace <workspace-id> \
@@ -117,70 +110,49 @@ tamtree template install suite.zip --workspace <workspace-id> \
   --accept-grants
 ```
 
+Give one `--model` and one `--credential` for each model and credential slot the package declares; the example shows one of each. In the app, the *Import template* window asks you to connect them.
+
 Four things happen, in order:
 
-1. **The secret scan runs again**, on the receiving side. Trust is not
-   transitive.
-2. **Grants are shown and must be accepted**: see below.
-3. **Slots are bound.** Every declared requirement must resolve, or the install
-   fails as a whole. `requires.plugins` is checked against the running registry
-   here, so a flow that pins a node the target does not have fails *before* it
-   ships rather than at run time.
-4. **Resources install as drafts.** Flows, agents and skills all arrive
-   unpublished. **Nothing you ship activates itself**, and promotion runs the
-   ordinary gate: including the eval thresholds attached to the flow.
+1. The secret scan runs again, on the installer's side.
+2. The permissions are shown and must be accepted (see below).
+3. Slots are connected. Every requirement must be met, or nothing is installed. `requires.plugins` is checked against the instance's installed plugins here, so a workflow that needs a step the instance does not have fails now, not when it runs.
+4. Resources install as drafts. Workflows, agents and skills all arrive unpublished. Nothing you ship turns itself on, and publishing goes through the workflow's evaluations as usual.
 
-### The grants prompt
+### The permissions prompt
 
-Before an install proceeds, the package's consent summary is derived and
-shown. It is computed from what the resources actually declare, not from a
-description the author wrote:
+Before installing, Tamtree works out a summary of what the package will be able to do, from what its resources declare:
 
-| Grant | Derived from |
+| Permission | Worked out from |
 |---|---|
-| **External endpoints** | the host of every declarative resource's operation (including each `load_options` dropdown, which is a real egress the config form performs and would be a dishonest omission) and, for a trigger, its poll's |
-| **Credential types** | every credential requirement on every declarative resource |
-| **Extensions added** | each `KnowledgeSource` / `Node` resource the package installs, with its version |
+| Outside addresses | the host of every declarative resource's operation, including each `load_options` dropdown (the settings form calls it), and a trigger's polling address |
+| Credential types | every credential requirement on every declarative resource |
+| Extensions added | each `KnowledgeSource` and `Node` resource the package installs, with its version |
 
-`tamtree template install` prints it and **refuses without `--accept-grants`**
-when there is anything to confirm; the API enforces the same surface. Where a
-host comes from a `{param.x}` template rather than a literal, it is marked
-user-supplied rather than presented as a known destination.
+`tamtree template install` prints the summary, and refuses without `--accept-grants` when there is anything to confirm; the API applies the same rule. A host that comes from a `{param.x}` placeholder is marked as supplied by the installer.
 
-A package with nothing to declare needs no flag: the prompt appears only when
-there is something real to consent to.
+A package with nothing to declare needs no flag.
 
-## What a package deliberately cannot carry
+## What a package cannot carry
 
-| Not in a package | Why | What to do instead |
+| Not in a package | Why | Instead |
 |---|---|---|
-| Credentials | the whole point of a slot | declare a `credentials` requirement |
-| Endpoints and URLs | they are environment, not content | declare an `mcp` slot or a param |
-| Knowledge-base documents | data never travels in a package | bind a `knowledge` slot to an existing or empty KB |
-| A code plugin | it is a wheel in the image, not data | declare it under `requires.plugins`; the importer's operator installs it |
-| Runs, run history, credentials' values | not resources | none |
+| Credentials | each installer uses their own | declare a `credentials` requirement |
+| Addresses | they depend on the environment | declare an `mcp` slot or a setting |
+| Knowledge base documents | data never travels in a package | connect a `knowledge` slot to an existing or empty knowledge base |
+| A code plugin | it is a wheel in the image, not data | declare it under `requires.plugins`; the installer's operator installs it |
+| Runs, run history, credential values | not resources | none |
 
-The plugin case is the one that surprises authors. If your package `requires` a
-code plugin, your users' upgrade path runs through their operator, not
-through your package. Say so in your README: and consider whether [a
-declarative extension](declarative-extensions.md) could carry the same behaviour,
-because that one *does* travel in the zip.
+If your package needs a code plugin, your users upgrade through their operator, not through your package. Say so in your README, and consider whether [a declarative extension](declarative-extensions.md) could do the same job, because a declarative extension travels inside the zip.
 
-## Shipping a second version
+## Ship a second version
 
-Resources re-import. A **declarative extension needs its `version` bumped** or
-the import is refused: every flow using it resolves it by name, so an
-unversioned edit would change their behaviour silently. Flows and agents
-re-import as drafts, as always.
+Resources import again. A declarative extension must have its `version` raised, or the import is refused: every workflow using it finds it by name, so a change without a new version would quietly change what they do. Workflows and agents import again as drafts, as always.
 
-The full rule, and the code plugin's very different upgrade story:
-[Versioning and compatibility](versioning.md#how-each-artifact-upgrades).
+[Versioning and compatibility](versioning.md#how-each-artifact-upgrades) has the full rule, and how code plugins upgrade differently.
 
-## See also
+## Next
 
-- [The package journey](journey.md): one worked build, end to end, with the
-  headless script that proves it.
-- [Declarative extensions](declarative-extensions.md): the YAML tier that ships
-  inside a package.
-- [Config as code](../connect/config-as-code.md): the same resource YAML, driven
-  from Git rather than a zip.
+- [The package journey](journey.md): one complete worked example, with the script that tests it.
+- [Declarative extensions](declarative-extensions.md): the YAML kind that ships inside a package.
+- [Config as code](../connect/config-as-code.md): the same resource YAML, kept in Git instead of a zip.

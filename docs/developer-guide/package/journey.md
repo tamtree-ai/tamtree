@@ -7,7 +7,7 @@ Build one complete package (a custom step, an MCP tool, a code-first workflow an
 
 This is the whole developer platform in one build. You will assemble a support
 triage package: a custom node, an external tool, a code-first crew, and the
-template that binds them: and prove it works headlessly. It uses **zero
+template that binds them, and prove it works headlessly. It uses **zero
 external credentials**, so every step runs on your machine and in CI.
 
 The finished package lives at
@@ -121,7 +121,7 @@ The authoring DSL and testkit each have their own page:
 ## 4. Validate against your target before you push
 
 `tamtree validate` checks every compiled node pin and the `apiVersion` against a
-target instance's registry: so a flow that pins a node the target doesn't have
+target instance's registry, so a flow that pins a node the target doesn't have
 fails *before* it ships, not at run time:
 
 ```bash

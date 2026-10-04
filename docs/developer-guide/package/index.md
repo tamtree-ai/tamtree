@@ -7,7 +7,7 @@ Choose how to ship something other people install: a template package, a declara
 
 ## What it is
 
-Tamtree has three kinds of package. Picking the wrong one is the costly mistake in this section. It is not hard to fix, but each kind has a different installer, a different way to upgrade, and a different answer to "does this work on Tamtree Cloud?".
+Tamtree has three kinds of package. Each has a different installer, a different way to upgrade, and a different answer to "does this work on Tamtree Cloud?", so choose before you build.
 
 ## Which one are you building?
 
@@ -15,8 +15,8 @@ Tamtree has three kinds of package. Picking the wrong one is the costly mistake 
 flowchart TD
     A["What are you shipping?"] --> B{"Workflows, agents,<br/>policies: things a<br/>workspace runs?"}
     B -- "yes" --> T["Template package<br/>a zip of resources"]
-    B -- "no" --> C{"New behaviour behind<br/>an SDK contract?"}
-    C -- "no" --> A
+    B -- "no" --> C{"A new kind of step, knowledge<br/>source or other extension?"}
+    C -- "no" --> M["Not a package:<br/>use an MCP server or the API"]
     C -- "yes" --> D{"Can a spec describe it?<br/>an HTTP call, settings in,<br/>records out"}
     D -- "yes" --> E["Declarative extension<br/>YAML in a template package"]
     D -- "no" --> F["Code plugin<br/>a Python wheel"]
@@ -27,8 +27,8 @@ flowchart TD
 | You write | workflows, agents, personas, policies | one YAML resource | a Python class that meets an SDK contract |
 | Ships as | a zip | YAML inside a template package | a PyPI wheel |
 | Installed by | a workspace admin, while Tamtree runs | a workspace admin, while Tamtree runs | an operator, into the image |
-| Restart needed | no | no | yes: plugins are found when Tamtree starts |
-| Runs on Tamtree Cloud | yes | yes, because it is data | no: self-hosted or a verified image only |
+| Restart needed | no | no | yes: Tamtree loads plugins when it starts |
+| Runs on Tamtree Cloud | yes | yes, because it is data | no: self-hosted only today (reviewed, verified plugins in the shared image are planned) |
 | Upgrade by | importing again | raising its version and importing again | rebuilding the image and restarting workers |
 | Can do | whatever you put together | whatever the shared runtime can express | anything Python can do |
 | Read | [Template packages](templates.md), [the package journey](journey.md) | [Declarative extensions](declarative-extensions.md) | [Code plugins](plugins.md) |
@@ -42,8 +42,6 @@ You do not always get to choose. Which families accept which kind is enforced: `
 If your customisation mainly calls an outside system with its own credentials and its own deployment, build an MCP server instead of any of the three. It runs as your own process, upgrades on its own schedule, cannot be broken by a Tamtree release, and is the official way to add custom tools on Cloud. Start one with `tamtree new tool <name> --mcp`; see [Custom tools](../add-capabilities/custom-tools.md).
 
 ## The pages in this section
-
-Each page covers one subject and links to the others instead of repeating them:
 
 | Page | Covers |
 |---|---|

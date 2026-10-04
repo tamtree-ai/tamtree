@@ -1,133 +1,89 @@
-# Model pricing
+# Model prices
 
-What it costs to run Tamtree is one question ([What it costs](../../self-hosting/size-and-cost/costs.md)); what
-the *models* cost is another, and it is the one that grows with use. This page
-is about the second: where Tamtree gets a price from, why a figure says
-`~$0.12` on one screen and `$0.12` on another, and what to do when it says
-nothing at all.
+Understand where the costs Tamtree shows for AI models come from, why some say `~$0.12` and others `$0.12`, and what to do when a model has no price.
 
-## Where a price comes from
+!!! info "Before you start"
+    For people who watch what a workspace spends on AI. Adding a rate needs the admin [role](../../get-started/key-ideas.md#member-and-role). Takes about 10 minutes.
 
-Every model call Tamtree records lands in the usage ledger with the tokens it
-spent and a note saying **how it was priced**. There are five answers, and they
-are tried in this order:
+## What it is
 
-| Source | What it means | Reported as |
+What it costs to run Tamtree's servers is one question, answered in [What it costs](../../self-hosting/size-and-cost/costs.md). What the AI models cost is another, and it is the one that grows as you use Tamtree more. This page is about the models.
+
+Tamtree records every model call, with the tokens it used and how it was priced. Tamtree tries five ways to price a call, in this order:
+
+| Source | What it means | Shown as |
 |---|---|---|
-| **Billed** | The provider told us what it charged for that call. | exact |
-| **Yours** | A rate you entered in the price book. | exact |
-| **Free** | A provider that never charges — the `fake` dev provider, or a local Ollama. | exact (zero) |
-| **Public rate** | A public list price, from the catalog Tamtree ships. | estimated |
-| **No price** | Nothing could price it. | *not counted* |
+| Billed | The provider said what it charged for that call. | exact |
+| Yours | A rate you entered in the price book. | exact |
+| Free | A provider that never charges, such as a local Ollama, or the `fake` provider used in development. | exact (zero) |
+| Public rate | A published list price, from the catalog that comes with Tamtree. | estimated, with `~` in front |
+| No price | Nothing could price it. | not counted |
 
-A billed figure wins because it is the only one that already includes caching,
-BYOK and routing discounts. On one real workspace those made the true bill
-about **1.8× cheaper** than the list rate, so an estimate is genuinely an
-estimate, not a rounding difference.
-
-The last row is the one to watch. A call nobody could price contributes
-**nothing** to a total — not zero, *nothing* — because a zero would be
-indistinguishable from a free model. Instead Tamtree counts those calls and
-tells you: a spend figure reads "$12.40 · 6 calls could not be priced" rather
-than quietly reporting $12.40 as the whole story.
-
-## Closing a pricing gap
-
-**Settings → Model pricing** lists every model this workspace ran that nothing
-could price, with the call and token counts behind each one. Adding a rate
-takes a provider, a model, and what it costs per 1,000 tokens in and out.
-
-Two things to know before you do:
-
-- A new rate prices **future** calls. It does not go back and re-price spend
-  already recorded — the ledger is a record of what was charged, not a view
-  over the current price book.
-- Your own rate makes every figure that uses it **exact**. That is the point of
-  entering one even for a model the public catalog already knows: your
-  negotiated rate is not the list rate.
-
-## The public catalog, and why it is pinned
-
-Tamtree's catalog rates come from the price map bundled inside the LiteLLM
-package it ships with. That map can also be fetched from the network the first
-time it is loaded, and Tamtree deliberately **does not** do that: every worker
-start would become a call to a third party, before it could run anything, for a
-number that is an estimate in the first place. A slow or blocked fetch would
-show up as slow workers, which is a bad trade for a rate card.
-
-The cost of pinning is staleness — the map only moves when the package does,
-and vendors reprice more often than that. So the freshness is bought back
-explicitly, on a schedule you own:
-
-```console
-$ tamtree pricing refresh
-14 model(s) considered; 3 added; 1 updated; 9 already current; 1 left alone (priced by an operator)
+```mermaid
+flowchart TB
+    C["A model call"] --> B{"Did the provider<br/>say what it charged?"}
+    B -- "yes" --> E1["Billed: exact"]
+    B -- "no" --> Y{"Is there a rate<br/>you entered?"}
+    Y -- "yes" --> E2["Yours: exact"]
+    Y -- "no" --> F{"Free provider?"}
+    F -- "yes" --> E3["Free: exact zero"]
+    F -- "no" --> P{"In the public<br/>catalog?"}
+    P -- "yes" --> E4["Public rate: ~estimate"]
+    P -- "no" --> N["No price: not counted"]
 ```
 
-It looks at the models this deployment has **configured or actually called** —
-not the thousands in the map — asks the catalog what each costs now, and writes
-the answer into the price book as a *Public rate* row. Three things it will
-never do:
+A billed figure comes first because it is the only one that already includes discounts for caching, your own keys and routing. On one real workspace those discounts made the true bill about 1.8 times lower than the list price, so an estimate can be far off.
 
-- **Overwrite a rate you entered.** Rows marked *Yours* are left alone, always.
-  That is the guarantee the whole command rests on.
-- **Turn an estimate into an exact figure.** A refreshed row still prices as a
-  public rate, so spend priced with it still reports as estimated. Landing in
-  the price book changes how visible the number is, not how much it is trusted.
-- **Price a free model.** A model the catalog quotes at zero is left to the
-  *Free* rung, which is an exact zero rather than an estimated one.
+Watch the last row. A call that nothing could price adds nothing to a total. It is not counted as zero, because a zero would look the same as a free model. Instead, Tamtree counts those calls and says so next to the total, such as "$12.40 · 6 calls could not be priced", so you know $12.40 is not the whole bill.
 
-Editing a *Public rate* row in the UI claims it: it becomes *Yours*, it starts
-reporting as exact, and refreshes stop touching it.
+## Add a missing price
 
-A daily or weekly cron is enough. Nothing breaks if it never runs — you simply
-keep the rates that shipped with your install.
+Open **Settings → Model pricing**. *Models with no price* lists every model this workspace used that nothing could price, with the number of calls and tokens for each. When there are none it says *Everything this workspace ran has a price.*
 
-```cron
-# refresh the model price book every night at 03:20
-20 3 * * *  tamtree pricing refresh
-```
+To add a rate, go to *Add a rate*, fill in *Provider*, *Model*, *Input / 1K* and *Output / 1K* (the cost per 1,000 tokens in and out), and click **Add rate**. The *Price book* below lists every rate, marked *Public rate* or *Yours*.
 
-## Budgets
+Before you do:
 
-A workspace budget caps month-to-date spend and pauses new runs when the cap is
-hit. Three things worth stating plainly:
+- A new rate prices future calls only. Spend already recorded keeps the price it had, because the record shows what was charged at the time.
+- A rate you enter makes every figure that uses it exact. Enter one even for a model the public catalog knows, if your agreed price differs from the list price.
+- A rate of `0` is allowed. It means the model is genuinely free, and shows as an exact zero instead of as unknown.
 
-- It is checked at the **step boundary**, so a single expensive step can
-  overshoot. Read the cap as "± one step", not as a hard ceiling.
-- **Spend that could not be priced sums to nothing**, so the cap cannot see it:
-  a model with no price is, to a budget, free to run. This is why the unpriced
-  count matters operationally and not just cosmetically — and it is what the
-  unpriced allowance below exists to bound.
-- A budget **warns before it stops**. `Warn at (% of budget)` on the Budgets
-  page, 80% by default, is where the meter turns amber and the page tells you
-  the cut-off is coming. Nothing is blocked at the warn tier.
+## Budgets and unpriced calls
 
-### The unpriced allowance
+A [budget](../runs/budgets.md) cannot see spend that nothing could price, so to a budget an unpriced model costs nothing. The Budgets page's *Unpriced calls allowed* setting limits how many such calls a month may make. [Budgets](../runs/budgets.md) explains it.
 
-`Unpriced calls allowed` on the Budgets page is the answer to the second bullet.
-Once the month's unpriced calls reach it, new runs are refused with
-`unpriced_spend_blocked` and the message says how many and what to do. It counts
-exactly the calls `/settings/pricing` lists as unpriced, so the refusal and the
-screen that fixes it can never disagree.
+## Why a total can be larger than its runs
 
-**It ships at 0, which means off.** The gate is retroactive: a workspace quietly
-running an unpriced model would otherwise find its runs blocked the morning
-after an upgrade, for something that was fine the day before. Raising it is a
-deliberate act, and there are two ways to clear a block:
+Totals on the Home page include spend that belongs to no run, such as indexing a knowledge base, building with the Composer, and generating code or skills. That spend is real and it is yours, so it counts. A workspace total can therefore be more than the costs of its runs added together.
 
-- add the missing price rows (the `/settings/pricing` screen lists precisely
-  which models are unpriced, and a `0` rate is a legitimate row — it means
-  "genuinely free", and reports as exact rather than as unknown); or
-- raise the allowance, which is the honest way to say "I know these calls are
-  unmeasured and I accept it".
+## For operators: keeping public rates current
 
-Raising the *spend* cap does not clear it. That is the point: the cap is not
-what ran out.
+??? note "Refresh the public price catalog"
+    Tamtree's public rates come from the price list inside the LiteLLM package it ships with. LiteLLM can also download a newer list the first time it loads, but Tamtree turns that off on purpose: every worker start would then depend on a call to an outside service, for a number that is only an estimate, and a slow download would make workers slow to start.
 
-## Why a total can look larger than the runs under it
+    The cost is that the bundled list only changes when Tamtree is upgraded, and providers change prices more often. To catch up on a schedule you control, run:
 
-Home totals include spend with no run attached — knowledge-base indexing,
-authoring in the Composer, generated code and skills. That spend is real and it
-is yours, so it counts; it just has no run to sit under. A workspace total is
-therefore legitimately larger than the sum of its runs' costs.
+    ```console
+    $ tamtree pricing refresh
+    14 model(s) considered; 3 added; 1 updated; 9 already current; 1 left alone (priced by an operator)
+    ```
+
+    It looks only at the models this install has set up or actually called, asks the catalog for each one's current price, and saves it in the price book as a *Public rate*. It never:
+
+    - overwrites a rate someone entered (*Yours*);
+    - turns an estimate into an exact figure: a refreshed rate still shows as estimated;
+    - prices a model the catalog lists at zero; that stays *Free*, an exact zero.
+
+    Editing a *Public rate* in the app makes it *Yours*: it then shows as exact, and refreshes leave it alone.
+
+    Running it daily or weekly is enough. If it never runs, you keep the rates your install shipped with.
+
+    ```cron
+    # refresh the model price book every night at 03:20
+    20 3 * * *  tamtree pricing refresh
+    ```
+
+## Next
+
+- [Budgets](../runs/budgets.md) caps what a workspace spends each month.
+- [Adding and using a model](add-a-model.md) covers model profiles.

@@ -1,270 +1,154 @@
 # Watching your workflows run
 
-Tamtree records everything your workflows and agents do — every step, every model call, every
-guardrail decision — and keeps it **on your own machines**. Nothing is ever sent anywhere unless
-your operator explicitly connects an external platform (see §8). This guide walks through every
-place you can see what happened, from the big picture down to a single prompt.
+Find a run, see what each step and agent did, follow a run live, and control what Tamtree records.
 
-Operators wiring up an external platform want `deploy/observability/README.md` too — it has the
-environment variables and a local Jaeger to try them against.
+!!! info "Before you start"
+    For anyone who runs workflows. You need a workflow that has run at least once. Changing what the workspace records needs the admin [role](../../get-started/key-ideas.md#member-and-role). Takes about 15 minutes.
 
----
+## What it is
 
-## 1. The big picture: five places to look
+Tamtree records everything your workflows and agents do: every step, every model call, every trust-rule decision. It keeps that record on your own servers. Nothing is sent anywhere else unless your operator, or a workspace admin, connects an outside platform.
 
-| When you want to know… | Go to |
+| When you want to know | Go to |
 |---|---|
-| "How is everything doing this month?" — spend, activity, quality | **Dashboard** (§2) |
-| "Which runs happened, and which failed?" | **Runs** (§3) |
-| "What exactly did this run do?" — steps, timing, agent reasoning, prompts | **Run detail** (§4) |
-| "What is this run doing *right now*?" | **Live view** on any running run (§5) |
-| "Is anything drifting or getting blocked?" — guardrails, quality, feedback | **Dashboard quality tiles + Guardrails page** (§6) |
+| How is everything doing this month: spend, activity, quality? | **Dashboard** |
+| Which runs happened, and which failed? | **Runs** |
+| What exactly did this run do: steps, timing, the agent's reasoning, prompts? | a run's own page |
+| What is this run doing right now? | a run's page, while it is running |
+| Is anything getting worse or getting blocked? | the Dashboard's quality figures and the **Trust** page |
 
-Operators and platform teams get two more: a Prometheus metrics endpoint and OpenTelemetry
-trace export to any external platform (§8).
+```mermaid
+flowchart LR
+    D["Dashboard<br/>the big picture"] --> R["Runs<br/>find the run"]
+    R --> P["Run page<br/>step by step"]
+    P --> A["What the agent did<br/>down to one prompt"]
+```
 
-## 2. The dashboard
-**Dashboard** shows your workspace at a glance for a chosen window (7/30/90 days): runs and
-failures over time, spend (tokens and cost, by model and by workflow), run durations, and the
-quality score of your published workflows from ongoing automatic checks. It answers "is
-everything healthy?" — when something looks off, click through to Runs to find the culprit.
+## The Dashboard
 
-## 3. The runs list: find the run you care about
+The Dashboard shows your workspace at a glance over 7, 30 or 90 days: runs and failures over time, spend (tokens and cost, by model and by workflow), how long runs take, and the quality score of your published workflows from ongoing automatic checks. When something looks wrong, go to **Runs** to find the cause.
 
-**Runs** lists every execution in your workspace. You can now narrow it down:
+## Find a run
 
-- **Status** — everything, only failures, still running, waiting for a person, cancelled.
-- **Workflow** — just one workflow's runs.
-- **When** — the last 7, 30 or 90 days, or any time. The list defaults to the last 30 days.
-- **Only runs that failed** — a one-click shortcut over the status filter.
-- **Cost and duration columns** — spot the expensive or slow ones at a glance.
+**Runs** lists every run in the workspace. Narrow it down with:
 
-Filters live in the page address, so you can bookmark "failures in the last week" or paste the
-link to a teammate and they'll see exactly the same view. The back button walks your filters the
-same way it walks pages.
+| Filter | Choices |
+|---|---|
+| Only runs that failed | a one-click checkbox |
+| Workflow | *All workflows*, or one |
+| Status | *Any status*, *Done*, *Failed*, *Running*, *Waiting for you*, *Stopped* |
+| Checks | *Any checks*, *Checks acted*, *Blocked*, *Sent to a human*, *Flagged* |
+| Time | *Last 7 days*, *Last 30 days* (the default), *Last 90 days*, *Any time* |
 
-A run that is still going shows no cost yet — it totals up when it ends, and showing `$0.00`
-before that would be telling you it was free.
+The columns show each run's workflow, status, checks, who or what started it, when, how many steps, how long it took and what it cost. A run that is still going shows no cost yet; it is added up when the run ends, because `$0.00` would say it was free.
 
-## 4. Run detail: the full story of one run
+To find runs waiting for someone to approve them, set Status to *Waiting for you*. There is no separate inbox.
 
-Open any run and you get the complete story, whether it finished seconds or months ago.
+The filters are part of the page address, so you can bookmark "failures in the last week" or send the link to a teammate, who sees the same list. The browser's back button steps back through your filters.
+
+A *Needs your attention* strip at the top lists triggers that are failing, each with a **Fix** button.
+
+## A run's page
+
+Open any run to see everything it did, whether it finished seconds or months ago.
 
 ![A workflow run's detail page: progress, duration and usage tiles, a per-step timeline bar, the step-by-step list on the left, and one step's output on the right](../../assets/screenshots/run-detail-light.png#only-light)
 ![A workflow run's detail page: progress, duration and usage tiles, a per-step timeline bar, the step-by-step list on the left, and one step's output on the right](../../assets/screenshots/run-detail-dark.png#only-dark)
 
-**Two shapes of run, two shapes of story.** A **workflow** run is a sequence of steps, so it gets
-a timeline and a step list. A **crew** run is one agent loop rather than a series of nodes — it
-records no steps at all — so it skips both and leads with the agent's own trace (§4.3). The
-header, the usage totals, and the trace work the same either way.
+From top to bottom:
 
-### 4.1 The timeline
+1. The header, with the main button for the run's state: **Stop run** while it runs, **Review the decision** when it waits for an approval, **Take me to the problem** when it failed, or **Download the output** when it is done. **Open workflow** opens the workflow it ran.
+2. A banner when the run is waiting for [an approval](approvals.md) or has failed.
+3. Tiles for the result, the time taken, the items produced and the cost.
+4. *The run, start to finish*: every step as a bar on a *Map* or *Timing* view, showing when it started, how long it took, and how it ended (green done, red failed, grey skipped). Long bars are slow steps; the red bar is where things stopped. A step whose time was never measured gets a marker instead of a bar. Click a bar to open that step.
+5. *What the agent did*, for runs with an agent (see below).
+6. *Step by step*: pick a step on the left and read what it received and produced on the right.
+7. *Run details*, folded: what it cost (total, tokens and per model), safety checks, which version of the workflow ran, what started it, and the timing.
 
-For a workflow run, a timeline at the top shows every step as a bar: when it started, how long it
-took, and its color shows how it ended (green finished, red failed, grey skipped). Long bars are
-your slow steps; the red bar is where things stopped. Click any bar to inspect that step. A step
-whose duration was never measured gets a marker rather than a bar — a bar would be claiming a
-length nobody recorded.
+A crew run is one agent working in a loop, not a series of steps, so it has no step bars or step list. It starts with what the agent did instead. Everything else works the same.
 
-Below it, the header sums up the run: how many steps, total time, **total tokens and cost**, and
-which version of the workflow ran.
+There is no button to run the same run again. To run a workflow again, start it from the editor or its trigger.
 
-Crew runs have no steps to lay out, so they have no timeline — nothing is missing, there is just
-no wall-clock to apportion.
+### One step
 
-### 4.2 Steps
+Each step in *Step by step* shows how long it took and, for steps that called a model, which model, how many tokens and what it cost. Select a step to see its tabs:
 
-Each step row shows the node, its duration, and — for steps that called a model — **which model,
-how many tokens, and what it cost**. Selecting a step opens the inspector:
+| Tab | Shows |
+|---|---|
+| Output | the items it produced, exactly as the next step received them. Switch between *Readable* and *JSON*. |
+| Input | what it received |
+| Logs | anything it printed |
+| Values | the workflow variables as they stood at that step |
+| Agent | for agent and crew steps, what the agent did |
 
-- **What came back** — the step's output items, exactly as the next step received them.
-- **What went wrong** — for failed steps, the error in plain language.
-- **What the agent did** — for agent and crew steps, the reasoning trace (§4.3).
-- **Fix it from here** — "Add to eval suite" turns this step into a repeatable test;
-  "Suggest a fix" proposes an instruction change that goes through the normal publish gate.
+A failed step shows its error in plain words, with **Copy the error**. Each step also has **Download this step's output**, **See this step in the workflow**, and **Pin output**, which keeps this output for test runs in the editor.
 
-### 4.3 The agent trace: what the agent did, and why
+To turn what went wrong into an improvement:
 
-Agents aren't a black box. The **"What the agent did"** panel replays the agent's work, iteration
-by iteration. On a crew run it sits at the top of the page, since the whole run is one agent's
-work; on a workflow run it lives inside the inspector for each agent or crew step.
+- **Add to eval suite** saves the step as a test case (*Save as test case*), so the same problem is caught next time. See [Evaluations](evals.md).
+- **Suggest a fix** proposes a change to the instructions (*What went wrong in this run?*). The change goes through the normal publish check before it reaches anything live. See [Feedback and suggested fixes](feedback-and-proposals.md).
 
-- **Thinking** — a short summary of what the agent decided to do next.
-- **Action** — the tool it called or the crew member it handed work to.
-- **Result** — what came back, summarized.
-- **Guardrails** — any rule that fired, and what it did (redacted, blocked, escalated…).
-- **Waiting for you** — points where the run paused for a person, and what it asked.
+### What the agent did
 
-In crew runs, every entry is labeled with the member who did it, so you can follow each
-teammate's thread separately.
+*What the agent did* replays an agent's work, round by round. On a crew run it is near the top of the page, because the whole run is one agent's work. On a pipeline, it is in the *Agent* tab of each agent or crew step.
 
-**Model calls** appear in the trace with their model, tokens, cost, and duration. If **prompt
-capture** is on for your workspace (§7), a **"View prompt & response"** button opens the exact
-messages sent to the model and the exact reply — the ground truth when you're debugging why an
-agent said something strange. If capture is off, you'll see:
-*"Prompt capture is off for this workspace — turn it on in Settings → Observability to see full
-prompts here."*
+| Entry | Shows |
+|---|---|
+| Thinking | a short summary of what the agent decided to do next |
+| Action | the tool it called, or the crew member it handed work to |
+| Result | what came back, summarised |
+| Trust rules | any rule that acted, and what it did (redacted, blocked, sent to a human…) |
+| Waiting for you | where the run paused for a person, and what it asked |
 
-> Runs executed before this release, or past your retention window (§7), show
-> *"No agent trace was recorded for this run."* — the step list and outputs still work.
+In a crew run, each entry is labelled with the member who did it, so you can follow each one separately.
 
-## 5. Watching a run live
+Model calls appear with their model, tokens, cost and time. If the workspace records prompts (see below), **View prompt & response** shows the exact messages sent to the model and its exact reply. That is the ground truth when an agent said something strange. If recording is off, the page says *Prompt capture is off for this workspace* and how to turn it on.
 
-Open a run while it's still working and the page follows along in real time: steps appear as
-they start, the timeline grows, token and cost totals tick upward, and agent trace entries
-stream in as the agent thinks and acts. No refreshing. (Chat-style crews additionally stream
-their words token-by-token on the chat surface, as before.)
+Runs from before agent traces existed, or older than the workspace keeps traces for, say *No agent trace was recorded for this run.* The steps and their output are still there.
 
-## 6. Quality signals in the same story
+## Watch a run live
 
-Observability isn't just "did it run" — it's "was it any good":
+Open a run while it is working, and the page follows along: steps appear as they start, the bars grow, token and cost totals count up, and the agent's entries arrive as it thinks and acts. You do not need to refresh. Chat crews also show their reply word by word in the chat. In the editor, the run drawer shows the same steps while you test.
 
-- **Guardrail events** show up inline in the agent trace (§4.3) and on the Guardrails page's
-  event feed, so a "why was this blocked?" question is one click deep.
-- **Automatic quality checks** sample your production runs, score them, and raise a drift alert
-  on the dashboard if a workflow's quality slips below the score it was published with.
-- **The feedback loop:** thumbs-down feedback from users auto-seeds test cases; from any run
-  step you can add a test case or propose a fix — and no fix reaches production without passing
-  the eval gate.
+## Quality and safety
 
-## 7. Privacy, retention, and who sees what
+- Trust-rule decisions appear in *What the agent did* and in the activity feed on the **Trust** page, so "why was this blocked?" is one click away.
+- Automatic quality checks score a sample of your live runs, and the Dashboard warns you when a workflow's quality falls below the score it had when it was published. The share of runs graded and when to alert are set under *Live quality watch* on the **Feedback** page.
+- A thumbs-down from a user becomes a test case automatically, and you can add a test case or suggest a fix from any step. No fix reaches a live workflow without passing its evaluations.
 
-Tamtree's defaults are deliberately conservative:
+## What the workspace records
 
-- **Nothing leaves your infrastructure.** All the surfaces above are local. External export (§8)
-  only happens when your operator configures it — there is no phone-home of any kind.
-- **Prompt capture is off by default.** Turning it on (Settings → Observability, admins only)
-  stores each model call's full prompt and response for the trace viewer. Anyone who can see a
-  run's step outputs can then see its prompts — turn it on only if that's acceptable for the
-  data your workflows handle.
-- **Retention:** the detailed trace (agent reasoning + captured prompts) is kept for a
-  configurable number of days (default 30, up to 365), then deleted automatically. Runs, steps,
-  outputs, costs, and audit records follow their own, longer lifecycle.
-- **Right to erasure:** a GDPR erase for a person removes their runs' traces and captured
-  prompts along with everything else.
-- **Audit:** changing any observability setting is itself recorded in the audit log.
+Admins set this on **Settings → Observability**, under *Workspace tracing*. The defaults are careful:
 
-## 8. Connecting an external observability platform (operators)
+- **Record prompts and replies** is off by default. Turned on, Tamtree keeps each model call's full prompt and reply for *View prompt & response*. Anyone who can see a run's step output can then see its prompts too, so only turn it on if that is acceptable for the data your workflows handle. It applies from the moment you turn it on; earlier runs have no prompts to show.
+- *Keep the trace for … days* sets how long the detailed trace (the agent's reasoning and recorded prompts) is kept: 30 days by default, up to 365. After that it is deleted. Runs, steps, output, costs and audit records are kept for longer, on their own schedule.
+- Erasing a person's data removes their runs' traces and recorded prompts along with everything else.
+- Every change to these settings is recorded in the audit log.
 
-Tamtree speaks **OpenTelemetry**, the industry standard — a run exports as one trace: the run,
-its steps, and each model call as nested spans, with token counts and cost attached (GenAI
-semantic conventions). That means any OTLP-compatible platform works, with **no vendor-specific
-code**: Langfuse, Grafana Tempo, Jaeger, Datadog, Arize Phoenix, Honeycomb, and others.
+The same page shows *Where traces go*, which your operator sets. With nothing set up it says traces stay on this machine; that is the intended default. **Send a test trace** checks a connection. Operators set this up with [Sending traces to another platform](../../self-hosting/keep-it-running/tracing.md).
 
-Export is configured by the **operator via environment variables** on the API and worker
-processes, because it controls data egress:
+### Send this workspace's traces to your own platform
 
-```sh
-# Generic OTLP (works for every platform below)
-OTEL_TRACES_EXPORTER=otlp
-OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com:4318
-OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer <token>"   # if your platform needs auth
-OTEL_SERVICE_NAME=tamtree
-```
+If your operator has allowed it, admins can also send this workspace's traces to a platform of their own, in addition to wherever the operator sends them. The section is *Your own platforms*.
 
-Recipes (same mechanism, different endpoint/headers — also shown on Settings → Observability):
+1. Click **Add a platform**.
+2. Pick the *Platform* (Langfuse, LangSmith, Datadog, Honeycomb, Grafana Tempo or plain OTLP), give it a *Name*, the *Endpoint*, and a *Credential* from the workspace's credentials.
+3. Click **Add platform**, then **Test**.
 
-| Platform | Endpoint | Headers |
-|---|---|---|
-| **Jaeger** (local, try-it-out) | `http://localhost:4318` | — (see `deploy/observability/docker-compose.jaeger.yml`) |
-| **Grafana Tempo / Cloud** | your Tempo OTLP URL | `authorization=Basic <instance:token>` |
-| **Langfuse** | `https://<host>/api/public/otel` | `authorization=Basic <base64 pk:sk>` |
-| **Datadog** | your Agent/intake OTLP URL | `dd-api-key=<key>` |
+Each platform has an *Enabled* switch, *Include prompt text*, **Test** and **Remove**. Prompt text is only sent when *Include prompt text* is on, and only for prompts the workspace already records; otherwise only steps, timings, tokens and check results are sent. Tamtree shows and logs only the endpoint's host, never the full address or the credential. Only admins can see this list, every change goes to the audit log, and a change takes up to a minute to apply everywhere.
 
-Notes:
+Any platform that accepts OpenTelemetry works through the plain OTLP option, even if it is not in the list.
 
-- **`OTEL_EXPORTER_OTLP_ENDPOINT` is a base URL, not the full one.** Tamtree appends the
-  `/v1/traces` path for you, which is what the OpenTelemetry spec says that variable means — so
-  give it `http://collector:4318`, not `http://collector:4318/v1/traces`. If your platform needs
-  an exact URL instead, set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`: that one is used verbatim and
-  takes precedence.
-- **Both processes need the environment.** The API records the run's closing span; the worker
-  records the steps and the model calls. Set it on only one and you will get half a trace.
-- **Prompt text is a second, separate opt-in.** Even with capture on (§7), prompt/response
-  content is only attached to exported spans when the operator also sets
-  `TAMTREE_OTEL_CONTENT=1`. Token counts, costs, and timings always export; words don't unless
-  you say so twice.
-- **Settings → Observability** shows every workspace what's configured (platform and host only —
-  never credentials), when the last export happened and whether it succeeded, and offers a
-  **"Send a test trace"** button so you can verify the connection end-to-end. When nothing is
-  configured it simply says: *"Traces stay on this machine until your operator connects a
-  platform."* — that's the intended default, not a problem.
-- **Metrics:** every API and worker process serves Prometheus metrics at `/metrics` — runs by
-  status, step counts, token and cost counters, run-duration histogram, and trace-export
-  health. Point your Prometheus/Grafana at it; the Jaeger compose file in
-  `deploy/observability/` is the quickest full local setup.
-- **Something more exotic?** Plugins can register additional exporters (entry-point group
-  `tamtree.telemetry_exporters`) and are selected the same way:
-  `OTEL_TRACES_EXPORTER=<plugin-name>`.
+## Common questions
 
-### 8.1 Letting each workspace choose its own platform (operators)
+Why can I not see prompts on an old run after turning recording on? Recording starts when you turn it on. Earlier runs did not keep their prompts.
 
-Everything above is one destination for the whole installation. If your workspaces belong to
-different teams — or different customers — each can instead send **its own** traces to **its
-own** platform, without you holding every team's credentials.
+Why did an agent trace disappear after a month? The workspace keeps traces for a set number of days. The run, its steps, output and cost are still there. Raise *Keep the trace for … days* if you need traces for longer.
 
-This is off until you turn it on, because it changes who may send data off the box:
+Does recording slow runs down? No. Tamtree writes trace entries in the background, and a problem storing or sending them never makes a run fail.
 
-```sh
-TAMTREE_WORKSPACE_EXPORT=1     # on the API and the worker
-```
+## Next
 
-The flag exports nothing by itself. It makes **Settings → Observability → Workspace connectors**
-available to workspace **admins**, who then add a destination of their own. Three separate yeses
-stand between a span and a vendor: yours (this flag), the workspace admin's (a saved, enabled
-connector), and — on a hosted plan — the `workspace_observability_export` entitlement.
-
-An admin picks a **preset** (Langfuse, LangSmith, Datadog, Honeycomb, Grafana Tempo, or plain
-OTLP), an endpoint, and a credential from the workspace's own credential store. The credential is
-envelope-encrypted like every other one, decrypted only inside the processes that export, and
-never shown back: the UI and the audit log record the endpoint **host** only.
-
-Guard rails worth knowing about:
-
-- **Endpoints are validated as egress.** https is required outside dev, and an endpoint that
-  resolves to a private, loopback, link-local, or cloud-metadata address is refused — at save
-  time *and* again when the exporter is built, because DNS can change in between.
-- **One workspace cannot affect another.** Every connector gets its own queue and its own
-  thread, so a collector that is down, slow, or hostile delays its own backlog and nothing
-  else — and never touches the run that produced the span.
-- **Your own exporter is unaffected.** The operator pipeline in §8 keeps receiving exactly what
-  it received before, including prompt text only under `TAMTREE_OTEL_CONTENT`.
-- **Prompt text is still a separate yes,** now per connector: an admin must turn on *Include
-  prompt text* for that destination, and it can only carry text the workspace was already
-  capturing (§7). With it off, spans, timings, tokens and verdicts export — words do not.
-- **Changes take up to a minute** to reach every API and worker process.
-- **Every change is audited** (`observability.connector.created` / `.updated` / `.deleted`), and
-  only admins may read the connector list at all.
-
-Unset `TAMTREE_WORKSPACE_EXPORT` and the surface disappears and workspace export stops
-immediately. Saved connectors are kept, and resume if you turn it back on.
-
-## 9. Questions you'll probably ask
-
-**Why can't I see prompts on an old run after turning capture on?** Capture applies from the
-moment it's enabled — earlier runs were executed without storing prompts, so there's nothing to
-show.
-
-**Why did my agent trace disappear after a month?** Your workspace's trace retention window
-(§7) removed it. The run, its steps, outputs, and costs are still there; raise the retention
-window if you need reasoning traces for longer.
-
-**Does any of this slow my runs down?** No meaningful cost: trace events are written in the
-background off the run's critical path, and a storage or export hiccup never fails a run —
-observability is designed to degrade silently rather than break your workflows.
-
-**Who can turn prompt capture on?** Workspace admins only, and the change is audit-logged.
-
-**Can different workspaces export to different platforms?** Yes, once your operator turns it on
-(§8.1). Until then export is per-installation, which stays the default because egress is an
-operator's call to make. Workspaces always independently control prompt capture and retention.
-
-**We use [platform X] — is there a connector?** If it accepts OpenTelemetry (almost all do), it
-works. There is deliberately no per-vendor *code* to install or maintain: the presets in §8.1 are
-data — an endpoint shape and an auth-header recipe — interpreted by the one OpenTelemetry
-exporter, so a platform that is not in the list still works through the plain OTLP option.
-
-**Who can point a workspace at a vendor?** Workspace admins, and only where the operator has
-enabled workspace connectors. Viewers and editors cannot see the connector list at all, every
-change is audit-logged, and no credential or full endpoint URL is ever shown back — not even to
-the admin who entered it.
+- [Stopping to ask a person](approvals.md) covers runs waiting for an approval.
+- [Evaluations](evals.md) turns problem runs into tests.
+- [Sending traces to another platform](../../self-hosting/keep-it-running/tracing.md) is for operators.

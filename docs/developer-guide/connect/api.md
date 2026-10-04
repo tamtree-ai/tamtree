@@ -158,6 +158,26 @@ conversation when `conversation_id` is set.
   gate waits forever. Both are null when the gate did not say, as with an
   agent's tool-call gate.
 
+### Answering an approval
+
+```sh
+curl -X POST https://<host>/v1/runs/$RUN_ID/human \
+  -H "Authorization: Bearer $TAMTREE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"node_id": "gate", "decision": "approve", "message": "checked with finance"}'
+```
+
+`202` means accepted. `404` means the run is not in your workspace. `409` means
+the run is not waiting for anyone, because someone answered first or the
+deadline passed: refetch the run instead of retrying. If two answers arrive at
+once, one gets `202` and the other `409`, even before the run moves on.
+
+`decided_by` in the run's `_approval` field comes from the key that answered,
+never from the request body. To be told when a run starts waiting instead of
+polling, use the `run.awaiting_human` [callback](#being-told-when-a-run-finishes-callbacks).
+How the Approval step works in a workflow is in
+[Stopping to ask a person](../../user-guide/runs/approvals.md).
+
 ## Reading a run's result
 
 A finished run carries what an app built on top needs, without a second system:

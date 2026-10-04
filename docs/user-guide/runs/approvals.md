@@ -1,64 +1,53 @@
 # Stopping to ask a person
 
-*For: everyone building flows; the API half is for Builders · Assumes:
-[Expressions](../workflows/expressions.md) for the `{{ }}` in a gate's headline.*
+Pause a workflow before it does something risky, such as sending a refund, until a person approves or rejects it.
 
-Some steps should not happen because a workflow decided they should. Sending a
-refund, posting to a customer channel, filing a ticket against a real account —
-these are the ones a team wants to see before they go out, at least until they
-trust the flow.
+!!! info "Before you start"
+    For people who build workflows. You should know how to [use values from earlier steps](../workflows/expressions.md), for the question the step asks. To answer approvals from your own app, see [API](../../developer-guide/connect/api.md#answering-an-approval). Takes about 10 minutes.
 
-The **Approval** step is that pause. The run stops, someone is asked, and the
-answer decides which way the flow continues.
+## What it is
 
+Some steps should not happen just because a workflow decided they should: sending a refund, posting to a customer channel, opening a ticket against a real account. A team wants to see those before they go out, at least until they trust the workflow.
+
+The Approval step is that pause. The run stops, someone is asked, and the answer decides which way the workflow continues.
+
+```mermaid
+flowchart LR
+    T["Trigger"] --> B["Build the request"] --> A{"Approval<br/>a person decides"}
+    A -- "approved" --> D["Do it"]
+    A -- "rejected" --> R["Say why,<br/>or route it back"]
 ```
-Trigger → build the request → Approval ─ approved → do it
-                                       └ rejected → say why, or route it back
-```
 
-While a run is parked it costs nothing: it is not polling, not holding a
-worker, not burning a timeout. It can sit for a day.
+While a run waits, it costs nothing. It does not check for an answer over and over, hold a worker, or run down a timer. It can wait for a day.
 
-## Configuring the gate
+## Set up the step
 
-| Field | What it does |
+| Setting | What it does |
 |---|---|
-| **Headline** | The question, e.g. `Refund {{ $json['amount'] }} to {{ $json['customer'] }}?` |
-| **Context for the reviewer** | Everything they need in order to answer without going and looking it up. |
-| **Wait for** | Seconds to wait. `0` waits forever. |
-| **If nobody answers** | `Reject` (the default) or `Approve`. |
+| Headline | The question, such as `Refund {{ $json['amount'] }} to {{ $json['customer'] }}?` |
+| Context for the reviewer | Everything the reviewer needs to answer without going to look it up. |
+| Wait for | How many seconds to wait. `0` waits for ever. |
+| If nobody answers | *Reject* (the default) or *Approve*. |
 
-The headline and the context resolve their `{{ }}` expressions against the
-step's first input item, so the question can quote the thing being decided.
-(The **Wait** step's delay deliberately does *not* — that one is read before
-the run reaches it. This is the difference between a question someone can
-answer and one they have to go and research.)
+The headline and the context work out their [expressions](../workflows/expressions.md) from the first item that reaches the step, so the question can quote the thing being decided. A question that quotes the amount and the customer is one a reviewer can answer straight away.
 
-`Wait for` and `If nobody answers` read their stored values only.
+*Wait for* and *If nobody answers* take the values exactly as typed; expressions do not work in them.
 
-### Silence is a "no"
+### No answer means no
 
-The default is `Reject`, and that is not an accident. An approval gate that
-approves when nobody is looking is not a gate — it is a delay. `Approve` on
-timeout exists for the case where an author genuinely means "ship it unless
-someone objects within the hour", and the field says so where they pick it.
+The default for *If nobody answers* is *Reject*. An approval that approves when nobody is looking would only be a delay. *Approve* exists for the case where you mean "go ahead unless someone objects within the hour", and the setting says so where you pick it.
 
-Anything that is not an explicit approval is a rejection, including a reply
-with no decision attached.
+Anything other than an approval counts as a rejection, including a reply with no decision in it.
 
-## The two ports
+### The two outputs
 
-`approved` and `rejected` are ordinary output ports. Only one of them emits, so
-the other branch prunes, exactly like **If**.
+The step has two outputs, `approved` and `rejected`. Only one of them sends items on, so the steps on the other branch do not run, just as with an If step.
 
-They are not the `error` port on purpose: a rejection is a business outcome,
-not a failure. Routing it through `error` would tangle it up with the step's
-*On error* / retry settings, and "the draft was not good enough" is not
-something to retry.
+Neither is the error output. A rejection is a normal business outcome, not a failure, and it should not set off the step's retry or error settings. "The draft was not good enough" is not something to retry.
 
-## What the decision leaves behind
+### What the decision leaves behind
 
-The items pass through unchanged apart from one added key, `_approval`:
+Items pass through unchanged, except for one added field, `_approval`:
 
 ```json
 {
@@ -71,104 +60,45 @@ The items pass through unchanged apart from one added key, `_approval`:
 }
 ```
 
-Read it downstream by subscript, like any other field:
+Read it in later steps like any other field:
 
 ```
 {{ $json['_approval']['decided_by'] }}
 ```
 
-`decided_by` comes from the authenticated caller, never from the request body —
-"approved by" is the whole point. Every decision also writes a `run.approval`
-audit row naming the run, the gate and the verdict.
+`decided_by` comes from the signed-in person who answered, never from anything they typed, because who approved is the whole point. Every decision is also recorded in the audit log, with the run, the step and the answer.
 
-## Answering
+## Answer an approval
 
-**From the studio.** Open the run. A parked run shows a banner with the
-headline, the context, an optional note and two buttons. The banner is built
-from the run's own trace, so it is there whether or not you were watching when
-the run parked. If someone answers while you are looking at it, your click
-comes back as "someone already answered this" rather than silently doing
-nothing.
+Open the run. A waiting run shows a banner at the top with the headline and the context, the step's name with how many items are waiting, and **Show me the step**. If anything is attached, it is listed under *What you are approving*.
 
-**From the API.**
+1. Read the question and the context.
+2. Optionally, write a *Note on this decision*. It is saved in `_approval` as `message`.
+3. Click **Yes, approve** or **No, reject**.
 
-```sh
-curl -X POST https://…/v1/runs/$RUN_ID/human \
-  -H "Authorization: Bearer $TAMTREE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"node_id": "gate", "decision": "approve", "message": "checked with finance"}'
-```
+The banner comes from the run's own record, so it is there even if you were not watching when the run stopped. If someone else answers while you are looking at it, your click shows *Someone already answered this — refreshing.* instead of doing nothing. <!-- docs-lint: quote -->
 
-`202` accepted. `404` if the run is not yours. `409` if the run is not waiting
-for anyone — because someone answered first, or the deadline passed. A `409` is
-information, not a transient failure: refetch the run rather than retrying.
+Only one decision counts for each Approval step. Your own app can also list waiting runs and answer them; see [API](../../developer-guide/connect/api.md#answering-an-approval).
 
-Only one decision lands per gate. If two people answer at once, one gets `202`
-and the other `409`, even if the run has not moved on yet.
+## Two limits
 
-**Finding what is waiting.** `GET /v1/approvals` lists every run waiting on a
-person, oldest first. Each item gives the gate's `node_id`, `headline`,
-`context` and `subject`, the tool call awaiting sign-off (`pending_tool`), when
-it parked, and **when silence decides and which way** (`expires_at`,
-`on_timeout`). A portal can narrow it to one customer with the same filters as
-the run list: `flow_id`, `metadata.<key>=<value>`, `end_user_id` or
-`end_user_ref`. See the [API reference](../../developer-guide/connect/api.md#approvals-waiting-on-a-person).
+An Approval step must be in the workflow the run starts from. A sub-workflow or Loop body is a separate run underneath, and an answer cannot reach it there. Instead of waiting where nobody can answer, an Approval inside a body fails the run and says why. Put the Approval in the parent workflow, and run the body from its `approved` output.
 
-**Being told instead of asking.** A flow with a callback URL gets a
-`run.awaiting_human` POST as soon as a run parks. The body carries the same item
-`GET /v1/approvals` returns, so your app can notify a reviewer without a poll
-loop. A gate answered before the POST goes out is dropped, not sent late. See
-[callbacks](../../developer-guide/connect/api.md#being-told-when-a-run-finishes-callbacks).
+A waiting run that is cancelled ends as cancelled, not as waiting.
 
-## Two limits worth knowing
+## Approvals and agents
 
-**A gate belongs in the flow the run starts from.** A decision is addressed to
-the run, and a sub-workflow or loop body is a separate execution underneath it
-that the address cannot reach. Rather than park somewhere nobody can answer,
-an Approval inside a body fails the run and says so. Put the gate in the
-parent and run the body on the `approved` port.
+A crew's agent already asks before it uses a tool, unless that tool is switched to run without asking on that agent; see [Tools and MCP servers](../agents-and-ai/tools-and-mcp.md#ask-before-a-tool-runs). The Approval step is the same idea for a pipeline. The agent's check protects what an agent decided to do; the Approval step protects what a workflow was built to do. Both pause the run the same way.
 
-**A cancelled parked run ends as cancelled**, not as "still waiting for you".
-
-## Where this fits
-
-An agent inside a **crew** already gates its own side-effecting tool calls
-through the human-in-the-loop middleware, on untrusted channels. This is the
-same idea one level out, for a pipeline: the tool-call gate protects what an
-agent decided to do, and the Approval step protects what a workflow was built
-to do.
-
-Both park on the same signal and carry the same payload, which is what will let
-a single cross-run approval inbox serve them together later.
+Switching a tool to run without asking applies to one agent's use of one tool, so the same tool can run unattended on one agent and ask on another. Reviewing a tool once should be quick. Letting an agent use it unattended should be a separate decision.
 
 ### Runs your app starts for its users
 
-A run started over the API with an API key is a **trusted channel**, even when
-it names the person it is for with `end_user_ref`. Side-effecting tools run
-without parking, the same as for any other key-started run. Your app
-authenticated the request, so Tamtree trusts it and does not second-guess
-your users.
+A run your app starts over the API, with an API key, is trusted, even when it names the person it is for (`end_user_ref`). Tools that change things run without pausing, as for any run started with a key. Your app signed the request, so Tamtree does not second-guess your users.
 
-If a person must confirm something before it happens, **put an Approval step in
-the flow** in front of it. Naming an end user attributes the run to that person
-but does not change what the run is allowed to do.
+If a person must confirm something before it happens, put an Approval step in front of it. Naming an end user records who the run is for; it does not change what the run may do.
 
-### Turning the tool-call gate off, per tool
+## Next
 
-The agent-side gate is not all-or-nothing. Each tool attached to an agent
-carries **`allow_autonomous`**, off by default: switch "run without asking" on
-for that agent's use of that tool and its calls stop parking. It is scoped to
-the attachment, so the same tool can be unattended on one agent and gated on
-another.
-
-This is deliberately the opposite shape from trusting a tool globally. Reviewing
-a tool once should be cheap; deciding an agent may act with it unattended should
-be a separate, explicit decision — see [MCP](../agents-and-ai/tools-and-mcp.md#ask-before-a-tool-runs).
-
-## See also
-
-- **[API reference](../../developer-guide/connect/api.md)** — auth for `POST /v1/runs/{id}/human`.
-- **[MCP (client & server)](../agents-and-ai/tools-and-mcp.md)** — the agent-side gate, tool review, and
-  per-tool autonomy.
-- **[Expressions](../workflows/expressions.md)** — what resolves in a gate's headline, and
-  what does not.
+- [Watching your workflows run](watching-runs.md) shows where waiting runs appear.
+- [API](../../developer-guide/connect/api.md#answering-an-approval) covers listing and answering approvals from your own app.

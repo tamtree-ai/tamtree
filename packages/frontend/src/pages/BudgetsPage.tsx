@@ -356,7 +356,7 @@ export function BudgetsPage() {
         back={{ to: '/settings', label: 'Settings' }}
         title="Budgets"
         lede="What this workspace spends on AI, and the monthly cap that pauses it."
-        docs="self-hosting/size-and-cost/costs"
+        docs="user-guide/runs/budgets"
       />
 
       {summary.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}

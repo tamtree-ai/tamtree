@@ -1,103 +1,90 @@
-# Insights, feedback and change proposals
+# Feedback and suggested fixes
 
-*For: Builders · Assumes: flows that have actually run.*
+See what real users think of your agents' answers, and turn a bad answer into a change that has to pass your tests before it goes live.
+
+!!! info "Before you start"
+    For people who look after workflows once they are live. You need workflows that have run. Ratings only arrive when your own app sends them; see the developer note below. Takes about 10 minutes.
 
 ## What it is
 
-Three surfaces that together form one loop: **see what happened**, **capture
-what a real person thought of it**, and **turn a bad answer into a change that
-has to pass the gate**.
+Three parts of Tamtree work together as one loop:
 
-```
-insights  →  what is this workspace doing, and what is it costing?
-feedback  →  a rating on a finished run, from the person who received it
-proposals →  "this step went wrong; the instructions should say X"
-```
+- the **Dashboard** shows what the workspace is doing and what it costs;
+- **Feedback** shows how real people rated finished runs;
+- **Suggested fixes** turns "this step went wrong; the instructions should say X" into a change to a draft.
 
-They are worth understanding together because the loop is the point: negative
-feedback becomes an eval case automatically, and an eval case is what stops the
-same regression shipping again.
-
-## Insights
-
-```
-GET /api/insights/summary
+```mermaid
+flowchart LR
+    R["A run"] --> F["A user rates it<br/>👎 2 or below"]
+    F -- "automatically" --> T["Test case in the<br/>User feedback suite"]
+    R -- "Suggest a fix" --> S["Suggested fix"]
+    S -- "Apply to draft" --> D["Draft workflow"]
+    D -- "Publish: must pass<br/>its evaluations" --> L["Live"]
+    T -. "checked on publish<br/>once attached" .-> D
 ```
 
-A single read-only rollup — spend, quality and activity — over runs, the usage
-ledger, quality rollups and flows. It is what the dashboard renders.
-
-One scope decision worth knowing: **eval and test runs count as executions
-here**. The summary answers "everything that ran", not "production only". If you
-are billing or reporting on production volume, filter runs yourself rather than
-reading this number.
+Bad feedback becomes a test case automatically, and a test case stops the same problem from coming back.
 
 ## Feedback
 
-Two surfaces over one table, with deliberately different audiences:
+The **Feedback** page lists ratings on finished runs, from 1 to 5 stars or thumbs up and down, with any comment. The tabs are *All feedback*, *Needs review* and *Happy*. At the top it counts *Responses rated*, *Happy*, *Needs review* and *Turned into test cases*. **See full run** opens the run that was rated.
 
-| Endpoint | Who calls it | For |
-|---|---|---|
-| `POST /v1/runs/{id}/feedback` | your application, with an API key | recording a rating + comment on a finished run |
-| `GET /api/feedback` | the studio session | listing feedback for the dashboard |
+Ratings arrive through the API: your own app sends them, for example from a thumbs up and down under each answer. Until something sends them, the page says *Nothing here yet*.
 
-The `/v1` one is the one you integrate with — a thumbs up/down at the end of a
-conversation, a star rating on a generated document.
+A rating of 2 or below automatically adds a test case to a suite called *User feedback*, built from what started that run. The row then shows *✓ test case added*. Tamtree adds at most one test case per run. It always keeps the rating, even when there was nothing to build a test case from, so you never lose the signal.
 
-**Negative feedback seeds an eval case.** A rating of 2 or below auto-creates a
-case in a per-workspace "User feedback" suite, from the run's trigger payload.
-That is the loop closing: real dissatisfaction becomes a regression test the
-promotion gate can block on. Seeding is best-effort and deduped one per run, and
-the feedback row is always recorded even when there is no payload to seed from —
-so you never lose the signal because the automation could not act on it.
+The *User feedback* suite only blocks publishing once you attach it to a workflow with a pass mark; see [Evaluations](evals.md#stop-worse-versions-going-live). Adding test cases collects the evidence; attaching the suite makes it count.
 
-The end user is resolved from the run's conversation at write time, so a later
-erase catches feedback left outside the conversation chain. See
-[End users and privacy](../../developer-guide/embed/end-users-and-privacy.md).
+A rating needs a finished run. There is nothing to rate before it ends.
 
-## Change proposals
+### Live quality watch
 
-```
-POST   /api/change-proposals              raise one from a run step
-GET    /api/change-proposals[/{id}]       list, read
-POST   /api/change-proposals/{id}/apply   write it into the draft
-POST   /api/change-proposals/{id}/dismiss
-```
+At the bottom of the Feedback page, *Live quality watch* grades a share of live runs automatically:
 
-A proposal is trace-to-fix: you are looking at a step that went wrong, and you
-want to say *the instructions should have said this instead*. It targets a
-string parameter on a node — an LLM step's system prompt, a crew member's
-instructions, or the crew lead itself — and it targets the flow's **draft**.
+- *Grade this share of runs*: how many runs to score.
+- *Alert when quality drops*: when to warn you.
 
-Creation snapshots the target's current draft value, which is what lets the UI
-show before/after and lets apply notice that the draft has moved underneath it
-since the proposal was raised.
+Click **Save settings**. Warnings appear on the Dashboard.
 
-**Apply rewrites the draft and nothing else.** It never creates or activates a
-version. The edit reaches production only through the normal publish path and
-its promotion gate — a proposal is a suggestion with a diff attached, never a
-back door around evals.
+## Suggested fixes
 
-## Gotchas
+A suggested fix says "the instructions should have said this instead", about a step that went wrong. It changes text in a workflow's draft: an AI step's instructions, a crew member's instructions, or the crew lead's.
 
-- **Agent-managed lead instructions cannot be machine-applied.** Applying returns
-  `409`. Edits to a standalone Agent take effect immediately, which would bypass
-  the gate entirely — so a human applies those on the agent page and dismisses
-  the proposal. This is the one place the loop deliberately stops short of
-  automating itself.
-- **A proposal can go stale.** If someone else edits the draft after the snapshot
-  was taken, apply can tell — read the before/after rather than applying blind.
-- **Feedback needs a *finished* run.** There is nothing to rate until it is done.
-- **The auto-seeded suite still has to be attached.** Cases land in a "User
-  feedback" suite; that suite gates publishing only once it is attached to the
-  flow with a threshold. Seeding creates the evidence, not the gate.
-- **Insights is a rollup, not an audit trail.** For "who changed what", read the
-  audit surface in [Workspaces and access](../workspace/members-and-access.md).
+To make one, open the run, select the step, and click **Suggest a fix**. Describe *What went wrong in this run?* and save the suggestion.
 
-## See also
+The **Suggested fixes** page lists them under *Open*, *Applied* and *Dismissed*. Each one shows *Now says* next to *Suggested*.
 
-- **[Watching your workflows run](watching-runs.md)** — the per-run view these
-  aggregate.
-- **[Workspaces and access](../workspace/members-and-access.md)** — the roles that gate
-  each of these surfaces.
-- **[API reference](../../developer-guide/connect/api.md)** — auth for the `/v1` feedback endpoint.
+- **Apply to draft** writes the change into the workflow's draft and does nothing else. It never publishes. The page says *Applied to the draft — publish the workflow to make it live.* The change reaches the live workflow only when someone publishes, through its [evaluations](evals.md). <!-- docs-lint: quote -->
+- **Dismiss** drops it.
+
+If someone edited the draft after the suggestion was made, the button becomes **Apply anyway**. Compare *Now says* with *Suggested* before you apply.
+
+One case cannot be applied for you: when a crew's lead takes its instructions from a separate agent. Edits to an agent take effect at once, which would skip the evaluation check. Make that change on the agent's own page, then dismiss the suggestion.
+
+## The Dashboard's totals
+
+The Dashboard counts every run, including evaluation and test runs, so it answers "what ran", not "what ran for real customers". If you report on live use only, filter the runs yourself. The Dashboard is a summary, not an audit trail; for who changed what, see the audit log in [Members and access](../workspace/members-and-access.md).
+
+## For developers
+
+??? note "Sending ratings and reading these over the API"
+    | Endpoint | Who calls it | For |
+    |---|---|---|
+    | `POST /v1/runs/{id}/feedback` | your app, with an API key | recording a rating (1 to 5) and comment on a finished run |
+    | `GET /api/feedback` | the app | listing feedback |
+    | `GET /api/insights/summary` | the app | the Dashboard's figures: spend, quality and activity |
+    | `POST /api/change-proposals` | the app | raising a suggested fix from a run step |
+    | `GET /api/change-proposals[/{id}]` | the app | listing and reading suggested fixes |
+    | `POST /api/change-proposals/{id}/apply` | the app | writing one into the draft |
+    | `POST /api/change-proposals/{id}/dismiss` | the app | dismissing one |
+
+    The person a rating belongs to is taken from the run's conversation when the rating is saved, so erasing that person's data later also removes ratings left outside the conversation. See [End users and privacy](../../developer-guide/embed/end-users-and-privacy.md).
+
+    A suggested fix saves the draft text as it was when the fix was made. That is what lets the app show before and after, and notice when the draft has changed since. Applying a fix whose lead takes its instructions from an agent returns `409`.
+
+    See [API](../../developer-guide/connect/api.md) for keys and scopes.
+
+## Next
+
+- [Evaluations](evals.md) covers suites, checks and the publishing gate.
+- [Watching your workflows run](watching-runs.md) shows where **Suggest a fix** and **Add to eval suite** are.

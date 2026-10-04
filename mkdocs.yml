@@ -176,7 +176,9 @@ nav:
           - user-guide/runs/index.md
           - Watching your workflows run: user-guide/runs/watching-runs.md
           - Stopping to ask a person: user-guide/runs/approvals.md
-          - Insights, feedback and proposals: user-guide/runs/feedback-and-proposals.md
+          - Evaluations: user-guide/runs/evals.md
+          - Feedback and suggested fixes: user-guide/runs/feedback-and-proposals.md
+          - Budgets: user-guide/runs/budgets.md
       - Calling your own code:
           - user-guide/your-code/index.md
           - Start here (new to AWS): user-guide/your-code/cloud-functions-start.md
@@ -233,6 +235,7 @@ nav:
           - self-hosting/keep-it-running/index.md
           - Backup and restore: self-hosting/keep-it-running/backup-restore.md
           - Monitoring: self-hosting/keep-it-running/monitoring.md
+          - Sending traces to another platform: self-hosting/keep-it-running/tracing.md
       - Plan size and cost:
           - self-hosting/size-and-cost/index.md
           - Sizing: self-hosting/size-and-cost/sizing.md

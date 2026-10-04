@@ -161,7 +161,7 @@ export function EvalSuiteDetailPage() {
             </span>
           }
           lede={suite.description || 'Test conversations this suite runs against a workflow.'}
-          docs="developer-guide/build-in-code/testing"
+          docs="user-guide/runs/evals"
           actions={
             /* Cluster order: secondaries, the overflow, then the primary last.
                Delete lives in the overflow behind a confirm — it used to be a

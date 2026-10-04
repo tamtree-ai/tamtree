@@ -141,6 +141,10 @@ A member is a person in a workspace. Their role decides what they can do. The sa
 
 A saved account login or API key that a step or agent uses to reach another service, such as Slack or a database. Tamtree stores credentials encrypted, and the Composer never sees their values.
 
+### Operator
+
+The person or team who runs the Tamtree servers: they install and upgrade Tamtree, set its server settings, and decide what data may leave the servers. On Tamtree Cloud that is the Tamtree team; on your own servers, it is whoever looks after them. Some guides mention settings only an operator can change.
+
 ### End user
 
 A person who uses something you built with Tamtree, such as a chat widget on your website. End users are separate from workspace members and never sign in to Tamtree or see it.

@@ -164,7 +164,7 @@ export function EvalsPage() {
         sticky
         title="Evaluations"
         lede="Test conversations a new version must pass before it can go live."
-        docs="developer-guide/build-in-code/testing"
+        docs="user-guide/runs/evals"
         actions={
           <Button
             icon={

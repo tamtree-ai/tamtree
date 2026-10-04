@@ -4,4 +4,6 @@ Each time a workflow starts, Tamtree records a run. These pages show how to foll
 
 - [Watching your workflows run](watching-runs.md): See what each step and agent did, down to a single model call.
 - [Stopping to ask a person](approvals.md): Pause a run until someone approves or rejects a step.
-- [Insights, feedback and proposals](feedback-and-proposals.md): See usage and cost, collect feedback on answers, and turn it into changes.
+- [Evaluations](evals.md): Test conversations a workflow must pass before a new version goes live.
+- [Feedback and suggested fixes](feedback-and-proposals.md): See how users rated answers, and turn bad ones into changes.
+- [Budgets](budgets.md): Cap the workspace's monthly AI spending.

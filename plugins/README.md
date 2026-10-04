@@ -3,7 +3,7 @@
 Each subdirectory here is a **complete, separately published distribution** that
 Tamtree happens to maintain: a vendor adapter, an optional integration, anything
 the product ships but the kernel does not need. They are plugins in exactly the
-sense `docs/package/extension-contracts.md` describes — discovered through entry points, validated
+sense `docs/developer-guide/package/extension-contracts.md` describes — discovered through entry points, validated
 against a `tamtree-plugin.toml` at boot, reaching the platform only through the
 SDK and `registry.host`.
 
@@ -51,5 +51,5 @@ import anything in `plugins/*`. If core code needs it, it is not a plugin.
   extensions: YAML, no Python, installable at runtime on Cloud.
 
 Third-party code plugins are installed into the image at build time — see
-"Installing third-party plugins" in `docs/self-hosting.md`. They are never added
+"Installing third-party plugins" in `docs/self-hosting/index.md`. They are never added
 to this directory.

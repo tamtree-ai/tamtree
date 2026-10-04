@@ -218,10 +218,10 @@ journey: ## P2.8 build → run → inspect (needs infra + `make dev` + `make wor
 # mkdocs is not a project dependency — `uv run --with` fetches it per-invocation,
 # exactly as the P10.6 docs job in CI does. Port 8001 because `make dev` owns 8000.
 docs: ## serve docs/ with hot reload on http://127.0.0.1:8001
-	uv run --with mkdocs-material mkdocs serve -a 127.0.0.1:8001
+	uv run --with mkdocs-material --with mkdocs-redirects mkdocs serve -a 127.0.0.1:8001
 
 docs-build: ## P10.6 release gate: build the docs into site/ the way CI does
-	uv run --with mkdocs-material mkdocs build --strict
+	uv run --with mkdocs-material --with mkdocs-redirects mkdocs build --strict
 
 # Not a CI gate — needs a live `make dev` + `make provision-roles` + `tamtree
 # seed --dev` first, same as `make journey`. Regenerate on UI change, never

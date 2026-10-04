@@ -15,35 +15,35 @@ const DOCS = 'http://127.0.0.1:8001';
 
 /** Slug per page so a mis-wired link is caught, not just a present one. */
 const PAGES = [
-  { path: '/flows', title: 'Workflows', slug: 'composition' },
-  { path: '/templates', title: 'Templates', slug: 'package/templates' },
-  { path: '/runs', title: 'Runs', slug: 'extend/observability' },
-  { path: '/agents', title: 'Agents', slug: 'agents' },
-  { path: '/tools', title: 'Tools & MCP', slug: 'extend/mcp' },
-  { path: '/extensions', title: 'Extensions', slug: 'package' },
-  { path: '/models', title: 'Models', slug: 'self-hosting' },
-  { path: '/model-collections', title: 'Model collections', slug: 'self-hosting' },
-  { path: '/skills', title: 'Skills', slug: 'skills' },
-  { path: '/personas', title: 'Personas', slug: 'agents' },
-  { path: '/trust', title: 'Trust', slug: 'two-loops' },
-  { path: '/proposals', title: 'Suggested fixes', slug: 'extend/insights-feedback-proposals' },
-  { path: '/knowledge', title: 'Knowledge', slug: 'extend/filling-a-knowledge-base' },
-  { path: '/assets', title: 'Assets', slug: 'agents' },
-  { path: '/memories', title: 'Memory', slug: 'extend/end-users-and-privacy' },
-  { path: '/evals', title: 'Evaluations', slug: 'extend/testing' },
-  { path: '/feedback', title: 'Feedback', slug: 'extend/insights-feedback-proposals' },
-  { path: '/budgets', title: 'Budgets', slug: 'ops/costs' },
-  { path: '/credentials', title: 'Credentials', slug: 'agents' },
-  { path: '/widgets', title: 'Widgets', slug: 'extend/widgets' },
-  { path: '/settings', title: 'Settings', slug: 'extend/workspaces-and-access' },
-  { path: '/settings/observability', title: 'Observability', slug: 'extend/observability' },
-  { path: '/settings/workspace', title: 'Workspace', slug: 'extend/workspaces-and-access' },
-  { path: '/settings/members', title: 'Members', slug: 'extend/workspaces-and-access' },
-  { path: '/settings/keys', title: 'API keys', slug: 'extend/api' },
-  { path: '/settings/code', title: 'Code security', slug: 'extend/authoring-nodes' },
-  { path: '/settings/audit', title: 'Audit log', slug: 'extend/observability' },
-  { path: '/agents/new', title: 'New agent', slug: 'agents' },
-  { path: '/skills/new', title: 'New skill', slug: 'skills' },
+  { path: '/flows', title: 'Workflows', slug: 'user-guide/workflows' },
+  { path: '/templates', title: 'Templates', slug: 'developer-guide/package/templates' },
+  { path: '/runs', title: 'Runs', slug: 'user-guide/runs/watching-runs' },
+  { path: '/agents', title: 'Agents', slug: 'user-guide/agents-and-ai/agents' },
+  { path: '/tools', title: 'Tools & MCP', slug: 'user-guide/agents-and-ai/tools-and-mcp' },
+  { path: '/extensions', title: 'Extensions', slug: 'developer-guide/package' },
+  { path: '/models', title: 'Models', slug: 'user-guide/models/add-a-model' },
+  { path: '/model-collections', title: 'Model collections', slug: 'user-guide/models/add-a-model' },
+  { path: '/skills', title: 'Skills', slug: 'user-guide/agents-and-ai/skills' },
+  { path: '/personas', title: 'Personas', slug: 'user-guide/agents-and-ai/agents' },
+  { path: '/trust', title: 'Trust', slug: 'user-guide/workflows/pipelines-and-crews' },
+  { path: '/proposals', title: 'Suggested fixes', slug: 'user-guide/runs/feedback-and-proposals' },
+  { path: '/knowledge', title: 'Knowledge', slug: 'user-guide/agents-and-ai/knowledge-bases' },
+  { path: '/assets', title: 'Assets', slug: 'user-guide/agents-and-ai/agents' },
+  { path: '/memories', title: 'Memory', slug: 'developer-guide/embed/end-users-and-privacy' },
+  { path: '/evals', title: 'Evaluations', slug: 'developer-guide/build-in-code/testing' },
+  { path: '/feedback', title: 'Feedback', slug: 'user-guide/runs/feedback-and-proposals' },
+  { path: '/budgets', title: 'Budgets', slug: 'self-hosting/size-and-cost/costs' },
+  { path: '/credentials', title: 'Credentials', slug: 'user-guide/agents-and-ai/agents' },
+  { path: '/widgets', title: 'Widgets', slug: 'user-guide/workspace/widget' },
+  { path: '/settings', title: 'Settings', slug: 'user-guide/workspace/members-and-access' },
+  { path: '/settings/observability', title: 'Observability', slug: 'user-guide/runs/watching-runs' },
+  { path: '/settings/workspace', title: 'Workspace', slug: 'user-guide/workspace/members-and-access' },
+  { path: '/settings/members', title: 'Members', slug: 'user-guide/workspace/members-and-access' },
+  { path: '/settings/keys', title: 'API keys', slug: 'developer-guide/connect/api' },
+  { path: '/settings/code', title: 'Code security', slug: 'developer-guide/add-capabilities/nodes-and-tools' },
+  { path: '/settings/audit', title: 'Audit log', slug: 'user-guide/runs/watching-runs' },
+  { path: '/agents/new', title: 'New agent', slug: 'user-guide/agents-and-ai/agents' },
+  { path: '/skills/new', title: 'New skill', slug: 'user-guide/agents-and-ai/skills' },
 ];
 
 test('every hero carries a one-line lede and a working Learn more', async ({ page }) => {
@@ -116,7 +116,7 @@ test('opens the docs in a new tab', async ({ page, context }) => {
     page.getByRole('link', { name: 'Learn more about Agents' }).click(),
   ]);
   await tab.waitForLoadState('domcontentloaded');
-  expect(tab.url()).toBe(`${DOCS}/agents/`);
+  expect(tab.url()).toBe(`${DOCS}/user-guide/agents-and-ai/agents/`);
   // The app itself did not navigate.
   expect(page.url()).toContain('/agents');
 });

@@ -15,20 +15,20 @@ end, with **zero external credentials** so it runs anywhere (including CI).
 `journey.sh` runs the full clone → install → compile → validate → push → test →
 eval → package → install flow headlessly against a dev-loop instance. It is a
 local journey, **not** a CI gate — no workflow references it. See
-`docs/package/packages.md` for the narrated walkthrough.
+`docs/developer-guide/package/journey.md` for the narrated walkthrough.
 
 Step 9 puts the **two extension tiers side by side**, which is the clearest thing
 this package demonstrates: `plugin/` is code and is not usable until the instance
 restarts; `template/knowledge-sources/acme-tickets.yaml` is data and is usable the
 moment its package installs — no operator, no restart, and it works on Tamtree
-Cloud. `docs/package/declarative-extensions.md` and `docs/package/plugins.md` walk them.
+Cloud. `docs/developer-guide/package/declarative-extensions.md` and `docs/developer-guide/package/plugins.md` walk them.
 
 Step 10 then shows that the restart the code tier needs **costs nothing**: it
 declares a plugin set, recycles the deployment into it, and asserts that a durable
 run mid-flight across the recycle completed *and resumed rather than restarted*,
 while the newly declared plugin appears in the inventory. It needs
 `$TAMTREE_RECYCLE_CMD` (on Compose: `make plugins-recycle`) or
-`$TAMTREE_RELOAD_CMD`, and skips loudly with neither. See `docs/self-hosting.md`
+`$TAMTREE_RELOAD_CMD`, and skips loudly with neither. See `docs/self-hosting/index.md`
 § *Updating plugins without downtime*.
 
 ## Quick start

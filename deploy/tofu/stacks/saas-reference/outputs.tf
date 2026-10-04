@@ -32,7 +32,7 @@ output "reference_only" {
     applied by CI.
 
     This stack has never been applied by anyone. It exists to be read alongside
-    docs/ops/saas-reference.md and to be checked by `tofu validate`, so that the
+    docs/self-hosting/advanced/saas-reference.md and to be checked by `tofu validate`, so that the
     design document's claims are at least expressible as infrastructure.
 
     Two things it does NOT deliver, both by design:

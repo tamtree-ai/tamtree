@@ -14,5 +14,5 @@ Internal working documents — design notes, gap analyses, and subproject plans.
 Anything here that describes shipped behaviour belongs in
 [`docs/architecture.md`](../docs/architecture.md) or a published page instead —
 the developer-platform CLI content, for example, now lives in
-[`docs/extend/cli.md`](../docs/extend/cli.md) and
-[`docs/extend/config-as-code.md`](../docs/extend/config-as-code.md).
+[`docs/developer-guide/connect/cli.md`](../docs/developer-guide/connect/cli.md) and
+[`docs/developer-guide/connect/config-as-code.md`](../docs/developer-guide/connect/config-as-code.md).

@@ -184,7 +184,7 @@ export function ProposalsPage() {
         sticky
         title="Suggested fixes"
         lede="Instruction changes suggested from real runs, applied to a draft."
-        docs="extend/insights-feedback-proposals"
+        docs="user-guide/runs/feedback-and-proposals"
       />
 
       {/* Radix `Tabs`, not hand-rolled pills: these switch between three views

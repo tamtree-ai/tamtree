@@ -59,7 +59,7 @@ export function PersonasPage() {
         sticky
         title="Personas"
         lede="Voice and brand profiles your agents can speak in."
-        docs="agents"
+        docs="user-guide/agents-and-ai/agents"
         actions={
           <Button
             icon={<Plus className="h-4 w-4" aria-hidden />}

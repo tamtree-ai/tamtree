@@ -99,7 +99,7 @@ only `tamtree` is not backing up your run history.
 | `node_machine_type` | `e2-standard-2` | arm (`t2a-*`) is cheaper where offered |
 | `bucket_versioning` | off | Storage for noncurrent versions (expired at 90 days) |
 
-`docs/ops/costs.md` prices these properly.
+`docs/self-hosting/size-and-cost/costs.md` prices these properly.
 
 ## Teardown
 

@@ -180,7 +180,7 @@ export function McpServerNewPage() {
           sticky
           title="Connect an MCP server"
           lede="Bring in tools from any MCP-compatible service — they sync when you connect."
-          docs="extend/mcp"
+          docs="user-guide/agents-and-ai/tools-and-mcp"
           actions={primary}
         />
 

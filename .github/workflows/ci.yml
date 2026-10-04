@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --with mkdocs-material mkdocs build --strict
+      - run: uv run --with mkdocs-material --with mkdocs-redirects mkdocs build --strict
 
   docs-reference:
     name: generated docs/reference/ is committed + current

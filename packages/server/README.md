@@ -19,7 +19,7 @@ By far the largest package: ~183 files (including 72 Alembic migrations),
   and more.
 - `db/` — engine, bootstrap, RLS wiring.
 - `migrations/versions/` — 72 Alembic migrations, `0001`→`0072`. See
-  [docs/internals/data-model.md](../../docs/internals/data-model.md).
+  [docs/contributing/deep-dives/data-model.md](../../docs/contributing/deep-dives/data-model.md).
 - 34 `*_api.py` router modules — one per resource area (agents, assets,
   budgets, credentials, evals, guardrails, knowledge, memories, models,
   oauth, observability, personas, plugins, policies, privacy, routing_rules,
@@ -29,7 +29,7 @@ By far the largest package: ~183 files (including 72 Alembic migrations),
 ## Contracts
 
 `app.py`'s FastAPI factory; `v1.router` (prefix `/v1`, header-auth only, no
-cookies — this is the surface `docs/extend/api.md` and the generated clients
+cookies — this is the surface `docs/developer-guide/connect/api.md` and the generated clients
 describe); the 34 `*_router` objects; `tamtree_server.cli:run`, the
 `project.scripts` entry point behind the `tamtree` command.
 

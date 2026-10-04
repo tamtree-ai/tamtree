@@ -674,7 +674,7 @@ export function ToolsPage() {
         sticky
         title="Tools & MCP"
         lede="Connect an MCP server and its tools become available to every agent."
-        docs="extend/mcp"
+        docs="user-guide/agents-and-ai/tools-and-mcp"
         actions={
           <Button onClick={() => navigate('/tools/servers/new')} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Connect MCP server

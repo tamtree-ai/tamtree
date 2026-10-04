@@ -300,7 +300,7 @@ networkPolicy:
 
 # -- Resource defaults: where these numbers come from -------------------------
 # Every request/limit below is anchored to a measured per-service idle RSS taken
-# from the six-container `scale` overlay (docs/ops/sizing.md), not to a guess:
+# from the six-container `scale` overlay (docs/self-hosting/size-and-cost/sizing.md), not to a guess:
 #
 #   api 264 MiB · webhook 263 MiB · worker (runs) 262 MiB · worker (system) 269 MiB
 #
@@ -333,7 +333,7 @@ api:
   # Scheduling priority under contention. Empty uses the cluster default.
   # A multi-tenant deployment wants the control path (api/webhook) above
   # tenant workers, or a full cluster evicts arbitrarily — see
-  # docs/ops/saas-reference.md.
+  # docs/self-hosting/advanced/saas-reference.md.
   priorityClassName: ""
 
 # -- Roles: webhook ----------------------------------------------------------
@@ -356,7 +356,7 @@ webhook:
   # Scheduling priority under contention. Empty uses the cluster default.
   # A multi-tenant deployment wants the control path (api/webhook) above
   # tenant workers, or a full cluster evicts arbitrarily — see
-  # docs/ops/saas-reference.md.
+  # docs/self-hosting/advanced/saas-reference.md.
   priorityClassName: ""
 
 # -- Roles: worker pools -----------------------------------------------------
@@ -504,7 +504,7 @@ minio:
   # S3/GCS/R2 (+ credentials via existingSecret).
   enabled: true
   # Pinned (P5.4). Both were `:latest` — the chart kept the two images
-  # `docs/ops/deployment-review.md` §2 lists, because P2's pinning pass covered
+  # `docs/contributing/ship-it/deployment-review.md` §2 lists, because P2's pinning pass covered
   # Compose and never came back for the chart.
   image: minio/minio:RELEASE.2025-09-07T16-13-09Z
   clientImage: minio/mc:RELEASE.2025-08-13T08-35-41Z

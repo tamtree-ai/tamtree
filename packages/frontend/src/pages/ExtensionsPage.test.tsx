@@ -797,10 +797,10 @@ describe('ExtensionsPage — Develop tab', () => {
     await openDevelop();
 
     expect(await screen.findByText('Authoring nodes & tools')).toBeInTheDocument();
-    expect(screen.getByText('docs/extend/authoring-nodes.md')).toBeInTheDocument();
+    expect(screen.getByText('docs/developer-guide/add-capabilities/nodes-and-tools.md')).toBeInTheDocument();
 
     expect(screen.getByText('Declarative extensions (YAML)')).toBeInTheDocument();
-    expect(screen.getByText('docs/package/declarative-extensions.md')).toBeInTheDocument();
+    expect(screen.getByText('docs/developer-guide/package/declarative-extensions.md')).toBeInTheDocument();
 
     expect(screen.queryByRole('link', { name: 'Authoring nodes & tools' })).not.toBeInTheDocument();
     expect(

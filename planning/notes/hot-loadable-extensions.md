@@ -38,7 +38,7 @@ written. What has moved since:
   and it needed none of **B**, as this note argued. The claim is asserted per
   release by the journey's step 10: a durable run mid-flight across the recycle
   completes and resumed rather than restarted, and the newly declared plugin is
-  in the inventory. Operator-facing docs: `docs/self-hosting.md` §*Updating
+  in the inventory. Operator-facing docs: `docs/self-hosting/index.md` §*Updating
   plugins without downtime*.
 - **§8 items 1–3 (fine-grained scopes, app identity + install lifecycle, event
   subscriptions) remain open and unowned.**

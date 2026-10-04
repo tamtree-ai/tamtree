@@ -3,7 +3,7 @@
 The embeddable chat widget — a drop-in surface backed by a crew workflow that
 any external website can embed. Talks directly to Tamtree's public,
 cross-origin, header-authenticated `/v1` run-stream API; no separate backend
-service. See [docs/extend/widgets.md](../../docs/extend/widgets.md) for the
+service. See [docs/user-guide/workspace/widget.md](../../docs/user-guide/workspace/widget.md) for the
 embedding contract from the outside.
 
 ## Build

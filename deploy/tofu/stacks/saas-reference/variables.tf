@@ -11,7 +11,7 @@ variable "domain" {
 }
 
 variable "region" {
-  description = "AWS region. One cell lives in one region — see the cell layout in docs/ops/saas-reference.md."
+  description = "AWS region. One cell lives in one region — see the cell layout in docs/self-hosting/advanced/saas-reference.md."
   type        = string
   default     = "eu-central-1"
 }
@@ -59,7 +59,7 @@ variable "dedicated_min_size" {
     **nodes** (no Karpenter, no cluster autoscaler). So a dedicated pool with no
     work releases its pod resources and keeps paying for these nodes —
     $59.86/month each on 2026-07-28 prices. Any tier pricing that assumes
-    otherwise is wrong by the full node cost. docs/ops/costs.md has the bill.
+    otherwise is wrong by the full node cost. docs/self-hosting/size-and-cost/costs.md has the bill.
   EOT
   type        = number
   default     = 1

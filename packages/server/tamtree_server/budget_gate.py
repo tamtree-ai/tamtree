@@ -29,7 +29,7 @@ no gate.
 
 The check runs at the step boundary and at admission, so a single expensive step
 can still overshoot: read a cap as "± one step", which is what
-`docs/ops/model-pricing.md` tells operators.
+`docs/user-guide/models/model-prices.md` tells operators.
 """
 
 from dataclasses import dataclass

@@ -12,7 +12,7 @@
 #
 # It deliberately does NOT stop or start application containers: this runs
 # inside the compose project and cannot safely restart its own siblings. Stop
-# them first (see docs/ops/backup-restore.md).
+# them first (see docs/self-hosting/keep-it-running/backup-restore.md).
 set -eu
 
 : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY}"
@@ -156,6 +156,6 @@ Restore complete. Before declaring victory:
   3. Check the plugin set: a restored instance claims the SOURCE instance's
      desired plugin set. If this image does not carry those plugins,
      `tamtree plugin rollout` reports divergent until you rebuild or re-declare.
-  4. Check partition coverage (docs/ops/single-server.md) — a restore re-runs
+  4. Check partition coverage (docs/self-hosting/choose-a-setup/one-server.md) — a restore re-runs
      the same two-month partition bootstrap.
 NOTE

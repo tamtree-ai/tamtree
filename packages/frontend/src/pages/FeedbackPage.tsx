@@ -130,7 +130,7 @@ export function FeedbackPage() {
         sticky
         title="Feedback"
         lede="What real users think of your agents’ answers."
-        docs="extend/insights-feedback-proposals"
+        docs="user-guide/runs/feedback-and-proposals"
       />
 
       <div className="mt-6 grid gap-4 sm:grid-cols-4">

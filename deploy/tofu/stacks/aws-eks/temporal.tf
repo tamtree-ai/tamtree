@@ -42,7 +42,7 @@ variable "temporal_mode" {
 
       Temporal Cloud requires mTLS or an API key on every client connection. The application's Temporal client accepts neither — it connects with an address and a namespace only — so pointing it at a Cloud endpoint yields a cluster whose workers never connect and whose failure looks like a network problem.
 
-      Use temporal_mode = "self_hosted" (the default), which puts a real Temporal on the Postgres instance this stack already builds. Track the Cloud blocker in docs/ops/deployment-review.md.
+      Use temporal_mode = "self_hosted" (the default), which puts a real Temporal on the Postgres instance this stack already builds. Track the Cloud blocker in docs/contributing/ship-it/deployment-review.md.
     EOT
   }
 }

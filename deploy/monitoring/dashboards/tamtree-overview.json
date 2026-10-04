@@ -276,7 +276,7 @@
     {
       "type": "timeseries",
       "title": "Code package cache",
-      "description": "Cache misses are builds, and builds are latency. The cache is per node and capped per package set — see docs/ops/sizing.md.",
+      "description": "Cache misses are builds, and builds are latency. The cache is per node and capped per package set — see docs/self-hosting/size-and-cost/sizing.md.",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "targets": [

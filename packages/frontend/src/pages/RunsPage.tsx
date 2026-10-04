@@ -152,7 +152,7 @@ export function RunsPage() {
         sticky
         title="Runs"
         lede="Every workflow run, step by step."
-        docs="extend/observability"
+        docs="user-guide/runs/watching-runs"
         actions={
           filtered && (
             <Link to="/runs" className="text-sm font-medium text-brand-ink hover:underline">

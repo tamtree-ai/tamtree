@@ -390,7 +390,7 @@ def _env_vars() -> str:
         "Every `TAMTREE_*` variable the code reads, generated from the settings"
         " model and from a scan of the packages. Deployment-shaped guidance for"
         " the ones that matter most lives in the"
-        " [operations set](../ops/single-server.md); this page is the complete"
+        " [operations set](../self-hosting/choose-a-setup/one-server.md); this page is the complete"
         " inventory.",
         "\n".join(lines),
     )
@@ -479,7 +479,7 @@ def _schemas() -> str:
         f"**{len(files)} resource kinds.** Each schema describes the whole"
         " `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind —"
         " the contract for authored YAML, whether it arrives by"
-        " [config as code](../extend/config-as-code.md), in a template package,"
+        " [config as code](../developer-guide/connect/config-as-code.md), in a template package,"
         " or from the editor.",
         "",
         "| Kind | Schema | `spec` |",
@@ -595,7 +595,7 @@ def _cli() -> str:
         "CLI",
         "Every command and flag, generated from the `tamtree` argument parser."
         " For the same surface arranged by the job you are doing — with the"
-        " gotchas — read [CLI reference](../extend/cli.md) instead; this page is"
+        " gotchas — read [CLI reference](../developer-guide/connect/cli.md) instead; this page is"
         " the exhaustive list.",
         "\n".join(lines),
     )

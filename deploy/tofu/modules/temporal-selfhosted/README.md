@@ -35,7 +35,7 @@ module "temporal" {
 own on the instance you point it at. They matter more than their size suggests:
 P1 measured Temporal's database growing at 5.76 MB per 1 000 runs — *larger than
 the application's own growth*. Any backup story that dumps only the `tamtree`
-database is not backing up your run history. See `docs/ops/backup-restore.md`.
+database is not backing up your run history. See `docs/self-hosting/keep-it-running/backup-restore.md`.
 
 **`num_history_shards` cannot be changed.** Not by upgrade, not by editing
 config. Changing it on a live cluster corrupts task routing; the only migration

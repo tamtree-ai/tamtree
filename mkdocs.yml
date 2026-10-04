@@ -1,5 +1,5 @@
 site_name: Tamtree
-site_description: Agent-first workflow orchestrator — developer and self-host documentation
+site_description: Agent-first workflow orchestrator. Guides for people who use, build on, run and change Tamtree.
 docs_dir: docs
 repo_url: https://github.com/tamtree/tamtree
 edit_uri: ""
@@ -20,9 +20,94 @@ theme:
         icon: material/weather-sunny
         name: Light mode
   features:
+    - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
+    - navigation.indexes
+    - navigation.path
+    - navigation.footer
     - navigation.top
+    - search.suggest
+    - search.highlight
+    - toc.follow
     - content.code.copy
+
+# `redirects` keeps every pre-2026-10 URL working: bookmarks, links from other
+# sites, and "Learn more" links in app builds older than the restructure.
+# mkdocs-redirects is fetched per invocation, like mkdocs-material (Makefile).
+plugins:
+  - search
+  - redirects:
+      redirect_maps:
+        quickstart.md: get-started/try-it.md
+        composer.md: user-guide/workflows/describe-it.md
+        two-loops.md: user-guide/workflows/pipelines-and-crews.md
+        shaping-data.md: user-guide/workflows/data-between-steps.md
+        extend/expressions.md: user-guide/workflows/expressions.md
+        composition.md: user-guide/workflows/workflows-together.md
+        extend/triggers/index.md: user-guide/starting/triggers.md
+        extend/triggers/polling.md: user-guide/starting/polling.md
+        extend/triggers/webhook-responses.md: user-guide/starting/webhook-replies.md
+        agents.md: user-guide/agents-and-ai/agents.md
+        skills.md: user-guide/agents-and-ai/skills.md
+        extend/filling-a-knowledge-base.md: user-guide/agents-and-ai/knowledge-bases.md
+        extend/mcp.md: user-guide/agents-and-ai/tools-and-mcp.md
+        models/index.md: user-guide/models/add-a-model.md
+        models/bedrock.md: user-guide/models/bedrock.md
+        ops/model-pricing.md: user-guide/models/model-prices.md
+        extend/observability.md: user-guide/runs/watching-runs.md
+        extend/approvals.md: user-guide/runs/approvals.md
+        extend/insights-feedback-proposals.md: user-guide/runs/feedback-and-proposals.md
+        extend/cloud-functions-start.md: user-guide/your-code/cloud-functions-start.md
+        extend/cloud-functions.md: user-guide/your-code/aws-role.md
+        extend/cloud-functions-access-keys.md: user-guide/your-code/aws-access-keys.md
+        extend/workspaces-and-access.md: user-guide/workspace/members-and-access.md
+        extend/widgets.md: user-guide/workspace/widget.md
+        extend/index.md: developer-guide/index.md
+        extend/api.md: developer-guide/connect/api.md
+        extend/client-sdks.md: developer-guide/connect/client-sdks.md
+        extend/cli.md: developer-guide/connect/cli.md
+        extend/config-as-code.md: developer-guide/connect/config-as-code.md
+        extend/code-first-crews.md: developer-guide/build-in-code/code-first.md
+        extend/testing.md: developer-guide/build-in-code/testing.md
+        extend/custom-tools.md: developer-guide/add-capabilities/custom-tools.md
+        extend/authoring-nodes.md: developer-guide/add-capabilities/nodes-and-tools.md
+        extend/apps.md: developer-guide/add-capabilities/apps.md
+        extend/end-users-and-privacy.md: developer-guide/embed/end-users-and-privacy.md
+        package/index.md: developer-guide/package/index.md
+        package/packages.md: developer-guide/package/journey.md
+        package/templates.md: developer-guide/package/templates.md
+        package/declarative-extensions.md: developer-guide/package/declarative-extensions.md
+        package/plugins.md: developer-guide/package/plugins.md
+        package/extension-contracts.md: developer-guide/package/extension-contracts.md
+        package/manifest-and-capabilities.md: developer-guide/package/manifest-and-capabilities.md
+        package/versioning-and-compat.md: developer-guide/package/versioning.md
+        package/migrating-to-2.0.md: developer-guide/package/migrating-to-2.0.md
+        package/publishing.md: developer-guide/package/publishing.md
+        package/cloud-extensibility.md: developer-guide/package/what-runs-where.md
+        self-hosting.md: self-hosting/index.md
+        ops/single-server.md: self-hosting/choose-a-setup/one-server.md
+        ops/free-hosting.md: self-hosting/choose-a-setup/almost-free.md
+        ops/kubernetes.md: self-hosting/choose-a-setup/kubernetes.md
+        ops/cloud-providers.md: self-hosting/choose-a-setup/cloud-providers.md
+        ops/terraform.md: self-hosting/choose-a-setup/infrastructure-as-code.md
+        ops/backup-restore.md: self-hosting/keep-it-running/backup-restore.md
+        ops/monitoring.md: self-hosting/keep-it-running/monitoring.md
+        ops/sizing.md: self-hosting/size-and-cost/sizing.md
+        ops/costs.md: self-hosting/size-and-cost/costs.md
+        ops/saas-reference.md: self-hosting/advanced/saas-reference.md
+        contributing.md: contributing/get-set-up.md
+        internals/repo-map.md: contributing/find-your-way/repo-map.md
+        internals/change-surfaces.md: contributing/find-your-way/where-a-change-goes.md
+        internals/engine.md: contributing/deep-dives/engine.md
+        internals/temporal.md: contributing/deep-dives/temporal.md
+        internals/data-model.md: contributing/deep-dives/data-model.md
+        internals/frontend.md: contributing/deep-dives/frontend.md
+        internals/adding-a-node.md: contributing/deep-dives/adding-a-node.md
+        internals/gates-and-boundaries.md: contributing/ship-it/gates.md
+        internals/testing-cloud-functions.md: contributing/ship-it/testing-cloud-functions.md
+        internals/releasing.md: contributing/ship-it/releasing.md
+        ops/deployment-review.md: contributing/ship-it/deployment-review.md
 
 markdown_extensions:
   - admonition
@@ -48,87 +133,135 @@ markdown_extensions:
   - toc:
       permalink: true
 
-# Sections are audience-led, not topic-led: Concepts orients anyone, Extend is
-# for developers building *on* Tamtree, Package is for developers shipping
-# extensions others install, Internals is for developers working *on* Tamtree,
-# Operate is for whoever runs it. A flat "Guides" list made every reader filter.
+# One top tab per kind of reader, so nobody has to filter a list written for
+# someone else. Sub-menus under each tab follow the order a reader meets the
+# subjects. Each section's index.md is its landing page (navigation.indexes).
+# Page-by-page history of the move: multiagent changes/2026-10-04-docs-restructure.
 nav:
-  - Start:
-      - Home: index.md
-      - Quickstart (Compose): quickstart.md
-  - Concepts:
-      - The two loops (vs. LangGraph): two-loops.md
-      - Agents and crews: agents.md
-      - Skills: skills.md
-      - How your workflows work together: composition.md
-      - Shaping data between steps: shaping-data.md
-      - Building a workflow by describing it: composer.md
-  - Models:
-      - Adding and using a model: models/index.md
-      - AWS Bedrock, step by step: models/bedrock.md
-  - Extend:
-      - Overview: extend/index.md
-      - API reference: extend/api.md
-      - Client SDKs: extend/client-sdks.md
-      - CLI reference: extend/cli.md
-      - Config as code: extend/config-as-code.md
-      - Expressions: extend/expressions.md
-      - Authoring nodes & tools: extend/authoring-nodes.md
-      - Filling a knowledge base: extend/filling-a-knowledge-base.md
-      - Custom tools: extend/custom-tools.md
-      - Apps: extend/apps.md
-      - Calling your AWS Lambda functions:
-          - Start here (new to AWS): extend/cloud-functions-start.md
-          - With an AWS role: extend/cloud-functions.md
-          - With AWS access keys: extend/cloud-functions-access-keys.md
-      - Code-first flows and crews: extend/code-first-crews.md
-      - Testing your work: extend/testing.md
-      - MCP (client & server): extend/mcp.md
-      - Triggers:
-          - Overview: extend/triggers/index.md
-          - Polling triggers: extend/triggers/polling.md
-          - Answering a webhook caller: extend/triggers/webhook-responses.md
-      - Stopping to ask a person: extend/approvals.md
-      - Watching your workflows run: extend/observability.md
-      - Embeddable widget: extend/widgets.md
-      - Workspaces and access: extend/workspaces-and-access.md
-      - End users and privacy: extend/end-users-and-privacy.md
-      - Insights, feedback and proposals: extend/insights-feedback-proposals.md
-  # One owner per subject. The five documents this replaced covered the manifest
-  # three times and the tier choice twice, with no stated division of labour —
-  # a Packager could not tell which one to start from.
-  - Package:
-      - Overview: package/index.md
-      - Template packages: package/templates.md
-      - The package journey: package/packages.md
-      - Declarative extensions (YAML): package/declarative-extensions.md
-      - Code plugins (Python): package/plugins.md
-      - Extension contracts: package/extension-contracts.md
-      - Manifest and capabilities: package/manifest-and-capabilities.md
-      - Versioning and compatibility: package/versioning-and-compat.md
-      - Migrating to contracts 2.0: package/migrating-to-2.0.md
-      - Publishing: package/publishing.md
-      - Cloud extensibility (what runs where): package/cloud-extensibility.md
-  - Internals:
-      - Contributing: contributing.md
-      - Repository map: internals/repo-map.md
-      - Architecture: architecture.md
-      - Where a change goes: internals/change-surfaces.md
-      - Adding a node type: internals/adding-a-node.md
-      - Data model: internals/data-model.md
-      - Engine internals: internals/engine.md
-      - Temporal seam: internals/temporal.md
-      - Frontend: internals/frontend.md
-      - Gates and boundaries: internals/gates-and-boundaries.md
-      - Testing Cloud Functions against real AWS: internals/testing-cloud-functions.md
-      - Releasing: internals/releasing.md
-      - Decision records:
-          - Overview: adr/index.md
-          - 0001 /v1 is append-only: adr/0001-v1-append-only.md
-          - 0002 App identity: adr/0002-app-identity.md
-          - 0003 Protocol choice: adr/0003-protocol-choice.md
-          - 0004 Kernel never published: adr/0004-kernel-never-published.md
-          - 0005 Step suspension: adr/0005-step-suspension.md
+  - Home: index.md
+  - Get started:
+      - get-started/index.md
+      - Try it on your computer: get-started/try-it.md
+  - User guide:
+      - user-guide/index.md
+      - Workflows:
+          - user-guide/workflows/index.md
+          - Build a workflow by describing it: user-guide/workflows/describe-it.md
+          - Pipelines and crews: user-guide/workflows/pipelines-and-crews.md
+          - Data between steps: user-guide/workflows/data-between-steps.md
+          - Using values from earlier steps: user-guide/workflows/expressions.md
+          - Workflows that work together: user-guide/workflows/workflows-together.md
+      - Starting a workflow:
+          - user-guide/starting/index.md
+          - Triggers: user-guide/starting/triggers.md
+          - Checking for new data: user-guide/starting/polling.md
+          - Replying to a webhook: user-guide/starting/webhook-replies.md
+      - Agents and AI:
+          - user-guide/agents-and-ai/index.md
+          - Agents: user-guide/agents-and-ai/agents.md
+          - Skills: user-guide/agents-and-ai/skills.md
+          - Knowledge bases: user-guide/agents-and-ai/knowledge-bases.md
+          - Tools and MCP servers: user-guide/agents-and-ai/tools-and-mcp.md
+      - Models:
+          - user-guide/models/index.md
+          - Adding and using a model: user-guide/models/add-a-model.md
+          - AWS Bedrock, step by step: user-guide/models/bedrock.md
+          - Model prices: user-guide/models/model-prices.md
+      - Runs and results:
+          - user-guide/runs/index.md
+          - Watching your workflows run: user-guide/runs/watching-runs.md
+          - Stopping to ask a person: user-guide/runs/approvals.md
+          - Insights, feedback and proposals: user-guide/runs/feedback-and-proposals.md
+      - Calling your own code:
+          - user-guide/your-code/index.md
+          - Start here (new to AWS): user-guide/your-code/cloud-functions-start.md
+          - With an AWS role: user-guide/your-code/aws-role.md
+          - With AWS access keys: user-guide/your-code/aws-access-keys.md
+      - Workspace:
+          - user-guide/workspace/index.md
+          - Members and access: user-guide/workspace/members-and-access.md
+          - Chat widget: user-guide/workspace/widget.md
+  - Developer guide:
+      - developer-guide/index.md
+      - Connect from code:
+          - developer-guide/connect/index.md
+          - API: developer-guide/connect/api.md
+          - Client SDKs: developer-guide/connect/client-sdks.md
+          - Using the CLI: developer-guide/connect/cli.md
+          - Config as code: developer-guide/connect/config-as-code.md
+      - Build in code:
+          - developer-guide/build-in-code/index.md
+          - Code-first flows and crews: developer-guide/build-in-code/code-first.md
+          - Testing your work: developer-guide/build-in-code/testing.md
+      - Add capabilities:
+          - developer-guide/add-capabilities/index.md
+          - Custom tools: developer-guide/add-capabilities/custom-tools.md
+          - Writing nodes and tools: developer-guide/add-capabilities/nodes-and-tools.md
+          - Apps: developer-guide/add-capabilities/apps.md
+      - Embed in your product:
+          - developer-guide/embed/index.md
+          - End users and privacy: developer-guide/embed/end-users-and-privacy.md
+      - Package and share:
+          - developer-guide/package/index.md
+          - The package journey: developer-guide/package/journey.md
+          - Template packages: developer-guide/package/templates.md
+          - Declarative extensions (YAML): developer-guide/package/declarative-extensions.md
+          - Code plugins (Python): developer-guide/package/plugins.md
+          - Extension contracts: developer-guide/package/extension-contracts.md
+          - Manifest and capabilities: developer-guide/package/manifest-and-capabilities.md
+          - Versioning and compatibility: developer-guide/package/versioning.md
+          - Migrating to contracts 2.0: developer-guide/package/migrating-to-2.0.md
+          - Publishing: developer-guide/package/publishing.md
+          - What runs where: developer-guide/package/what-runs-where.md
+  - Self-hosting:
+      - self-hosting/index.md
+      - Choose a setup:
+          - self-hosting/choose-a-setup/index.md
+          - Running on one server: self-hosting/choose-a-setup/one-server.md
+          - Hosting it for almost nothing: self-hosting/choose-a-setup/almost-free.md
+          - Running on Kubernetes: self-hosting/choose-a-setup/kubernetes.md
+          - Cloud providers: self-hosting/choose-a-setup/cloud-providers.md
+          - Infrastructure as code: self-hosting/choose-a-setup/infrastructure-as-code.md
+      - Keep it running:
+          - self-hosting/keep-it-running/index.md
+          - Backup and restore: self-hosting/keep-it-running/backup-restore.md
+          - Monitoring: self-hosting/keep-it-running/monitoring.md
+      - Plan size and cost:
+          - self-hosting/size-and-cost/index.md
+          - Sizing: self-hosting/size-and-cost/sizing.md
+          - What it costs: self-hosting/size-and-cost/costs.md
+      - Advanced:
+          - self-hosting/advanced/index.md
+          - SaaS reference architecture: self-hosting/advanced/saas-reference.md
+  - Contributing:
+      - contributing/index.md
+      - Get set up: contributing/get-set-up.md
+      - Find your way:
+          - contributing/find-your-way/index.md
+          - Repository map: contributing/find-your-way/repo-map.md
+          - Where a change goes: contributing/find-your-way/where-a-change-goes.md
+      - Deep dives:
+          - contributing/deep-dives/index.md
+          - Engine: contributing/deep-dives/engine.md
+          - Temporal: contributing/deep-dives/temporal.md
+          - Data model: contributing/deep-dives/data-model.md
+          - Frontend: contributing/deep-dives/frontend.md
+          - Adding a node type: contributing/deep-dives/adding-a-node.md
+      - Ship it:
+          - contributing/ship-it/index.md
+          - Gates and boundaries: contributing/ship-it/gates.md
+          - Testing Cloud Functions against real AWS: contributing/ship-it/testing-cloud-functions.md
+          - Releasing: contributing/ship-it/releasing.md
+          - Deployment review: contributing/ship-it/deployment-review.md
+      - Specs:
+          - Architecture: architecture.md
+          - Decision records:
+              - adr/index.md
+              - 0001 /v1 is append-only: adr/0001-v1-append-only.md
+              - 0002 App identity: adr/0002-app-identity.md
+              - 0003 Protocol choice: adr/0003-protocol-choice.md
+              - 0004 Kernel never published: adr/0004-kernel-never-published.md
+              - 0005 Step suspension: adr/0005-step-suspension.md
   # Generated by scripts/gen_docs_reference.py — `make docs-check` fails on
   # drift. Nothing under here is hand-written, which is the point.
   - Reference:
@@ -138,19 +271,3 @@ nav:
       - Resource schemas: reference/schemas.md
       - Environment variables: reference/env-vars.md
       - CLI: reference/cli.md
-  # Ordered as an operator meets them: pick a shape, provision it, keep it
-  # alive, then size and price it.
-  - Operate:
-      - Self-host production guide: self-hosting.md
-      - Running on one server: ops/single-server.md
-      - Hosting it for almost nothing: ops/free-hosting.md
-      - Running on Kubernetes: ops/kubernetes.md
-      - Provisioning on a cloud provider: ops/cloud-providers.md
-      - Infrastructure as code: ops/terraform.md
-      - Backup and restore: ops/backup-restore.md
-      - Monitoring: ops/monitoring.md
-      - Sizing: ops/sizing.md
-      - What it costs: ops/costs.md
-      - Model pricing: ops/model-pricing.md
-      - SaaS reference architecture: ops/saas-reference.md
-      - Deployment review: ops/deployment-review.md

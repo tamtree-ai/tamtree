@@ -203,7 +203,7 @@ export function KnowledgePage() {
         sticky
         title="Knowledge"
         lede="Collections your agents can search to answer from your own documents."
-        docs="extend/filling-a-knowledge-base"
+        docs="user-guide/agents-and-ai/knowledge-bases"
         actions={
           <Button
             icon={<Plus className="h-4 w-4" aria-hidden />}

@@ -169,7 +169,7 @@ export function SkillNewPage() {
           sticky
           title="New skill"
           lede="A reusable procedure your agents can attach — what, and when."
-          docs="skills"
+          docs="user-guide/agents-and-ai/skills"
           actions={
             <>
               {generated !== '' && (

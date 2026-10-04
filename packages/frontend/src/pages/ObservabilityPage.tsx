@@ -116,7 +116,7 @@ export function ObservabilityPage() {
         back={{ to: '/settings', label: 'Settings' }}
         title="Observability"
         lede="What this workspace records about its runs, and where that goes."
-        docs="extend/observability"
+        docs="user-guide/runs/watching-runs"
       />
 
       <div className="mt-6 grid max-w-4xl gap-4">

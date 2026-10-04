@@ -8,7 +8,7 @@ sees a YAML string, and `helm lint` never sees the stack. So a renamed chart key
 would break every EKS and GKE install and no gate would notice.
 
 This closes that gap without a cloud account, which matters because there is
-none (docs/ops/deployment-review.md §20). The values module is deliberately
+none (docs/contributing/ship-it/deployment-review.md §20). The values module is deliberately
 resource-free and provider-free, so it can be applied in a temporary directory
 with no credentials at all: `tofu apply` on a module that creates nothing
 succeeds instantly, and `tofu output` then hands over the exact YAML a real

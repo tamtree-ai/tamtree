@@ -82,7 +82,7 @@ export function ModelsPage() {
         sticky
         title="Models"
         lede="The AI models your workflows and agents can use."
-        docs="self-hosting"
+        docs="user-guide/models/add-a-model"
         actions={
           <Button
             icon={<Plus className="h-4 w-4" aria-hidden />}

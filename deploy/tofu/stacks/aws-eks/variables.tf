@@ -40,7 +40,7 @@ variable "ha_nat" {
     One NAT gateway per AZ instead of one shared by all of them.
 
     COST: +~$33/mo per extra NAT gateway before data processing (2 AZs ⇒ +~$33,
-    3 ⇒ +~$66) — see docs/ops/costs.md.
+    3 ⇒ +~$66) — see docs/self-hosting/size-and-cost/costs.md.
 
     What you buy: with a single NAT, losing its AZ costs every other AZ's
     *outbound* internet (model provider calls, image pulls, webhooks out) even
@@ -167,7 +167,7 @@ variable "db_instance_class" {
 }
 
 variable "db_allocated_storage" {
-  description = "GB of RDS storage. Growth measured at ~13.7 MB per 1 000 runs (docs/ops/sizing.md), so this is mostly headroom for Temporal history when temporal_mode = self_hosted."
+  description = "GB of RDS storage. Growth measured at ~13.7 MB per 1 000 runs (docs/self-hosting/size-and-cost/sizing.md), so this is mostly headroom for Temporal history when temporal_mode = self_hosted."
   type        = number
   default     = 50
 }
@@ -183,7 +183,7 @@ variable "db_multi_az" {
     Synchronous standby in a second AZ with automatic failover.
 
     COST: roughly **doubles** the instance bill (a db.t4g.medium goes from
-    ~$50/mo to ~$100/mo) — see docs/ops/costs.md.
+    ~$50/mo to ~$100/mo) — see docs/self-hosting/size-and-cost/costs.md.
 
     What you buy: failover in a minute or two instead of a restore. Without it
     an AZ failure means recovering from an automated backup, which for this
@@ -387,7 +387,7 @@ variable "keda_version" {
 }
 
 variable "preset" {
-  description = "Which sizing preset from the chart to layer under the generated values: small, medium or large (docs/ops/sizing.md). medium is the team band and matches this stack's defaults."
+  description = "Which sizing preset from the chart to layer under the generated values: small, medium or large (docs/self-hosting/size-and-cost/sizing.md). medium is the team band and matches this stack's defaults."
   type        = string
   default     = "medium"
 

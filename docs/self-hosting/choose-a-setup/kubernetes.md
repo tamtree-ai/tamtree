@@ -1,7 +1,13 @@
 # Running on Kubernetes
 
-The Helm chart deploys the application tier as **one Deployment per role** — `api`, `webhook`, and
-one per worker pool — all from a **single image**, with the role selected by the container command.
+Install Tamtree on a Kubernetes cluster you already run, with the Helm chart: pick a size, connect managed services, and upgrade, roll back and scale safely.
+
+!!! info "Before you start"
+    For operators with a Kubernetes cluster and Helm. Running one server instead? [Running on one server](one-server.md) is the better setup below a team's size, not the lesser one. Takes about an hour.
+
+## What it is
+
+The Helm chart runs Tamtree's application as one Deployment per role (`api`, `webhook`, and one per worker pool), all from a single image, with the container command picking the role.
 
 ```sh
 helm install tamtree deploy/helm/tamtree \
@@ -9,46 +15,41 @@ helm install tamtree deploy/helm/tamtree \
   --set secrets.existingSecret=tamtree-prod-secrets
 ```
 
-If you are running one server rather than a cluster, read
-[Running on one server](one-server.md) instead. Compose is the better shape below the team
-band, not the lesser one.
+```mermaid
+flowchart LR
+    I["Ingress"] --> A["api ×2"]
+    I --> W["webhook ×2"]
+    A --> P[("Managed Postgres")]
+    A --> R[("Managed Redis")]
+    A --> T["Temporal"]
+    T --> WR["worker pools<br/>scaled by KEDA"]
+    WR --> P
+    WR --> S[("Object storage")]
+```
 
-**If you do not have a cluster yet**, [Infrastructure as code](infrastructure-as-code.md) builds one — the
-`aws-eks` and `gcp-gke` stacks provision the cluster, the managed database, cache and object store,
-and install this chart on top with the values already wired together. This page is what you need
-when the cluster is yours and only the chart is ours.
+No cluster yet? [Infrastructure as code](infrastructure-as-code.md) builds one: the `aws-eks` and `gcp-gke` stacks create the cluster, the managed database, cache and object storage, and install this chart on top, already connected. This page is for when the cluster is yours and only the chart is Tamtree's.
 
-**And before you commit to this shape**, read [What it costs](../size-and-cost/costs.md): the verified EKS floor is
-**≈$285/month** against **≈€13** for a single server carrying the same team band, and the control
-plane plus one NAT gateway cost more than the compute running the application. Kubernetes earns
-that when you need more workers than one machine holds, or when one host being a single point of
-failure is unacceptable — not before.
+Before you choose Kubernetes, read [What it costs](../size-and-cost/costs.md). The checked minimum on EKS is about $285 a month, against about €13 for one server carrying the same team load, and the control plane plus one NAT gateway cost more than the computers running Tamtree. Kubernetes is worth that when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
 
-## Choosing a preset
+## Choose a size
 
-| Preset | Band | Concurrent runs | Bundled infra | Posture |
+| Preset | Size | Runs at once | Bundled services | Setup |
 |---|---|---|---|---|
-| `values-small.yaml` | hobby | ~10 | **on** | 1 replica/role, no PDB |
-| `values-medium.yaml` | team | ~50 | **off** | 2 replicas, PDB + zone spread |
-| `values-large.yaml` | org | ~250 | **off** | 3–4 replicas, + NetworkPolicy |
+| `values-small.yaml` | hobby | about 10 | on | 1 replica per role, no PDB |
+| `values-medium.yaml` | team | about 50 | off | 2 replicas, PDBs and spread across zones |
+| `values-large.yaml` | organisation | about 250 | off | 3 to 4 replicas, plus NetworkPolicy |
 
 Pass exactly one with `-f`; each is a complete overlay for the roles it names.
 
-**`small` needs the team band's hardware** (~4 vCPU / 8 GB), not the hobby band's. The 2 vCPU /
-4 GB row in [Sizing](../size-and-cost/sizing.md) was measured against Docker Compose, which carries no kubelet, no
-CNI and no control plane competing for the same box.
+`small` needs the team size's hardware (about 4 vCPU and 8 GB), not the hobby size's. The 2 vCPU / 4 GB row in [Sizing](../size-and-cost/sizing.md) was measured on Docker Compose, which has no kubelet, CNI or control plane competing for the same machine.
 
-**`large`'s numbers are extrapolated, not measured.** The largest workload ever measured saturated
-at ~150 concurrent users on a single host. Treat it as a starting configuration to load-test
-against, not a capacity plan.
+`large`'s numbers are estimated, not measured. The largest workload ever measured reached its limit at about 150 users at once on one machine. Treat `large` as a starting point to load-test, not a capacity plan.
 
-`medium` is the default recommendation for a team install. It is the first preset that is honestly
-production-shaped: external Postgres, Redis, Temporal and object storage, two replicas of each HTTP
-role behind PodDisruptionBudgets, and zone-level topology spread.
+`medium` is the recommended choice for a team. It is the first preset set up for real production: external Postgres, Redis, Temporal and object storage, two replicas of each HTTP role protected by PodDisruptionBudgets, and pods spread across zones.
 
-## What you must supply for `medium` and `large`
+## What `medium` and `large` need from you
 
-Both turn bundled infra **off**, so the install needs real backing services:
+Both turn the bundled services off, so you supply real ones:
 
 ```sh
 --set externalDatabase.url=...          # owner/admin, for migrations
@@ -61,58 +62,36 @@ Both turn bundled infra **off**, so the install needs real backing services:
 --set secrets.existingSecret=tamtree-prod-secrets
 ```
 
-The three runtime URLs are **not** optional convenience. SEC-C1 requires the application to connect
-as non-owner `NOBYPASSRLS` roles so Row-Level Security enforces tenant isolation; the production
-boot **refuses** a superuser runtime role. The chart's `provision-roles` Job mints those logins
-after migrations run, or you can pre-create them `WITH LOGIN`.
+The three runtime addresses are required. The application must connect as roles that do not own the database and cannot bypass row-level security, so that one workspace can never read another's rows. In production, Tamtree refuses to start with a superuser runtime role. The chart's `provision-roles` Job creates those logins after migrations run, or you can create them yourself `WITH LOGIN`.
 
-## Bundled infrastructure, and why it is hand-rolled
+## The bundled services, and why the chart writes its own
 
-Postgres, Redis, Temporal and MinIO ship as first-class templates in this chart rather than as
-upstream sub-chart dependencies. That is a deliberate decision (D-DI15, reviewed and **retracted**
-2026-07-28), not an unfinished migration.
+Postgres, Redis, Temporal and MinIO are templates in this chart, not dependencies on other charts. That was decided on 2026-07-28, after the plan to use other charts was reviewed and dropped.
 
-The plan had been to depend on the Bitnami sub-charts while overriding every image to a maintained
-upstream one. That turned out not to be possible:
+The plan had been to depend on the Bitnami charts and override every image with a maintained upstream one. That turned out to be impossible:
 
-- The Bitnami charts now default to **unpinned `bitnami/*:latest`** (the free catalog collapsed to a
-  moving tag in August 2025; versioned images moved to `bitnamilegacy`, frozen and unpatched).
-  Adopting them as-is reintroduces exactly the unpinned-image problem the rest of this work closed.
-- The override escape hatch does not work, because the charts are contracts against the **Bitnami
-  filesystem layout**, not against the upstream software. The redis chart launches
-  `/opt/bitnami/scripts/start-scripts/start-master.sh`, mounts three `/opt/bitnami/redis/*` paths,
-  loads modules from a fourth and hardcodes uid 1001. Point the image at `library/redis` and none of
-  those paths exist.
+- The Bitnami charts now default to unpinned `bitnami/*:latest` images. The free catalogue collapsed to a moving tag in August 2025, and versioned images moved to `bitnamilegacy`, frozen and no longer patched. Using them as they are brings back the unpinned-image problem the rest of this work removed.
+- Overriding the image does not work either, because the charts depend on the Bitnami file layout, not on the software itself. The Redis chart runs `/opt/bitnami/scripts/start-scripts/start-master.sh`, mounts three `/opt/bitnami/redis/*` paths, loads modules from a fourth, and hard-codes user id 1001. Point it at `library/redis` and none of those paths exist.
 
-So the chart keeps ~200 lines it owns, pinned to maintained upstream images, and lints and templates
-**offline** — no `helm dependency build`, no `Chart.lock`, no third-party catalog policy in the
-supply chain. What is given up is the sub-charts' HA features (Postgres replication, Redis
-Sentinel), which matters less than it sounds: `medium` and `large` push you to managed Postgres and
-Redis, where HA is the provider's problem, and the bundled infra exists for demos and the kind
-smoke.
+So the chart keeps about 200 lines of its own, pinned to maintained upstream images, and lints and renders offline: no `helm dependency build`, no `Chart.lock`, and no third-party catalogue policy in the supply chain. What you give up is the other charts' high-availability features (Postgres replication, Redis Sentinel). That matters less than it sounds: `medium` and `large` move you to managed Postgres and Redis, where high availability is the provider's job, and the bundled services exist for demos and quick tests.
 
-The full evidence, with reproduction commands, is in
-[Deployment review §8](../../contributing/ship-it/deployment-review.md).
+The full evidence, with commands to reproduce it, is finding 8 in [Deployment review](../../contributing/ship-it/deployment-review.md).
 
-!!! warning "Bundled infra is demo posture"
-    Single replica, one PVC each, and a Temporal `auto-setup` container. It is there so a first
-    install works with nothing external — not because it is durable. Take backups
-    ([Backup and restore](../keep-it-running/backup-restore.md)) and move to managed services before you depend on it.
+!!! warning "The bundled services are for demos"
+    One replica each, one volume each, and a Temporal `auto-setup` container. They exist so a first install works with nothing outside the cluster, not because they are durable. Take backups ([Backup and restore](../keep-it-running/backup-restore.md)) and move to managed services before you depend on Tamtree.
 
-### Bundled MinIO credentials
+### The bundled MinIO's password
 
-There is no default password any more. Leave `minio.auth.rootPassword` empty and the chart
-generates one into the release Secret, stable across upgrades. It doubles as the S3 secret key the
-application uses:
+There is no default password. Leave `minio.auth.rootPassword` empty and the chart generates one into the release's Secret, unchanged across upgrades. The application also uses it as its S3 secret key:
 
 ```sh
 kubectl get secret <release>-tamtree-secret \
   -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d
 ```
 
-## Upgrades
+## Upgrade
 
-The role image is one artifact, so an upgrade is one tag change:
+Every role runs one image, so an upgrade is one tag change:
 
 ```sh
 helm upgrade tamtree deploy/helm/tamtree -f values-medium.yaml \
@@ -120,16 +99,11 @@ helm upgrade tamtree deploy/helm/tamtree -f values-medium.yaml \
   --atomic --timeout 10m
 ```
 
-`--atomic` rolls the release back automatically if it does not go Ready inside the timeout. Use it.
-A half-applied upgrade is the worst state to debug from.
+`--atomic` rolls the release back on its own if it is not Ready within the timeout. Use it: a half-applied upgrade is the hardest state to debug.
 
-**Ordering is handled by the chart, not by you.** Migrations run as a `pre-install`/`pre-upgrade`
-hook Job, never at application boot, and `provision-roles` runs after `migrate` and before any
-application process — in every shape, every runbook and every restore path. That ordering is a hard
-invariant: the production boot refuses a superuser runtime role, so an app pod that starts before
-`provision-roles` has run will not start at all.
+The chart handles the order for you. Migrations run as a `pre-install`/`pre-upgrade` hook Job, never when the application starts, and `provision-roles` runs after `migrate` and before any application process, in every setup, runbook and restore path. That order cannot change: in production, Tamtree refuses to start with a superuser runtime role, so an app pod that started before `provision-roles` ran would not start at all.
 
-**Rollback is the previous image tag** (D-DI14):
+To roll back, go to the previous image tag:
 
 ```sh
 helm rollback tamtree            # previous release
@@ -138,17 +112,11 @@ helm upgrade tamtree deploy/helm/tamtree -f values-medium.yaml --set image.tag=0
 ```
 
 !!! danger "Rolling back the image does not roll back the database"
-    Migrations are forward-only. `helm rollback` returns the *pods* to the previous tag against a
-    database that is still on the newer schema. That is safe only when the newer schema is
-    backward-compatible with the older code — which is the design intent, but verify it for the
-    specific version pair before relying on it in an incident. If it is not, restore from backup
-    ([Backup and restore](../keep-it-running/backup-restore.md)) rather than rolling the image back.
+    Migrations only go forward. `helm rollback` returns the pods to the previous tag, against a database still on the newer schema. That is only safe when the newer schema works with the older code. It is designed to, but check it for the exact versions involved before relying on it in an incident. If it does not, restore from backup ([Backup and restore](../keep-it-running/backup-restore.md)) instead of rolling back the image.
 
-### Plugin rollouts
+### Plugin changes
 
-Third-party plugins are **boot-only** (SEC-G1): a plugin must be baked into the image *and* named in
-the allowlist. There is no runtime install path and no writable production plugin directory, so a
-plugin change is an image change:
+Third-party plugins only load when Tamtree starts: a plugin must be built into the image and named in the allowlist. There is no way to install one while Tamtree runs, and no writable plugin folder in production, so a plugin change is an image change:
 
 ```sh
 tamtree plugin export-requirements --out deploy/docker/third-party-plugins.txt
@@ -157,41 +125,26 @@ helm upgrade tamtree deploy/helm/tamtree -f values-medium.yaml \
   --set image.tag=<new> --set plugins.setHash=<hash>
 ```
 
-`plugins.setHash` is rendered as the `tamtree.dev/plugin-set-hash` pod annotation on every Tamtree
-Deployment, so step three changes the pod template and Kubernetes drains and replaces each
-Deployment with its own rolling update. Temporal makes that invisible to in-flight runs. Nothing in
-the chart watches or reconciles — Tamtree deliberately ships no plugin controller.
+`plugins.setHash` becomes the `tamtree.dev/plugin-set-hash` annotation on every Tamtree Deployment's pods, so the third step changes the pod template, and Kubernetes replaces each Deployment's pods with its own rolling update. Temporal keeps runs in progress unaffected. Nothing in the chart watches or reconciles; Tamtree has no plugin controller, on purpose.
 
-Verify convergence with `tamtree plugin rollout --wait`.
+Check every component updated with `tamtree plugin rollout --wait`.
 
-!!! note "The `webhook` role is blind to this check"
-    `webhook` writes no `plugin_set_boot_reports` row, so `rollout --wait` can report converged
-    while a stale webhook pod still runs old plugin code. The worker half of this gap was closed by
-    migration `0057`; the webhook half is open and
-    [referred](../../contributing/ship-it/deployment-review.md). Restart the webhook Deployment explicitly if a plugin change
-    affects it.
+!!! note "The `webhook` role is not covered by this check"
+    `webhook` writes no `plugin_set_boot_reports` row, so `rollout --wait` can report everything updated while an old webhook pod still runs old plugin code. Migration `0057` closed the worker half of this gap; the webhook half is still open (see [Deployment review](../../contributing/ship-it/deployment-review.md)). Restart the webhook Deployment yourself if a plugin change affects it.
 
-## Production posture
+## Production settings
 
-All three toggles default **off** and are turned on by the presets:
+All three are off by default, and the presets turn them on:
 
-- **`podDisruptionBudget.enabled`** — one PDB per *multi-replica* Deployment. Single-replica
-  Deployments are skipped deliberately: `maxUnavailable: 1` on one replica permits the eviction it
-  was meant to prevent, and `minAvailable: 1` there can never be satisfied and blocks node drains
-  forever. Run two replicas of anything you want protected. Worker pools under KEDA have no static
-  replica count, so their budgets follow `keda.minReplicas`.
-- **`topologySpread.enabled`** — zone-level spread, `ScheduleAnyway`. Do not change that to
-  `DoNotSchedule` on a single-zone or single-node cluster: pods will sit Pending rather than merely
-  unbalanced.
-- **`networkPolicy.enabled`** — default-deny plus narrow allowances. See below.
+- `podDisruptionBudget.enabled`: one PDB per Deployment with more than one replica. Single-replica Deployments are skipped on purpose: `maxUnavailable: 1` on one replica allows exactly the eviction it should prevent, and `minAvailable: 1` there can never be met and blocks node drains for ever. Run two replicas of anything you want protected. Worker pools under KEDA have no fixed replica count, so their budgets follow `keda.minReplicas`.
+- `topologySpread.enabled`: spreads pods across zones, with `ScheduleAnyway`. Do not change that to `DoNotSchedule` on a cluster with one zone or one node, or pods stay Pending instead of just being unevenly placed.
+- `networkPolicy.enabled`: blocks all traffic by default and allows only what is needed. See below.
 
 ### NetworkPolicy
 
-The policy set is short because the architecture is: there is **no east-west HTTP** between Tamtree
-services. They coordinate through Postgres, Redis and Temporal, never by calling each other, so no
-rule permits one Tamtree pod to reach another.
+The rules are short because Tamtree's services never call each other over HTTP. They coordinate through Postgres, Redis and Temporal, so no rule lets one Tamtree pod reach another.
 
-Two things to configure before enabling it:
+Set two things before turning it on:
 
 ```sh
 --set networkPolicy.ingressControllerNamespace=ingress-nginx
@@ -200,46 +153,26 @@ Two things to configure before enabling it:
 --set networkPolicy.externalInfra[0].cidr=10.20.0.0/16
 ```
 
-With bundled infra off and `externalInfra` empty, default-deny egress blocks the application from
-reaching its own database.
+With the bundled services off and `externalInfra` empty, the default block on outgoing traffic stops the application reaching its own database.
 
-The `api` pod is granted internet egress by default. That is not an oversight: declarative-extension
-spec probes and `load_options` execute author-supplied HTTP specs **in the API process** on user
-request, behind `SafeHttpClient` and the private-range egress block. Set
-`networkPolicy.apiInternetEgress=false` if you use neither feature — a probe will then hang until it
-times out rather than fail cleanly.
+The `api` pod is allowed to reach the internet by default, on purpose. Declarative extensions' connection tests and `load_options` dropdowns run author-written HTTP specs in the API process when a user asks, through `SafeHttpClient`, which blocks private addresses. If you use neither feature, set `networkPolicy.apiInternetEgress=false`; a connection test will then hang until it times out instead of failing cleanly.
 
 ### Client addresses and access logs
 
-The `api` and `webhook` pods believe `X-Forwarded-For` from `config.forwardedAllowIps` (default
-`"*"`), so per-address limits (the login throttle and the resume route) see the caller rather than
-the ingress controller. `"*"` is right only while the NetworkPolicy admits nothing but the
-controller. With the policy off, set it to the controller's pod CIDR.
+The `api` and `webhook` pods trust `X-Forwarded-For` from `config.forwardedAllowIps` (`"*"` by default), so per-address limits (the login throttle and the resume route) see the real caller, not the ingress controller. `"*"` is only right while the NetworkPolicy lets in nothing but the controller. With the policy off, set it to the controller's pod CIDR.
 
-Resume URLs (`/webhook/resume/…`) and test-capture URLs (`/webhook/test/…`) carry a bearer token in
-the path. Tamtree redacts it from its own access log, but the ingress controller's log is yours to
-configure. For ingress-nginx, use a `log-format-upstream` that logs `$uri` without those segments,
-or drop the path for `/webhook/`.
+Resume addresses (`/webhook/resume/…`) and test-capture addresses (`/webhook/test/…`) carry a bearer token in the path. Tamtree removes it from its own access log, but the ingress controller's log is yours to set up. For ingress-nginx, use a `log-format-upstream` that logs `$uri` without those parts, or leaves out the path for `/webhook/`.
 
 !!! warning "Your CNI decides whether any of this is enforced"
-    Kubernetes NetworkPolicy is enforced only if the CNI implements it. Calico, Cilium and Antrea
-    do; kind's default kindnet and several managed defaults do not. On a CNI that ignores policy the
-    objects still render and still appear in `kubectl get networkpolicy` — you get the paperwork of
-    a network boundary and none of the enforcement. Confirm before relying on it.
+    Kubernetes only enforces NetworkPolicy if the CNI supports it. Calico, Cilium and Antrea do; kind's default kindnet and several managed defaults do not. On a CNI that ignores policy, the objects are still created and still show in `kubectl get networkpolicy`, but nothing is blocked. Check before you rely on it.
 
-### Ephemeral disk
+### Temporary disk
 
-Under `readOnlyRootFilesystem` only `/tmp` and `/var/tamtree/sandbox` are writable, and both are
-emptyDirs on the node's ephemeral storage. `/tmp` carries the code-package cache at up to
-`config.codePackages.setMaxMb` (250 MB) **per package set**, so it is a real ceiling. Both are
-sized (`ephemeral.tmpSizeLimit`, `ephemeral.sandboxSizeLimit`): unsized, one pod filling the node's
-disk evicts every pod on it; with a limit the kubelet evicts only the pod that crossed its own.
+With a read-only root filesystem, only `/tmp` and `/var/tamtree/sandbox` are writable, and both are emptyDirs on the node's temporary storage. `/tmp` holds the code-package cache, up to `config.codePackages.setMaxMb` (250 MB) per package set, so it is a real limit. Both have size limits (`ephemeral.tmpSizeLimit`, `ephemeral.sandboxSizeLimit`). Without them, one pod filling the node's disk evicts every pod on the node; with them, the kubelet evicts only the pod that went over its own limit.
 
-## Setting something the chart does not have a value for
+## Settings the chart has no value for
 
-`config:` enumerates the settings this chart knows about, and that list can never be complete —
-settings land in the application faster than deploy artifacts learn about them. Rather than pretend
-otherwise, two passthroughs reach every Tamtree role:
+`config:` lists the settings the chart knows about, and that list can never be complete, because new settings reach the application faster than the deployment files learn about them. Two pass-throughs reach every Tamtree role:
 
 ```yaml
 extraEnv:
@@ -251,59 +184,40 @@ extraEnvFrom:
       name: tamtree-otel-headers
 ```
 
-Precedence, highest first: `extraEnv` → `extraEnvFrom` → the chart's Secret → the chart's ConfigMap.
-An escape hatch that lost to the thing it is escaping would not be one.
+Highest priority first: `extraEnv`, then `extraEnvFrom`, then the chart's Secret, then the chart's ConfigMap. An override that lost to the setting it overrides would be useless.
 
-!!! warning "Credentials go in `extraEnvFrom`, never `extraEnv`"
-    `extraEnv` values are literals: they end up in your `values.yaml`, in your git history, in the
-    release, and in `helm get values`. `OTEL_EXPORTER_OTLP_HEADERS` is the obvious trap — it carries
-    an auth token. Put it in a Secret and reference it with `extraEnvFrom`.
+!!! warning "Put credentials in `extraEnvFrom`, never `extraEnv`"
+    `extraEnv` values are plain text: they end up in your `values.yaml`, your Git history, the release and `helm get values`. `OTEL_EXPORTER_OTLP_HEADERS` is the obvious trap, because it carries an auth token. Put it in a Secret and refer to it with `extraEnvFrom`.
 
-### Values validation
+### Checking values
 
-`values.schema.json` is checked on every `helm install`, `upgrade`, `template` and `lint`, and the
-**root object is closed**: an unrecognised top-level key fails the install rather than being
-ignored. That is a deliberate trade. Charts usually leave the root open so unknown keys forward to
-sub-charts — this one has no sub-charts (see above), so an unrecognised top-level key is always a
-typo, and a typo'd setting that silently never applies is the worst kind of configuration bug.
+`values.schema.json` is checked on every `helm install`, `upgrade`, `template` and `lint`, and its top level is closed: an unknown top-level key fails the install instead of being ignored. Charts usually leave the top level open so unknown keys pass through to other charts; this one depends on no other charts, so an unknown top-level key is always a typo, and a misspelled setting that silently never applies is the worst kind of configuration bug.
 
-One level down, `config`, the worker pools and the bundled-infra blocks stay open, so adding a
-setting stays a one-file change.
+One level down, `config`, the worker pools and the bundled-services blocks stay open, so adding a setting needs a change to only one file.
 
 ## Autoscaling
 
-KEDA scales each worker pool on its queues' Temporal backlog, one `ScaledObject` per pool. It must
-be installed cluster-wide — the chart does not bundle it. With `keda.enabled=false` the pools run at
-their static `replicas` and no `ScaledObject` is rendered.
+KEDA scales each worker pool by the backlog on its Temporal queues, with one `ScaledObject` per pool. Install KEDA across the cluster; the chart does not include it. With `keda.enabled=false`, the pools run at their fixed `replicas` and no `ScaledObject` is created.
 
-Only the `tamtree-system` batch pool may scale to zero. The latency-sensitive pools keep a warm
-replica: a run that waits for a pod to schedule has already blown any interactive latency budget.
+Only the `tamtree-system` batch pool can scale to zero. The pools that must answer quickly keep one replica running, because a run that waits for a pod to be scheduled has already missed any interactive response time.
 
-Nothing scales `api` or `webhook` — they are a fixed replica pair per preset.
+Nothing scales `api` or `webhook`; each preset runs a fixed pair.
 
 ## Monitoring
 
-`metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` integrate with
-kube-prometheus-stack. Both are additionally gated on the Prometheus Operator CRDs existing, so
-leaving them on cannot break an install on a cluster with no operator. Full guide:
-[Monitoring](../keep-it-running/monitoring.md).
+`metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` work with kube-prometheus-stack. Both also only take effect when the Prometheus Operator's CRDs exist, so leaving them on cannot break an install on a cluster without the operator. [Monitoring](../keep-it-running/monitoring.md) is the full guide.
 
-The workers serve `/metrics` only when `config.metricsPort` is non-zero — a worker has no HTTP
-server of its own — so the worker `PodMonitor` renders only when you set it. `prometheus_client`
-registries are per process, so the api's `/metrics` carries only the api's counters.
+Workers only serve `/metrics` when `config.metricsPort` is not zero (a worker has no HTTP server of its own), so the worker `PodMonitor` is only created when you set it. `prometheus_client` keeps metrics per process, so the API's `/metrics` only has the API's counters.
 
 ## Known limitations
 
-- **JavaScript Code nodes do not run.** The sandbox applies `RLIMIT_NPROC = 64` (SEC-D1), below what
-  Deno needs to create its worker threads, so a JS Code node fails at startup on **any Linux host** —
-  Compose included, not just Kubernetes. Python Code nodes are unaffected.
-  ([Deployment review §26](../../contributing/ship-it/deployment-review.md).)
-- **A worker gives no readiness signal.** It logs nothing at startup and the chart renders no
-  probes for it, so Kubernetes marks a worker pod Ready before it has registered as a Temporal
-  poller. During a rolling update a `minReplicas: 1` pool can briefly have no poller on its queues.
-  Setting `config.metricsPort` gives the worker an HTTP server and makes a probe possible — a
-  workaround, not a fix. ([Deployment review §27](../../contributing/ship-it/deployment-review.md).)
-- **`tamtree compile` does not work inside the production image.** Correct by design — import-linter
-  keeps services off the authoring SDK — but the verb is still offered where it always fails.
-- **Qdrant is unreachable from the production image.** The adapter is a dev-only plugin; to use it,
-  declare it in your plugin set and rebuild.
+- JavaScript Code steps do not run. The sandbox limits each run to 64 processes (`RLIMIT_NPROC = 64`), fewer than Deno needs for its worker threads, so a JavaScript Code step fails to start on any Linux host, Compose included. Python Code steps are not affected (finding 26 in [Deployment review](../../contributing/ship-it/deployment-review.md)).
+- A worker does not signal when it is ready. It logs nothing at start-up and the chart sets no probes for it, so Kubernetes marks a worker pod Ready before it has registered with Temporal. During a rolling update, a pool with `minReplicas: 1` can briefly have nothing serving its queues. Setting `config.metricsPort` gives the worker an HTTP server, so a probe becomes possible; that works around the problem without fixing it (finding 27 in [Deployment review](../../contributing/ship-it/deployment-review.md)).
+- `tamtree compile` does not work inside the production image. That is correct (services never import the authoring SDK), but the command is still listed where it always fails.
+- Qdrant cannot be reached from the production image. Its adapter is a development-only plugin; to use it, declare it in your plugin set and rebuild.
+
+## Next
+
+- [Infrastructure as code](infrastructure-as-code.md) to build the cluster and services from code.
+- [Monitoring](../keep-it-running/monitoring.md) and [Backup and restore](../keep-it-running/backup-restore.md) before you depend on it.
+- [Sizing](../size-and-cost/sizing.md) to plan the size.

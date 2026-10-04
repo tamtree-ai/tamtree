@@ -15,12 +15,8 @@ contributing/ship-it/gates.md
 contributing/ship-it/releasing.md
 contributing/ship-it/testing-cloud-functions.md
 self-hosting/advanced/saas-reference.md
-self-hosting/choose-a-setup/almost-free.md
 self-hosting/choose-a-setup/cloud-providers.md
 self-hosting/choose-a-setup/infrastructure-as-code.md
-self-hosting/choose-a-setup/kubernetes.md
-self-hosting/choose-a-setup/one-server.md
-self-hosting/index.md
 self-hosting/keep-it-running/backup-restore.md
 self-hosting/keep-it-running/monitoring.md
 self-hosting/size-and-cost/costs.md

@@ -107,7 +107,7 @@ export function AssetsPage() {
         sticky
         title="Assets"
         lede="Your workspace’s library of images, audio, video, and brand files."
-        docs="agents"
+        docs="user-guide/agents-and-ai/agents"
         actions={
           canWrite && (
             <Button

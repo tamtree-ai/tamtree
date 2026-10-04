@@ -1,5 +1,5 @@
 """P1.2 sizing harness — turns a Compose stack plus the Locust load into the
-measured dataset behind `docs/ops/sizing.md`.
+measured dataset behind `docs/self-hosting/size-and-cost/sizing.md`.
 
 It measures what an operator has to buy: cold start, resident memory per
 service, sustained throughput per vCPU, the p95 latency knee, and how fast the

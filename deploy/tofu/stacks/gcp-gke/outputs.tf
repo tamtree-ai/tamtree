@@ -87,7 +87,7 @@ output "next_steps" {
        Rotate it by tainting google_storage_hmac_key.objects, applying, and
        rolling the release.
 
-    ${var.temporal_mode == "bundled" ? "⚠️ temporal_mode = \"bundled\" runs Temporal's single-container auto-setup image. It is a demo artefact. Move to self_hosted before anything you care about runs on it." : "Temporal is self-hosted at ${local.temporal_address}. Its two databases live on the same Cloud SQL instance as the application's and are NOT covered by anything that dumps only `${var.db_name}` — see docs/ops/backup-restore.md."}
+    ${var.temporal_mode == "bundled" ? "⚠️ temporal_mode = \"bundled\" runs Temporal's single-container auto-setup image. It is a demo artefact. Move to self_hosted before anything you care about runs on it." : "Temporal is self-hosted at ${local.temporal_address}. Its two databases live on the same Cloud SQL instance as the application's and are NOT covered by anything that dumps only `${var.db_name}` — see docs/self-hosting/keep-it-running/backup-restore.md."}
     ${var.db_availability_type == "REGIONAL" ? "Cloud SQL is REGIONAL." : "⚠️ Cloud SQL is ZONAL: a zone failure means restoring from backup, not failing over. db_availability_type = \"REGIONAL\" is the fix and roughly doubles the instance cost."}
     ${var.regional ? "The cluster is regional. Remember node_count is PER ZONE." : "⚠️ The cluster is zonal: losing ${var.zone} loses the control plane and every node with it."}
     ${var.bucket_versioning ? "Bucket versioning is on; noncurrent versions expire after 90 days." : "⚠️ Bucket versioning is off: an overwritten or deleted object is gone."}

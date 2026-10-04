@@ -90,7 +90,7 @@ export function ModelNewPage() {
           back={{ to: '/models', label: 'Models', onClick: guardLeave ?? undefined }}
           title="Add a model"
           lede="Point Tamtree at a model your workflows and agents can think with."
-          docs="self-hosting"
+          docs="user-guide/models/add-a-model"
           actions={
             <Button
               disabled={!modelProfileFormCanSave(form) || create.isPending}

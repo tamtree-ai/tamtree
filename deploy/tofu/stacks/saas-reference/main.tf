@@ -1,6 +1,6 @@
 # Reference architecture — not a supported product. Validate-only; never applied by CI.
 #
-# The hosted posture from docs/ops/saas-reference.md, expressed as the parts of
+# The hosted posture from docs/self-hosting/advanced/saas-reference.md, expressed as the parts of
 # it that are infrastructure.
 #
 # This **extends** stacks/aws-eks rather than copying it: the whole cluster,

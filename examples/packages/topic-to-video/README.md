@@ -83,7 +83,7 @@ failed scene to the loop's `failed` output and carries on.
 From `save_image` onward the two flows are **identical** — deliberately, and a
 test enforces it. The only edit is the transformation itself, which is what the
 editor's **"Move into a loop"** action does for you — body flow, publish,
-rewiring and all ([the ramp](../../../docs/two-loops.md#from-one-to-the-other)).
+rewiring and all ([the ramp](../../../docs/user-guide/workflows/pipelines-and-crews.md#from-one-to-the-other)).
 
 Try it on flow 1 and it teaches the second detail below on its own. Selecting
 `generate_image → fetch_image → save_image` is **refused**, naming the reason:

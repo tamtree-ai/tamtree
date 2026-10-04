@@ -178,7 +178,7 @@ export function ModelCollectionsPage() {
         sticky
         title="Model collections"
         lede="Name a group of models once, then point agents and steps at the name instead of the model."
-        docs="self-hosting"
+        docs="user-guide/models/add-a-model"
         actions={
           <Button
             icon={<Plus className="h-4 w-4" aria-hidden />}

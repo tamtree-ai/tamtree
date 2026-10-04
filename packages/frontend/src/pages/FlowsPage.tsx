@@ -1247,7 +1247,7 @@ export function FlowsPage() {
         sticky
         title="Workflows"
         lede="Wire your agents together into one repeatable run."
-        docs="composition"
+        docs="user-guide/workflows"
         actions={
           <Button
             onClick={openDialog}

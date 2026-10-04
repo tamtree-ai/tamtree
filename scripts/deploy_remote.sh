@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy this checkout to a single-server Tamtree host over SSH — the
-# "Upgrading" steps of docs/ops/single-server.md, in order, plus a rollback.
+# "Upgrading" steps of docs/self-hosting/choose-a-setup/one-server.md, in order, plus a rollback.
 # Written for the Lightsail box; nothing in it is Lightsail-specific.
 #
 #   scripts/deploy_remote.sh              # build HEAD, ship it, migrate, restart

@@ -11,7 +11,7 @@ registry checks with `isinstance`.
 
 This is the package a third-party plugin author should `pip install`: never the
 workspace `tamtree-kernel`. See
-[docs/package/plugins.md](../../docs/package/plugins.md).
+[docs/developer-guide/package/plugins.md](../../docs/developer-guide/package/plugins.md).
 
 ## What's here
 

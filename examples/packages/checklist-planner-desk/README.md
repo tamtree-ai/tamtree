@@ -17,7 +17,7 @@ fixture servers **this package ships as code**). There is nothing to write —
 the whole surface area is 41 already-implemented tools (checklists,
 sections, items, boards, assignment, comments, custom fields, routines) that
 just need an agent that reliably calls them. That is exactly a
-`requires.mcp` slot (§17.9 v2, `docs/package/templates.md`): the package
+`requires.mcp` slot (§17.9 v2, `docs/developer-guide/package/templates.md`): the package
 declares the dependency and the tool names it expects; the importer binds an
 already-registered MCP server at install.
 

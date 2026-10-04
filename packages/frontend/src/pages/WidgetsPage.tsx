@@ -53,7 +53,7 @@ export function WidgetsPage() {
         sticky
         title="Widgets"
         lede="Embed a crew as a chat widget on your website."
-        docs="extend/widgets"
+        docs="user-guide/workspace/widget"
         actions={
           <Button onClick={() => navigate('/widgets/new')} disabled={noCrewFlows}>
             New widget

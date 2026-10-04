@@ -25,24 +25,24 @@
 This document is normative and self-contained by design (v1.4), which is
 also why it runs to 21 sections — it was written for an implementing agent
 reading start to end, not for a Core developer looking up one thing.
-[`docs/internals/`](internals/repo-map.md) is the orientation layer built on
+[`docs/contributing/`](contributing/find-your-way/repo-map.md) is the orientation layer built on
 top of it: shorter, task-shaped pages that link back into the section below
 they need rather than restating it. Start there; come here for the
 column-level, contract-level detail those pages don't repeat.
 
 | If you're changing… | Start at | Orientation page |
 |---|---|---|
-| how a flow or crew actually runs | §6 Execution Model | [Engine internals](internals/engine.md) |
-| a table, a migration, an RLS policy | §10 Data Model | [Data model](internals/data-model.md) |
-| which package owns what | §12 Repository Layout | [Repository map](internals/repo-map.md) |
-| a Studio page | — (not specified here) | [Frontend](internals/frontend.md) |
-| what CI actually enforces | §13 Testing Strategy, §20 | [Gates and boundaries](internals/gates-and-boundaries.md) |
-| a node, tool, or plugin | §17 Normative Contracts, §20 | [Extension contracts](package/extension-contracts.md) |
-| how to cut a version | — (not specified here) | [Releasing](internals/releasing.md) |
+| how a flow or crew actually runs | §6 Execution Model | [Engine internals](contributing/deep-dives/engine.md) |
+| a table, a migration, an RLS policy | §10 Data Model | [Data model](contributing/deep-dives/data-model.md) |
+| which package owns what | §12 Repository Layout | [Repository map](contributing/find-your-way/repo-map.md) |
+| a Studio page | — (not specified here) | [Frontend](contributing/deep-dives/frontend.md) |
+| what CI actually enforces | §13 Testing Strategy, §20 | [Gates and boundaries](contributing/ship-it/gates.md) |
+| a node, tool, or plugin | §17 Normative Contracts, §20 | [Extension contracts](developer-guide/package/extension-contracts.md) |
+| how to cut a version | — (not specified here) | [Releasing](contributing/ship-it/releasing.md) |
 
 If you're driving Tamtree from outside it rather than changing it, this
 document is probably the wrong starting point — see
-[Building on Tamtree](extend/index.md) or [Packaging](package/index.md)
+[Building on Tamtree](developer-guide/index.md) or [Packaging](developer-guide/package/index.md)
 instead, both of which link back here only where the normative detail
 actually lives here.
 
@@ -722,7 +722,7 @@ Six features fetch user-supplied URLs from inside the deployment (HTTP Request n
 
 #### 7.1.G Plugins & supply chain
 
-- **SEC-G1 — Honest plugin trust model + boot allowlist.** In-process Python plugins cannot be sandboxed — the §17.8 capability manifest is a *declaration*, enforceable only at install/boot time, and the doc says so plainly. Real controls: plugins load **only** from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional `TAMTREE_PLUGINS_ALLOWED` (comma-separated names) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to the audit log. **Cloud corollary (R1):** because in-process plugins can't be sandboxed, they are a **self-host / verified-image (R7)** mechanism only — *tenant-authored code never executes in-process in a shared service*. What runs where per customization-ladder rung, and the official Cloud custom-code surfaces (code nodes, tenant-hosted MCP servers, and later `ToolRuntime`-managed tools / per-tenant pools), are set out in [Cloud extensibility: what runs where](package/cloud-extensibility.md).
+- **SEC-G1 — Honest plugin trust model + boot allowlist.** In-process Python plugins cannot be sandboxed — the §17.8 capability manifest is a *declaration*, enforceable only at install/boot time, and the doc says so plainly. Real controls: plugins load **only** from packages installed in the image/venv at boot (no runtime install/upload API in v1); optional `TAMTREE_PLUGINS_ALLOWED` (comma-separated names) — when set, the registry refuses anything not listed; the boot-time plugin inventory (name, version, manifest hash) is written to the audit log. **Cloud corollary (R1):** because in-process plugins can't be sandboxed, they are a **self-host / verified-image (R7)** mechanism only — *tenant-authored code never executes in-process in a shared service*. What runs where per customization-ladder rung, and the official Cloud custom-code surfaces (code nodes, tenant-hosted MCP servers, and later `ToolRuntime`-managed tools / per-tenant pools), are set out in [Cloud extensibility: what runs where](developer-guide/package/what-runs-where.md).
   *Accept:* unexpected plugin with allowlist set → refused at boot with a clear error; plugin inventory appears in `audit_log` after boot.
 - **SEC-G2 — CI security gates** (extends WS8 CI): `gitleaks` (secret scan, fails on hit), `bandit` + `semgrep` with a curated ruleset (fail on high), `pip-audit` + `pnpm audit` (fail on high/critical **with a known fix**), SBOM via `syft` attached to every release artifact. Image signing (cosign) explicitly deferred to v1.1.
   *Accept:* each gate demonstrably fails on an injected violation in a scratch branch (same pattern as P0.8's license-audit acceptance).
@@ -958,7 +958,7 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 
 *Validation:* a grants test connects as each role and asserts a write to a non-owned table fails at the DB layer; the app role's full admission matrix (positive *and* denied) is exercised as `tamtree_app` in `test_app_role_admission_grants.py`, and the worker's runtime writes as `tamtree_engine` in `test_worker_role_runtime_grants.py`, because the rest of the suite connects as the schema owner, where a missing grant is invisible. Adding a table without an ownership row fails a CI schema-inventory check (§19.4).
 
-**Migration head.** The ledger runs to **`1787098341_chat_only_default_and_kb_pin`** as of this revision of the document — check `packages/server/tamtree_server/migrations/versions/` for the live count rather than trusting this number, which drifts weekly; see [Data model](internals/data-model.md). §10.2 below specifies the *core* tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — `trigger_state` in §10.2's trigger note, `declarative_extensions` and `plugin_set` in §17.8/§17.10, `mcp_servers` in WS2, `promotion_gates` in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.
+**Migration head.** The ledger runs to **`1787098341_chat_only_default_and_kb_pin`** as of this revision of the document — check `packages/server/tamtree_server/migrations/versions/` for the live count rather than trusting this number, which drifts weekly; see [Data model](contributing/deep-dives/data-model.md). §10.2 below specifies the *core* tables column-by-column; feature tables introduced by later revisions are specified where their behavior is — `trigger_state` in §10.2's trigger note, `declarative_extensions` and `plugin_set` in §17.8/§17.10, `mcp_servers` in WS2, `promotion_gates` in WS4. Cite the revision that introduced a table when its behavior is normative, so a reader can date a claim against the schema.
 
 **Revision ids and a linear history (normative).** New migrations are created with `make migration m="short_slug"`, which mints a **Unix-timestamp revision id** — `date +%s`, seconds since the epoch (`1785754509_agent_bar.py`). Epoch seconds carry no timezone and no locale, so the id is the same integer whoever runs the target and wherever they run it; the slug, not the digits, is what a reader is meant to recognise, and `alembic history` stays authoritative on when a revision landed. Sequential ids do not survive parallel branches: `0001`–`0084` encode the same number in the filename, the `revision` and the next file's `down_revision`, so two branches each adding "the next" migration either claim the same id — which makes the chain ambiguous for *everyone* the moment it merges — or leave two heads. Both merge clean through git, because the filenames differ. A timestamp cannot collide, and re-parenting a migration onto a new head becomes a one-line `down_revision` edit.
 
@@ -1027,7 +1027,7 @@ trigger_state(trigger_id PK REFERENCES triggers ON DELETE CASCADE, workspace_id,
 --   per-trigger `input_schema` (declared) + `last_sample` (observed) feeding the
 --   node-1 data pills; and an optional per-item ingress `filter` (§6.7 boolean,
 --   item-only scope, fail-open on error — SEC-E7, §7.1.E) on webhook + poll triggers.
---   See docs/extend/triggers/index.md and docs/extend/triggers/polling.md.
+--   See docs/user-guide/starting/triggers.md and docs/user-guide/starting/polling.md.
 conversations(id /*= LangGraph thread_id*/, workspace_id, flow_id, end_user_id NULL,
               current_workflow_id text NULL, title, last_active_at)
 runs(id, workspace_id, flow_id, flow_version int /*0 = draft test run*/, conversation_id NULL,
@@ -1356,7 +1356,7 @@ plugin load (declarative tier: at template import — that tier's boot
 equivalent), and serves it at `GET /api/extensions/{family}/{name}/icon`
 (§17.8's "one route per family" pattern); the studio's palette resolves this
 before any built-in brand mark, lucide icon, or category fallback
-(`docs/internals/adding-a-node.md`, `docs/package/manifest-and-capabilities.md#icon`).
+(`docs/contributing/deep-dives/adding-a-node.md`, `docs/developer-guide/package/manifest-and-capabilities.md#icon`).
 Constraints, enforced at load/import time — a violation refuses the plugin at
 boot (or the template at import) with a named error, never a silent
 render-time fallback: SVG only, 20 KB raw ceiling, a declared square

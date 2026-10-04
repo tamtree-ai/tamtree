@@ -64,7 +64,7 @@ variable "regional" {
     2. Usually larger: `node_count` is **per zone**, so a regional cluster with
        node_count = 2 runs 6 nodes across 3 zones, not 2.
 
-    See docs/ops/costs.md, where both are priced.
+    See docs/self-hosting/size-and-cost/costs.md, where both are priced.
 
     What you buy: a control plane and nodes that survive a zone. On a zonal
     cluster, losing the zone loses the whole cluster, control plane included.
@@ -357,7 +357,7 @@ variable "keda_version" {
 }
 
 variable "preset" {
-  description = "Which sizing preset from the chart to layer under the generated values: small, medium or large (docs/ops/sizing.md)."
+  description = "Which sizing preset from the chart to layer under the generated values: small, medium or large (docs/self-hosting/size-and-cost/sizing.md)."
   type        = string
   default     = "medium"
 

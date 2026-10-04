@@ -690,12 +690,12 @@ const DOCS: { title: string; blurb: string; path: string }[] = [
   {
     title: 'Authoring nodes & tools',
     blurb: 'The code tier end to end: the SDK Protocols, the manifest, entry points, contract tests.',
-    path: 'docs/extend/authoring-nodes.md',
+    path: 'docs/developer-guide/add-capabilities/nodes-and-tools.md',
   },
   {
     title: 'Declarative extensions (YAML)',
     blurb: 'The declarative tier: the resource schema, how it ships in a template package, what it can express.',
-    path: 'docs/package/declarative-extensions.md',
+    path: 'docs/developer-guide/package/declarative-extensions.md',
   },
 ];
 
@@ -973,7 +973,7 @@ export function ExtensionsPage() {
         sticky
         title="Extensions"
         lede="Everything installed here — nodes, tools, guardrails, and more."
-        docs="package"
+        docs="developer-guide/package"
       />
 
       <Tabs className="mt-5" value={tab} onValueChange={setTab}>

@@ -55,7 +55,7 @@ export function MemoriesPage() {
         sticky
         title="Memory"
         lede="The durable facts your agents remember about the people they talk to."
-        docs="extend/end-users-and-privacy"
+        docs="developer-guide/embed/end-users-and-privacy"
       />
 
       <div className="mt-6 flex flex-wrap items-center gap-2">

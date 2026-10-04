@@ -116,7 +116,7 @@ export function WidgetNewPage() {
           back={{ to: '/widgets', label: 'Widgets', onClick: guardLeave ?? undefined }}
           title="New widget"
           lede="A crew, a colour, and the sites allowed to embed it."
-          docs="extend/widgets"
+          docs="user-guide/workspace/widget"
           actions={
             /* Disabled while incomplete rather than absent, same as the detail
                page's Save: a primary that materialises once you type is a

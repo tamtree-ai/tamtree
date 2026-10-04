@@ -93,7 +93,7 @@ output "next_steps" {
     5. Open https://${var.domain}, register the first workspace, then set
        config allowWorkspaceCreate=false.
 
-    ${var.temporal_mode == "bundled" ? "⚠️ temporal_mode = \"bundled\" runs Temporal's single-container auto-setup image. It is a demo artefact: no durability worth the name and no upgrade path. Move to self_hosted before anything you care about runs on it." : "Temporal is self-hosted at ${local.temporal_address}. Its two databases live on the same RDS instance as the application's and are NOT covered by anything that dumps only `${var.db_name}` — see docs/ops/backup-restore.md."}
+    ${var.temporal_mode == "bundled" ? "⚠️ temporal_mode = \"bundled\" runs Temporal's single-container auto-setup image. It is a demo artefact: no durability worth the name and no upgrade path. Move to self_hosted before anything you care about runs on it." : "Temporal is self-hosted at ${local.temporal_address}. Its two databases live on the same RDS instance as the application's and are NOT covered by anything that dumps only `${var.db_name}` — see docs/self-hosting/keep-it-running/backup-restore.md."}
     ${var.db_multi_az ? "RDS is Multi-AZ." : "⚠️ RDS is single-AZ: an AZ failure means restoring from backup, not failing over. db_multi_az = true is the fix and roughly doubles the instance cost."}
     ${var.bucket_versioning ? "Bucket versioning is on; noncurrent versions expire after 90 days." : "⚠️ Bucket versioning is off: an overwritten or deleted object is gone."}
   EOT

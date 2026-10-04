@@ -88,7 +88,7 @@ def test_the_recipe_verifies_what_it_signed_and_nothing_else() -> None:
 
 
 def test_the_documented_example_is_what_we_send() -> None:
-    """`docs/extend/api.md` shows this exact value; if it drifts, a customer
+    """`docs/developer-guide/connect/api.md` shows this exact value; if it drifts, a customer
     checking their implementation against the docs gets a false failure."""
     assert (
         sign("whsec_example", NOW, b'{"event":"run.completed"}')

@@ -20,7 +20,7 @@ ssh_authorized_keys = [
 # sends database traffic over the public internet and onto the bill.
 region = "fra1"
 
-# s-4vcpu-8gb = the `team` band in docs/ops/sizing.md.
+# s-4vcpu-8gb = the `team` band in docs/self-hosting/size-and-cost/sizing.md.
 # s-2vcpu-4gb = `hobby`, and tight against a ~1.1 GiB idle.
 droplet_size = "s-4vcpu-8gb"
 

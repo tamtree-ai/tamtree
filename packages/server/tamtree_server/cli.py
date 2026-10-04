@@ -3852,7 +3852,7 @@ def _load_env_file(path: str = ENV_FILE) -> bool:
     """Load a working-directory `.env` into the environment, filling in only
     what the environment left unset (`override=False`).
 
-    `.env.example` and `docs/quickstart.md` both tell an operator to create this
+    `.env.example` and `docs/get-started/try-it.md` both tell an operator to create this
     file, and until this existed nothing read it: `Settings` declares no
     `env_file`, the `Makefile` never sourced one, and `uv run` does not load one
     by default. A bare-metal `TAMTREE_ROOT_KEY` therefore went unseen and

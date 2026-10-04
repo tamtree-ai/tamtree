@@ -59,7 +59,7 @@ export function TrustPage() {
         sticky
         title="Trust"
         lede="The rules that check what your agents do before anyone sees it."
-        docs="two-loops"
+        docs="user-guide/workflows/pipelines-and-crews"
         actions={
           <Button onClick={() => openWizard()} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Add a rule

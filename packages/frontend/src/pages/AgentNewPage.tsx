@@ -111,7 +111,7 @@ export function AgentNewPage() {
           sticky
           title="New agent"
           lede="A job description, a model, and the tools it may use."
-          docs="agents"
+          docs="user-guide/agents-and-ai/agents"
           actions={
             /* `disabled` while nameless rather than absent, same as the detail
                page's Save: a primary that materialises once you type is a

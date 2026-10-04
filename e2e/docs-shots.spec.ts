@@ -2,9 +2,9 @@
  * Docs screenshot harness (docs-completeness Phase 6). Drives the running dev
  * stack — same pattern as agent-page-shots.spec.ts and agents-listing-shots.spec.ts
  * (settled(), SHOT_DIR, light/dark) — and shoots one illustrative frame per doc
- * area, proven here on three: the Agents list (docs/agents.md), the crew editor
- * with the Composer panel open (docs/composer.md), and a run's detail page
- * (docs/extend/observability.md §4).
+ * area, proven here on three: the Agents list (docs/user-guide/agents-and-ai/agents.md), the crew editor
+ * with the Composer panel open (docs/user-guide/workflows/describe-it.md), and a run's detail page
+ * (docs/user-guide/runs/watching-runs.md §4).
  *
  * `make docs-shots` runs this against `make dev` with `SHOT_DIR=docs/assets/screenshots`
  * so the output lands where the docs pages `![alt](../assets/screenshots/...)`

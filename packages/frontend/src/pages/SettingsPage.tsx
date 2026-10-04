@@ -87,43 +87,43 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
     title: 'Workspace',
     lede: 'What this workspace is called, and the one control that removes it.',
-    docs: 'extend/workspaces-and-access',
+    docs: 'user-guide/workspace/members-and-access',
     render: () => <WorkspacePanel />,
   },
   members: {
     title: 'Members',
     lede: 'Who is in this workspace, what they may do, and who is invited.',
-    docs: 'extend/workspaces-and-access',
+    docs: 'user-guide/workspace/members-and-access',
     render: (isOwner) => <MembersPanel isOwner={isOwner} />,
   },
   keys: {
     title: 'API keys',
     lede: 'The Bearer keys that call /v1 for this workspace, each shown once.',
-    docs: 'extend/api',
+    docs: 'developer-guide/connect/api',
     render: () => <KeysPanel />,
   },
   pricing: {
     title: 'Model pricing',
     lede: 'What each model costs per 1,000 tokens, and which ones Tamtree cannot price.',
-    docs: 'ops/model-pricing',
+    docs: 'user-guide/models/model-prices',
     render: () => <PricingPanel />,
   },
   code: {
     title: 'Code security',
     lede: 'Which websites code steps may reach — unbounded by default.',
-    docs: 'extend/authoring-nodes',
+    docs: 'developer-guide/add-capabilities/nodes-and-tools',
     render: () => <CodeSecurityPanel />,
   },
   catalog: {
     title: 'Community catalog',
     lede: 'Whether this workspace browses templates published by vendors and the community.',
-    docs: 'package/templates',
+    docs: 'developer-guide/package/templates',
     render: () => <CommunityCatalogPanel />,
   },
   audit: {
     title: 'Audit log',
     lede: 'Every privileged change here: what changed, who changed it, and when.',
-    docs: 'extend/observability',
+    docs: 'user-guide/runs/watching-runs',
     render: () => <AuditPanel />,
   },
 };
@@ -1346,7 +1346,7 @@ function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean })
         sticky
         title="Settings"
         lede="Workspace, people, keys, spend and traces."
-        docs="extend/workspaces-and-access"
+        docs="user-guide/workspace/members-and-access"
       />
 
       <CardGrid className="mt-7 max-w-6xl" minWidth="20rem">

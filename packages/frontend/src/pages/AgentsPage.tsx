@@ -603,7 +603,7 @@ export function AgentsPage() {
         sticky
         title="Agents"
         lede="Reusable AI teammates you build once and reference from any crew."
-        docs="agents"
+        docs="user-guide/agents-and-ai/agents"
         actions={
           <Button
             onClick={() => navigate('/agents/new')}

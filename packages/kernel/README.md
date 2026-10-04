@@ -10,7 +10,7 @@ every third-party plugin) compiles against this package, and this package
 compiles against nothing else in the workspace. That asymmetry *is* the
 microkernel claim (D10) — `docs/architecture.md` §20.
 
-Not to be confused with `docs/extend/client-sdks.md`, which documents the
+Not to be confused with `docs/developer-guide/connect/client-sdks.md`, which documents the
 generated REST clients in `clients/` (`tamtree-client` / `@tamtree/client`).
 Those have no dependency on this package or on any `tamtree-*` package; they
 talk to the HTTP API from outside the process. This package is for code that
@@ -48,7 +48,7 @@ runs *inside* Tamtree.
 ## Contracts
 
 This package **is** the implementation behind
-`docs/package/extension-contracts.md`
+`docs/developer-guide/package/extension-contracts.md`
 — every Protocol and signature on that page lives here, and
 `packages/server/tests/test_docs_interface_reference.py` fails CI if the two
 drift.

@@ -554,7 +554,7 @@ export function TemplatesPage() {
         sticky
         title="Templates"
         lede="Ready-made setups you install as drafts, then make your own."
-        docs="package/templates"
+        docs="developer-guide/package/templates"
         actions={<Button onClick={() => setPicking(true)}>Import from file or URL</Button>}
       />
 

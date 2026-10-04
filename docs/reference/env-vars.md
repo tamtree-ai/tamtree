@@ -3,7 +3,7 @@
 
 # Environment variables
 
-Every `TAMTREE_*` variable the code reads, generated from the settings model and from a scan of the packages. Deployment-shaped guidance for the ones that matter most lives in the [operations set](../ops/single-server.md); this page is the complete inventory.
+Every `TAMTREE_*` variable the code reads, generated from the settings model and from a scan of the packages. Deployment-shaped guidance for the ones that matter most lives in the [operations set](../self-hosting/choose-a-setup/one-server.md); this page is the complete inventory.
 
 ## Settings
 

@@ -74,7 +74,7 @@ region = "eu-central-1"
 # root_key   = "..."
 # jwt_secret = "..."
 
-# Which sizing preset to layer under the generated values (docs/ops/sizing.md).
+# Which sizing preset to layer under the generated values (docs/self-hosting/size-and-cost/sizing.md).
 # preset = "large"
 
 # Anything this stack does not model, merged last:

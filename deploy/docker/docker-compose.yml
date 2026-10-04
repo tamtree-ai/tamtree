@@ -54,7 +54,7 @@ x-app-env: &app-env
   # Standard AWS chain, read by boto3 for any s3:// store (MinIO included).
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-  # Cloud Functions' AWS role connections (docs/extend/cloud-functions.md). The
+  # Cloud Functions' AWS role connections (docs/user-guide/your-code/aws-role.md). The
   # identity is the AWS chain above; these only pin the principal shown to
   # customers and publish the one-click template. Both are read by the api and
   # the worker, so .env alone would not reach them.
@@ -99,7 +99,7 @@ x-app-env: &app-env
   # something.
   TAMTREE_APP_RUNTIME_ENDPOINT: ${TAMTREE_APP_RUNTIME_ENDPOINT:-}
   # Code-node package cache. Sized per node, not per workspace: up to
-  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/ops/sizing.md).
+  # TAMTREE_CODE_PKG_SET_MAX_MB per package set (docs/self-hosting/size-and-cost/sizing.md).
   TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/tmp/tamtree-packages}
   TAMTREE_CODE_PKG_SET_MAX_MB: ${TAMTREE_CODE_PKG_SET_MAX_MB:-250}
   TAMTREE_CODE_INSTALL_TIMEOUT_S: ${TAMTREE_CODE_INSTALL_TIMEOUT_S:-60}
@@ -124,7 +124,7 @@ x-app-env: &app-env
   # SEC-B2: during `tamtree keys rotate-root`, the previous root key so DEKs
   # still wrapped under it stay decryptable until re-wrapped. Empty otherwise.
   TAMTREE_ROOT_KEY_PREVIOUS: ${TAMTREE_ROOT_KEY_PREVIOUS:-}
-  # Trace export (see docs/extend/observability.md). Off unless an exporter is named:
+  # Trace export (see docs/user-guide/runs/watching-runs.md). Off unless an exporter is named:
   # nothing leaves the machine by default (D7).
   OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
@@ -324,7 +324,7 @@ services:
   # and the image installs neither. Starting this profile gives you a healthy
   # Qdrant that nothing talks to — knowledge bases keep using pgvector. To use
   # it in production, declare the plugin in your plugin set, run `tamtree plugin
-  # export-requirements`, and rebuild the image. See docs/ops/deployment-review.md.
+  # export-requirements`, and rebuild the image. See docs/contributing/ship-it/deployment-review.md.
   qdrant:
     image: qdrant/qdrant:v1.18.3
     profiles: ["qdrant"]

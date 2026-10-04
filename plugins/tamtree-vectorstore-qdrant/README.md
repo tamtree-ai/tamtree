@@ -2,7 +2,7 @@
 
 The [Qdrant](https://qdrant.tech) `VectorStoreAdapter` for Tamtree, and the
 **code tier's worked reference** — the thing to read and copy when writing a
-plugin of your own. `docs/package/plugins.md` walks through it end to end.
+plugin of your own. `docs/developer-guide/package/plugins.md` walks through it end to end.
 
 ## Install
 

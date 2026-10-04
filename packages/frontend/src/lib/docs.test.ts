@@ -27,7 +27,7 @@ import { docsUrl } from './docs';
 
 const DOCS_DIR = resolve(process.cwd(), '../../docs');
 
-/** `docs="extend/mcp"` in JSX and `docs: 'extend/api'` in an object literal. */
+/** `docs="user-guide/workflows"` in JSX and `docs: 'developer-guide/connect/api'` in an object literal. */
 const SLUG = /\bdocs(?:=|:\s*)["'{]?["']([^"']+)["']/g;
 
 function usedSlugs(): { slug: string; file: string }[] {
@@ -54,6 +54,6 @@ describe('docs slugs', () => {
   });
 
   it('builds a directory URL, because use_directory_urls is on', () => {
-    expect(docsUrl('extend/mcp')).toMatch(/\/extend\/mcp\/$/);
+    expect(docsUrl('user-guide/agents-and-ai/tools-and-mcp')).toMatch(/\/user-guide\/agents-and-ai\/tools-and-mcp\/$/);
   });
 });

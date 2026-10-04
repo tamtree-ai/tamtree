@@ -23,7 +23,7 @@ ssh_authorized_keys = [
 # nbg1/fsn1/hel1 (EU), ash/hil (US).
 location = "nbg1"
 
-# cpx31 = 4 vCPU / 8 GB — the `team` band in docs/ops/sizing.md.
+# cpx31 = 4 vCPU / 8 GB — the `team` band in docs/self-hosting/size-and-cost/sizing.md.
 # cpx21 = 3 vCPU / 4 GB — `hobby`, and tight: the app idles at ~1.1 GiB.
 server_type = "cpx31"
 

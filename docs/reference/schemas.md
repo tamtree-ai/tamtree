@@ -5,7 +5,7 @@
 
 The committed JSON Schemas for every resource kind. They are generated from the same SDK models the server validates against, so an editor pointed at these files agrees with what a push will accept. This page summarises them; the files themselves are the contract.
 
-**9 resource kinds.** Each schema describes the whole `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind — the contract for authored YAML, whether it arrives by [config as code](../extend/config-as-code.md), in a template package, or from the editor.
+**9 resource kinds.** Each schema describes the whole `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind — the contract for authored YAML, whether it arrives by [config as code](../developer-guide/connect/config-as-code.md), in a template package, or from the editor.
 
 | Kind | Schema | `spec` |
 |---|---|---|

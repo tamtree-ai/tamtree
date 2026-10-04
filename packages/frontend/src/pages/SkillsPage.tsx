@@ -541,7 +541,7 @@ export function SkillsPage() {
         sticky
         title="Skills"
         lede="Reusable instructions your agents can attach — what to do, and when."
-        docs="skills"
+        docs="user-guide/agents-and-ai/skills"
         actions={
           <>
             <Button

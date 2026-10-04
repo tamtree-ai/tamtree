@@ -2,7 +2,7 @@
 
 > **Reference architecture — not a supported product. Validate-only; never applied by CI.**
 
-The hosted posture from [docs/ops/saas-reference.md](../../../../docs/ops/saas-reference.md),
+The hosted posture from [docs/self-hosting/advanced/saas-reference.md](../../../../docs/self-hosting/advanced/saas-reference.md),
 expressed as the parts of it that are infrastructure. **Nobody has ever applied
 this stack.** It exists to be read alongside that document and checked by `tofu
 validate`, so the design's claims are at least expressible as HCL.
@@ -60,7 +60,7 @@ planned and unstarted.
 **Scale-to-zero does not mean the bill goes to zero.** KEDA scales pods;
 nothing here scales nodes. An idle dedicated pool releases pod resources and
 keeps paying for `dedicated_min_size` nodes — $59.86/month each on 2026-07-28
-prices. [costs.md](../../../../docs/ops/costs.md) prices the tier properly.
+prices. [costs.md](../../../../docs/self-hosting/size-and-cost/costs.md) prices the tier properly.
 
 ## Why CI can never apply this
 

@@ -81,7 +81,7 @@ Every one of these is a variable with the reasoning at its definition.
 | `node_instance_types` | `m7g.large` | x86 equivalents cost ~20% more for the same memory |
 | `temporal_mode` | `self_hosted` | Server pods plus two databases on the existing instance |
 
-`docs/ops/costs.md` prices these properly.
+`docs/self-hosting/size-and-cost/costs.md` prices these properly.
 
 ## Teardown
 

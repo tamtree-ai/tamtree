@@ -1,4 +1,4 @@
-"""G10 — `docs/package/extension-contracts.md` cannot drift from the Protocols.
+"""G10 — `docs/developer-guide/package/extension-contracts.md` cannot drift from the Protocols.
 
 The guide's one worked example (`GuardrailDetector`) had already rotted relative
 to the code by the time the reference was written, which is the argument for
@@ -24,7 +24,7 @@ from tamtree_kernel.registry import _FAMILY_PROTOCOLS, _HOOK_PROTOCOLS
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_TOOLS
 from tamtree_plugin_sdk.tools import ToolRuntime
 
-PAGE = Path(__file__).resolve().parents[3] / "docs" / "package" / "extension-contracts.md"
+PAGE = Path(__file__).resolve().parents[3] / "docs" / "developer-guide" / "package" / "extension-contracts.md"
 TEXT = PAGE.read_text()
 
 # Everything with a Protocol to document. `tamtree.tools` is absent from

@@ -295,7 +295,7 @@ export function KnowledgeNewPage() {
           back={{ to: '/knowledge', label: 'Knowledge', onClick: guardLeave ?? undefined }}
           title="New knowledge base"
           lede="A collection your agents can search to answer from your own documents."
-          docs="extend/filling-a-knowledge-base"
+          docs="user-guide/agents-and-ai/knowledge-bases"
           actions={
             <Button disabled={!canCreate} onClick={() => create.mutate()}>
               {create.isPending ? 'Creating…' : 'Create knowledge base'}

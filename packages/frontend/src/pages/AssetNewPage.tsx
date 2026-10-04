@@ -148,7 +148,7 @@ export function AssetNewPage() {
           back={{ to: '/assets', label: 'Assets', onClick: guardLeave ?? undefined }}
           title="Upload files"
           lede="Brand files, images, audio and video your workflows and agents can reach by reference."
-          docs="agents"
+          docs="user-guide/agents-and-ai/agents"
           actions={
             <>
               {/* Only once something has landed: before that, Back is the way

@@ -2,7 +2,7 @@
 
 The command exists for one property, so that is what this file tests: **what it
 prints is what the step would emit.** Not "it runs the file" — a shell can do
-that — but that the calling convention `docs/extend/apps.md` documents is the
+that — but that the calling convention `docs/developer-guide/add-capabilities/apps.md` documents is the
 one applied here, down to the asymmetry authors get wrong (envelopes in, bare
 dicts out) and the refusals the App pod would have produced.
 

@@ -260,7 +260,7 @@ export function SampleListPage() {
         sticky
         title="Sample listing"
         lede="Everything a record listing is made of, in the order a listing puts it."
-        docs="internals/frontend"
+        docs="contributing/deep-dives/frontend"
         actions={<Button icon={<Plus className="h-4 w-4" aria-hidden />}>New record</Button>}
       />
 

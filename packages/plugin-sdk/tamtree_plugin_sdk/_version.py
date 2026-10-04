@@ -538,7 +538,7 @@ from typing import Final
 # It exists because a Code step and an App step both captured `print()`,
 # returned it with the result, and then dropped it into `ctx.logger` — the
 # platform's log, an operator's view. The author of the code had no way to read
-# their own output back, which `docs/extend/apps.md` said in as many words.
+# their own output back, which `docs/developer-guide/add-capabilities/apps.md` said in as many words.
 # 1.44.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
 # app_calling`, the App calling convention as code. `render_call` and
 # `app_paths` were the App pod agent's, in the proprietary runtime repo; they

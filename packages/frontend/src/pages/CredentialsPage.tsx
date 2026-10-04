@@ -278,7 +278,7 @@ export function CredentialsPage() {
         sticky
         title="Credentials"
         lede="The accounts and API keys your agents use, stored encrypted."
-        docs="agents"
+        docs="user-guide/agents-and-ai/agents"
         actions={
           <Button
             onClick={() => navigate('/credentials/new')}

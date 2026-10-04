@@ -135,7 +135,7 @@ A **409 `resource_exists`** means a same-named resource from a prior install
 (CLI or API) is still in the workspace — delete it first (Studio, or the
 matching `DELETE` endpoint) and retry; re-importing over an existing
 same-named resource is not an update path (see "What a package deliberately
-cannot carry" upstream in `docs/package/templates.md` — imports are always
+cannot carry" upstream in `docs/developer-guide/package/templates.md` — imports are always
 fresh drafts).
 
 Expect `201` with an `install_id` and the five resource ids

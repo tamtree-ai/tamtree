@@ -3,7 +3,7 @@
  *
  * W2.6 (Batch B) replaces the 41-glyph hand-drawn set this module used to
  * carry with lucide, which the app already depends on for its chrome (see
- * `docs/internals/adding-a-node.md` and the subproject spec's D1 for why:
+ * `docs/contributing/deep-dives/adding-a-node.md` and the subproject spec's D1 for why:
  * the tile shrink to 60px gave every category its own ink border and wash,
  * so colour now carries the differentiation the drawings used to carry
  * alone, and two near-identical 24-grid/2px-stroke icon systems side by side

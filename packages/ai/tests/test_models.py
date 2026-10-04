@@ -4,17 +4,21 @@ all through LiteLLM's `mock_response` so nothing touches the network."""
 
 # `test_connection` / `TestConnectionResult` are aliased so pytest does not
 # collect the imported names as tests.
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from tamtree_ai.models import (
+    BEDROCK_DEFAULT_REGION,
     FAKE_PROVIDER,
     FAKE_RESPONSE,
+    HOST_MODEL_ENV,
     MissingCredentialError,
     ModelProfile,
     _sanitize_error,
     build_router,
+    forget_host_model_env,
     missing_credential,
     model_list,
 )
@@ -327,3 +331,55 @@ async def test_probe_of_a_keyless_bedrock_profile_names_the_fix_not_the_host() -
     assert result.ok is False
     assert "no AWS access key" in result.message
     assert "arn:aws" not in result.message
+
+
+# -- nothing a profile leaves blank is filled from the host ---------------------
+
+_KEYS = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+
+
+def test_bedrock_region_defaults_to_us_east_1_not_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    monkeypatch.setenv("AWS_REGION_NAME", "eu-west-3")
+    [blank] = model_list([_keyless_bedrock().model_copy(update={"credential_params": _KEYS})])
+    assert blank["litellm_params"]["aws_region_name"] == BEDROCK_DEFAULT_REGION == "us-east-1"
+    # The profile's own region still wins, credential ahead of plaintext param.
+    [param] = model_list(
+        [
+            _profile(
+                provider="bedrock",
+                params={"aws_region_name": "ap-southeast-2"},
+                credential_params=_KEYS,
+            )
+        ]
+    )
+    assert param["litellm_params"]["aws_region_name"] == "ap-southeast-2"
+    [cred] = model_list(
+        [
+            _profile(
+                provider="bedrock",
+                params={"aws_region_name": "ap-southeast-2"},
+                credential_params={**_KEYS, "aws_region_name": "eu-central-1"},
+            )
+        ]
+    )
+    assert cred["litellm_params"]["aws_region_name"] == "eu-central-1"
+    # Other providers get no AWS region at all.
+    assert "aws_region_name" not in model_list([_profile()])[0]["litellm_params"]
+
+
+def test_host_model_env_is_dropped_and_aws_store_env_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("OPENAI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "OLLAMA_API_BASE"):
+        monkeypatch.setenv(name, "host-value")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "s3-key")  # the object store's, not a model's
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    dropped = forget_host_model_env()
+    assert set(dropped) == {"OPENAI_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "OLLAMA_API_BASE"}
+    assert not any(name in os.environ for name in HOST_MODEL_ENV)
+    assert os.environ["AWS_ACCESS_KEY_ID"] == "s3-key"
+    assert os.environ["AWS_REGION"] == "eu-west-3"
+    assert forget_host_model_env() == []

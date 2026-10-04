@@ -13,6 +13,8 @@ through the exact same Router path with no key and no network.
 """
 
 import json
+import logging
+import os
 import re
 import time
 from decimal import Decimal, InvalidOperation
@@ -23,6 +25,8 @@ from pydantic import BaseModel, Field
 from tamtree_kernel.pricing import snapshot_catalog
 
 from tamtree_ai.openrouter_cost import install as install_openrouter_cost_capture
+
+logger = logging.getLogger(__name__)
 
 # Before `build_router` below can run — which is to say before any `Router`
 # exists in this process, since this module is the only place one is built.
@@ -40,14 +44,64 @@ snapshot_catalog()
 # before a call is made.
 install_openrouter_cost_capture()
 
+#: The environment LiteLLM reads when a call leaves a setting blank — keys,
+#: endpoints and identities that belong to whoever runs this process, not to
+#: the workspace whose model is being called. Nothing else in Tamtree reads
+#: them. `AWS_*` credentials and `AWS_REGION` are not here: the object store
+#: and Cloud Function roles use them, and every Bedrock call passes its own
+#: keys and region explicitly (`missing_credential`, `BEDROCK_DEFAULT_REGION`).
+HOST_MODEL_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_BASE",
+    "ANTHROPIC_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_API_BASE",
+    "OPENAI_BASE_URL",
+    "OPENAI_ORGANIZATION",
+    "OPENAI_PROJECT",
+    "OPENAI_LIKE_API_KEY",
+    "OPENAI_LIKE_API_BASE",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_API_BASE",
+    "OR_API_KEY",
+    "OLLAMA_API_KEY",
+    "OLLAMA_API_BASE",
+    # Sent as a bearer header *instead of* the profile's SigV4 keys.
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_BEDROCK_RUNTIME_ENDPOINT",
+)
+
+
+def forget_host_model_env() -> list[str]:
+    """Drop `HOST_MODEL_ENV` from this process, so a profile's blank setting
+    can never be filled from the host's environment. Returns what it dropped
+    — the operator's log line, never the values."""
+    dropped = [name for name in HOST_MODEL_ENV if os.environ.pop(name, None) is not None]
+    if dropped:
+        logger.warning(
+            "ignoring model-provider settings in the environment (%s): a model "
+            "profile carries its own key and address, never the host's",
+            ", ".join(dropped),
+        )
+    return dropped
+
+
+# Before any Router exists, for the same reason as the two above.
+forget_host_model_env()
+
 __all__ = [
+    "BEDROCK_DEFAULT_REGION",
     "FAKE_PROVIDER",
+    "HOST_MODEL_ENV",
     "MissingCredentialError",
     "ModelProfile",
     "TestConnectionResult",
+    "bedrock_region",
     "billed_cost",
     "billed_cost_of_response",
     "build_router",
+    "forget_host_model_env",
     "missing_credential",
     "test_connection",
 ]
@@ -117,6 +171,22 @@ def missing_credential(profile: ModelProfile) -> str | None:
     )
 
 
+#: Where a Bedrock profile with no region of its own calls. A fixed default,
+#: not the host's `AWS_REGION`: the region is part of the workspace's model,
+#: and a blank one must mean the same thing on every install.
+BEDROCK_DEFAULT_REGION = "us-east-1"
+
+
+def bedrock_region(profile: ModelProfile) -> str:
+    """The profile's own region — the credential's, then the plaintext
+    param's (the same precedence as the merge below) — else the default."""
+    return str(
+        profile.credential_params.get("aws_region_name")
+        or profile.params.get("aws_region_name")
+        or BEDROCK_DEFAULT_REGION
+    )
+
+
 def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
     if (reason := missing_credential(profile)) is not None:
         raise MissingCredentialError(reason)
@@ -135,6 +205,8 @@ def _litellm_params(profile: ModelProfile) -> dict[str, Any]:
         litellm_params["api_base"] = api_base
     if profile.api_key is not None:
         litellm_params["api_key"] = api_key_str(profile.api_key)
+    if profile.provider == "bedrock":
+        litellm_params["aws_region_name"] = bedrock_region(profile)
     if profile.provider == FAKE_PROVIDER:
         # Same Router path, zero network: LiteLLM short-circuits the call.
         # A profile param `mock_response` scripts the reply (P4.2 structured

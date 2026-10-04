@@ -152,7 +152,8 @@ store — the same on a self-host as on pooled multi-tenant SaaS.
 2. **Create the model profile** in Studio → Models: provider *Bedrock (AWS)*,
    model = the exact Bedrock model id or cross-region inference profile (e.g.
    `us.anthropic.claude-sonnet-4-5-20250929-v1:0`), the access key ID and secret
-   access key, and the region. Test connection makes one call with those keys.
+   access key, and the region. A blank region means `us-east-1`, never the
+   worker's `AWS_REGION`. Test connection makes one call with those keys.
 
 > **No fallback to the worker's AWS identity.** A Bedrock profile with no key
 > pair is refused when it is saved and again when it is called — Tamtree never
@@ -161,6 +162,13 @@ store — the same on a self-host as on pooled multi-tenant SaaS.
 > fallback would run a workspace's model on the operator's account and bill.
 > AWS credentials on the worker are still read for an `s3://` object store and
 > for Cloud Function roles, never for Bedrock.
+>
+> The same holds for every provider. The api and worker **drop** the
+> environment variables LiteLLM would otherwise fill a blank setting from
+> (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_BASE`,
+> `AWS_BEARER_TOKEN_BEDROCK` and the rest of `HOST_MODEL_ENV` in
+> `packages/ai/tamtree_ai/models.py`) at startup and log which ones they
+> ignored. Put a key on the model profile instead.
 
 ## Using OpenRouter
 

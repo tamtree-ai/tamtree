@@ -442,7 +442,7 @@ export function ModelProfileFields({
               {(field) => (
                 <Input
                   {...field}
-                  placeholder="e.g. us-east-1"
+                  placeholder="us-east-1 if left blank"
                   value={form.region}
                   onChange={(event) =>
                     onChange({ ...form, region: event.target.value })

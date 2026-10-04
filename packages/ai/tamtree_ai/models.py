@@ -12,6 +12,7 @@ The reserved provider ``fake`` (the §13/D15 dev profile seeded by
 through the exact same Router path with no key and no network.
 """
 
+import json
 import re
 import time
 from decimal import Decimal, InvalidOperation
@@ -213,15 +214,38 @@ def billed_cost_of_response(response: Any) -> Decimal | None:
 
 
 _URL_RE = re.compile(r"https?://\S+")
+#: The provider's own sentence inside a JSON error body (`"Message"` is AWS's
+#: spelling, `"message"` everyone else's).
+_PROVIDER_MESSAGE_RE = re.compile(r'"[Mm]essage"\s*:\s*"((?:[^"\\]|\\.)*)"')
+#: LiteLLM's wrapping: `litellm.APIConnectionError: BedrockException - …`.
+_LITELLM_PREFIX_RE = re.compile(r"^(?:litellm\.\w+:\s*|\w+Error:\s*|\w+Exception\s*-\s*)+")
+#: …and its router bookkeeping after the provider's text.
+_LITELLM_SUFFIX_RE = re.compile(
+    r"\s*(?:Received Model Group=|Available Model Group Fallbacks=|LiteLLM Retried:).*$",
+    re.DOTALL,
+)
+#: The account field of an AWS ARN (`arn:aws:iam::123456789012:user/x`).
+_ARN_ACCOUNT_RE = re.compile(r"\b(arn:aws[\w-]*:[\w-]*:[\w-]*:)\d{12}(?=:)")
 
 
 def _sanitize_error(error: Exception) -> str:
-    """LL6: a provider error string can embed the request URL (`api_base`) and
-    header/body fragments. Strip URLs before the message reaches the models UI
-    — keep the provider's human-readable text, drop the endpoint plumbing."""
-    text = _URL_RE.sub("[endpoint]", str(error))
+    """LL6: a provider error is shown on the models UI to the workspace, so it
+    keeps the provider's human-readable sentence and drops the plumbing — the
+    request URL (`api_base`), LiteLLM's exception wrapping and retry
+    bookkeeping, and the account id in any AWS ARN. The resource and action
+    stay: they are what the user's IAM policy has to name."""
+    text = str(error)
+    match = _PROVIDER_MESSAGE_RE.search(text)
+    if match is not None:
+        try:
+            text = json.loads(f'"{match.group(1)}"')
+        except ValueError:
+            text = match.group(1)
+    else:
+        text = _LITELLM_SUFFIX_RE.sub("", _LITELLM_PREFIX_RE.sub("", text.strip()))
+    text = _ARN_ACCOUNT_RE.sub(r"\1[account]", _URL_RE.sub("[endpoint]", text))
     # Collapse the whitespace an excised URL can leave behind.
-    return re.sub(r"\s{2,}", " ", text).strip()
+    return re.sub(r"\s{2,}", " ", text).strip() or type(error).__name__
 
 
 async def test_connection(profile: ModelProfile) -> TestConnectionResult:

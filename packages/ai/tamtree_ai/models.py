@@ -192,8 +192,9 @@ def missing_credential(profile: ModelProfile) -> str | None:
     if creds.get("aws_access_key_id") and creds.get("aws_secret_access_key"):
         return None
     return (
-        f"{profile.name} has no AWS access key. Add your own AWS access key ID and"
-        " secret access key to this model to use Bedrock."
+        f"{profile.name} has no AWS access key or AWS role. Choose an AWS role"
+        " connection, or add your own AWS access key ID and secret access key, to use"
+        " Bedrock. If it used an AWS role connection, that connection was deleted."
     )
 
 

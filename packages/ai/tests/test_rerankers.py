@@ -167,6 +167,7 @@ async def test_bedrock_keys_reach_the_gateway() -> None:
         await LiteLlmReranker().rerank("ws", "q", _candidates(3), top_n=1, profile=profile)
     assert seen["aws_access_key_id"] == "AKIA"
     assert seen["aws_secret_access_key"] == "s"
+    assert seen["aws_region_name"] == "us-east-1"  # the default, not the host's AWS_REGION
 
 
 def _completion(content: str) -> Any:

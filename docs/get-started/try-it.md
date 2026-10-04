@@ -3,7 +3,7 @@
 Start Tamtree on your own computer with Docker, then open the app in your browser.
 
 !!! info "Before you start"
-    For anyone who wants to try Tamtree. You need Docker with Compose version 2 (check with `docker compose version`) and a copy of the Tamtree source code. About 5 minutes, plus the time the first start spends building the Tamtree image.
+    For anyone who wants to try Tamtree. You need Docker with Compose version 2 (check with `docker compose version`) and Git. Takes about 5 minutes, plus the time the first start spends building the Tamtree image.
 
 ## What you get
 
@@ -20,16 +20,17 @@ flowchart LR
 - Postgres holds your workspace data. Its pgvector add-on lets agents search documents.
 - Redis is a fast store the app uses for shared counters, such as the limit on sign-ups.
 - Temporal keeps runs going when something restarts.
-- The `tamtree` container runs the app, the address that receives webhooks, and the workers that carry out runs.
+- The `tamtree` container runs the app, the address that receives webhooks, and the workers: the part of Tamtree that carries out runs.
 
-Three short setup jobs also run once and stop. One creates Temporal's two namespaces, one creates the database tables, and one gives the app and workers their own database logins.
+Three short setup jobs also run once and stop: `temporal-namespaces` creates Temporal's two namespaces, `migrate` creates the database tables, and `provision-roles` gives the app and workers their own database logins.
 
 ## Steps
 
-1. Open a terminal in the `deploy/docker` folder of the Tamtree source code, and make your settings file:
+1. Download the Tamtree source code from [GitHub](https://github.com/tamtree/tamtree), go to its `deploy/docker` folder, and make your settings file:
 
     ```sh
-    cd deploy/docker
+    git clone https://github.com/tamtree/tamtree.git
+    cd tamtree/deploy/docker
     cp .env.example .env
     ```
 
@@ -43,23 +44,23 @@ Three short setup jobs also run once and stop. One creates Temporal's two namesp
 3. Start everything:
 
     ```sh
-    docker compose up -d      # studio at http://localhost:8000
+    docker compose up -d      # app at http://localhost:8000
     ```
 
     The first time, Docker builds the Tamtree image from the source code. Later starts skip that.
 
-4. Open **http://localhost:8000** and register. The first account you register gets a new workspace.
+4. Open [http://localhost:8000](http://localhost:8000) and register. The first account you register gets a new workspace.
 
 ## Check it worked
 
-The app opens on the Dashboard after you register. If the page does not load, run `docker compose ps -a` in the same folder. In the STATUS column, the four containers should show `Up`, and the three setup jobs `Exited (0)`. A setup job with any other exit code has failed; `docker compose logs <name>` shows why.
+The app opens on the Dashboard after you register. If the page does not load, run `docker compose ps -a` in the same folder. In the STATUS column, `postgres`, `redis`, `temporal` and `tamtree` should show `Up`, and `temporal-namespaces`, `migrate` and `provision-roles` should show `Exited (0)`. A job with any other exit code has failed; `docker compose logs migrate` (or the job's name) shows why.
 
 ## Next
 
 - [Your first workflow](first-workflow.md) builds and runs a small workflow, with no AI model needed.
 - [Build a workflow by describing it](../user-guide/workflows/describe-it.md) shows how to let the Composer draw a workflow for you. It needs a [model profile](key-ideas.md#model-profile).
-- The Templates page installs a working workflow, with the agents, skills and model profiles it needs, as drafts you can change.
-- To work from your terminal, run `tamtree login http://localhost:8000`, then see [Using the CLI](../developer-guide/connect/cli.md).
+- The Templates page in the app installs a ready-made [template](key-ideas.md#template): a working workflow with the agents, skills and model profiles it needs, as drafts you can change.
+- If you want to work from a terminal, [Using the CLI](../developer-guide/connect/cli.md) shows how to install the `tamtree` command and sign it in with `tamtree login http://localhost:8000`.
 
 ## Optional extras
 

@@ -68,7 +68,7 @@ A step that pauses a run and asks a person to approve or reject what happens nex
 
 ### Evaluation
 
-A set of test conversations that a new version of a workflow must pass before it can go live. The app lists them on the Evaluations page.
+A set of test runs that score a workflow's answers. You can require a new version of a workflow to pass them before it goes live. The app lists them on the Evaluations page.
 
 ### Budget
 

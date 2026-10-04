@@ -60,11 +60,6 @@ user-guide/runs/watching-runs.md
 user-guide/starting/polling.md
 user-guide/starting/triggers.md
 user-guide/starting/webhook-replies.md
-user-guide/workflows/data-between-steps.md
-user-guide/workflows/describe-it.md
-user-guide/workflows/expressions.md
-user-guide/workflows/pipelines-and-crews.md
-user-guide/workflows/workflows-together.md
 user-guide/workspace/members-and-access.md
 user-guide/workspace/widget.md
 user-guide/your-code/aws-access-keys.md

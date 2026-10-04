@@ -1,161 +1,93 @@
-# The two loops — why pipelines don't cycle, and where iteration lives
+# Pipelines and crews
 
-A question every LangGraph user asks in their first hour with Tamtree: *"LangGraph
-lets me draw an edge back to an earlier node. Your pipeline editor refuses. Why —
-is that a limitation?"*
+Choose between the two kinds of workflow, and repeat work in a pipeline even though a pipeline never loops back to an earlier step.
 
-It is a **choice**, not a limitation — and being agent-first is the reason the
-choice goes this way. This page explains the fork in the design space, which side
-of it each Tamtree surface sits on, and how to express every loop-shaped problem
-without a cyclic graph.
+!!! info "Before you start"
+    For people who build workflows. You should know what a [step](../../get-started/key-ideas.md#step) and an [item](../../get-started/key-ideas.md#item) are. Takes about 20 minutes.
 
-## A fork in the design space
+## What it is
 
-Workflow tools split into two families on one question: *when is the execution
-order decided?*
+Tamtree has two kinds of workflow, and each one handles repetition differently.
 
-**State machines** (LangGraph, AWS Step Functions) decide at **runtime**. The
-executor looks at the current state, picks the next node from the edges, runs it,
-updates state, repeats. Cycles are free — nothing in the model ever required
-acyclicity. The costs are structural: little can be validated before running (an
-infinite loop surfaces as a runtime recursion-limit error, not an editor
-message), a node's "output" is really N outputs across iterations, and
-understanding why a graph looped 30 times means reading a trace.
+A [pipeline](../../get-started/key-ideas.md#pipeline) runs the steps you drew, in the order you drew them, once per run. Arrows only point forward. The editor will not let you draw an arrow back to an earlier step.
 
-**DAG engines** (Airflow, Dagster — and Tamtree pipelines) decide at
-**save-time**. The order is computed once by topological sort and stored; the
-run replays it deterministically. Cycles are impossible *by definition* —
-topological sort only exists on acyclic graphs. What that buys: invalid flows
-fail in the editor rather than in production, every node has exactly one
-inspectable output per run, and a run trace reads top to bottom like the canvas
-does.
+A [crew](../../get-started/key-ideas.md#crew) is led by an AI [agent](../../get-started/key-ideas.md#agent) that works in a loop: it thinks, acts, checks the result, and goes round again until the job is done or it reaches its limit on rounds (`max_iterations`). Along the way it can plan, call tools, hand work to other agents, remember things, follow trust rules and stop to ask a person.
 
-(n8n sits awkwardly between the two: it permits loop-back edges as an ad-hoc
-special case — its Loop Over Items node wires an output back to an earlier node
-— but with no cycle validation and famously confusing item semantics across
-iterations. Half-adopting cycles is the worst of both worlds, and it is the
-outcome Tamtree's hard line is designed to avoid.)
+```mermaid
+flowchart LR
+    subgraph P["Pipeline: fixed path, walked once"]
+        direction LR
+        T1["Trigger"] --> A1["Step"] --> B1["Step"] --> C1["Step"]
+    end
+    subgraph C["Crew: the agent loops"]
+        direction LR
+        T2["Message"] --> L["Lead agent"]
+        L -- "think, act, check" --> L
+        L --> R["Reply"]
+    end
+```
 
-## Why the pipeline is a strict DAG
+## When to use which
 
-Not because of Temporal — workflow code could happily run a dynamic
-"pick-the-next-node" loop. The constraint comes from three of Tamtree's own
-load-bearing contracts, each of which assumes acyclicity and buys something with
-it:
-
-1. **Execution order is computed at save-time** (`nodes_in_order`, §6.3 of the
-   [architecture](../../architecture.md)). The run is deterministic by construction,
-   and a malformed flow is rejected when you click save — never at 3 a.m.
-2. **One immutable output document per node per run.** Everything reads it:
-   downstream input loading, `$node("Name")` expressions, the run-steps record,
-   the run-detail view. If a node could run twelve times, every one of those
-   surfaces would need iteration-indexed semantics — starting with "which
-   iteration does `$node()` mean?", which has no clean answer.
-3. **Branch pruning** decides whether a node runs by asking *"did any upstream
-   emit on my port?"* With a cycle, a node's upstream can be itself-later — the
-   question becomes circular.
-
-Loosening the DAG would not be adding a feature; it would be trading away the
-pipeline's entire value proposition — the deterministic, auditable, statically
-checkable half of the product.
-
-## Agent-first means the cycles live in the agent
-
-Here is the part that makes the design coherent rather than restrictive: what
-people overwhelmingly *build* with LangGraph's cycles is agent loops —
-think → act → check → repeat, a router node deciding "not good enough, go
-back." **Tamtree ships that loop as a first-class product object: the crew.**
-
-The crew's harness is the cyclic state machine — planning, tool calls,
-sub-agent delegation, memory, guardrails, human-in-the-loop gates, a
-`max_iterations` bound. And it is not a LangGraph *imitation*: the harness is
-built on `deepagents` **on top of LangGraph itself** (decision D9 in the
-[architecture](../../architecture.md)). Tamtree uses LangGraph precisely where it
-excels — the dynamic inner loop — and deliberately not for the outer graph.
-
-So the two-loops rule of thumb:
-
-| You want | Use | The loop is |
+| You want | Use | Where the repeating happens |
 |---|---|---|
-| Deterministic, auditable, repeatable steps | **Pipeline** | the DAG, walked once |
-| Judgment, tools, "keep going until it's right" | **Crew** (or a Crew node inside a pipeline) | the agent's ReAct cycle, bounded by `max_iterations` |
+| The same steps every time, in an order you can check and audit | Pipeline | nowhere: the pipeline runs through once |
+| Judgement, tools, and "keep going until it's right" | Crew, or a Crew step inside a pipeline | inside the agent, up to `max_iterations` rounds |
 
-When a LangGraph developer draws `generate → critique → (edge back to
-generate)`, the Tamtree-native answer is a crew whose agent does exactly that
-internally — with conversation state, tool-call approval, and per-turn
-observability that a hand-wired canvas cycle would not have.
+If you would draw "write a draft, review it, go back and rewrite", build a crew whose agent does exactly that. The crew keeps the conversation, can ask a person to approve a tool call, and records each round so you can follow it.
 
-## Every loop-shaped problem, without a cyclic graph
+## Repeating work in a pipeline
 
-**Iterate over a list — works today, no loop construct at all.** The engine is
-item-based: every node runs once per input item. `Trigger → Split Out → action
-→ Aggregate` *is* the for-each; fan-out is the default, not a feature.
+There are four ways to repeat work without drawing an arrow backwards. Start with the first; move on only when you need to.
 
-**Bounded iteration — the Loop node.** A reserved node that runs a body
-sub-flow repeatedly in workflow code — once per batch of items (with per-pass
-error isolation: pass 7 of 100 failing routes one item to a `failed` port
-instead of aborting the step), or while a condition on the pass's output stays
-true, capped by `max_iterations`. Iteration lives in the runtime, where durable
-execution wants it; the canvas stays acyclic. The body is a separate published
-flow that starts with a Sub-workflow Trigger; `examples/loop-while.flow.json`
-and `examples/loop-body.flow.json` are the pair.
+### 1. Once per item: nothing to build
 
-### From one to the other
+A step runs once for each item it receives. To do something for every entry in a list, turn the list into items with Split Out, add the step, then collect the results with Aggregate if you need them together:
 
-Those first two are the same job built two ways, and the honest question is not
-"which is better" but "when does the first stop being enough". The implicit item
-loop is the right default: it costs nothing, needs no second flow, and most
-flows never outgrow it. Three symptoms say you have:
+```mermaid
+flowchart LR
+    T["Trigger"] --> S["Split Out<br/>list → items"] --> A["Send email<br/>(runs once per item)"] --> G["Aggregate<br/>items → one"]
+```
 
-**One bad item loses the good ones.** A step runs once per input item but fails
-as a *whole* — a vendor 500 on scene 47 of 50 throws away the 46 that already
-worked, and re-running pays for all 50 again. A Loop with `on_item_error: skip`
-sends scene 47 to the `failed` port and carries on with the rest.
+[Data between steps](data-between-steps.md) explains Split Out and Aggregate.
 
-**A retry re-does everything.** `retry_on_fail` on an implicit step retries the
-step, which means all N items. That is fine for a read and expensive for
-anything that costs money or writes somewhere. Inside a Loop the retry is a
-retry of *one pass*, so it re-does one item's work.
+### 2. The Loop step
 
-**The step's budget is N items long.** A step's `timeout_s` has to cover the
-whole batch, so the number you set is a guess about the slowest possible run of
-all N. (This is a budgeting problem, not a ceiling: a long step is no longer
-killed at 30 s by its own heartbeat — the engine heartbeats in the background
-for as long as a step runs, so `timeout_s` is the only limit.) A Loop's body
-runs once per item, so its timeout is one item's budget, which is a number you
-can actually reason about.
+The Loop step runs another workflow, called the body, again and again. It can run the body once for each batch of items, or keep running it while a condition on the last pass's output is true. *Maximum passes* caps how many passes it makes, and *When the cap is reached* decides whether that fails the run or carries on with what fits.
 
-**No progress until it ends.** An implicit step is one row in the run: running,
-then succeeded or failed. A Loop records a pass at a time, so "34 of 50 done"
-is something you can watch rather than infer.
+The body is a separate, published workflow that starts with a Sub-workflow Trigger. The Tamtree source code has an example pair: `examples/loop-while.flow.json` and `examples/loop-body.flow.json`.
 
-None of those is a reason to start with a Loop. They are reasons to move to one
-when you hit them — and moving is a button, not a rebuild:
+The Loop always runs the published version of its body. If you edit the body, publish it again, or the run fails with a message naming the body workflow.
 
-> **Select the steps on the canvas and choose "Move into a loop".** The editor
-> creates a new flow named `<workflow> — loop body` holding those steps behind a
-> Sub-workflow Trigger, publishes it, and replaces them on the parent canvas
-> with a single Loop step wired to whatever fed them and whatever they fed. One
-> undo puts the canvas back; the created flow stays.
+#### When to move from items to a Loop
 
-The action refuses rather than guesses. It wants a **connected, single-entry,
-single-exit run of ordinary steps**, so it declines a selection that includes
-the trigger, a branch or a join, a step with a model or tools attached, a step
-that is already another flow, or a gap in the middle — each with a one-line
-reason on the button. It also declines when a `{{ }}` expression would break
-across the new boundary: references *between* the moved steps keep working
-(their ids come across unchanged), but a moved step reading one that stays
-behind — or a step left behind reading one that moved — is refused by name, for
-you to point at `$json` first. A refusal you can read beats a rewrite that
-quietly breaks at 3am.
+The once-per-item way is the right default. It costs nothing and needs no second workflow, and most workflows never outgrow it. Move to a Loop when you see one of these:
 
-One thing to know before the first run: a Loop resolves its body's **published**
-version, so a body that has been edited since needs publishing again — the run
-fails with a message naming the flow if it has not been.
+- One bad item loses the good ones. A step works through all its items but succeeds or fails as a whole. If an outside service fails on item 47 of 50, the 46 that worked are thrown away, and running again pays for all 50. With a Loop and *When a pass fails* set to *Skip that batch and carry on*, item 47 goes to the Loop's `failed` output and the rest carry on.
+- A retry does everything again. *Retry if it fails* on an ordinary step retries the whole step, which means all its items. That is fine for reading data, and expensive for anything that costs money or writes somewhere. Inside a Loop, a retry repeats one pass, which is one item's work.
+- The time limit has to cover every item. A step's *Give up after* time has to allow for the slowest possible run of all its items, so the number is a guess. A Loop's body runs once per item, so its timeout is the time one item needs. A long step is not stopped early for any other reason; *Give up after* is its only limit.
+- You cannot see progress. An ordinary step shows as one row in the run: running, then done or failed. A Loop records each pass, so you can watch "34 of 50 done".
 
-**A full state machine — the trampoline recipe** (Loop + workflow variables).
-The classic encoding of any finite state machine is a state value, a loop, and
-a switch:
+#### Move steps into a Loop
+
+You do not have to rebuild anything. Select the steps on the canvas, then click **Move into a loop** in the canvas toolbar, or right-click the selection and choose it there. The editor:
+
+1. creates a new workflow named `<workflow> — loop body` that holds those steps behind a Sub-workflow Trigger;
+2. publishes it;
+3. replaces the steps on your canvas with one Loop step, connected to whatever came before and after them.
+
+One undo puts your canvas back. The new body workflow stays.
+
+**Move into a loop** only works on a connected run of ordinary steps with one way in and one way out. If your selection does not fit, the button says why, in one line. It refuses a selection that:
+
+- includes the trigger, a branch, or a step where branches join;
+- includes a step with a model or tools attached, or a step that runs another workflow;
+- has a gap in the middle;
+- would break an [expression](expressions.md). Expressions between the moved steps keep working. An expression in a moved step that reads a step left behind, or the other way round, is refused by name. Change it to read `$json` first.
+
+### 3. A state machine: Loop, Switch and a state field
+
+To step through a set of states, keep the current state on the item and loop until it says done:
 
 ```
 Loop (while: {{ $json['state'] != "done" }})
@@ -164,91 +96,60 @@ Loop (while: {{ $json['state'] != "done" }})
         → each branch ends with Set Fields writing the next state
 ```
 
-The state travels on the item, not in a variable: a `Set Variable` inside the
-body writes the *body's* own scope, and the parent's `$vars` stay read-only and
-frozen for the whole loop. (Fields are read by subscript — `$json['state']`,
-never `$json.state`, which is true of every expression in Tamtree.)
+Keep the state on the item, not in a workflow variable. A Set Variable step inside the body changes the body's own variables only. The parent workflow's `$vars` stay the same, and read-only, for the whole Loop.
 
-That is a bounded FSM interpreter built from ordinary primitives — with
-everything the DAG contract guarantees intact: save-time validation, an
-iteration cap instead of a hung run, one inspectable output per pass,
-deterministic replay.
+This keeps everything a pipeline promises: Tamtree checks it when you save, the iteration cap stops a run that would never end, and every pass has one output you can inspect.
 
-**Genuinely dynamic routing — that's an agent.** If "which step runs next"
-requires judgment rather than a switchable condition, the router *is* an agent:
-use a crew, and give it pipelines as tools. The agent-first answer to "I need a
-smarter graph" is "you need an agent in the graph."
+### 4. Deciding the next step needs judgement: use an agent
 
-Each of these puts one machine inside the other, which is the subject of its own
-page: [Composition](workflows-together.md) covers the three seams — a crew as a node, a
-pipeline as an agent's tool, one workflow calling another — and how to pick
-between them.
+If choosing the next step needs judgement and not a condition you can write down, give the job to an agent. Use a crew, and give its agent pipelines as tools. [Workflows that work together](workflows-together.md) shows the three ways to combine them.
 
 ## Knowing what happened to each item
 
-A Loop has three outputs, and the third exists because the first two cannot
-answer the question a batch run is actually for.
+A Loop has three outputs:
 
 | Output | What it carries |
 |---|---|
-| `main` | every pass's output items, concatenated |
-| `failed` | one item per pass that failed, under `on_item_error: skip` |
-| `status` | **one item per pass, always** |
+| `main` | every pass's output items, one after another |
+| `failed` | one item for each pass that failed, when *When a pass fails* is *Skip that batch and carry on* |
+| `status` | one item for every pass, always |
 
-`main` is the work, not a report of the work. Two passes producing three items
-each arrive as six items with nothing saying which pass produced which, and a
-pass that legitimately produced nothing — a filter matched no rows, the record
-was already current — does not appear on it at all. `failed` only ever holds the
-ones that broke. So "48 succeeded, 2 failed, and here is which" cannot be
-assembled from them: `Merge` appends, it does not zip.
+`main` and `failed` cannot tell you "48 worked, 2 failed, and which ones". On `main`, two passes that each produce three items arrive as six items, with nothing to say which pass made which. A pass that rightly produced nothing, because a filter matched no rows for example, does not appear at all. `failed` only holds the passes that broke.
 
-`status` is the report. Each item names its `iteration`, its `status`, the
-`input` it was handed, the `output` it produced, `items_out` and `duration_ms`.
-Feeding it into `Aggregate` with **group by `status`** turns a run into a single
-line, with no new node type involved.
+`status` is the report. Each of its items has the pass's `iteration` number, its `status`, the `input` it received, the `output` it produced, `items_out` and `duration_ms`. Send it to an Aggregate step grouped by `status` to get a one-line summary:
 
 ```
 Loop ── status ──▶ Aggregate (group_by: status, count) ──▶ Slack
 ```
 
-This matters more than it sounds. Under `on_item_error: skip` a run whose every
-item failed still finishes **succeeded** — that is the setting working as
-designed, and it means *a green run is not evidence the work happened*. Wire
-`status` (or at least `failed`) somewhere, or the only record is the step list.
+!!! warning "A green run does not prove the work happened"
+    With *When a pass fails* set to *Skip that batch and carry on*, a run where every item failed still finishes as succeeded. That is the setting doing its job. Connect `status`, or at least `failed`, to something, or the step list is the only record of what went wrong.
 
-### Saying how a pass went
+### Saying how a pass went: the Return step
 
-By default a pass is `succeeded` because it did not crash, which is the only
-thing the engine can honestly infer on its own. A body that wants to say more
-ends in a **Return** step:
+On its own, Tamtree marks a pass `succeeded` when it did not crash, because that is all it can tell. To say more, end the body with a Return step:
 
 ```
 Sub-workflow Trigger ▸ … ▸ If ─ already indexed ─▶ Return(status: "skipped", message: "duplicate")
                                 └─ new ──────────▶ … ▸ Return(status: "succeeded")
 ```
 
-Return does two jobs. It carries the outcome — "skipped, duplicate" reads
-differently from "processed 42 chunks", and only the body knows which happened.
-And it fixes what the caller reads back: without one, a pass's output is
-*whichever step sorts last with a non-empty output*, so a body ending in a Slack
-post hands the loop the Slack API's reply. `Return(status: "failed")` fails the
-pass through `on_item_error` exactly as a crash would, which is what makes "the
-invoice did not balance" as skippable as a timeout.
+Return does two jobs:
 
-One limit worth knowing: a step with no input items does not run, so a Return
-placed *after* a step that emitted nothing is pruned along with everything else.
-A body that wants to report "skipped" must branch before it goes quiet, not
-after.
+- It reports the outcome. "Skipped, duplicate" means something different from "processed 42 chunks", and only the body knows which happened.
+- It sets what the Loop gets back. Without a Return, a pass's output is that of whichever step comes last and produced something. A body that ends by posting to Slack would hand the Loop the Slack API's reply.
 
-## Could Tamtree ever ship LangGraph-style graphs?
+`Return(status: "failed")` fails the pass the same way a crash does, and *When a pass fails* decides what happens next. A check such as "the invoice did not balance" can then be skipped like a timeout.
 
-The architecture keeps the door open without paying for it today: `flow_type`
-is a discriminator (`pipeline | crew`), so a third machine type — cyclic
-semantics, its own executor, its own palette — could be added **beside** the
-pipeline without loosening the DAG contract everything else stands on. That is
-an additive bet to make if real demand outgrows the crew and the Loop
-trampoline; it is not a default worth paying for now.
+A step that receives no items does not run, and neither does anything after it. So a Return placed after a step that produced nothing never runs. To report "skipped", branch before the point where the body runs out of items.
 
-Until then, the line holds: **pipelines are the deterministic spine; crews are
-where the cycles live** — and each half is better at its job because it refuses
-to do the other's.
+## Why it works this way
+
+A pipeline's order is worked out once, when you save, and stored. That choice gives three things. Tamtree rejects a broken workflow when you click Save, not halfway through a run. Every step has exactly one output per run, which `$node("Name")` expressions, the run view and the next step all read. A step's branch rules ("did any earlier step send me items?") always have an answer. An arrow back to an earlier step would break all three.
+
+If you know other tools: LangGraph and AWS Step Functions decide the next step while running, so loops are easy but little can be checked in advance. Airflow and Dagster, like Tamtree pipelines, fix the order up front. In Tamtree the looping happens in the crew, whose agent runs on LangGraph.
+
+## Next
+
+- [Workflows that work together](workflows-together.md) shows how to put a crew inside a pipeline, give an agent a pipeline as a tool, and have one workflow call another.
+- [Data between steps](data-between-steps.md) covers Split Out, Aggregate and Sort.

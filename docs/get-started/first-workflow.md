@@ -22,13 +22,13 @@ flowchart LR
 
     The editor opens with one step already on the canvas: **Manual Trigger**. Every new workflow starts with it.
 
-3. Click the round **+** button just to the right of the Manual Trigger step. A list of steps opens. In its search box, type `set fields` and pick **Set Fields**.
+3. Click the round **+** button just to the right of the Manual Trigger step. The **Add a step** window opens. In its search box (*Search all steps…*), type `set fields` and pick **Set Fields**.
 
-    The new step appears after the trigger, already connected to it, and its settings open on the right. If they do not open, click the step.
+    The new step appears after the trigger, already connected to it. If its settings do not open on the right, double-click the step.
 
 4. In the step's **Fields** setting, click **+ Add field**. A row with two boxes appears. Type `greeting` in the first box (its hint says *field name*), and `hello from my first workflow` in the second (*Type a value…*).
-5. Click **Save**. The editor does not save on its own, so save before you leave the page.
-6. Click **Run** at the top of the editor. A status chip appears next to it and changes to **Run finished** after a few seconds.
+5. Wait a moment. The editor saves on its own about a second after each change, and shows **Saved** when it has. You can click **Save** to save at once.
+6. Click **Run**. A status chip shows the run's progress and changes to **Run finished** after a few seconds.
 
 ## Check it worked
 
@@ -44,17 +44,15 @@ If the output has no `greeting`, open the Set Fields step again and check that t
 
 ## Try the Composer
 
-The [Composer](key-ideas.md#composer) is the chat panel on the right of the editor. It can add steps for you from a plain description.
+The [Composer](key-ideas.md#composer) is the chat panel down the left side of the editor. If you do not see it, press ⌘\ (Ctrl+\ on Windows and Linux). It can add steps for you from a plain description.
 
 !!! warning "Needs a model"
     The Composer uses an AI model, so it needs a [model profile](key-ideas.md#model-profile), which means an account and API key with a provider such as Anthropic or OpenAI. On a fresh install the panel shows a link to add a model instead of a text box. Set one up with [Adding a model](../user-guide/models/add-a-model.md) first, or stop here: the workflow you built above is complete.
 
-1. Click an empty part of the canvas, so no step is selected. The Composer panel shows a box that says *Describe a change…*.
+1. Find the box at the bottom of the Composer that says *Describe a change…*.
 2. Type what you want, for example `add a step that tells the team when this runs`, and click **Send**.
 3. The proposed steps appear on the canvas marked **✦ Proposed**, and a bar counts the changes. Nothing is part of your workflow yet.
-4. Click **Apply to canvas** to keep them, or **Discard** to drop them. To take back an applied change, press ⌘Z (Ctrl+Z on Windows and Linux) or click **Undo** on the Composer's reply. One undo removes everything a single request added.
-5. Click **Save**.
-
+4. Click **Apply to canvas** to keep them, or **Discard** to drop them. The editor saves applied changes on its own. To take back an applied change, press ⌘Z (Ctrl+Z on Windows and Linux) or click **Undo** on the Composer's reply. One undo removes everything a single request added.
 The Composer will not connect your accounts for you. If a new step needs a [credential](key-ideas.md#credential), such as a Slack login, it lists that under its reply as an open item. Click the item to open the step and finish it.
 
 ## Next

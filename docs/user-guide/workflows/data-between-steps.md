@@ -1,60 +1,58 @@
-# Shaping data between steps
+# Data between steps
 
-A pipeline moves **items**: every step receives a list of them and emits a list
-of them. Most of the work of building a flow is getting the shape right — one
-item holding an array of 50 rows is a different thing from 50 items, and each
-step expects one or the other.
+Learn how data moves from one step to the next in a pipeline, and use the Split Out, Aggregate and Sort steps to change its shape.
 
-Three steps do that conversion, and none of them calls out to anything:
+!!! info "Before you start"
+    For people who build pipelines in the app. You should know what a [step](../../get-started/key-ideas.md#step) is; [Your first workflow](../../get-started/first-workflow.md) shows one. Takes about 15 minutes.
+
+## What it is
+
+Data moves through a pipeline as [items](../../get-started/key-ideas.md#item). Each step receives a list of items and passes a list of items on. A step that does something per record, such as sending a Slack message, does it once for each item it receives.
+
+Most of the work of building a pipeline is getting this shape right. One item that holds a list of 50 rows is different from 50 items. The first runs the next step once; the second runs it 50 times. Each step expects one shape or the other.
+
+```mermaid
+flowchart LR
+    A["1 item<br/>{ results: [a, b, c] }"] -- "Split Out" --> B["3 items<br/>a · b · c"]
+    B -- "Sort" --> C["3 items<br/>in a new order"]
+    C -- "Aggregate" --> D["1 item<br/>{ items: [c, a, b] }"]
+```
+
+Three steps change the shape. None of them calls another service.
 
 | Step | What it does |
 |---|---|
-| **Split Out** | One item's list field becomes one item per element. |
-| **Aggregate** | Many items become one — or one per group. |
-| **Sort** | Reorders items by one or more fields. |
+| Split Out | Turns a list inside one item into one item per entry. |
+| Aggregate | Turns many items into one item, or into one item per group. |
+| Sort | Puts items in order by one or more fields. |
 
-## Split Out — an array becomes items
+## Split Out: one list becomes many items
 
-An **HTTP Request** answering `{"results": [...], "page": 3}` is a single item.
-Point Split Out at `results` and the next step sees one item per result, so it
-runs once per row: one Slack message per order, one row appended per record.
+An HTTP Request step that gets back `{"results": [...], "page": 3}` produces one item. Point Split Out at `results` and the next step receives one item per result, so it runs once per row: one Slack message per order, or one new row per record.
 
-| Field | Meaning |
+| Setting | What to enter |
 |---|---|
-| **Field to split out** | Dot path into the item, e.g. `results` or `data.rows`. |
-| **Include other fields** | Whether the item's remaining fields ride along on every emitted item. The element's own fields win a clash. |
-| **Store element under** | Leave blank to let an object element *become* the emitted item. A non-object element (a string, a number) always needs a name; blank defaults it to `value`. |
+| Field to split out | The path to the list inside the item, such as `results` or `data.rows`. |
+| Include other fields | Whether the item's other fields are copied onto every new item. If a field has the same name in both, the entry's own value wins. |
+| Store element under | Leave it blank to make each entry the new item, when the entries are objects. An entry that is plain text or a number always needs a name; if you leave this blank it is stored under `value`. |
 
-Three behaviours worth knowing:
+What happens in the unusual cases:
 
-- An item where the path **does not resolve is skipped** — it emits nothing for
-  that item, and the run carries on. This matches how expressions read a missing
-  key: absent is not an error.
-- A path that resolves to something that **is not a list** fails the step. The
-  step's own *On error* setting (stop / continue / error output) decides what
-  happens next; there is no second error policy here.
-- An **empty list** emits nothing. A step that emits nothing on `main` prunes
-  everything downstream of it, which is the existing behaviour of every step.
+- If the path does not exist in an item, Split Out skips that item and the run carries on. A missing field is not an error, the same as in [expressions](expressions.md).
+- If the path points at something that is not a list, the step fails. What happens next depends on the step's *When it fails anyway* setting, under *Error handling & retries*: *Stop the run*, *Carry on to the next step*, or *Send it down the error output*.
+- An empty list produces no items. When a step produces no items, the steps after it do not run. Every step works this way.
 
-Attachments are carried: each emitted item keeps the source item's files.
+Each new item keeps the files attached to the item it came from.
 
-## Aggregate — items become one item
+## Aggregate: many items become one
 
-The inverse. It has two modes.
+Aggregate does the opposite of Split Out. It has two modes.
 
-**All items into one** collapses everything into a single item, with the
-collected payloads under *Collected items field* (`items` by default). Zero
-input items still emit **one** item holding an empty list — an aggregate of
-nothing is an empty aggregate, so a downstream "post the summary" step still
-runs and reports zero.
+All items into one puts everything into a single item. The original items are collected in a list under the *Collected items field*, which is `items` unless you change it. If no items arrive, Aggregate still produces one item holding an empty list, so a later step such as "post the summary" still runs and can report zero.
 
-**One item per group** emits one item per distinct value of *Group by*, in
-**first-seen order** (never sorted — put a Sort in front if you want an order).
-The group value lands under the last segment of the path, so grouping by
-`user.email` keys the output on `email`. Items whose path does not resolve group
-together under `null`.
+One item per group produces one item for each different value of the *Group by* field. Groups come out in the order their first item arrived; Aggregate never sorts them, so put a Sort step in front if you want an order. The group's value is stored under the last part of the path: grouping by `user.email` stores it under `email`. Items where the path does not exist form one group under `null`.
 
-Either mode can compute **aggregations**:
+Both modes can also work out totals. Each total has a name, a field and an operation:
 
 ```json
 {
@@ -64,61 +62,44 @@ Either mode can compute **aggregations**:
 }
 ```
 
-`sum`, `avg`, `min` and `max` skip values that are not numbers and yield `null`
-over an empty set; `count` counts the items whose path resolves to something
-that is not `null`; `first` and `last` take the value in group order.
+| Operation | Result |
+|---|---|
+| `sum`, `avg`, `min`, `max` | Uses only number values, and gives `null` when there are none. |
+| `count` | The number of items where the field exists and is not `null`. |
+| `first`, `last` | The field's value on the first or last item in the group, in arrival order. |
 
-!!! note "Attachments stop here"
-    Aggregate does **not** carry binary attachments. Many items' files cannot be
-    merged onto one item without a rule for which name wins, and guessing one
-    would lose files quietly. Save what you need before aggregating.
+!!! warning "Aggregate drops attached files"
+    Aggregate does not carry files attached to the items. When many items each have files, there is no safe rule for which file wins a name clash, so Aggregate keeps none. Save any files you need before this step.
 
-### Recipe: deduplicate items
+### Remove duplicates
 
-Group by the field that identifies a duplicate and turn *Include the collected
-items* **off**. The output is one item per distinct value, carrying just the key
-and any aggregations — the summary-table shape, and the dedupe both.
+Set *Group by* to the field that identifies a duplicate, and turn *Include the collected items* off. You get one item per distinct value, holding the value and any totals you added.
 
-## Sort — put items in order
+## Sort: put items in order
 
-*Sort by* takes a list of keys, applied left to right:
+*Sort by* takes a list of fields. Tamtree sorts by the first field, then by the second where the first is equal, and so on:
 
 ```json
 [{"field": "region", "order": "asc"}, {"field": "amount", "order": "desc"}]
 ```
 
-The sort is **stable**: items that tie on every key keep the order they arrived
-in. An empty list passes items straight through.
+Items that are equal on every field stay in the order they arrived. An empty list passes the items through unchanged.
 
-Mixed types never fail the run. Values order by kind first — nothing (missing or
-`null`), then true/false, then numbers, then text, then anything else — and only
-compare within their own kind. A numeric column with one stray `null` sorts; it
-does not take the run down.
+A field that holds different kinds of value never makes the run fail. Sort orders the kinds first: missing or `null`, then true and false, then numbers, then text, then anything else. It compares values only with others of the same kind, so a column of numbers with one stray `null` still sorts.
 
-## Waiting until a moment
+## Waiting until a set time
 
-The **Wait** step has two shapes: *For a duration* (seconds) and *Until a
-moment* — an ISO-8601 timestamp such as `2026-08-01T09:00:00Z`. A value with no
-zone is read as UTC, and a moment already past does not wait at all. Both are
-durable: the run survives a restart of everything and resumes on time.
+The Wait step pauses a run. It has two modes: *For a duration*, in seconds, and *Until a moment*, a date and time such as `2026-08-01T09:00:00Z`. A time with no time zone is read as UTC, and a time already in the past does not wait at all. In both modes the run survives a full restart and carries on at the right time.
 
-!!! warning "A Wait cannot depend on upstream data"
-    Both *Seconds* and *Until* are read from what you typed into the step, not
-    from the items flowing through it — `{{ }}` expressions do not resolve
-    there. A delay computed from an earlier step's output is not expressible
-    today.
+!!! warning "A Wait cannot use data from earlier steps"
+    Tamtree reads *Seconds* and *Until* exactly as you typed them. `{{ }}` [expressions](expressions.md) do not work in these two settings, so a wait cannot be worked out from an earlier step's output.
 
-## A worked example
+## Try it with an example
 
-`examples/data-shaping.flow.json` in the repository runs the whole chain — a
-Set Fields step emitting one item with five orders, then Split Out → Sort →
-Aggregate — and `examples/data-shaping.golden.json` is exactly what it produces.
+The Tamtree source code includes `examples/data-shaping.flow.json`. It is a pipeline in which a Set Fields step produces one item holding five orders, followed by Split Out, Sort and Aggregate. `examples/data-shaping.golden.json` shows exactly what it produces.
 
-## Reference
+## Next
 
-- **[Expressions](expressions.md)** — the guide to `{{ }}`: types, the
-  `["key"]` rule, and what each `$` namespace holds.
-- **[Expression scope](../../reference/expression-scope.md)** — exactly what a `{{ }}`
-  expression can see and call, generated from the evaluator's own allowlists.
-- **[Node types](../../reference/node-types.md)** — every parameter on Split Out,
-  Aggregate, Sort and the rest, generated from their manifests.
+- [Using values from earlier steps](expressions.md) explains `{{ }}` expressions.
+- [Expression scope](../../reference/expression-scope.md) lists everything an expression can read and call.
+- [Node types](../../reference/node-types.md) lists every setting of Split Out, Aggregate, Sort and every other step.

@@ -7,9 +7,6 @@ contributing/deep-dives/data-model.md
 contributing/deep-dives/engine.md
 contributing/deep-dives/frontend.md
 contributing/deep-dives/temporal.md
-contributing/find-your-way/repo-map.md
-contributing/find-your-way/where-a-change-goes.md
-contributing/get-set-up.md
 contributing/ship-it/deployment-review.md
 contributing/ship-it/gates.md
 contributing/ship-it/releasing.md

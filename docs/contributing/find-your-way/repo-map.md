@@ -1,15 +1,11 @@
 # Repository map
 
-*For: developers working on Tamtree itself. · Assumes: you can already build
-what you want to ship (see [Packaging](../../developer-guide/package/index.md)) or drive Tamtree
-from outside it (see [Building on Tamtree](../../developer-guide/index.md)); this page is
-for the fourth group — people opening `packages/` for the first time to
-change the platform itself.*
+Find which of Tamtree's 14 packages holds the code you want to change, and which packages it may depend on.
 
-Fourteen packages under `packages/`, each with its own `README.md` for the
-detail this page doesn't repeat. They fall into four groups, in dependency
-order: the kernel, the built-in extension set, the contracts everything
-compiles against, and the rest.
+!!! info "Before you start"
+    For people opening `packages/` for the first time to change Tamtree itself. To build something on top of Tamtree instead, see the [Developer guide](../../developer-guide/index.md); to ship an extension, see [Package and share](../../developer-guide/package/index.md). About 10 minutes.
+
+Each package has its own `README.md` with the detail this page leaves out. They fall into four groups, in dependency order: the contracts everything builds on, the kernel, the built-in extension set, and the rest.
 
 ```mermaid
 flowchart TD
@@ -51,98 +47,51 @@ flowchart TD
     nodes --> testkit
 ```
 
-This is import-linter's own picture, not an approximation of it — layers
-Rule 1 (`server → engine|ai|nodes|guardrails|evals|runner → sdk`) and Rule 5
-(`sdk` imports no other Tamtree package) are enforced on every CI run,
-detailed on [Gates and boundaries](../ship-it/gates.md).
+An arrow points from a package to the packages that build on it. This is the shape import-linter enforces on every CI run:
+
+- **Rule 1** sets the direction: `server` → `engine`, `ai`, `nodes`, `guardrails`, `evals`, `runner` → `kernel` → `plugin-sdk` and `exec`. A package may import only from the layers below it.
+- **Rules 5 and 9** keep the two published packages, `plugin-sdk` and `exec`, free of any other Tamtree package, including each other.
+
+[Gates and boundaries](../ship-it/gates.md) lists all nine rules.
 
 ## Contracts
 
-- **[`plugin-sdk`](https://github.com/tamtree/tamtree/blob/main/packages/plugin-sdk/README.md)**
-  — the plugin contract (`tamtree_plugin_sdk`, published): every extension
-  Protocol a plugin implements, the data types they exchange, the manifest
-  schema, `CONTRACTS_VERSION` and the contract-test bases. Depends on no Tamtree
-  package; the kernel and every plugin depend on it (D17).
-- **[`exec`](https://github.com/tamtree/tamtree/blob/main/packages/exec/README.md)**
-  — the SEC-D1 sandbox and `run_code` (`tamtree_exec`, published, stdlib only),
-  installed alone by the App Runtime agent.
-- **[`kernel`](https://github.com/tamtree/tamtree/blob/main/packages/kernel/README.md)**
-  — the microkernel (`tamtree_kernel`, never published): `PluginRegistry`, the
-  sole plugin-discovery mechanism, the application hooks, run events and errors,
-  and the specs. Stands on the two published leaves; everything above depends on it.
+The codes here are decision labels from the [architecture document](../../architecture.md): D17 is the decision to split the plugin contract and the execution core into their own published packages, and SEC-D1 is the sandbox requirement for running user code.
+
+- **[`plugin-sdk`](https://github.com/tamtree/tamtree/blob/main/packages/plugin-sdk/README.md)**: the plugin contract (`tamtree_plugin_sdk`, published). Every extension Protocol a plugin implements, the data types they exchange, the manifest schema, `CONTRACTS_VERSION` and the contract-test base classes. It depends on no Tamtree package; the kernel and every plugin depend on it (D17).
+- **[`exec`](https://github.com/tamtree/tamtree/blob/main/packages/exec/README.md)**: the sandbox (SEC-D1) and `run_code`, the Python and JavaScript launchers (`tamtree_exec`, published, standard library only). The App Runtime agent installs it on its own.
+- **[`kernel`](https://github.com/tamtree/tamtree/blob/main/packages/kernel/README.md)**: the microkernel (`tamtree_kernel`, never published). `PluginRegistry`, the only way plugins are discovered; the application hooks; run events and errors; and the specifications. It stands on the two published packages, and everything above depends on it.
 
 ## Kernel
 
-- **[`engine`](https://github.com/tamtree/tamtree/blob/main/packages/engine/README.md)**
-  — the Temporal-based durable execution kernel: workflow/activity
-  definitions for flows and crews, graph/expression evaluation, and the
-  `RuntimeContext` seam the server implements against. See
-  [Engine internals](../deep-dives/engine.md) for how it actually runs a flow, and
-  [Temporal seam](../deep-dives/temporal.md) for the namespaces, queues, workflow ids and
-  worker boot underneath it.
-- **[`ai`](https://github.com/tamtree/tamtree/blob/main/packages/ai/README.md)**
-  — the optional LLM/agent layer: model routing, the deepagents crew harness,
-  skills, memory, RAG, MCP client, the Composer. Kept out of `engine`'s and
-  `server`'s hard dependency graph so a kernel-only boot never imports
-  langchain/langgraph/litellm.
+- **[`engine`](https://github.com/tamtree/tamtree/blob/main/packages/engine/README.md)**: the durable execution kernel, built on Temporal. Workflow and activity definitions for pipelines and crews, graph and expression evaluation, and `RuntimeContext`, the interface the server implements. [Engine](../deep-dives/engine.md) explains how it runs a workflow, and [Temporal](../deep-dives/temporal.md) covers the namespaces, queues, workflow ids and worker start-up underneath.
+- **[`ai`](https://github.com/tamtree/tamtree/blob/main/packages/ai/README.md)**: the optional model and agent layer. Model routing through LiteLLM, the crew harness on `deepagents`, skills, memory, retrieval, the MCP client and the Composer. It stays out of `engine`'s and `server`'s required dependencies, so a kernel-only start never imports LangChain, LangGraph or LiteLLM.
 
 ## Built-in extension set
 
-Each of these registers through the same entry-point mechanism a third-party
-plugin would use — the kernel ships zero detectors, zero judges, zero nodes
-of its own.
+Each of these registers through the same entry-point mechanism a third-party plugin uses. The kernel ships no detectors, judges or nodes of its own.
 
-- **[`nodes`](https://github.com/tamtree/tamtree/blob/main/packages/nodes/README.md)**
-  — the first-party node/connector plugin: triggers, control flow, HTTP,
-  sandboxed code execution, media, and the launch connector set.
-- **[`guardrails`](https://github.com/tamtree/tamtree/blob/main/packages/guardrails/README.md)**
-  — the built-in `GuardrailDetector` pack: PII, prompt injection, schema
-  validation, moderation, groundedness, policy compliance.
-- **[`evals`](https://github.com/tamtree/tamtree/blob/main/packages/evals/README.md)**
-  — the built-in assertion catalog and `EvalJudge` pack.
+- **[`nodes`](https://github.com/tamtree/tamtree/blob/main/packages/nodes/README.md)**: the first-party node and connector plugin. Triggers, control flow, HTTP, sandboxed code, media, and the launch set of connectors.
+- **[`guardrails`](https://github.com/tamtree/tamtree/blob/main/packages/guardrails/README.md)**: the built-in `GuardrailDetector` pack. PII, prompt injection, schema validation, moderation, groundedness and policy compliance.
+- **[`evals`](https://github.com/tamtree/tamtree/blob/main/packages/evals/README.md)**: the built-in assertion catalogue and `EvalJudge` pack.
 
-## Server, clients, and dev tooling
+## Server, clients and developer tools
 
-- **[`server`](https://github.com/tamtree/tamtree/blob/main/packages/server/README.md)**
-  — the FastAPI application, the DB layer, auth/RLS, and the `tamtree` CLI.
-  The largest package by a wide margin (~183 files); implements every
-  Protocol `engine` declares. Top of the dependency graph — nothing else in
-  the monorepo depends on it.
-- **[`frontend`](https://github.com/tamtree/tamtree/blob/main/packages/frontend/README.md)**
-  — the Studio, a 37-route React app. See [Frontend](../deep-dives/frontend.md) for the
-  design system.
-- **[`widget`](https://github.com/tamtree/tamtree/blob/main/packages/widget/README.md)**
-  — the embeddable chat widget, a standalone Preact build under a 50 kB gzip
-  budget. Shares no code with `frontend` — only the API contract.
-- **[`authoring`](https://github.com/tamtree/tamtree/blob/main/packages/authoring/README.md)**
-  — the code-first authoring SDK behind `tamtree compile`. Developer-time
-  only; no Tamtree service imports it.
-- **[`testkit`](https://github.com/tamtree/tamtree/blob/main/packages/testkit/README.md)**
-  — a pytest plugin that runs a compiled pipeline against an ephemeral,
-  DB-less engine with scripted fake models.
-- **[`runner`](https://github.com/tamtree/tamtree/blob/main/packages/runner/README.md)**
-  — a reserved package name with no implementation yet. The real sandboxed
-  code execution it's named for already ships, in `nodes`. Read its README
-  before assuming it does anything.
+- **[`server`](https://github.com/tamtree/tamtree/blob/main/packages/server/README.md)**: the FastAPI application, the database layer, authentication and row-level security, and the `tamtree` CLI. By far the largest package (about 150 Python files, plus migrations). It implements every Protocol `engine` declares, and nothing else in the repository depends on it.
+- **[`frontend`](https://github.com/tamtree/tamtree/blob/main/packages/frontend/README.md)**: the Studio, a React app with 37 routes. [Frontend](../deep-dives/frontend.md) covers its design system.
+- **[`widget`](https://github.com/tamtree/tamtree/blob/main/packages/widget/README.md)**: the embeddable chat widget, a separate Preact build that must stay under 50 kB gzipped. It shares no code with `frontend`, only the API.
+- **[`authoring`](https://github.com/tamtree/tamtree/blob/main/packages/authoring/README.md)**: the code-first authoring SDK behind `tamtree compile`. Used only while developing; no Tamtree service imports it.
+- **[`testkit`](https://github.com/tamtree/tamtree/blob/main/packages/testkit/README.md)**: a pytest plugin that runs a compiled pipeline against a temporary engine with no database and scripted fake models.
+- **[`runner`](https://github.com/tamtree/tamtree/blob/main/packages/runner/README.md)**: a reserved package name with no implementation. The sandboxed code execution it is named after lives in `exec` and `nodes`. Read its README before assuming it does anything.
 
 ## Where the plugins live
 
-`plugins/` (not `packages/`) holds first-party *optional* integrations —
-things Tamtree ships but the kernel doesn't need, like the Qdrant vector
-store adapter. It's a sibling of `packages/`, not a child, which is the
-legible form of import-linter's Rule 7: nothing in `packages/*` may import
-anything in `plugins/*`. See `plugins/README.md` for the rules each one
-follows.
+`plugins/`, next to `packages/` and not inside it, holds optional first-party integrations: things Tamtree ships but the kernel does not need, such as the Qdrant and OpenSearch vector stores, the MinIO connector and on-machine embeddings. Import-linter's Rule 7 stops anything in `packages/` from importing anything in `plugins/`. `plugins/README.md` gives the rules each one follows.
 
-## See also
+## Next
 
-- [Where a change goes](where-a-change-goes.md) — which package a feature belongs
-  in, as the fifteen extension families and the core surfaces beside them.
-- [Adding a node type](../deep-dives/adding-a-node.md) — one change followed through every
-  layer above: manifest, registration, frontend, generated reference, gates.
-- [Gates and boundaries](../ship-it/gates.md) — what actually enforces
-  the shape drawn above.
-- [Data model](../deep-dives/data-model.md) — the table-ownership map, which assigns each
-  table to exactly one of these packages as its migration owner.
-- [Architecture](../../architecture.md) §12 — the normative repository layout
-  this map implements.
+- [Where a change goes](where-a-change-goes.md): which package and extension family a feature belongs in.
+- [Adding a node type](../deep-dives/adding-a-node.md): one change followed through every layer: manifest, registration, frontend, generated reference, gates.
+- [Gates and boundaries](../ship-it/gates.md): what enforces the shape above.
+- [Data model](../deep-dives/data-model.md): which package owns each table's migrations.
+- [Architecture](../../architecture.md) §12: the repository layout this map follows.

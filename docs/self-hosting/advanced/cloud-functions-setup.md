@@ -219,9 +219,10 @@ To run it:
 5. **Choose the identity you mean to keep before customers create roles.**
    Every customer's role trusts the principal by its ARN. Moving later, say
    from a Lightsail key to an ECS task role, changes that ARN, and every role
-   connection fails until its customer updates the trust. Rerunning the step 2
-   `aws cloudformation deploy` command with the new `TamtreePrincipalArn`
-   updates the trust on that customer's stack.
+   connection fails until its customer updates the trust. To update it, the
+   customer reruns the `aws cloudformation deploy` command from step 2 of
+   [Connecting with an AWS role](../../user-guide/your-code/aws-role.md#2-create-the-role-in-your-aws-account)
+   with the new `TamtreePrincipalArn`.
 
 ## One-click Launch in AWS
 

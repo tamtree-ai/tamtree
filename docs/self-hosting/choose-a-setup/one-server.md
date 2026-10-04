@@ -160,9 +160,9 @@ Migrations only add things, so version N−1 of the application runs on version 
 
 ### Check the monthly partitions
 
-Several tables are split by month, and nothing creates future months yet. The tables start with the current month and the next. When those run out, trace rows are dropped without any error: runs keep succeeding, but history stops being recorded.
+Five tables are split into one partition per month. Tamtree creates the partitions itself: a daily system schedule, run by the workers, keeps the current month and the next two in place. If a month's partition is missing, Postgres rejects new rows for that month.
 
-Check every three months, and at every upgrade:
+Check that the schedule is keeping up after an upgrade, after restoring an old backup, and after the workers have been stopped for a while:
 
 ```sh
 docker compose exec postgres psql -U tamtree -d tamtree -c "
@@ -175,26 +175,28 @@ docker compose exec postgres psql -U tamtree -d tamtree -c "
   GROUP BY 1 ORDER BY 1;"
 ```
 
-On a freshly migrated instance, it shows something like:
+On a healthy instance, the newest partition of each table is two months ahead. In August 2026 it shows:
 
 ```
  partitioned_table   | newest_partition
 ---------------------+---------------------
- guardrail_events    | guardrail_events_202608
- online_eval_samples | online_eval_samples_202608
- run_events          | run_events_202608
- run_steps           | run_steps_202608
- usage_ledger        | usage_ledger_202608
+ guardrail_events    | guardrail_events_202610
+ online_eval_samples | online_eval_samples_202610
+ run_events          | run_events_202610
+ run_steps           | run_steps_202610
+ usage_ledger        | usage_ledger_202610
 ```
 
-There are five tables, and the newest month in each is all the room you have left.
+If a table is behind:
 
-If the newest partition is the current month, add the next one for each table:
+1. Check the workers are running. The schedule's next daily run adds every missing month.
+2. Look in the `tamtree` logs for `partition-maintenance schedule bootstrap failed`. The API creates the schedule when it starts, and logs that line if it could not.
+3. To add a month by hand straight away, connect as the table owner, as above, and create it:
 
-```sql
-CREATE TABLE run_events_202609 PARTITION OF run_events
-  FOR VALUES FROM ('2026-09-01') TO ('2026-10-01');
-```
+   ```sql
+   CREATE TABLE run_events_202611 PARTITION OF run_events
+     FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
+   ```
 
 ### Watch the disk
 

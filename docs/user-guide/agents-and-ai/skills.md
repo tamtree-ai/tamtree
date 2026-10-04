@@ -1,13 +1,15 @@
 # Skills
 
-A **skill** is written know-how an agent follows — a refund policy, a house
-style, a triage checklist. You write it once and attach it to any agent that
-needs it, instead of pasting the same three paragraphs into five sets of
-instructions.
+Write know-how once, such as a refund policy or a house style, and give it to every agent that needs it.
 
-On disk and over the API a skill is a `SKILL.md` document: a short frontmatter
-block naming it and saying *when* to use it, then a markdown body of
-instructions.
+!!! info "Before you start"
+    For people who set up agents. You should know what an [agent](../../get-started/key-ideas.md#agent) is. Takes about 15 minutes.
+
+## What it is
+
+A [skill](../../get-started/key-ideas.md#skill) is a set of written instructions an agent follows, such as a refund policy, a house style or a checklist for sorting support tickets. You write it once and attach it to any agent that needs it, instead of pasting the same paragraphs into the instructions of five agents.
+
+A skill is a short document in Markdown, saved as `SKILL.md`. It starts with a name and a description of when to use it, followed by the instructions:
 
 ```markdown
 ---
@@ -24,191 +26,111 @@ the order being placed.
 - Outside it, offer store credit and say plainly that the window has passed.
 ```
 
-The `description` is the load-bearing field. It is how an agent decides whether
-to reach for this skill at all, so write a sentence or two about the situation,
-not a title. A one-word description gets flagged for exactly this reason.
+The description matters most. An agent reads it to decide whether to use the skill at all, so write a sentence or two about the situation in which it applies, not a title. Tamtree flags a one-word description for this reason.
 
-## Versions, and what an agent is actually running
+## How a skill gets to an agent
 
-Every save publishes a new, immutable version. Attaching a skill to an agent
-**pins the version you attached** — editing the skill afterwards changes
-nothing about a live agent until someone re-attaches it. That is deliberate:
-fixing a typo in a skill should never quietly change what five agents do in
-production.
-
-The skill page's version history lists every version with its safety verdict,
-and restoring one publishes it forward as a new version rather than rewriting
-history.
-
-## The lifecycle
-
-Nothing reaches an agent without passing the safety check first.
+Every skill passes a safety check before any agent can use it.
 
 ```mermaid
 flowchart LR
-    A[Draft<br/>written, generated or imported] --> B{Safety check}
-    B -->|nothing blocking| C[Checked<br/>agents can attach it]
-    B -->|something blocking| D[Quarantined<br/>no agent can attach it]
-    D -->|edit the content and save| B
-    C --> E[Attached to an agent<br/>at that exact version]
+    A["Draft<br/>written, generated or imported"] --> B{"Safety check"}
+    B -- "nothing blocking" --> C["Checked<br/>agents can use it"]
+    B -- "something blocking" --> D["Quarantined<br/>no agent can use it"]
+    D -- "edit and save" --> B
+    C --> E["Attached to an agent<br/>at that exact version"]
 ```
 
-A skill sits in **Checking…** for a moment after every save while the scan
-runs — usually under a minute. It then reads **Checked** or **Quarantined**.
+After every save, a skill shows **Checking…** for a moment while the check runs, usually less than a minute. It then shows **Checked** or **Quarantined**.
 
-**Quarantine is fail-closed and there is no override.** There is no button, no
-admin setting and no API call that attaches a quarantined skill; the agent API
-returns a 409 if you ask it to, and the runtime refuses the content besides.
-The only way out is the way through: edit the content so the finding is no
-longer true, and save to re-check. The report says so where you'd look for an
-override.
+A quarantined skill cannot be attached to any agent. There is no button, setting or API call that overrides this. The only way out is to edit the skill so the problem is gone, then save it to check again. The check's report says so where you might look for an override.
+
+A skill can also show *Use with care*: it passed and you can attach it, but the check found something worth a look. That is a normal, finished state.
 
 ## What the safety check looks for
 
-Anything an agent reads can end up in a model provider's logs, and anything
-that arrived from outside your workspace is text somebody else wrote. The scan
-covers both risks:
+Anything an agent reads can end up in an AI provider's logs, and anything from outside your workspace was written by somebody else. The check looks for both risks.
 
-- **Leaked credentials** — API keys, tokens, private key blocks, and
-  password-shaped assignments (`api_key = <40 random characters>`). These
-  block.
-- **Hidden instructions** — text that tries to override your agents' own
-  instructions, the classic prompt-injection shape. A strong match blocks; a
-  weak one is raised as an advisory.
-- **Size** — a skill has to fit in the prompt alongside everything else. Past
-  64 KB blocks; past half of it is a nudge to split the skill up.
-- **A weak description** — advisory. An agent with nothing to go on picks the
-  skill at the wrong moments, or never.
-- **Outside links** — informational only. Tamtree never fetches a link for an
-  agent; the finding is there so the links aren't a surprise.
+| Finding | Effect |
+|---|---|
+| Leaked secrets: API keys, tokens, private keys, or a password written into the text | Blocks |
+| Hidden instructions that try to override your agents' own instructions (prompt injection) | Blocks when the match is strong; a warning when it is weak |
+| Size over 64 KB, because a skill has to fit in the prompt with everything else | Blocks; over 32 KB is a suggestion to split it |
+| A weak description, so an agent cannot tell when to use it | Warning |
+| Links to outside pages | For information only. Tamtree never opens a link for an agent; the finding is there so the links are not a surprise. |
 
-Findings come in three severities, and **only `block` quarantines anything**.
-A skill can read *Use with care* — passed, attachable, with something worth a
-look — and that is a complete, normal state, not a soft failure.
+Only a finding that blocks quarantines a skill.
 
-## Where skills come from
+## Versions
 
-Five ways in, one funnel. Everything below is parsed, scanned and quarantined
-by exactly the same code path; nothing is trusted because of where it came
-from, and the skill page records which route each skill took.
+Every save creates a new version, and old versions never change. Attaching a skill to an agent fixes the version you attached. If you edit the skill afterwards, agents already using it keep the old version until someone attaches the new one. Fixing a typo in a skill can never quietly change what five agents do.
 
-| Route | What it is |
-| --- | --- |
-| **Write it here** | Start from a blank page: a name, a description, and the instructions in the editor. |
-| **✨ Describe it** | Say what the skill should teach in a line or two and a model writes the first draft. Nothing is stored until you press **Save & re-check** — the draft is text in your browser, not a skill. |
-| **From Git** | Import every `SKILL.md` in a repository (or every flat `.md`, for a `tamtree pull` export tree). `https://` URLs only; private repositories authenticate with a [stored credential](#importing-from-a-private-repository). |
-| **Upload or paste** | A `.md` file off your disk, or text pasted from wherever you found it. Files import one at a time, so one bad file doesn't stop the rest. |
-| **A template package** | Skills that ship inside an installed template. |
+The skill's version history lists every version with its safety result. Restoring an old version saves it as a new version; nothing in the history is rewritten.
 
-There is no marketplace tab, on purpose. The listings on the skill-aggregator
-sites resolve to GitHub repositories, which the Git tab already imports — a
-first-class registry would put an unvetted namespace inside the trust path
-without adding a capability.
+## Add a skill
 
-Two rules hold across all of them:
+Open **Skills**. There are five ways to add a skill. All of them go through the same check, and the skill's page shows where it came from under *Where it came from*.
 
-- **Everything imported is quarantined until it has been scanned.** An import
-  cannot land content in front of an agent; only a clean scan can.
-- **Tamtree never fetches remote content while a skill runs.** A skill is text
-  that was scanned at import time. If it names a URL, the agent reads the URL
-  as words — nothing goes and gets it.
+| Way in | How |
+|---|---|
+| Write it | Click **New skill**. Fill in *Name* (such as `refund-policy`), *When should agents use this?* (the description) and *Instructions*, then click to create it. Creating it saves version 1 and starts the safety check. |
+| Describe it | On **New skill**, use *Start from a description*: answer *What should this skill teach your agents?*, pick a model, and an AI model writes a first draft into the form. Nothing is saved until you create the skill; until then the draft is only text in your browser. |
+| From Git | Click **Import**, then the **From Git** tab. Enter the *Repository URL* (an `https://` address), and optionally a *Branch or tag* and a *Folder*, then click **Import from Git**. It imports every `SKILL.md`, or, for a folder exported with `tamtree pull`, every `.md` file. A private repository needs a *Credential*; see below. |
+| Upload or paste | Click **Import**, then **Upload files** for `.md` files from your computer, or **Paste** for text. Files are imported one at a time, so one bad file does not stop the rest. |
+| A template | Skills that come inside a [template](../../get-started/key-ideas.md#template) you install. |
 
-## Importing from a private repository
+Two rules hold for every way in:
 
-Pick a **credential** on the Git tab and the import authenticates with it. The
-credential is an ordinary Basic auth credential from the credential store — git
-over `https://` *is* HTTP basic auth, so a GitHub or GitLab personal access
-token goes in the **password** field and the username is whatever the host
-ignores. Only Basic auth credentials are offered; an OAuth one would hand you a
-401 from the remote as its explanation.
+- Everything you import stays quarantined until it has been checked. An import cannot put anything in front of an agent; only a clean check can.
+- Tamtree never fetches anything from the internet while a skill is in use. A skill is text that was checked when it was added. If it mentions a web address, the agent reads the address as words; nothing goes to fetch it.
 
-**Do not put the token in the URL.** `https://ghp_xxx@github.com/acme/private.git`
-is refused, with a pointer to the picker directly below it. That URL form fails
-three ways at once: the token lands in git's command line, where `ps` is
-readable by every other process on the machine; the URL is stored redacted, so
-every later check runs anonymously; and nothing tells you either happened. The
-credential travels to git through the environment instead, and appears in no
-command line and no log.
+There is no skills marketplace in Tamtree. Skills listed on public skill sites live in GitHub repositories, which **From Git** already imports.
 
-A few consequences worth knowing before you rely on it:
+## Import from a private repository
 
-- **The binding outlives the import.** Update checks and update fetches
-  re-resolve the same credential, so a private repository keeps working rather
-  than importing once and failing forever.
-- **Rotating the credential is enough.** Update the secret in the credential
-  store and the next check uses it — nothing to re-import.
-- **Deleting it is refused while skills use it.** The error names them (and the
-  MCP servers, if any). Rotate instead of deleting; if you force the delete
-  anyway, those skills fail their next check with a message saying the
-  credential is gone and asking for a re-import.
-- **One import, one binding.** Thirty skills out of one repository all share the
-  credential that imported them.
-- **The name is visible, the secret never is.** The skill page's provenance
-  panel names the bound credential, the same way the picker does. Nothing shows
-  the secret, not even masked.
+1. Save the access token as a [credential](../../get-started/key-ideas.md#credential) of the Basic auth kind. Put a GitHub or GitLab personal access token in the **password** field; the username can be anything, because the host ignores it.
+2. In **Import** → **From Git**, enter the repository's `https://` address and pick that credential under *Credential* (the default is *None — public repository*). Only Basic auth credentials appear in the list; any other kind would just be refused by the host. <!-- docs-lint: quote -->
 
-Two limits are deliberate. Only `https://` remotes are supported — no SSH keys,
-no GitHub App flow. And a stored credential is only ever sent to an allowlisted
-host: **github.com, gitlab.com and bitbucket.org** unless your operator sets
-[`TAMTREE_SKILL_CREDENTIAL_HOSTS`](../../reference/env-vars.md). Without that list,
-anyone who can import a skill could read any Basic auth secret in the workspace
-by pointing an import at a host they control — which is exactly what a
-write-only credential store exists to prevent.
+Do not put the token in the address, as in `https://ghp_xxx@github.com/acme/private.git`. Tamtree refuses that form and points you to the credential picker. An address with a token in it would expose the token to other programs on the server, would be stored with the token removed so later checks fail, and nothing would tell you either had happened.
 
-Skills imported from a private repository *before* this existed have no
-credential recorded, and there is no way to attach one after the fact: **import
-the repository again** with a credential selected. The re-import goes through
-the normal review-and-scan path and supersedes nothing you have not approved.
+Good to know:
 
-## Update alerts for imported skills
+- The credential stays linked to the skills it imported, so later update checks keep working.
+- To change the token, update the credential. The next check uses the new one; you do not need to import again.
+- Tamtree refuses to delete a credential while skills use it, and names those skills (and any MCP servers that use it). Change the token instead. If you delete it anyway, those skills fail their next check and ask you to import again.
+- All the skills imported in one go share the credential that imported them.
+- The skill's page shows the credential's name, never its secret.
 
-A skill imported from Git remembers the repository, the branch or tag, the
-folder, and the commit it came from. Tamtree checks whether that repository has
-moved — once per skill per day at most, on a page load, one `git ls-remote`
-with no clone — and shows an **Update available** chip when it has.
+Only `https://` addresses work, not SSH. A credential is only ever sent to github.com, gitlab.com or bitbucket.org, unless your operator adds other hosts with [`TAMTREE_SKILL_CREDENTIAL_HOSTS`](../../reference/env-vars.md). Without that limit, anyone who can import a skill could point an import at a server they control and collect the secret.
 
-That check is **repo-level**: a moved `HEAD` means the *repository* changed,
-not necessarily this skill's file. The file-level answer costs a full clone, so
-it happens when you ask for it. **Review update** shows the actual diff between
-your copy and the repository's, and importing it publishes a new version that
-goes through the scan again — upstream content is untrusted every time it
-arrives, so an update *can* be quarantined. That's the feature working. Your
-agents keep the version they pinned until you attach the new one, so a bad
-update costs you a review, not an outage.
+Skills imported from a private repository before credentials were supported have no credential linked, and you cannot add one afterwards. Import the repository again with a credential picked. The new import goes through the normal review and check.
 
-When the repository moved but this skill's file didn't, the review says so and
-offers **Mark as up to date**, which clears the alert without creating a
-version.
+## Updates to imported skills
 
-Skills imported before update tracking existed have no recorded commit; their
-provenance panel says so, and re-importing once enables alerts.
+A skill imported from Git remembers its repository, branch or tag, folder, and the exact commit it came from. When you open its page, Tamtree checks whether the repository has changed, at most once a day per skill, and shows **Update available** if it has.
 
-## Plugging your own generator in
+That check only knows the repository changed, not whether this skill's file did. Click **Review update** to see the actual differences between your copy and the repository's. Importing the update creates a new version, which goes through the safety check again and can be quarantined. Your agents keep the version they have until you attach the new one, so a bad update costs you a review, not an outage.
 
-**✨ Describe it** calls one model by default, using the workspace's default
-model profile. You can replace that with a whole workflow of your own — a
-"skill generator council" that drafts, critiques and rewrites before answering
-— without touching Tamtree's code.
+If the repository changed but this skill's file did not, the review says so and offers **Mark as up to date**, which clears the alert without creating a version.
 
-Set `TAMTREE_SKILL_GENERATOR_FLOW_ID` to the id of a **published pipeline flow
-in the same workspace**. The contract:
+Skills imported before update checks existed have no recorded commit. Their page says so; import them again once to turn alerts on.
 
-- The flow is started with input `prompt` — the text the user typed.
-- It must produce an output named `skill_markdown` containing a valid
-  `SKILL.md`, i.e. one that parses and passes the size limit.
-- It must finish within **120 seconds**; the request fails if it doesn't.
+## For operators: use your own skill writer
 
-Everything after that is unchanged: the draft appears in the same review step,
-and it becomes a skill only when the user saves it, through the same scan. A
-generated skill has no privileges an unscanned pasted one lacks.
+??? note "Replace the model behind Start from a description with a workflow"
+    By default, *Start from a description* asks one model, using the workspace's default model profile. You can replace it with a workflow of your own, for example one that drafts, reviews and rewrites before it answers.
 
-If the id names a flow that doesn't exist, isn't a pipeline, or has never been
-published, generation **fails with that reason** — it never falls back to the
-built-in generator. A seam that quietly does something else is a seam nobody
-can debug.
+    Set `TAMTREE_SKILL_GENERATOR_FLOW_ID` to the id of a published pipeline in the same workspace. That workflow:
 
-!!! note
+    - receives the text the user typed as the input `prompt`;
+    - must produce an output named `skill_markdown` holding a valid `SKILL.md` that is within the size limit;
+    - must finish within 120 seconds, or the request fails.
 
-    Refining a draft ("Refine with AI") always uses the built-in path. A
-    council for revision is a larger idea, and one environment variable meaning
-    two different things would be worse than no seam at all.
+    Everything else stays the same. The draft appears for review, and only becomes a skill when the user saves it, through the same check. If the id points at a workflow that does not exist, is not a pipeline or was never published, generation fails with that reason. It never falls back to the built-in writer.
+
+    **Refine with AI**, which revises a draft, always uses the built-in writer.
+
+## Next
+
+- [Agents](agents.md) shows how to attach a skill to an agent.
+- [Knowledge bases](knowledge-bases.md) covers documents your agents can search.

@@ -34,6 +34,9 @@ theme:
 
 # `redirects` keeps every pre-2026-10 URL working: bookmarks, links from other
 # sites, and "Learn more" links in app builds older than the restructure.
+# self-hosting.md and contributing.md have no entry: their old URLs
+# (/self-hosting/, /contributing/) are where the new section index pages are
+# served, and a redirect there would overwrite the page (docs-lint checks).
 # mkdocs-redirects is fetched per invocation, like mkdocs-material (Makefile).
 plugins:
   - search
@@ -85,7 +88,6 @@ plugins:
         package/migrating-to-2.0.md: developer-guide/package/migrating-to-2.0.md
         package/publishing.md: developer-guide/package/publishing.md
         package/cloud-extensibility.md: developer-guide/package/what-runs-where.md
-        self-hosting.md: self-hosting/index.md
         ops/single-server.md: self-hosting/choose-a-setup/one-server.md
         ops/free-hosting.md: self-hosting/choose-a-setup/almost-free.md
         ops/kubernetes.md: self-hosting/choose-a-setup/kubernetes.md
@@ -96,7 +98,6 @@ plugins:
         ops/sizing.md: self-hosting/size-and-cost/sizing.md
         ops/costs.md: self-hosting/size-and-cost/costs.md
         ops/saas-reference.md: self-hosting/advanced/saas-reference.md
-        contributing.md: contributing/get-set-up.md
         internals/repo-map.md: contributing/find-your-way/repo-map.md
         internals/change-surfaces.md: contributing/find-your-way/where-a-change-goes.md
         internals/engine.md: contributing/deep-dives/engine.md
@@ -163,6 +164,7 @@ nav:
           - user-guide/agents-and-ai/index.md
           - Agents: user-guide/agents-and-ai/agents.md
           - Skills: user-guide/agents-and-ai/skills.md
+          - Personas and trust rules: user-guide/agents-and-ai/personas-and-policies.md
           - Knowledge bases: user-guide/agents-and-ai/knowledge-bases.md
           - Tools and MCP servers: user-guide/agents-and-ai/tools-and-mcp.md
       - Models:
@@ -195,11 +197,13 @@ nav:
       - Build in code:
           - developer-guide/build-in-code/index.md
           - Code-first flows and crews: developer-guide/build-in-code/code-first.md
+          - Expressions in depth: developer-guide/build-in-code/expressions.md
           - Testing your work: developer-guide/build-in-code/testing.md
       - Add capabilities:
           - developer-guide/add-capabilities/index.md
           - Custom tools: developer-guide/add-capabilities/custom-tools.md
           - Writing nodes and tools: developer-guide/add-capabilities/nodes-and-tools.md
+          - Your workflows as MCP tools: developer-guide/add-capabilities/mcp-server.md
           - Apps: developer-guide/add-capabilities/apps.md
       - Embed in your product:
           - developer-guide/embed/index.md

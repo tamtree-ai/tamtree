@@ -8,6 +8,11 @@ Fails on:
     self-hosting/) with no `!!! info "Before you start"` box near the top.
     Section landing pages (index.md) are exempt.
 
+Also fails on a redirect whose old URL is now a real page's URL (the
+redirect file would overwrite the page), and on a page under docs/ that
+mkdocs.yml's nav does not list: the
+strict build only logs that at INFO, so a new page could ship unreachable.
+
 Warns on weaker patterns a person should look at but may keep: stock words
 (humanizer §12), not-X-but-Y shapes (§1), and chatbot residue (§22).
 
@@ -30,6 +35,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs"
 PENDING_FILE = REPO / "scripts" / "docs_lint_pending.txt"
+MKDOCS_YML = REPO / "mkdocs.yml"
+NAV_ENTRY = re.compile(r"^\s*-\s+(?:[^:\n]+:\s+)?(\S+\.md)\s*$")
 
 OUT_OF_SCOPE = ("adr/", "reference/", "architecture.md")
 READER_TABS = ("get-started/", "user-guide/", "developer-guide/", "self-hosting/")
@@ -100,6 +107,23 @@ def load_pending() -> set[str]:
     }
 
 
+def page_url(rel: str) -> str:
+    stem = rel[:-3]
+    return stem[: -len("index")] if stem == "index" or stem.endswith("/index") else stem + "/"
+
+
+def redirect_sources() -> list[str]:
+    text = MKDOCS_YML.read_text(encoding="utf-8")
+    block = text[text.index("redirect_maps:") : text.index("\nmarkdown_extensions")]
+    return re.findall(r"^\s+(\S+\.md):\s+\S+\.md\s*$", block, re.M)
+
+
+def nav_pages() -> set[str]:
+    text = MKDOCS_YML.read_text(encoding="utf-8")
+    nav = text[text.index("\nnav:") :]
+    return {m.group(1) for line in nav.splitlines() if (m := NAV_ENTRY.match(line))}
+
+
 def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -143,6 +167,16 @@ def main() -> int:
             page_errors = []
         errors += page_errors
         warnings += page_warnings
+
+    in_nav = nav_pages()
+    urls = {page_url(p.relative_to(DOCS).as_posix()) for p in DOCS.rglob("*.md")}
+    for source in redirect_sources():
+        if page_url(source) in urls:
+            errors.append(f"mkdocs.yml: redirect from '{source}' is served at the same URL as a real page and would overwrite it; remove the redirect")
+    for path in sorted(DOCS.rglob("*.md")):
+        rel = path.relative_to(DOCS).as_posix()
+        if rel not in in_nav:
+            errors.append(f"docs/{rel}:1: not listed in mkdocs.yml nav")
 
     stale = sorted(pending - seen)
     for rel in stale:

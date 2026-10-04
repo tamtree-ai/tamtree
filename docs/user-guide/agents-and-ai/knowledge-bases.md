@@ -1,110 +1,100 @@
-# Filling a knowledge base
+# Knowledge bases
 
-A knowledge base holds the text your agents and workflows search. There are two
-ways to get text into one, and the whole of this page is about which to reach
-for.
+Put your own documents where agents and workflows can search them, and keep them up to date.
 
-| | **Built-in ingestion** | **A workflow** |
+!!! info "Before you start"
+    For people who set up agents. You should know what an [agent](../../get-started/key-ideas.md#agent) is. Takes about 15 minutes.
+
+## What it is
+
+A [knowledge base](../../get-started/key-ideas.md#knowledge-base) holds text that your agents and workflows can search, so they can answer from your own material. The app lists them on the **Knowledge** page.
+
+There are two ways to get text into a knowledge base:
+
+| | Built-in sources | A workflow |
 |---|---|---|
-| Where you set it up | Knowledge → your base → *Add a document* | The flow editor |
-| What it can read | Uploads, web pages, a whole site, a folder on the server, an API you describe | Anything a workflow can reach |
-| What it can do to the text | Redact, summarize, run a script, scope a page with CSS selectors | Anything you can write |
-| Keeping it fresh | Built in — pick a sync frequency and it re-reads what changed | Your trigger |
-| Building required | None | A flow |
+| Where you set it up | Knowledge → your knowledge base → **Add documents** | The workflow editor |
+| What it can read | Uploaded files, web pages, a whole website, a folder on the server, an API you describe | Anything a workflow can reach |
+| What it can do to the text | Remove personal data, summarize it, run a script on it, keep only part of a web page | Anything you can build |
+| Keeping it up to date | Built in: pick how often to sync and it reads again what changed | Your workflow's trigger |
+| What you build | Nothing | A workflow |
 
-**Start with built-in ingestion.** It covers most of what people actually need,
-including the parts that look like they would need a workflow: re-syncing on a
-schedule, crawling a site, stripping a nav bar out of a page, condensing long
-documents through a model, and removing personal data before anything is stored.
-None of that needs a flow.
+```mermaid
+flowchart LR
+    S["Files, web pages,<br/>a website, an API"] -- "built-in sources" --> K[("Knowledge base")]
+    W["A workflow"] -- "Index into knowledge step" --> K
+    K -- "attached" --> A["Agent"]
+    K -- "Knowledge search step" --> F["Workflow"]
+```
 
-Reach for a workflow when the shaping is the hard part:
+## Create a knowledge base
 
-- The records need **joining** — one API for the tickets, another for the
-  customers, and the useful document is both.
-- They need **filtering or branching** — index the resolved ones, ignore the
-  rest, route the escalations somewhere else as well.
-- The source needs **custom auth or a handshake** no source config can express.
-- Something else in the same run has to happen — post to Slack, open an issue,
-  write a row — and the indexing is one step of it.
+1. Open **Knowledge** and create a new knowledge base.
+2. Under *What's going in?*, pick where the first documents come from, such as **Upload files** or **Paste text**.
+3. Give it a *Name*, and pick the *Embedding model*: the model that turns text into a form agents can search.
+4. Click **Create knowledge base**.
+
+To add more later, open the knowledge base and click **Add documents**. You can upload files, add from a service, add from a link (turn on *Index the whole site, not just this page* to read a whole website, with *Most pages to index* and *Use the site's sitemap*), use a folder on the server, or paste text. **Sync now** reads every source again straight away.
+
+Each document in the *Documents* table shows its status: *Queued*, *Processing*, *Ready* or *Failed*. Agents can only find documents that are *Ready*.
+
+## Start with the built-in sources
+
+They cover most needs, including several that look as if they would need a workflow: syncing again on a schedule, reading a whole website, leaving a page's menu bar out, summarizing long documents with an AI model, and removing personal data before anything is stored.
+
+Use a workflow when shaping the text is the hard part:
+
+- The records need joining, for example tickets from one API and customers from another, and the useful document combines both.
+- They need filtering or branching: index the resolved tickets, skip the rest, and send escalations somewhere else as well.
+- The source needs a kind of sign-in that no built-in source supports.
+- The same run has to do something else too, such as post to Slack, open an issue or write a row, and indexing is one step of it.
 
 ## The three knowledge steps
 
 | Step | What it does |
 |---|---|
-| **Knowledge search** | Looks a question up and passes the matches on. |
-| **Split text** | Breaks text into the pieces a knowledge base indexes. |
-| **Index into knowledge** | Adds or updates documents in a knowledge base. |
+| Knowledge search | Looks up a question and passes on the matching passages. |
+| Split text | Breaks text into the pieces a knowledge base stores. |
+| Index into knowledge | Adds documents to a knowledge base, or updates them. |
 
-**Split text is optional.** Leave it out and *Index into knowledge* splits the
-text with the knowledge base's own settings, which is the right choice unless
-you have a reason to differ. Put it in when you want to see, filter or enrich
-the pieces before they are stored.
+You do not need Split text. Without it, Index into knowledge splits the text using the knowledge base's own settings, which is the right choice unless you have a reason to differ. Add it when you want to see, filter or add to the pieces before they are stored.
 
-### Re-running is safe, and that is what `Document key` is for
+### Running it again is safe: the Document key
 
-*Index into knowledge* keys each document on the **Document key** you give it. A
-second run with the same key **replaces** that document rather than adding a
-copy — so a workflow on a schedule keeps the base the same size instead of
-doubling it every night.
+Index into knowledge identifies each document by its *Document key*. When a later run uses the same key, it replaces that document instead of adding a copy. A workflow that runs every night keeps the knowledge base the same size instead of doubling it.
 
-Use something stable from the source: a URL, a record id, a file path. Leave the
-key empty and the text itself becomes the key, which still makes an unchanged
-re-run a no-op — but editing the text then creates a *new* document and leaves
-the old one behind. If you have an id, use it.
+Use something from the source that does not change, such as a web address, a record id or a file path. If you leave the key empty, the text itself becomes the key. An unchanged document is still not added twice, but if the text changes you get a new document and the old one stays. If you have an id, use it.
 
-Unchanged content is not re-embedded at all: the step notices and skips, so a
-nightly run over a slow-moving corpus costs nothing.
+Tamtree does not process a document again if its content has not changed, so a nightly run over documents that rarely change costs nothing.
 
-## A workflow never picks an embedding model or a vector store
+## Each knowledge base picks its own model and store
 
-Every knowledge step names a **knowledge base**, and nothing else. The base
-carries both the embedding model and the store, so the model that wrote a vector
-and the model that searches for it are always the same one. That is not a
-convention you have to keep to — there is no step that could break it.
+A knowledge step only names a knowledge base. The knowledge base decides which embedding model turns text into searchable form and where that is stored. The same model always stores and searches the same text, and no step can break that.
 
-The cost is real and worth stating: an existing collection in some vector store
-that is not modelled as a knowledge base is not reachable from the canvas. The
-answer is to bring that data into a knowledge base — over a connection to that
-same store, if it must live there — which gets you retrieval settings, agent
-attachment, groundedness checking and the model/store pairing on the way.
+The downside: a collection already in a vector store that is not set up as a Tamtree knowledge base cannot be reached from a workflow. Bring that data into a knowledge base instead. It can use a connection to that same store if the data has to stay there, and you gain search settings, agent attachment and answer checking along the way.
 
-## Using what you indexed
+## Use what you stored
 
-Nothing about a workflow-written document is special. It shows up in the
-documents table with the run that wrote it, it is searched by the same settings
-as everything else, and it is reachable three ways:
+A document a workflow added is the same as any other. It shows in the documents table with the run that added it, is searched with the same settings, and can be reached in three ways:
 
-- **Attach the base to an agent** — Agents → your agent → Knowledge. The agent
-  searches it when it needs to.
-- **The Knowledge search step**, in this or any other workflow.
-- **The playground** on the knowledge base's own page, for checking what a
-  question actually returns.
+- Attach the knowledge base to an agent, under Agents → your agent → Knowledge. The agent searches it when it needs to.
+- Use the Knowledge search step in any workflow.
+- Try questions in the playground on the knowledge base's own page, to see what a search returns.
 
-The base's page also shows which workflows feed it, what their recent runs
-wrote, and when it was last indexed.
+The knowledge base's page also shows which workflows add to it, what their recent runs added, and when it was last updated.
 
 ## Two templates to start from
 
-Both are in the template gallery, and both install their own knowledge base, so
-they run in an empty workspace.
+Both are in the template gallery, and each installs its own knowledge base, so they work in an empty workspace.
 
-**Crawl a site into a knowledge base** — fetch a page, strip it to the text you
-want with a Code step, split it, index it. Use it when a page needs cleaning up
-that the built-in web-page source cannot express. If all you need is "index this
-page and ignore the nav bar", the built-in source does that with a CSS selector
-and no flow.
+*Crawl a site into a knowledge base* fetches a page, cleans it to the text you want with a Code step, splits it and indexes it. Use it when a page needs cleaning that the built-in web page source cannot do. If you only need "index this page without the menu bar", the built-in source does that with a CSS selector, and you need no workflow.
 
-**Index an API into a knowledge base** — call an API, turn each record into a
-document with a Code step, index them. Use it when the records need joining,
-reshaping or filtering. A plain REST feed that needs none of that is a
-*declarative source* — describe it once under Knowledge and it syncs itself.
+*Index an API into a knowledge base* calls an API, turns each record into a document with a Code step, and indexes them. Use it when the records need joining, reshaping or filtering. A plain feed that needs none of that is better described once under **Knowledge** as a source, which then keeps itself up to date.
 
-!!! warning "Both templates contain a Code step"
+!!! warning "Both templates use a Code step"
+    On Tamtree Cloud, Code steps only run on dedicated instances, so neither template runs on a shared instance. Use the built-in sources there; they handle websites, folders, APIs, removing personal data and summarizing without a workflow. Self-hosted instances run Code steps as normal.
 
-    Code steps run on **dedicated instances only** on Tamtree Cloud; shared
-    instances cannot run them, so neither template will run there. Built-in
-    ingestion — sources plus sync — is the answer on a shared instance, and it
-    is not a lesser one: it covers crawling, folders, APIs, redaction and
-    summarizing without a flow at all. Self-hosted instances run Code steps
-    normally.
+## Next
+
+- [Agents](agents.md) shows how to attach a knowledge base to an agent.
+- [Data between steps](../workflows/data-between-steps.md) helps when a workflow shapes records before indexing them.

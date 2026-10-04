@@ -94,7 +94,7 @@ export function PersonaNewPage() {
           back={{ to: '/personas', label: 'Personas', onClick: guardLeave ?? undefined }}
           title="New persona"
           lede="A voice your agents can speak in — tone, style, and the words to avoid."
-          docs="user-guide/agents-and-ai/agents"
+          docs="user-guide/agents-and-ai/personas-and-policies"
           actions={
             /* Disabled while incomplete rather than absent, same as the detail
                page's Save: a primary that materialises once you type is a

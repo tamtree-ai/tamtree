@@ -11,7 +11,7 @@ Tamtree has two kinds of workflow, and each one handles repetition differently.
 
 A [pipeline](../../get-started/key-ideas.md#pipeline) runs the steps you drew, in the order you drew them, once per run. Arrows only point forward. The editor will not let you draw an arrow back to an earlier step.
 
-A [crew](../../get-started/key-ideas.md#crew) is led by an AI [agent](../../get-started/key-ideas.md#agent) that works in a loop: it thinks, acts, checks the result, and goes round again until the job is done or it reaches its limit on rounds (`max_iterations`). Along the way it can plan, call tools, hand work to other agents, remember things, follow trust rules and stop to ask a person.
+A [crew](../../get-started/key-ideas.md#crew) is led by an AI [agent](../../get-started/key-ideas.md#agent) that works in a loop: it thinks, acts, checks the result, and goes round again until the job is done or it reaches the limit on rounds you set. Along the way it can plan, call tools, hand work to other agents, remember things, follow trust rules and stop to ask a person.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ flowchart LR
 | You want | Use | Where the repeating happens |
 |---|---|---|
 | The same steps every time, in an order you can check and audit | Pipeline | nowhere: the pipeline runs through once |
-| Judgement, tools, and "keep going until it's right" | Crew, or a Crew step inside a pipeline | inside the agent, up to `max_iterations` rounds |
+| Judgement, tools, and "keep going until it's right" | Crew, or a Crew step inside a pipeline (a step that runs a whole crew) | inside the agent, up to its limit on rounds |
 
 If you would draw "write a draft, review it, go back and rewrite", build a crew whose agent does exactly that. The crew keeps the conversation, can ask a person to approve a tool call, and records each round so you can follow it.
 
@@ -42,20 +42,25 @@ There are four ways to repeat work without drawing an arrow backwards. Start wit
 
 ### 1. Once per item: nothing to build
 
-A step runs once for each item it receives. To do something for every entry in a list, turn the list into items with Split Out, add the step, then collect the results with Aggregate if you need them together:
+A step runs once for each item it receives. Say you have 50 customers. If they arrive as 50 items, a Send email step after the trigger sends 50 emails. If they arrive as one item holding a list of 50, which is what most web services send back, add a Split Out step first to turn the list into items. Add Aggregate at the end if you need the results together again:
 
 ```mermaid
 flowchart LR
     T["Trigger"] --> S["Split Out<br/>list → items"] --> A["Send email<br/>(runs once per item)"] --> G["Aggregate<br/>items → one"]
 ```
 
-[Data between steps](data-between-steps.md) explains Split Out and Aggregate.
+In the email step's settings, read each customer's address from the current item with an [expression](expressions.md) such as `{{ $json["email"] }}`. [Data between steps](data-between-steps.md) explains Split Out and Aggregate.
 
 ### 2. The Loop step
 
-The Loop step runs another workflow, called the body, again and again. It can run the body once for each batch of items, or keep running it while a condition on the last pass's output is true. *Maximum passes* caps how many passes it makes, and *When the cap is reached* decides whether that fails the run or carries on with what fits.
+The Loop step runs another workflow, called the body, again and again. Each run of the body is called a pass. The Loop's *Repeat* setting picks one of two ways:
 
-The body is a separate, published workflow that starts with a Sub-workflow Trigger. The Tamtree source code has an example pair: `examples/loop-while.flow.json` and `examples/loop-body.flow.json`.
+- *Once per batch of items*: the Loop splits its incoming items into batches and runs one pass per batch. *Items per pass* sets the batch size; set it to 1 for one pass per item.
+- *While a condition holds*: the Loop keeps running passes while *Repeat while* is true. *Repeat while* is an [expression](expressions.md) that reads the last pass's output, such as `{{ $json['state'] != "done" }}`.
+
+*Maximum passes* (1 to 500) stops a Loop that would otherwise never end. *When the cap is reached* picks *Fail the run*, or *Carry on with what fits*, which keeps the results of the passes that did run.
+
+The body is a separate, published workflow that starts with a Sub-workflow Trigger. Developers will find an example pair in the Tamtree source code: `examples/loop-while.flow.json` and `examples/loop-body.flow.json`.
 
 The Loop always runs the published version of its body. If you edit the body, publish it again, or the run fails with a message naming the body workflow.
 
@@ -63,9 +68,9 @@ The Loop always runs the published version of its body. If you edit the body, pu
 
 The once-per-item way is the right default. It costs nothing and needs no second workflow, and most workflows never outgrow it. Move to a Loop when you see one of these:
 
-- One bad item loses the good ones. A step works through all its items but succeeds or fails as a whole. If an outside service fails on item 47 of 50, the 46 that worked are thrown away, and running again pays for all 50. With a Loop and *When a pass fails* set to *Skip that batch and carry on*, item 47 goes to the Loop's `failed` output and the rest carry on.
+- One bad item loses the good ones. A step works through all its items but succeeds or fails as a whole. If an outside service fails on item 47 of 50, the 46 that worked are thrown away, and running again pays for all 50. With a Loop, *Items per pass* set to 1, and *When a pass fails* set to *Skip that batch and carry on*, item 47 goes to the Loop's `failed` output and the rest carry on. (Steps such as If and Loop have more than one output. Each output is its own connection point on the step's box, and you connect it like any other.)
 - A retry does everything again. *Retry if it fails* on an ordinary step retries the whole step, which means all its items. That is fine for reading data, and expensive for anything that costs money or writes somewhere. Inside a Loop, a retry repeats one pass, which is one item's work.
-- The time limit has to cover every item. A step's *Give up after* time has to allow for the slowest possible run of all its items, so the number is a guess. A Loop's body runs once per item, so its timeout is the time one item needs. A long step is not stopped early for any other reason; *Give up after* is its only limit.
+- The time limit has to cover every item. A step's *Give up after* time has to allow for the slowest possible run of all its items, so the number is a guess. With one item per pass, the body's time limit only has to cover one item. *Give up after* is the only thing that stops a long step.
 - You cannot see progress. An ordinary step shows as one row in the run: running, then done or failed. A Loop records each pass, so you can watch "34 of 50 done".
 
 #### Move steps into a Loop
@@ -80,14 +85,14 @@ One undo puts your canvas back. The new body workflow stays.
 
 **Move into a loop** only works on a connected run of ordinary steps with one way in and one way out. If your selection does not fit, the button says why, in one line. It refuses a selection that:
 
-- includes the trigger, a branch, or a step where branches join;
+- includes the trigger, a branch (a path that starts where a step such as If splits the workflow), or a step where branches join;
 - includes a step with a model or tools attached, or a step that runs another workflow;
 - has a gap in the middle;
-- would break an [expression](expressions.md). Expressions between the moved steps keep working. An expression in a moved step that reads a step left behind, or the other way round, is refused by name. Change it to read `$json` first.
+- would break an [expression](expressions.md). Expressions between the moved steps keep working. An expression in a moved step that reads a step left behind with `$node("Name")`, or the other way round, is refused by name. Change it to read the field from the current item instead, with `$json["field"]`, then try again.
 
-### 3. A state machine: Loop, Switch and a state field
+### 3. Moving through stages: Loop, Switch and a state field
 
-To step through a set of states, keep the current state on the item and loop until it says done:
+Some jobs move through named stages until they finish, such as *new*, then *checked*, then *approved*, then *done*. This is sometimes called a state machine. To build one, keep the current stage in a field called `state` on the item. Each pass, a Switch step (which sends the item down a different branch for each value) runs the work for that stage and writes the next stage. The Loop stops when `state` is `done`:
 
 ```
 Loop (while: {{ $json['state'] != "done" }})
@@ -96,7 +101,7 @@ Loop (while: {{ $json['state'] != "done" }})
         → each branch ends with Set Fields writing the next state
 ```
 
-Keep the state on the item, not in a workflow variable. A Set Variable step inside the body changes the body's own variables only. The parent workflow's `$vars` stay the same, and read-only, for the whole Loop.
+Keep the stage on the item, not in a workflow variable (a value the whole run shares, set in [Workflow settings](editor-basics.md#workflow-settings)). A Set Variable step inside the body changes the body's own variables only. The parent workflow's `$vars` stay the same, and read-only, for the whole Loop.
 
 This keeps everything a pipeline promises: Tamtree checks it when you save, the iteration cap stops a run that would never end, and every pass has one output you can inspect.
 
@@ -123,7 +128,7 @@ Loop ── status ──▶ Aggregate (group_by: status, count) ──▶ Slack
 ```
 
 !!! warning "A green run does not prove the work happened"
-    With *When a pass fails* set to *Skip that batch and carry on*, a run where every item failed still finishes as succeeded. That is the setting doing its job. Connect `status`, or at least `failed`, to something, or the step list is the only record of what went wrong.
+    With *When a pass fails* set to *Skip that batch and carry on*, a run where every item failed still finishes as succeeded, because the setting skipped the failures as asked. Connect `status`, or at least `failed`, to something, or the step list is the only record of what went wrong.
 
 ### Saying how a pass went: the Return step
 

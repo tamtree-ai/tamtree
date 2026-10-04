@@ -23,6 +23,10 @@ A workflow led by an AI [agent](#agent). The lead agent decides what to do next 
 
 One box on a workflow's canvas. Each step does one thing, such as fetch a web page, set some fields, ask a model a question, or send a message. Developer pages call steps nodes; it is the same thing.
 
+### Branch
+
+A path through a pipeline that starts where a step splits the workflow. An If step, for example, has a `true` branch and a `false` branch, and each item goes down one of them. A step on a branch that receives no items does not run.
+
 ### Trigger
 
 The first step of every workflow. It decides when a [run](#run) starts:

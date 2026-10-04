@@ -48,10 +48,10 @@ On Windows and Linux, use Ctrl where these show ⌘.
 | ⇧⌘Z or ⌘Y | Redo |
 | ⌘K | Open the command palette: type a command, or the name of a step to jump to it |
 | `/` | Add a step |
-| ⌘\ | Hide or show the side panel |
+| ⌘\ | Hide or show the Composer dock on the left |
 | ⌘. | Switch focus mode on or off |
-| ⇧⌘F | Expand the run drawer |
-| ⌘E | Open the code workspace (Code steps only) |
+| ⇧⌘F | Expand the run drawer, the panel that lists a run's steps while you watch it in the editor |
+| ⌘E | Open a Code step's code in a full-size editor |
 | V, H | Switch between the select tool and the hand tool; hold Space to pan |
 | Esc | Close whatever is on top |
 
@@ -68,15 +68,15 @@ Every step's settings end with a card called **Error handling & retries**:
 
 The editor saves on its own about a second after you stop making changes. The save label says **Saving…** and then **Saved**, with how long ago. **Save** saves at once; use it just before you run or publish if you want to be sure. If you try to leave with changes not yet saved, the editor asks first.
 
-A workflow managed from code never saves on its own. For those, **Save** is the only way to save.
+Some workflows are managed from code, for example written in Python and pushed with `tamtree push`. Those show a *managed by code* chip next to their name. They never save on their own, and **Save** asks you to confirm, because the next push from code overwrites your edit.
 
 ## Run it to test
 
-Click **Run** on a pipeline, or **Test chat** on a crew. A test run runs your draft for real, so a step that sends a message or changes data does so. You can watch it step by step.
+Click **Run** on a pipeline, or **Test chat** on a crew. If you cannot see it, press ⌘. to show the full toolbar. A test run runs your draft for real, so a step that sends a message or changes data does so. You can watch it step by step.
 
 - A status chip shows the run's progress, with a **Stop** button while it is running. When it finishes, the chip says **Run finished**.
 - The small button at the right of the chip (*Run details*) has **View details**, which opens the run's own page, and **Stop showing this run**.
-- The arrow next to **Run** (*Run options*) has **Test data…**, where you set the data the trigger hands to the first step for test runs.
+- The arrow next to **Run** (*Run options*) has **Test data…**, a shortcut that opens the trigger's settings at its test data. That is the data the trigger hands to the first step on a test run. There is only one place it is kept.
 
 ### Run part of a workflow
 
@@ -86,7 +86,7 @@ To test one step without running everything before it again, open the step's set
 
 After a step has run successfully, click **Pin output** in its settings. The step then keeps that output and stops running; its settings say *Pinned — this step won't run.* Later steps use the pinned output, so you can work on them without calling an outside service each time. Click **Unpin** to make the step run again. <!-- docs-lint: quote -->
 
-A trigger has a **Pinned start data** card instead, where **Add sample data** sets what it sends.
+A trigger has a **Pinned start data** card instead, where **Add sample data** sets what it sends on test runs. This is the same test data that **Test data…** opens.
 
 ## Workflow settings
 

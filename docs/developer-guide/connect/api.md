@@ -26,6 +26,7 @@ sequenceDiagram
         A->>T: GET /runs/{id} until finished
     end
     T-)A: callback run.completed (if set)
+```
 
 ## The full reference
 
@@ -55,9 +56,8 @@ Every `/v1` route requires an API key:
 Authorization: Bearer ttk_<workspace>_<secret>
 ```
 
-Make one in the app (**Settings → API keys**) or with `POST /api/keys`. The
-full key is shown exactly once. Keys carry scopes and deny by default: every
-route declares the scope it needs:
+Make one in the app under **Settings → API keys** (the app itself calls `POST /api/keys`; your code should not). The
+full key is shown exactly once. Every route declares the scope it needs, and a key without that scope is refused. A new key gets `run:flow`, `read:runs` and `write:flows` unless you choose otherwise:
 
 | Scope | Grants |
 |---|---|
@@ -70,7 +70,7 @@ route declares the scope it needs:
 | `publish:app` | publish a new version of an existing App |
 | `admin` | workspace + Git-sync administration, and registering a new App |
 
-`publish:app` deliberately does **not** cover creating an App: a CI key exists to publish one App's code on every merge, and registering a new deployable unit is the governance moment. Give a publisher `publish:app` and nothing else — notably not `write:flows`, which would let it rewrite the workflows that pin the App it publishes. See [Apps](../add-capabilities/apps.md).
+`publish:app` does not cover creating an App. A CI key publishes one App's code on every merge; creating a new App needs `admin`, so a person approves it. Give a publisher `publish:app` and nothing else. In particular, do not give it `write:flows`, which would let it rewrite the workflows that use the App it publishes. See [Apps](../add-capabilities/apps.md).
 
 Keys can carry per-key rate limits (rpm / daily quota / max concurrency). A
 key with an rpm or daily limit gets these headers on every `/v1` response,
@@ -82,7 +82,7 @@ X-RateLimit-Remaining: 597
 X-RateLimit-Reset: 1789012860     # unix seconds, when the window resets
 ```
 
-They describe whichever window has fewer requests left. They are **absent**
+They describe whichever window has fewer requests left. They are missing
 when the key has no rpm or daily limit, and when the limiter cannot reach its
 store, which admits the request rather than blocking it. Absent means
 unlimited, not zero. A concurrency cap alone adds no headers. The `429` body
@@ -91,8 +91,10 @@ still carries its code (`rate_limited`, `quota_exhausted`,
 
 ## Create and run a workflow
 
+A run uses the workflow's published version and needs the `run:flow` scope. The request waits up to the workflow's `sync_timeout_ms` (60 seconds unless changed) for the run to finish. If it does, the answer is `200`; if not, `202`. Both return the same run record as `GET /v1/runs/{id}`, with its `id` and `status`. A run ends as `succeeded`, `failed` or `cancelled`; while it is going it is `queued`, `running` or `awaiting_human`. Crew workflows are started through conversations, not this endpoint, and return `409`.
+
 ```sh
-# Create + publish a flow (ungated workspaces publish v1 immediately):
+# Create and publish a flow (with no evaluation suite attached, version 1 publishes at once):
 curl -X POST https://<host>/v1/flows -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{"name":"hello","definition":{ ... }}'
@@ -104,7 +106,7 @@ curl -X POST https://<host>/v1/flows/$FLOW_ID/run -H "Authorization: Bearer $KEY
 curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
 ```
 
-Pass an `Idempotency-Key` header on run and trigger requests to make retries safe:
+Pass an `Idempotency-Key` header when you start a run to make retries safe:
 a repeated request returns the original run instead of starting a new one.
 
 ## Tagging runs with your own ids
@@ -114,6 +116,7 @@ Pass your own correlation keys and the user the run is for when you start it:
 ```sh
 curl -X POST https://<host>/v1/flows/$FLOW_ID/run \
   -H "Authorization: Bearer $KEY" -H "Idempotency-Key: $UNIQUE" \
+  -H "Content-Type: application/json" \
   -d '{"input": {"place_id": "ChIJ…"},
        "metadata": {"customer_id": "c_42", "ticket": "T-118"},
        "end_user_ref": "portal-user-9f3"}'
@@ -140,7 +143,7 @@ any of several), `since` / `until` (ISO-8601 on the run's creation time; no
 offset means UTC), `metadata.<key>=<value>` (exact match; repeat for several
 keys), and `end_user_id` or your own `end_user_ref`. Filters combine with AND.
 An `end_user_ref` Tamtree has never seen returns an empty page, not a `404`. A
-misspelt status or a malformed id is a `422`, never a silently unfiltered list.
+misspelt status or a malformed id is a `422`.
 
 ## Approvals waiting on a person
 
@@ -177,7 +180,7 @@ curl -X POST https://<host>/v1/runs/$RUN_ID/human \
   -d '{"node_id": "gate", "decision": "approve", "message": "checked with finance"}'
 ```
 
-`202` means accepted. `404` means the run is not in your workspace. `409` means
+`decision` is `approve` or `reject`, and the call needs the `run:flow` scope. `202` means accepted. `404` means the run is not in your workspace. `409` means
 the run is not waiting for anyone, because someone answered first or the
 deadline passed: refetch the run instead of retrying. If two answers arrive at
 once, one gets `202` and the other `409`, even before the run moves on.
@@ -190,7 +193,7 @@ How the Approval step works in a workflow is in
 
 ## Reading a run's result
 
-A finished run carries what an app built on top needs, without a second system:
+A finished run's record includes its status, usage, cost and output:
 
 ```sh
 # Status, tokens_in / tokens_out / total_cost_usd, trigger_type, output_ref,
@@ -206,7 +209,7 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
   -H "Authorization: Bearer $KEY"
 ```
 
-- Usage reads zero until the run has finished. The totals are written once, when
+- Usage reads zero until the run has finished. The run's totals (its rollup) are written once, when
   the run ends, because a partial number shown as a total would be worse than a
   zero. For a live figure, sum the steps from `GET /v1/runs/{id}/steps`.
 - The response explains a zero cost. `pinned_steps` counts steps
@@ -214,7 +217,7 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
   that reported usage at all, and `unpriced_steps` calls nobody could price.
   With `unpriced_steps > 0` the total is a floor. These count live, unlike the
   rollup.
-- A run with no output still exists. A run still going, one that failed, or one that
+- A run still going, one that failed, or one that
   wrote nothing returns `{"output_ref": null, "ports": {}}` with `200`. The output
   is the flow's explicit *Respond to Webhook* step if it has one, else the last
   step that wrote data.
@@ -243,14 +246,14 @@ curl -LOJ https://<host>/v1/assets/$ASSET_ID/content -H "Authorization: Bearer $
 
 Both need `read:assets`, which a new key does **not** carry by default.
 
-- Only what a run saved. `/v1` reads assets that a run in the key's
+- `/v1` only reads assets that a run in the key's
   workspace produced, never the whole library: an uploaded logo is not
   reachable. An asset no run reaches is `404`, the same as one that does not
   exist.
-- Identical output is listed under every run that saved it. The library
+- Identical output is listed under every run that saved it: the library
   keeps one copy of identical bytes, so a re-run that renders the same file
   lists the same asset `id` as the first run.
-- Always a download. Content comes back as `Content-Disposition: attachment`
+- Content always comes back as `Content-Disposition: attachment`
   with `X-Content-Type-Options: nosniff`, never inline. To show media in a
   browser, proxy the bytes through your own server rather than linking this
   URL. Some deployments answer with a `302` to a short-lived storage URL
@@ -299,7 +302,7 @@ lists: what the gate asks, when silence decides, and which `node_id` to answer
 on. Answer it with `POST /v1/runs/{id}/human`.
 
 Verify every delivery before you trust it. Compute HMAC-SHA256, keyed with
-your secret, over the timestamp header, a `.`, and the raw request body (the
+your whole secret string (including `whsec_`), over the timestamp header, a `.`, and the raw request body (the
 bytes as received, before any JSON parsing). Compare the hex digest to
 `X-Tamtree-Signature` in constant time, and reject a timestamp more than
 300 seconds from your clock:
@@ -320,15 +323,15 @@ Worked example: secret `whsec_example`, timestamp `1789012800`, body
 `{"event":"run.completed"}` signs as
 `sha256=210ad583aa738fbe5e6aea5d7332d36e6de998f26a615cd7dbc54077393b3758`.
 
-- Answer `2xx` quickly, then do the work. Anything else, a timeout or a
-  connection failure is retried: five attempts, 60 s each. After that the
-  delivery is dropped. The run itself is never held up or failed by it.
+- Answer `2xx` quickly, then do the work. Any other answer, a timeout or a
+  connection failure is retried, up to five attempts in all, and each attempt waits
+  at most 30 seconds for your answer. After that the delivery is dropped. The run itself is never held up or failed by it.
 - Remove duplicates using `X-Tamtree-Delivery`. Delivery is at-least-once: a retry after
   your `2xx` got lost looks exactly like the first try.
 - Order: a run's `run.awaiting_human` is sent before its
   `run.completed`. A park notice that is only delivered after the run has
   moved on is dropped rather than sent late, so `run.completed` is always the
-  last word.
+  last event delivered.
 - Runs inside a Loop or Sub-workflow step report through their parent run,
   not on their own.
 
@@ -392,8 +395,7 @@ Runs and conversations emit lifecycle events over SSE; subscribe to follow a run
 in real time (the stream replays from event 0, closing the subscribe race). This
 is the same surface the studio and the embeddable [widget](../../user-guide/workspace/widget.md) consume.
 
-Every event type, its fields, and the one that is excluded from replay:
-**[Run events](../../reference/run-events.md)**, generated from the union itself.
+[Run events](../../reference/run-events.md) lists every event type, its fields, and the one left out of replays.
 
 ## Common mistakes
 

@@ -8,7 +8,7 @@ Fails on:
     self-hosting/) with no `!!! info "Before you start"` box near the top.
     Section landing pages (index.md) are exempt.
 
-Also fails on a redirect whose old URL is now a real page's URL (the
+Also fails on a code fence that is never closed, on a redirect whose old URL is now a real page's URL (the
 redirect file would overwrite the page), and on a page under docs/ that
 mkdocs.yml's nav does not list: the
 strict build only logs that at INFO, so a new page could ship unreachable.
@@ -73,6 +73,22 @@ HTML_COMMENT = re.compile(r"<!--.*?-->")
 QUOTE_MARK = "<!-- docs-lint: quote -->"
 
 
+def unclosed_fence(text: str) -> int | None:
+    """Line number of a code fence that is never closed, or None. The strict
+    build accepts one silently and the rest of the page renders as code."""
+    fence: str | None = None
+    opened = 0
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = FENCE.match(line)
+        if not match:
+            continue
+        if fence is None:
+            fence, opened = match.group(1), number
+        elif match.group(1) == fence:
+            fence = None
+    return opened if fence is not None else None
+
+
 def prose_lines(text: str) -> list[tuple[int, str, bool]]:
     """Each prose line with its number and whether it is marked as a quote;
     code, link targets and URLs blanked."""
@@ -130,6 +146,9 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     text = path.read_text(encoding="utf-8")
     lines = prose_lines(text)
+    open_at = unclosed_fence(text)
+    if open_at is not None:
+        errors.append(f"docs/{rel}:{open_at}: code fence opened here is never closed")
     codes_apply = not rel.startswith("contributing/")
 
     for number, line, quote in lines:

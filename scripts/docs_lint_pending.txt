@@ -14,11 +14,6 @@ contributing/ship-it/deployment-review.md
 contributing/ship-it/gates.md
 contributing/ship-it/releasing.md
 contributing/ship-it/testing-cloud-functions.md
-developer-guide/add-capabilities/apps.md
-developer-guide/add-capabilities/custom-tools.md
-developer-guide/add-capabilities/nodes-and-tools.md
-developer-guide/build-in-code/code-first.md
-developer-guide/build-in-code/testing.md
 developer-guide/embed/end-users-and-privacy.md
 developer-guide/package/declarative-extensions.md
 developer-guide/package/extension-contracts.md

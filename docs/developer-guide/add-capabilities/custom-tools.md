@@ -1,38 +1,40 @@
 # Custom tools
 
-*For: Builders · Assumes: Python, and an agent you want to give a new
-capability.*
+Give agents a new tool, such as looking up an order in your own system, by writing an MCP server or, on a self-hosted instance, a plugin.
+
+!!! info "Before you start"
+    For developers. You need Python and an agent you want to give a new ability. Takes about 20 minutes.
 
 ## What it is
 
-A **tool** is what an agent calls. Tamtree gives you two ways to add one, and
-which you pick is mostly a question of where the code runs:
+A [tool](../../get-started/key-ideas.md#tool) is something an agent can call. There are two ways to add one, and the choice is mostly about where your code runs:
 
 | | MCP server | In-process tool |
 |---|---|---|
-| Where your code runs | its own process, which you host | inside the Tamtree worker |
+| Where your code runs | in its own process, which you host | inside the Tamtree worker |
 | Language | anything that speaks MCP | Python |
-| Works on a hosted instance | **yes** | self-host only |
-| Debugging | a normal process — breakpoints work | inside the worker |
-| Scaffold | `tamtree new tool --mcp` | `tamtree new plugin --family tools` |
+| Works on a hosted instance | yes | self-hosted only |
+| Debugging | a normal process; breakpoints work | inside the worker |
+| Starting point | `tamtree new tool --mcp` | `tamtree new plugin --family tools` |
 
-**Start with MCP.** It is the supported path on a hosted instance, the code
-stays yours to run and debug, and nothing about it is second-class: an MCP tool
-appears in the agent tool picker beside the built-ins and goes through the same
-approval rules.
+Start with MCP. It is the supported way on a hosted instance, and the code stays yours to run and debug. An MCP tool is not second best: it appears in the agent tool picker next to the built-in tools, and follows the same approval rules.
 
-## When you'd use it
+```mermaid
+flowchart LR
+    A["Agent"] -- "calls lookup_order" --> T["Tamtree"]
+    T -- "MCP" --> S["Your MCP server<br/>(your process)"]
+    S --> Y["Your order system"]
+```
 
-- An internal system your agents need to read or update — a CRM, a ticketing
-  system, an inventory service.
-- A calculation or lookup that does not belong in a prompt.
-- A capability you want to reuse across several agents without copying it.
+## When to use it
 
-If what you want is a *step in a pipeline* rather than something an agent
-decides to call, you want a node instead — see
-[Authoring nodes & tools](nodes-and-tools.md).
+- Your agents need to read or update an internal system, such as a CRM, a ticketing system or an inventory service.
+- A calculation or lookup does not belong in a prompt.
+- You want several agents to use the same ability without copying it.
 
-## Walkthrough — an MCP tool server
+If you want a step in a pipeline, not something an agent decides to call, write a step instead; see [Writing nodes and tools](nodes-and-tools.md).
+
+## Build an MCP tool server
 
 ```sh
 tamtree new tool orders-mcp --mcp
@@ -41,7 +43,7 @@ uv sync
 uv run pytest          # the scaffold's own tests pass out of the box
 ```
 
-You get a working project, not a skeleton:
+You get a working project, not an outline:
 
 ```
 orders-mcp/
@@ -56,8 +58,7 @@ orders-mcp/
 └── .vscode/launch.json   # F5 runs the server under the debugger
 ```
 
-The split between `tools.py` and `server.py` is the important part of the
-layout. Your logic lives in plain functions:
+The important part is the split between `tools.py` and `server.py`. Your logic lives in plain functions:
 
 ```python
 from dataclasses import dataclass
@@ -73,56 +74,33 @@ def lookup_order(order_id: str) -> Order:
     ...
 ```
 
-…and `server.py` is a thin adapter that exposes them over MCP. That means you
-unit-test and debug your tool as ordinary Python, and never have to run the
-protocol to know whether the logic is right.
+`server.py` only makes those functions available over MCP. You test and debug your tool as ordinary Python, and never need to run the protocol to know the logic is right.
 
-### Registering it
+### Connect it
 
-Run the server, then register it in the workspace by URL. Its tools sync in and
-land in **review** — see [MCP](../../user-guide/agents-and-ai/tools-and-mcp.md) for the review model, the untrusted-
-annotation rule, and per-tool "run without asking".
+Run the server where Tamtree can reach it, then connect it in the workspace by its address. Its tools load and wait for review; see [Tools and MCP servers](../../user-guide/agents-and-ai/tools-and-mcp.md) for how review, server descriptions and *run without asking* work.
 
-For a tool that ships inside a package, declare it as a `requires.mcp` **slot**
-rather than embedding an endpoint: the person installing binds the slot to their
-own server. See [Template packages](../package/templates.md).
+For a tool that ships inside a package, declare it as a `requires.mcp` slot instead of naming an address. The person installing the package connects the slot to their own server; see [Template packages](../package/templates.md).
 
 ## In-process tools
 
-When you are self-hosting and the tool genuinely needs to run inside the worker
-— it needs a shared connection pool, or the latency of a second process is too
-much — scaffold a code-tier plugin instead:
+On a self-hosted instance, when the tool really must run inside the worker, for example because it needs a shared connection pool or a second process adds too much delay, create a code plugin instead:
 
 ```sh
 tamtree new plugin acme-tools --family tools
 ```
 
-This is a [code plugin](../package/plugins.md): a manifest, an entry
-point, and contract tests you run with `tamtree plugin test`. It is installed by
-an operator into the image, not by a user into a workspace, which is exactly why
-it is self-host-only — see [Cloud extensibility](../package/what-runs-where.md).
+This is a [code plugin](../package/plugins.md): a manifest, an entry point, and contract tests you run with `tamtree plugin test`. An operator installs it into the image; a user cannot add it to a workspace. That is why it only works on self-hosted instances; see [What runs where](../package/what-runs-where.md).
 
-## Gotchas
+## Things to know
 
-- **Side-effecting tools park for approval.** A tool that changes something
-  stops the run and waits for a person on an untrusted channel, unless that
-  agent's use of it is explicitly marked "run without asking". Design for the
-  pause rather than being surprised by it — see
-  [Stopping to ask a person](../../user-guide/runs/approvals.md).
-- **A changed tool must be re-reviewed.** If your server alters a tool's schema
-  after approval, Tamtree treats it as a rug-pull: the tool returns to review and
-  will not run until approved again. Version your tools rather than mutating
-  them in place.
-- **Declare what your tool reaches.** Egress from a packaged extension is
-  allowlisted; a tool that quietly calls a fourth-party endpoint will be blocked
-  rather than silently permitted.
-- **Do not embed URLs or keys.** Everything environment-specific is a slot bound
-  at install time. A raw endpoint in a packaged resource fails validation.
+- Tools that change things wait for approval. When a call comes from someone untrusted, such as a widget visitor, a tool that changes something pauses the run until a person approves it, unless that agent's use of the tool is set to run without asking. Design for the pause; see [Stopping to ask a person](../../user-guide/runs/approvals.md).
+- A changed tool must be reviewed again. If your server changes a tool's schema after it was approved, Tamtree sends it back to review and it cannot run until someone approves it again. Add a new version of a tool instead of changing it in place.
+- Declare what your tool reaches. Outgoing traffic from a packaged extension must be on its allowlist, so a tool that calls an undeclared address is blocked.
+- Do not put addresses or keys in the code. Everything that depends on the environment is a slot, filled in at install. A packaged resource with a raw address fails validation.
 
-## See also
+## Next
 
-- **[MCP (client & server)](../../user-guide/agents-and-ai/tools-and-mcp.md)** — registration, review, credentials.
-- **[Authoring nodes & tools](nodes-and-tools.md)** — the pipeline-step
-  alternative.
-- **[Testing your work](../build-in-code/testing.md)** — `tamtree plugin test` and the contract
-  suite.
+- [Tools and MCP servers](../../user-guide/agents-and-ai/tools-and-mcp.md): connecting, review and credentials.
+- [Writing nodes and tools](nodes-and-tools.md): the pipeline-step alternative.
+- [Testing your work](../build-in-code/testing.md): `tamtree plugin test` and the contract tests.

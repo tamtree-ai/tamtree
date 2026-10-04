@@ -1,27 +1,27 @@
-# Authoring nodes & tools
+# Writing nodes and tools
 
-Nodes are the building blocks of a pipeline; tools are what agents call. Both are
-authored against the SDK and ship either in-tree or as a **plugin package** (see
-[Extension contracts](../package/extension-contracts.md)).
+Write a new kind of step for pipelines, or a tool for agents, and ship it as a package other people install.
 
-*This page is for building **on** Tamtree — a node you ship and other people
-install. Adding one to the built-in set a stock instance offers is a different
-job with a different checklist: see
-[Adding a node type](../../contributing/deep-dives/adding-a-node.md).*
+!!! info "Before you start"
+    For developers building on Tamtree. To add a step to the built-in set that ships with Tamtree itself, follow [Adding a node type](../../contributing/deep-dives/adding-a-node.md) instead; it has a different checklist. Takes about 20 minutes.
 
-## A node in two styles
+## What it is
 
-- **Programmatic** — a Python class implementing `execute(ctx) -> outputs`. This
-  is the path every launch connector uses, and the only path when the node needs
-  real logic.
-- **Declarative** — an `http` operation spec on the manifest (URL/method/body
-  templates with `{param}` / `{credential.field}` placeholders) run by a shared
-  generic HTTP executor. **Both halves ship**: the same executor backs
-  declarative knowledge sources and declarative nodes on the canvas, so a
-  straightforward REST integration needs no Python at all. It handles HTTP,
-  pagination and record shapes; anything beyond that is the programmatic path.
+Steps (called nodes in code) are the building blocks of a pipeline; tools are what agents call. You write both against the plugin SDK and ship them as a plugin package; see [Extension contracts](../package/extension-contracts.md).
 
-Scaffold either one rather than starting from a blank directory:
+A step comes in one of two styles:
+
+- **Programmatic**: a Python class with `execute(ctx) -> outputs`. Every launch connector is written this way, and it is the only way when the step needs real logic.
+- **Declarative**: an `http` operation described in the manifest, with address, method and body templates using `{param}` and `{credential.field}` placeholders. A shared HTTP engine runs it. The same engine runs declarative knowledge sources and declarative steps on the canvas, so a plain REST integration needs no Python at all. It handles HTTP, paging and the shape of records; anything more needs the programmatic style.
+
+```mermaid
+flowchart LR
+    D["Declarative<br/>YAML manifest"] -- "tamtree extension eject<br/>(one way)" --> P["Programmatic<br/>Python class"]
+    D --> R["Registered through<br/>the tamtree.nodes entry point"]
+    P --> R
+```
+
+Start from a generated project, not an empty folder:
 
 ```sh
 tamtree new plugin acme-tickets --family nodes            # code tier
@@ -29,11 +29,11 @@ tamtree new extension acme-tickets --declarative --family nodes   # YAML tier
 tamtree new tool orders-mcp --mcp                          # an MCP tool server
 ```
 
-A declarative extension is not a dead end: `tamtree extension eject` converts one
-into a code-tier plugin project when it outgrows the spec. It is one-way.
+A declarative extension can grow up. `tamtree extension eject` turns one into a code plugin project when it outgrows the format. There is no way back.
 
-Every node carries a **`NodeManifest`** (§17.2) that drives the editor's
-parameter panel: display name, description, typed params, inputs/outputs.
+## The manifest
+
+Every step has a `NodeManifest`. The editor builds the step's settings panel from it: the display name, the description, the typed settings, and the inputs and outputs.
 
 ```python
 from tamtree_plugin_sdk import NodeManifest, ...
@@ -52,52 +52,42 @@ class UppercaseNode:
                          for item in ctx.input_items("main")]}
 ```
 
+The best way to see a well-formed manifest is to read the built-in ones in [Node types](../../reference/node-types.md).
+
+Any `{{ }}` [expression](../build-in-code/expressions.md) in a setting is worked out before your step runs, so `ctx.params` holds final values.
+
 ## Test it
 
-`tamtree_testkit` runs a compiled flow on an ephemeral in-memory engine with a
-scripted model — **no API keys and no running stack**, so a node's test is
-ordinary pytest:
+`tamtree_testkit` runs a compiled workflow on a temporary engine in memory, with a scripted model, so a step's test is ordinary pytest with no API keys and nothing else running:
 
 ```python
 from tamtree_testkit import run_flow
 
 def test_uppercase():
     result = run_flow("dist/flows/greet.yaml")
-    assert result.ok
-    assert result.output("uppercase")[0]["greeting"] == "HI"
+    assert result.ok, result.error
+    assert result.output("uppercase")[0]["json"]["greeting"] == "HI"
 ```
 
-`fake_model` scripts chat turns (including tool calls) for any agent node in the
-flow, which is what keeps a suite deterministic and free in CI. A
-`tamtree_instance` pytest fixture hands back the same runner as an object.
+`fake_model` scripts chat replies, including tool calls, for any Agent step in the workflow, so a test suite gives the same result every time and costs nothing in CI. A `tamtree_instance` pytest fixture gives you the same runner as an object. [Testing your work](../build-in-code/testing.md) covers it in full.
 
-For a whole plugin, `tamtree plugin test` validates the manifest and runs the SDK
-contract tests — that is the conformance bar a package has to clear.
+For a whole plugin, `tamtree plugin test` checks the manifest and runs the SDK's contract tests. Passing them is the bar a package has to clear.
 
-## Registering a node
+## Register a step
 
-In-tree launch connectors register through the `tamtree.nodes` entry point.
-Community nodes ship as pip packages with a `tamtree-plugin.toml` manifest
-(§17.8) declaring the same entry point — see [Extension contracts](../package/extension-contracts.md).
+Built-in launch connectors register through the `tamtree.nodes` entry point. Community steps ship as pip packages with a `tamtree-plugin.toml` manifest that declares the same entry point; see [Manifest and capabilities](../package/manifest-and-capabilities.md) and [Extension contracts](../package/extension-contracts.md).
 
-## Credentials & egress
+## Credentials and outgoing calls
 
-- Credential types: API key / basic / bearer / **OAuth2** (managed redirect +
-  auto-refresh). A node reads a bound credential via `{credential.field}`
-  placeholders or `ctx`; it never sees the raw secret in logs, the event stream,
-  or persisted step output (secret redaction is applied at those choke points).
-- Outbound HTTP goes through the SDK's safe HTTP client (SSRF guards; private
-  ranges blocked in prod by default).
+- Credential types are API key, basic auth, bearer token and OAuth2 (Tamtree handles the sign-in redirect and refreshes the token). A step reads its credential through `{credential.field}` placeholders or `ctx`. The raw secret never appears in logs, the event stream or saved step output, because Tamtree removes it at each of those points.
+- Outgoing HTTP goes through the SDK's safe HTTP client, which blocks requests aimed at internal addresses. Private address ranges are blocked in production by default.
 
-## Binary data
+## Files
 
-Items carry named `BinaryRef`s; bytes live in the object store, never inline in
-step JSON. Use `ctx.get_binary` / `ctx.put_binary`.
+Items carry named `BinaryRef` references. The file contents live in the object store, never inside a step's JSON. Use `ctx.get_binary` and `ctx.put_binary`.
 
-## Reference
+## Next
 
-- **[Node types](../../reference/node-types.md)** — every built-in manifest, generated
-  from the registry. The best way to see what a well-formed manifest looks like
-  is to read one that ships.
-- **[Expression scope](../../reference/expression-scope.md)** — what resolves inside a
-  param's `{{ }}` before your node ever sees it.
+- [Node types](../../reference/node-types.md): every built-in manifest, generated from the registry.
+- [Expression scope](../../reference/expression-scope.md): what a setting's `{{ }}` can use before your step sees it.
+- [Code plugins](../package/plugins.md): building, testing and publishing the package.

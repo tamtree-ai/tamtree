@@ -86,13 +86,13 @@ function in the region.
 2. Give it a name, and paste the **AWS access key ID** and **AWS secret access
    key**.
 3. Set **AWS region** to the region your functions run in, e.g.
-   `ap-southeast-2`. Left blank, it means `us-east-1`.
+   `ap-southeast-2`. Left blank, every step has to pick its own region.
 4. Leave **AWS session token** empty. It is only for temporary keys, which
    expire and would stop the step working.
 5. **Save**.
 
-The same connection type also serves Bedrock models, so one set of keys can do
-both if its policy allows both.
+A Bedrock model does not use this connection: it stores its own key on the
+model profile. See [Using a model on AWS Bedrock](../models/bedrock.md).
 
 ## 3. Test the connection
 

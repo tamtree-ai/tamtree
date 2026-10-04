@@ -63,6 +63,9 @@ nav:
       - How your workflows work together: composition.md
       - Shaping data between steps: shaping-data.md
       - Building a workflow by describing it: composer.md
+  - Models:
+      - Adding and using a model: models/index.md
+      - AWS Bedrock, step by step: models/bedrock.md
   - Extend:
       - Overview: extend/index.md
       - API reference: extend/api.md

@@ -1,23 +1,33 @@
-# API reference
+# API
 
-*For: Builders · Assumes: an instance you can reach and an API key.*
+Start workflows, follow their runs, answer approvals and get results from your own service, over Tamtree's versioned `/v1` API.
 
-Tamtree exposes a stable, versioned **`/v1`** REST + SSE API. It is generated
-from the code as an OpenAPI document, so the canonical, always-current reference
-is served by every running instance.
+!!! info "Before you start"
+    For developers integrating Tamtree into their own service. You need a Tamtree instance you can reach and an API key; [Settings](../../user-guide/workspace/settings.md#api-keys) shows how to make one. Takes about 20 minutes to read.
 
-!!! info "Two surfaces, one instance"
-    **`/v1`** is the public, versioned, API-key-authenticated integration surface
-    — flows, runs, conversations, widgets, MCP, and workspace sync. It is the one
-    to build against.
+## What it is
 
-    **`/api/*`** is the studio's own surface (roughly two dozen route groups —
-    agents, skills, knowledge bases, models, guardrails, policies, evals,
-    credentials, assets, and so on). It is session-authenticated and versioned
-    with the app, not with the contract, so treat it as internal: it can change
-    without a major version. Where a capability exists on both, use `/v1`.
+Tamtree has a stable, versioned REST and server-sent-events API under `/v1`. Tamtree generates its OpenAPI document from the code, so every running instance serves an up-to-date reference.
 
-## Interactive & machine-readable
+There are two APIs on every instance:
+
+- `/v1` is the public interface for integrations: workflows, runs, conversations, widgets, MCP and workspace sync. It is authenticated with API keys and versioned. Build against this one.
+- `/api/*` is the app's own interface, about two dozen groups of routes (agents, skills, knowledge bases, models, trust rules, policies, evaluations, credentials, assets and more). It is authenticated with a session and changes with the app, without a major version. Treat it as internal. Where something exists in both, use `/v1`.
+
+```mermaid
+sequenceDiagram
+    participant A as Your service
+    participant T as Tamtree /v1
+    A->>T: POST /flows/{id}/run (Idempotency-Key)
+    alt finishes quickly
+        T-->>A: 200 with the result
+    else takes longer
+        T-->>A: 202 with run_id
+        A->>T: GET /runs/{id} until finished
+    end
+    T-)A: callback run.completed (if set)
+
+## The full reference
 
 | What | Where |
 |---|---|
@@ -34,7 +44,7 @@ curl -s https://<host>/v1/openapi.json > openapi.json
 
 You do not have to generate your own, though: `tamtree-client` (Python) and
 `@tamtree/client` (TypeScript) are generated from that same schema and gated in
-CI — see **[Client SDKs](client-sdks.md)**. For terminal use rather than library
+CI; see [Client SDKs](client-sdks.md). For terminal use rather than library
 use, the [CLI](cli.md) speaks the same API.
 
 ## Authentication
@@ -45,17 +55,17 @@ Every `/v1` route requires an API key:
 Authorization: Bearer ttk_<workspace>_<secret>
 ```
 
-Mint one in the studio (**Settings → API keys**) or via `POST /api/keys`. The
-plaintext is shown exactly once. Keys carry **scopes** and are default-deny —
-every route declares the scope it needs:
+Make one in the app (**Settings → API keys**) or with `POST /api/keys`. The
+full key is shown exactly once. Keys carry scopes and deny by default: every
+route declares the scope it needs:
 
 | Scope | Grants |
 |---|---|
 | `run:flow` | trigger runs, open conversations, call flows-as-MCP-tools |
 | `read:runs` | read runs, steps, conversation state |
 | `write:flows` | create / update / publish flows |
-| `read:usage` | month-to-date spend and budget (opt-in, not a default) |
-| `read:assets` | download the files runs saved (opt-in, not a default) |
+| `read:usage` | month-to-date spend and budget (a new key does not have it unless you add it) |
+| `read:assets` | download the files runs saved (a new key does not have it unless you add it) |
 | `read:apps` | list Apps and their published versions |
 | `publish:app` | publish a new version of an existing App |
 | `admin` | workspace + Git-sync administration, and registering a new App |
@@ -79,7 +89,7 @@ unlimited, not zero. A concurrency cap alone adds no headers. The `429` body
 still carries its code (`rate_limited`, `quota_exhausted`,
 `too_many_concurrent`) and `retry_after_s`.
 
-## The core flow
+## Create and run a workflow
 
 ```sh
 # Create + publish a flow (ungated workspaces publish v1 immediately):
@@ -94,8 +104,8 @@ curl -X POST https://<host>/v1/flows/$FLOW_ID/run -H "Authorization: Bearer $KEY
 curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
 ```
 
-Pass an `Idempotency-Key` header on run/trigger requests to make retries safe —
-a replay returns the original run instead of starting a new one.
+Pass an `Idempotency-Key` header on run and trigger requests to make retries safe:
+a repeated request returns the original run instead of starting a new one.
 
 ## Tagging runs with your own ids
 
@@ -150,10 +160,10 @@ and takes the same filters (`flow_id`, `metadata.<key>`, `end_user_id` or
 `end_user_ref`). Answer with `POST /v1/runs/{run_id}/human`, or on the
 conversation when `conversation_id` is set.
 
-- **A `409` on the answer is information, not a transient failure.** Someone
-  answered first, or the deadline passed. Refetch the list; **never retry the
+- A `409` on the answer means someone answered first or the deadline passed;
+  it is not a temporary error. Refetch the list; **never retry the
   decision**. Only one decision lands per gate, even when two arrive at once.
-- **Silence is a decision.** `on_timeout` says which way it falls and
+- No answer is also a decision: `on_timeout` says which way it falls and
   `expires_at` says when. `expires_at: null` with `on_timeout` set means the
   gate waits forever. Both are null when the gate did not say, as with an
   agent's tool-call gate.
@@ -196,20 +206,20 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
   -H "Authorization: Bearer $KEY"
 ```
 
-- **Usage reads zero until the run is terminal.** The rollup is written once, on
-  the terminal transition — a partial number presented as a total would be worse
-  than a zero. For a live figure, sum the steps from `GET /v1/runs/{id}/steps`.
-- **A zero cost is explained, not just reported.** `pinned_steps` counts steps
+- Usage reads zero until the run has finished. The totals are written once, when
+  the run ends, because a partial number shown as a total would be worse than a
+  zero. For a live figure, sum the steps from `GET /v1/runs/{id}/steps`.
+- The response explains a zero cost. `pinned_steps` counts steps
   that replayed pinned data (paid for in an earlier run), `metered_steps` steps
   that reported usage at all, and `unpriced_steps` calls nobody could price.
   With `unpriced_steps > 0` the total is a floor. These count live, unlike the
   rollup.
-- **No output is not no run.** A run still going, one that failed, or one that
+- A run with no output still exists. A run still going, one that failed, or one that
   wrote nothing returns `{"output_ref": null, "ports": {}}` with `200`. The output
   is the flow's explicit *Respond to Webhook* step if it has one, else the last
   step that wrote data.
-- **Events are the stream's persisted twin.** Use them to rebuild a finished
-  run's story — including what an approval gate asked — without having held
+- Events are the saved copy of the live stream. Use them to rebuild what a
+  finished run did, including what an approval asked, without having kept
   `…/stream` open. Page with `cursor` (or `after_seq`). `token` events are never
   persisted, and captured LLM prompts are not reachable from `/v1`. New event
   types are added over time: ignore an `event` you do not recognise.
@@ -233,14 +243,14 @@ curl -LOJ https://<host>/v1/assets/$ASSET_ID/content -H "Authorization: Bearer $
 
 Both need `read:assets`, which a new key does **not** carry by default.
 
-- **Only what a run saved.** `/v1` reads assets that a run in the key's
+- Only what a run saved. `/v1` reads assets that a run in the key's
   workspace produced, never the whole library: an uploaded logo is not
   reachable. An asset no run reaches is `404`, the same as one that does not
   exist.
-- **Identical output is listed under every run that saved it.** The library
+- Identical output is listed under every run that saved it. The library
   keeps one copy of identical bytes, so a re-run that renders the same file
   lists the same asset `id` as the first run.
-- **Always a download.** Content comes back as `Content-Disposition: attachment`
+- Always a download. Content comes back as `Content-Disposition: attachment`
   with `X-Content-Type-Options: nosniff`, never inline. To show media in a
   browser, proxy the bytes through your own server rather than linking this
   URL. Some deployments answer with a `302` to a short-lived storage URL
@@ -259,7 +269,7 @@ curl -X PUT https://<host>/v1/flows/$FLOW_ID/callback \
 # → {"flow_id": "…", "url": "…", "enabled": true, "secret": "whsec_…", …}
 ```
 
-It needs `write:flows`. **The `secret` is shown once**, in this response. Store
+It needs `write:flows`. The `secret` is shown once, in this response. Store
 it where your receiver can read it. After that:
 
 - `PUT` again changes `url` or `enabled` and keeps the secret.
@@ -288,7 +298,7 @@ On `run.awaiting_human`, `approval` is the same item `GET /v1/approvals`
 lists: what the gate asks, when silence decides, and which `node_id` to answer
 on. Answer it with `POST /v1/runs/{id}/human`.
 
-**Verify every delivery before you trust it.** Compute HMAC-SHA256, keyed with
+Verify every delivery before you trust it. Compute HMAC-SHA256, keyed with
 your secret, over the timestamp header, a `.`, and the raw request body (the
 bytes as received, before any JSON parsing). Compare the hex digest to
 `X-Tamtree-Signature` in constant time, and reject a timestamp more than
@@ -310,12 +320,12 @@ Worked example: secret `whsec_example`, timestamp `1789012800`, body
 `{"event":"run.completed"}` signs as
 `sha256=210ad583aa738fbe5e6aea5d7332d36e6de998f26a615cd7dbc54077393b3758`.
 
-- **Answer `2xx` quickly**, then do the work. Anything else, a timeout or a
+- Answer `2xx` quickly, then do the work. Anything else, a timeout or a
   connection failure is retried: five attempts, 60 s each. After that the
   delivery is dropped. The run itself is never held up or failed by it.
-- **Dedup on `X-Tamtree-Delivery`.** Delivery is at-least-once: a retry after
+- Remove duplicates using `X-Tamtree-Delivery`. Delivery is at-least-once: a retry after
   your `2xx` got lost looks exactly like the first try.
-- **Order.** A run's `run.awaiting_human` is sent before its
+- Order: a run's `run.awaiting_human` is sent before its
   `run.completed`. A park notice that is only delivered after the run has
   moved on is dropped rather than sent late, so `run.completed` is always the
   last word.
@@ -347,12 +357,12 @@ Month-to-date for the key's workspace. It needs `read:usage`, which a new key
 does **not** carry by default, so add it when you mint the key. The response is
 the same one the studio's Budgets page reads.
 
-- **`cost_usd` is not the whole bill.** It is `cost_exact` (the provider's own
+- `cost_usd` is not the whole bill. It is `cost_exact` (the provider's own
   number) plus `cost_estimated` (priced from a public rate card).
   `unpriced_calls` counts model calls nothing could price. If you bill or
   throttle on this figure, look at all three: a zero `cost_usd` with a non-zero
   `unpriced_calls` means unmeasured spend, not free spend.
-- **`storage_bytes` is all-time.** It is what the workspace holds in the Asset
+- `storage_bytes` covers all time. It is what the workspace holds in the Asset
   Library now, not what it added this month.
 
 ## Pagination and errors
@@ -367,7 +377,7 @@ fails:
 {"error": {"code": "sync_ref_missing", "message": "…", "detail": "…"}}
 ```
 
-Match on `code`, not on `message` — the message is written for a human and may be
+Match on `code`, not on `message`: the message is written for people and may be
 reworded.
 
 ## Workspace sync
@@ -385,23 +395,23 @@ is the same surface the studio and the embeddable [widget](../../user-guide/work
 Every event type, its fields, and the one that is excluded from replay:
 **[Run events](../../reference/run-events.md)**, generated from the union itself.
 
-## Gotchas
+## Common mistakes
 
-- **`202` is not an error.** A run that outlives the synchronous window returns
-  `202` with a run id; poll `GET /v1/runs/{id}` to a terminal status. Treat
-  `200` and `202` as the same success path with different follow-up.
-- **Retry with `Idempotency-Key`, always.** Without it a retried trigger starts a
-  second run. With it, the replay returns the original.
-- **Do not scrape `/api/*`.** It is the studio's surface, session-authenticated
-  and free to change with the app. If something you need is only there, that is
-  worth reporting rather than depending on.
-- **A stopped run is not a failed run.** A run waiting on a person sits in a
-  non-terminal status indefinitely; poll loops that treat "not finished" as
-  "still computing" will wait forever. See
-  [Stopping to ask a person](../../user-guide/runs/approvals.md).
+- `202` means the run is still going. A run that takes longer than the
+  synchronous window returns `202` with a run id; poll `GET /v1/runs/{id}` until
+  it finishes. Handle `200` and `202` as the same success, with different next
+  steps.
+- Always retry with `Idempotency-Key`. Without it, a retried trigger starts a
+  second run. With it, the retry returns the original.
+- Do not call `/api/*`. It is the app's own interface, authenticated with a
+  session, and it can change with the app. If something you need is only
+  there, report it instead of depending on it.
+- A run waiting for a person has not failed. It stays unfinished for as long as
+  it waits, so a poll loop that treats "not finished" as "still working" waits
+  for ever. See [Stopping to ask a person](../../user-guide/runs/approvals.md).
 
-## See also
+## Next
 
-- **[Client SDKs](client-sdks.md)** — the generated Python and TypeScript clients.
-- **[Run events](../../reference/run-events.md)** — the SSE vocabulary.
-- **[Config as code](config-as-code.md)** — what the sync endpoints move.
+- [Client SDKs](client-sdks.md): the generated Python and TypeScript clients.
+- [Run events](../../reference/run-events.md): every event a run stream sends.
+- [Config as code](config-as-code.md): what the sync endpoints move.

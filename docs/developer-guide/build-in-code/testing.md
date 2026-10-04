@@ -144,4 +144,4 @@ pnpm --filter e2e test
 - **[Code-first crews](code-first.md)** — where `Pipeline` and `nodes.*`
   come from.
 - **[Authoring nodes & tools](../add-capabilities/nodes-and-tools.md)** — the node under test.
-- **[CLI](../connect/cli.md#the-inner-loop)** — `tamtree dev`, `run --watch`, `eval run`.
+- **[CLI](../connect/cli.md#day-to-day-work)** — `tamtree dev`, `run --watch`, `eval run`.

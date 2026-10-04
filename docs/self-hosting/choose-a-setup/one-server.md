@@ -1,13 +1,15 @@
-# Running Tamtree on one server
+# Running on one server
 
-The shape most self-hosters want: one VPS, six containers, real TLS, restartable
-without a human, operable by one person. It sits between the
-[quickstart](../../get-started/try-it.md) — which is four containers on plain HTTP, meant
-for your laptop — and Kubernetes, which you do not need yet.
+Run Tamtree for real on one server: six containers, real HTTPS, starting again on its own after a reboot, and simple enough for one person to look after.
 
-Don't have the server yet? [Infrastructure as code](infrastructure-as-code.md) builds one and
-runs everything below on first boot, and [What it costs](../size-and-cost/costs.md) prices it —
-**≈€7–13/month** on current Hetzner Arm pricing.
+!!! info "Before you start"
+    For operators. You need a Linux server you can SSH into (Ubuntu LTS is assumed), a domain name, and Docker with Compose. Takes about an hour the first time.
+
+## What it is
+
+This is the setup most self-hosters want. It sits between [Try it on your computer](../../get-started/try-it.md), which is four containers on plain HTTP for your laptop, and Kubernetes, which you do not need yet.
+
+No server yet? [Infrastructure as code](infrastructure-as-code.md) creates one and runs everything below when it first boots, and [What it costs](../size-and-cost/costs.md) prices it: about €7 to €13 a month at current Hetzner Arm prices.
 
 Everything here uses the production overlay:
 
@@ -15,23 +17,27 @@ Everything here uses the production overlay:
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-What that adds over the quickstart: Caddy terminating TLS with automatic
-certificates, the app's ports taken off the host, restart policies, memory
-limits from [measured numbers](../size-and-cost/sizing.md), log rotation, and secrets in files
-rather than the environment.
+Compared with trying it on your computer, that adds: Caddy, which handles HTTPS with automatic certificates; the app's ports taken off the host; restart rules; memory limits based on [measurements](../size-and-cost/sizing.md); log rotation; and secrets kept in files instead of environment variables.
 
-## What to buy
+```mermaid
+flowchart LR
+    U["Users"] -- "HTTPS 443" --> C["Caddy<br/>certificates"]
+    C --> T["tamtree<br/>app + workers"]
+    T --> P[("Postgres")]
+    T --> R[("Redis")]
+    T --> TM["Temporal"]
+    T --> V[("Local volume<br/>stored data")]
+```
 
-From the [sizing bands](../size-and-cost/sizing.md): **4 GB for a hobby install, 8 GB for a
-team**. RAM is what sizes this product — the app holds about 1.1 GB before it
-serves a request. 2 vCPU and 4 GB is a real deployment; 1 GB is not.
+## What server to get
 
-Disk: 20–40 GB plus growth. Runs cost roughly **13.7 MB per thousand**, most of
-it Temporal's database rather than Tamtree's own.
+From the [sizing bands](../size-and-cost/sizing.md): 4 GB of memory for a hobby install, 8 GB for a team. Memory is what decides the size: the app uses about 1.1 GB before it serves anything. 2 vCPU with 4 GB is a real deployment; 1 GB is not.
 
-## Preparing the box
+Disk: 20 to 40 GB, plus growth. Runs take about 13.7 MB per thousand, most of it in Temporal's database, not Tamtree's.
 
-Ubuntu LTS assumed; adjust for your distribution.
+## Prepare the server
+
+Ubuntu LTS is assumed; adjust for your distribution.
 
 ```sh
 # 1. A user that owns the deployment and can talk to Docker
@@ -54,10 +60,9 @@ sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
-Point an A record at the box before the first boot. Caddy asks Let's Encrypt for
-a certificate on startup, and that only works if DNS already resolves.
+Point an A record for your domain at the server before the first start. Caddy asks Let's Encrypt for a certificate when it starts, and that only works once the domain resolves.
 
-## Installing
+## Install
 
 ```sh
 sudo mkdir -p /opt/tamtree && sudo chown tamtree:tamtree /opt/tamtree
@@ -76,13 +81,11 @@ sudo -u tamtree vi .env      # set DOMAIN and TAMTREE_PUBLIC_URL
 sudo -u tamtree docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
 ```
 
-Then open `https://your-domain` and create the first account. **The first
-account is the owner** — create it immediately, before anyone else finds the
-box.
+Then open `https://your-domain` and create the first account. The first account becomes the owner, so create it straight away, before anyone else finds the server.
 
-### Run it under systemd
+### Start it with systemd
 
-So a reboot brings it back on its own:
+So that a reboot brings Tamtree back on its own:
 
 ```sh
 sudo cp tamtree.service /etc/systemd/system/
@@ -90,14 +93,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now tamtree
 ```
 
-`ExecStart` uses `up -d --wait`, so a failed migration makes `systemctl start`
-fail rather than return success over a half-started stack. After editing `.env`
-or a compose file, `sudo systemctl reload tamtree`.
+`ExecStart` uses `up -d --wait`, so a failed migration makes `systemctl start` fail, instead of reporting success over a half-started setup. After editing `.env` or a compose file, run `sudo systemctl reload tamtree`.
 
-## Upgrading
+## Upgrade
 
-The order matters, and two of these steps are recent enough that an operator
-working from memory will skip them.
+Follow these steps in order. Two of them are recent enough that an operator working from memory tends to skip them.
 
 ```sh
 cd /opt/tamtree/deploy/docker
@@ -122,74 +122,47 @@ docker compose run --rm provision-roles
 docker compose up -d --wait
 ```
 
-**Why step 4 is not optional.** The application no longer connects as the
-database owner. It runs as `tamtree_app` and `tamtree_engine`, which are
-`NOBYPASSRLS` so row-level security actually enforces — and a production boot
-*refuses to start* if a runtime URL resolves to a superuser. Skipping
-`provision-roles` is not a degraded start, it is no start.
+Step 4 is required. The application no longer connects as the database owner: it uses the `tamtree_app` and `tamtree_engine` roles, which cannot bypass row-level security, so the per-workspace separation really applies. In production, Tamtree refuses to start if a connection would use a superuser. Skipping `provision-roles` does not give you a weaker start; Tamtree does not start at all.
 
-**Do not skip step 3 because "no schema changed".** Migration `0057` is
-grants-only, and without it every side-effecting tool call fails its
-deduplication lookup with `InsufficientPrivilegeError` — at runtime, under load,
-not at boot.
+Do not skip step 3 even when no schema changed. Migration `0057`, for example, only changes permissions, and without it every tool call that changes something fails its duplicate check with `InsufficientPrivilegeError`, while running and under load, not at start-up.
 
 ### When the plugin set changed
 
-Plugins are installed at build time, never at runtime, so a plugin change means
-a new image:
+Plugins are installed when the image is built, never while Tamtree runs, so a plugin change needs a new image:
 
 ```sh
 make plugins-recycle PLUGIN_SHAPE=prod
 ```
 
-That single target does the whole loop: renders `third-party-plugins.txt` from
-the declared plugin set, rebuilds the image, recreates **only** the app
-container (`--no-deps`, so Postgres, Redis and Temporal are untouched), and then
-blocks on `plugin rollout --wait` until every component reports the new set.
+That one command does everything: it writes `third-party-plugins.txt` from the declared plugin set, rebuilds the image, recreates only the app container (`--no-deps`, so Postgres, Redis and Temporal are untouched), and waits on `plugin rollout --wait` until every component reports the new set.
 
-`PLUGIN_SHAPE=prod` matters — without it the recycle recreates your container
-from the base file's defaults, dropping the prod overlay's memory limits and
-file-backed secrets.
+Include `PLUGIN_SHAPE=prod`. Without it, the container is recreated from the base file's defaults, losing the production overlay's memory limits and file-based secrets.
 
-That loop is your CD pipeline. Tamtree ships no reconciliation controller on
-purpose, and divergence is reported, never enforced by refusing a boot.
+That command is your deployment pipeline. Tamtree has no controller that applies changes for you, on purpose, and a component running the old set is reported, never refused a start. [Updating plugins without downtime](../index.md#updating-plugins-without-downtime) explains the design.
 
-!!! note "Expect a brief 502 on this shape"
-    Measured on a real recycle: one second of `502` while the single app
-    container restarts, with every other probe returning 200. Caddy stays up
-    throughout — it is the app behind it that is briefly absent. That is
-    inherent to running one replica, and no amount of `--no-deps` fixes it.
-    If you need a genuinely zero-downtime recycle, you need more than one app
-    replica: the `scale` overlay, or Kubernetes with a rolling update.
+!!! note "Expect a one-second 502 in this setup"
+    Measured on a real recycle: one second of `502` while the single app container restarts, with every other check returning 200. Caddy stays up throughout; it is the app behind it that is briefly missing. One copy of the app always means this, and `--no-deps` cannot change it. For a recycle with no downtime at all, run more than one copy of the app: the `scale` overlay, or Kubernetes with a rolling update.
 
-!!! warning "The convergence gate has a blind spot"
-    `rollout --wait` can report converged while a stale **webhook** process is
-    still running old plugin code — that component writes no boot report. The
-    `api` and `worker` components do report correctly. Until it is fixed, treat
-    a converged result as covering those two, and recycle the webhook
-    deliberately.
+!!! warning "The rollout check can miss the webhook receiver"
+    `rollout --wait` can report every component updated while an old webhook process still runs the old plugin code, because that component writes no start-up report. The `api` and `worker` components report correctly. Until this is fixed, read an updated result as covering those two, and recycle the webhook receiver yourself.
 
-### Rolling back
+### Roll back
 
-Roll back the **image tag**, not the database:
+Roll back the image tag, not the database:
 
 ```sh
 docker compose pull && docker compose up -d --wait   # TAMTREE_IMAGE = the old tag
 ```
 
-Migrations are additive, so version N−1 of the application runs against the N
-schema. There are no down-migrations, and you should not write one.
+Migrations only add things, so version N−1 of the application runs on version N's schema. There are no down-migrations, and you should not write one.
 
 ## Routine maintenance
 
-### Check partition coverage
+### Check the monthly partitions
 
-Several tables are partitioned by month, and **nothing creates future
-partitions yet**. The tables ship with the current month and the next one. When
-that runs out, trace rows are dropped silently — runs keep succeeding, history
-stops being recorded.
+Several tables are split by month, and nothing creates future months yet. The tables start with the current month and the next. When those run out, trace rows are dropped without any error: runs keep succeeding, but history stops being recorded.
 
-Check quarterly, and at every upgrade:
+Check every three months, and at every upgrade:
 
 ```sh
 docker compose exec postgres psql -U tamtree -d tamtree -c "
@@ -202,7 +175,7 @@ docker compose exec postgres psql -U tamtree -d tamtree -c "
   GROUP BY 1 ORDER BY 1;"
 ```
 
-On a freshly migrated instance that returns the current month, for example:
+On a freshly migrated instance, it shows something like:
 
 ```
  partitioned_table   | newest_partition
@@ -214,10 +187,9 @@ On a freshly migrated instance that returns the current month, for example:
  usage_ledger        | usage_ledger_202608
 ```
 
-Five tables, and the newest partition is **next month** — that is the whole
-runway you have.
+There are five tables, and the newest month in each is all the room you have left.
 
-If the newest partition is the current month, add the next one:
+If the newest partition is the current month, add the next one for each table:
 
 ```sql
 CREATE TABLE run_events_202609 PARTITION OF run_events
@@ -231,13 +203,11 @@ docker system df                    # images and volumes
 docker compose exec postgres psql -U tamtree -d tamtree -c "\l+"
 ```
 
-Log rotation is configured (10 MB × 5 per service), so container logs are
-bounded. Databases and the object store are not.
+Log rotation is set up (10 MB × 5 per service), so container logs stay bounded. Databases and the stored data are not.
 
-## Where the secrets live
+## Where the secrets are
 
-`deploy/docker/secrets/*.txt`, mounted into the containers that need them, never
-in the environment. Confirm with:
+In `deploy/docker/secrets/*.txt`, mounted into the containers that need them, never in environment variables. To check:
 
 ```sh
 docker inspect tamtree-tamtree-1 | grep ROOT_KEY
@@ -245,21 +215,23 @@ docker inspect tamtree-tamtree-1 | grep ROOT_KEY
 #   TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key
 ```
 
-Back up that directory somewhere other than this machine. Losing `root_key.txt`
-means every stored credential is unrecoverable. Details and rotation in
-[`deploy/docker/secrets/README.md`](https://github.com/tamtree/tamtree/blob/main/deploy/docker/secrets/README.md).
+Back up that folder somewhere other than this server. Losing `root_key.txt` means every stored credential is lost for good. [`deploy/docker/secrets/README.md`](https://github.com/tamtree/tamtree/blob/main/deploy/docker/secrets/README.md) has the details and how to rotate them.
 
-## When to leave this shape
+## When to move on
 
-Move on when one of these is true, not before:
+Move to a bigger setup when one of these is true, not before:
 
-| Signal | Where to go |
+| Sign | Where to go |
 |---|---|
-| Sustained p95 above your budget with CPU headroom left | Split the services: the `scale` overlay on a bigger box |
-| Queue backlog that never drains | More workers — `scale` overlay, then Kubernetes |
-| You need more than one host | S3-compatible object storage (`--profile minio` or your provider's) is the prerequisite; `file://` is refused multi-node |
-| You need zero-downtime deploys or autoscaling | Kubernetes, via the Helm chart |
+| p95 latency stays above your target while CPU has room to spare | Split the services: the `scale` overlay on a bigger server |
+| A queue backlog that never clears | More workers: the `scale` overlay, then Kubernetes |
+| You need more than one server | First move stored data to S3-compatible storage (`--profile minio` or your provider's); `file://` is refused across several machines |
+| You need deployments with no downtime, or autoscaling | Kubernetes, with the Helm chart |
 
-A single server takes you further than people expect. The measured saturation
-point for the all-in-one shape was around **150 concurrent users** on 10 vCPU,
-and nothing failed past it — latency degraded smoothly.
+One server takes you further than people expect. The all-in-one setup reached its limit at about 150 users at once on 10 vCPU, and nothing failed beyond that: it only got gradually slower.
+
+## Next
+
+- [Backup and restore](../keep-it-running/backup-restore.md) before you rely on it.
+- [Monitoring](../keep-it-running/monitoring.md) to find out when something is wrong.
+- [Infrastructure as code](infrastructure-as-code.md) to build the server itself from code.

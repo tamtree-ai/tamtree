@@ -151,7 +151,7 @@ real errors too.
 4. **Partition coverage.** A restore re-runs the same two-month partition
    bootstrap, so a dump whose rows fall outside the target's partitions will not
    load until you create the matching ones. See
-   [Running on one server](../choose-a-setup/one-server.md#check-partition-coverage).
+   [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions).
 
 ### Restoring onto a different machine
 

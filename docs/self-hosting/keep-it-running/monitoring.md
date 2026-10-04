@@ -130,7 +130,7 @@ absent rather than inert — an alert that can never fire reads as coverage:
 
 | Not covered | Why | Stand-in |
 |---|---|---|
-| Partition runway | The SQL works, but `postgres_exporter` v0.20 no longer loads custom queries, so there is no path into Prometheus | the manual check in [Running on one server](../choose-a-setup/one-server.md#check-partition-coverage) |
+| Partition runway | The SQL works, but `postgres_exporter` v0.20 no longer loads custom queries, so there is no path into Prometheus | the manual check in [Running on one server](../choose-a-setup/one-server.md#check-the-monthly-partitions) |
 | Backup freshness | `backup.sh` writes a marker file; turning a file into a metric needs node_exporter's textfile collector, not shipped | check the backup container's logs |
 | Temporal queue backlog | This server version does not expose `schedule_to_start` under the expected name | `TemporalDown` covers the outage case |
 

@@ -104,13 +104,14 @@ only `tamtree` is not backing up your run history.
 ## Teardown
 
 ```sh
-# Cloud SQL refuses to be deleted while deletion protection is on.
-tofu apply -var db_deletion_protection=false
+# Cloud SQL refuses to be deleted while deletion protection is on, and
+# the bucket refuses to be deleted while it holds objects. Pass both variables together:
+# a second apply with only one of them turns the other guard back on.
+tofu apply -var db_deletion_protection=false -var bucket_force_destroy=true
 
-# The bucket refuses to be deleted while it holds objects.
-tofu apply -var bucket_force_destroy=true
-
-tofu destroy
+# Remove the ingress controller first so its load balancer does not outlive the network.
+tofu destroy -target=helm_release.ingress_nginx
+tofu destroy -var db_deletion_protection=false -var bucket_force_destroy=true
 ```
 
 If `destroy` hangs on the network, it is usually the private-services peering:

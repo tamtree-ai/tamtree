@@ -8,8 +8,8 @@ Add a connector, step or trigger for a REST service with one YAML file, which in
 ## What it is
 
 A declarative extension is one YAML file: a spec interpreted by a generic
-core runtime that already ships in the image. No Python, no wheel, no restart,
-no operator: it is data, so it installs at runtime through the ordinary
+core runtime that already ships in the image. It needs no Python package, restart or
+operator: it is data, so it installs at runtime through the ordinary
 template-import pipeline and works on Tamtree Cloud exactly as it works on a
 laptop.
 
@@ -53,14 +53,14 @@ spec:
 
 `params` is the **same `ParamField` vocabulary** a node manifest uses: see
 [Manifest and capabilities](manifest-and-capabilities.md#params-is-the-node-vocabulary-reused).
-One manifest shape across both tiers is what means the studio renders your form
-with no source-specific frontend code.
+Because both kinds share one manifest shape, the app draws your settings form
+with no frontend code written for your source.
 
 ### What `operation` can express
 
 | Block | Options |
 |---|---|
-| `auth` | `header`, `query`, `basic` (needs `password_field`), `bearer`: with `credential_field` naming which field of the bound credential to inject |
+| `auth` | `header`, `query`, `basic` (needs `password_field`), `bearer`. `credential_field` names which field of the connected credential to send |
 | `pagination` | `none`, `page`, `offset`, `cursor`. Each mode requires its parameter (`cursor` needs both `cursor_param` and `cursor_path`). `page_size` ≤ 1000, `max_pages` ≤ 50 |
 | `response` | `json`, `jsonl`, `csv`, `text`, `bytes`; `record_path` is a dot path and has no meaning for `text`/`bytes` |
 
@@ -110,8 +110,8 @@ an earlier answer:
 
 Pick a different project and the board list re-fetches; type in an unrelated
 field and it does not. `{param.x}` must name a declared param, checked when the
-spec is parsed like everywhere else. Pagination is capped at three pages: a list
-that long wants a searchable field, not more pages, and the response is capped
+spec is parsed like everywhere else. Pagination is capped at three pages (a list that long needs a searchable field
+instead), and the response is capped
 at 500 options. Records missing `value_key` or `label_key` are skipped and
 *counted*, and the count is shown, because a silently short list sends you
 looking in the wrong place. So does an empty one after a failed fetch, which is
@@ -152,7 +152,7 @@ Pagination is forced to one page, so testing a source configured for ten makes
 exactly one request. The URL goes through the same egress policy a real run
 does: a probe is a normal call, not a way around it, and a private-range address
 is refused here too. Samples are capped at five records and 16 KiB, with a
-trailing `"...truncated"` marker when the list was shortened: never silently.
+trailing `"...truncated"` marker when the list was shortened, so nothing is cut without notice.
 
 **Do this before you publish.** An extension whose `record_path` was never
 verified against a live response is the single most common thing that installs
@@ -161,7 +161,7 @@ cleanly and then does nothing, which is why a passing probe is the bar
 
 ## React to the vendor: a polling trigger
 
-An action node runs when a flow reaches it. A trigger starts the flow: and
+An action node runs when a flow reaches it. A trigger starts the flow, and
 for most integrations that is where the value is. Give a `Node` resource a
 `trigger` block instead of an `operation` and it lands on the palette as a
 trigger:
@@ -193,7 +193,7 @@ spec:
 required because the fallback (hashing the whole record) re-fires whenever any
 field changes, which is how a polling integration becomes a notification storm.
 
-`cursor` is the efficient half, not the correct half. Without it every check
+`cursor` only makes checks cheaper; it does not change which records you get. Without it every check
 re-fetches the same window and drops what it has seen, which is right but
 wasteful on a large feed. With `newest_seen`, the highest `record_field` seen so
 far is sent back as `request_param` on the next check, so the vendor returns less.
@@ -218,14 +218,13 @@ Four things are deliberately not expressible in v1:
 | Backfill | The first check always baselines. Making that conditional would turn a guarantee into "unless the package asked otherwise". |
 | REST hooks / subscribe-unsubscribe | Receiving a vendor callback safely needs an identity to point them at and a secret to verify with: that is not a field in a schema. |
 | Opaque server cursors | Their expiry and gap behaviour are vendor-specific; that is the code tier's job. |
-| Per-record transforms | Reshaping what fired is the flow's job. A trigger that also transformed would be two things. |
+| Per-record transforms | Reshaping what fired is the workflow's job, in the steps after the trigger. |
 
 Test a trigger's operation with the same **Test** button an action node has: it
 runs one page and shows you the records. It does not fire the trigger, so testing
 never starts a run.
 
-The platform side of triggers: activation, the trigger inbox, webhook responses
-,  is [Triggers](../../user-guide/starting/triggers.md).
+[Triggers](../../user-guide/starting/triggers.md) covers the platform side of triggers: turning them on, their status, and replying to webhooks.
 
 ## Install it
 
@@ -261,7 +260,7 @@ over the API, over git sync or in a re-imported package. The message names the
 installed version and the one to bump to.
 
 Two things this deliberately does *not* do. It does not auto-bump: a server that
-quietly renumbers your file legitimizes the exact silent mutation the rule exists
+renumbered your file without telling you would allow the exact silent mutation the rule exists
 to surface. And it does not treat formatting as change: comparison is over the
 validated spec, so reordering keys or writing out a default costs you nothing.
 
@@ -272,7 +271,7 @@ The full rule, including why going *down* is never allowed:
 
 A declarative extension may not shadow a code plugin of the same name: the install
 is refused with a 422 naming the plugin. Code wins because an operator-installed
-plugin is a more privileged, more deliberate act than a row of tenant data: but
+plugin is a more privileged, more deliberate act than a row of tenant data, but
 the clash is always surfaced, never silent.
 
 (Credential types are the deliberate exception: there a clash is an *error* for
@@ -282,7 +281,7 @@ filled in.)
 
 ## Outgrowing the tier
 
-A spec is the right home right up until it is not. Eject when you need something
+Eject when you need something
 the generic runtime does not carry:
 
 - it is not a REST call: a vendor SDK, a database wire protocol, S3;
@@ -290,7 +289,7 @@ the generic runtime does not carry:
 - the data needs work on the way through: reshaping, joining two calls,
   anything the response mapping cannot express.
 
-Inverted, that is n8n's one-sentence rule: if it is an HTTP request with config
+Put the other way round, as n8n does: if it is one HTTP request with settings
 in and records out, keep the spec, because a spec needs no release to change.
 
 ```sh
@@ -298,8 +297,8 @@ tamtree extension eject --family knowledge_sources --name acme-tickets \
   --file knowledge-sources/acme-tickets.yaml --out ./acme-tickets
 ```
 
-You get the same package `tamtree new plugin` scaffolds: same manifest, same
-entry point, same conformance suite: pre-filled: your `ExtensionManifest`
+You get the same package `tamtree new plugin` creates (the same manifest, entry
+point and contract tests), already filled in: your `ExtensionManifest`
 copied across with `tier` flipped to `code` and the version carried over, the
 `HttpOperationSpec` embedded as a module-level `SPEC`, and `fetch`/`execute`
 written out against it, including the record mapping spelled out in Python
@@ -309,33 +308,32 @@ rather than interpreted. Read it, then change it, and continue in
 `--file` reads the resource YAML; `--workspace <id>` reads an installed row.
 Both go through one renderer, so they cannot produce different packages.
 
-**The conversion is one-way.** Nothing reads the ejected Python back into a
+The conversion is one-way. Nothing reads the ejected Python back into a
 spec, and nothing will: round-tripping would mean the code has to stay
 expressible as a spec forever, which is the constraint you just left. Eject does
 not delete the resource either: installs that already resolve it keep working
 until you retire it deliberately (the generated `README.md` says how, and in
 what order).
 
-**The parity test is the safety net.** `tests/test_parity.py` freezes what the
+The parity test checks the result. `tests/test_parity.py` freezes what the
 *declarative* runtime produced for a sample record, computed at eject time by
 the runtime your extension was actually running under. That is what makes
-"behaviour-identical on day one" a checkable claim rather than a hope: keep it
+"behaviour-identical on day one" something you can check: keep it
 passing while you refactor, and change it deliberately when you change behaviour
 on purpose.
 
----
 
 ## A second code-tier example: in-process embeddings
 
 [`plugins/tamtree-embeddings-fastembed/`](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-embeddings-fastembed)
-is worth reading beside the Qdrant one, because it earns the code tier for a
+is worth reading beside the Qdrant plugin in [Code plugins](plugins.md), because it earns the code tier for a
 different reason and ends up simpler in every dimension.
 
 Qdrant needs code because it talks to a service in a shape the declarative HTTP
 runtime cannot express. This one needs code because there is nothing to talk
 to: the model is an ONNX graph loaded into the worker process. A declarative
 `ModelProfile` is a provider, a model name and an endpoint, and there is no
-endpoint, so the declarative tier is not slower here, it is simply unable.
+endpoint, so the declarative kind cannot express it.
 
 Three things it shows that Qdrant does not:
 
@@ -362,7 +360,6 @@ shape Qdrant uses and the reason a default install can boot with neither: an
 absent provider simply does not appear in the inventory, and the picker renders
 from the inventory.
 
----
 
 ## Prior art
 

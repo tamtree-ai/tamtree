@@ -102,7 +102,7 @@ implementation names must be unique across everything installed.
 !!! warning "Why the git URL?"
 
     Tamtree releases publish a **Docker image and a Helm chart**, not Python
-    wheels, so `pip install tamtree-plugin-sdk` from PyPI does not work yet.
+    wheels, so `pip install tamtree-plugin-sdk` from PyPI does not work yet (the SDK is on TestPyPI only).
     The git URL above is the current way to get the kit. When wheels are
     published, drop the `@ git+…` part; nothing else here changes.
 
@@ -118,8 +118,7 @@ drivers or Temporal. `tamtree-kernel` comes along automatically.
 uv run python -c "import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)"
 ```
 
-You should see a version number like `1.15.0`. Step 2 uses it, or rather,
-[deliberately does not](versioning.md#how-the-range-is-read).
+You should see the current contract version, `2.0.0`. Your manifest does not pin to it exactly: it states a range such as `^2.0` ([how the range is read](versioning.md#how-the-range-is-read)).
 
 ## Step 2: Scaffold, or write the three files
 
@@ -153,7 +152,7 @@ acme-tamtree-ext/
 !!! danger "The single most common mistake"
 
     `tamtree-plugin.toml` must sit inside your Python package folder, next to
-    `__init__.py`: *not* at the top level next to `pyproject.toml`. Tamtree
+    `__init__.py`, not at the top level next to `pyproject.toml`. Tamtree
     reads it as a package resource. Put it in the wrong place and your plugin is
     refused at startup with a manifest error.
 
@@ -244,8 +243,8 @@ like `>=2.0` fails to resolve from the default index.
 
 ## Step 3: Reach the platform through `registrar.host`
 
-Anything beyond pure computation: a credential, an HTTP client, the object
-store, the usage ledger: comes from `registrar.host`, on the `PluginRegistrar`
+Anything beyond pure computation (a credential, an HTTP client, the object
+store, the usage ledger) comes from `registrar.host`, on the `PluginRegistrar`
 your `register` function receives. This is the change that
 makes an extension useful without living inside `packages/server`.
 
@@ -272,7 +271,7 @@ def register(registrar: PluginRegistrar) -> None:
     )
 ```
 
-**Three quiet returns, and each is load-bearing.** `tamtree seed`, template
+Each of the three early returns matters. `tamtree seed`, template
 validation and local `tamtree run` build registries with no service behind them, and
 raising there breaks commands that never touch a vector store. An unset setting is
 the normal case for most installs. And an `ImportError` at boot is a worse failure
@@ -386,8 +385,7 @@ mkdir -p ~/tamtree-plugins
 ln -s ~/code/acme-tamtree-ext ~/tamtree-plugins/acme-tamtree-ext
 ```
 
-This folder is just a folder. Not a repo, not a package, no config file. Its
-only job is to hold one entry per plugin. The rules, exactly:
+It is a plain folder whose only job is to hold one entry per plugin. The rules, exactly:
 
 - Tamtree looks at the immediate subdirectories only: one level deep. A
   plugin nested two levels down is invisible.
@@ -402,8 +400,7 @@ loaded.
 
 `TAMTREE_DEV_PLUGINS_DIR` is a development-only feature: a production boot
 with it set refuses to start, and discovery is still gated by the
-`TAMTREE_PLUGINS_ALLOWED` allowlist. The dev path must not be a way
-around the allowlist.
+`TAMTREE_PLUGINS_ALLOWED` allowlist.
 
 ### Option A: Docker, no source checkout
 
@@ -424,8 +421,10 @@ docker build -f Dockerfile.dev -t tamtree:dev .
 docker run --rm -p 8000:8000 \
   -v ~/tamtree-plugins:/plugins \
   -e TAMTREE_DEV_PLUGINS_DIR=/plugins \
-  tamtree:dev api
+  tamtree:dev all
 ```
+
+`all` runs the API and the workers in one container, so both load your plugin (see [Why you need two processes](#why-you-need-two-processes)).
 
 Build the image once. From then on each code change costs a container
 restart, not a rebuild. Rebuild only when you move to a new Tamtree version.
@@ -501,8 +500,7 @@ where action = 'plugin.inventory' order by id desc limit 5;
 `make dev` starts the API with auto-reload, but it only watches the Tamtree
 folder: not your plugin folder. The worker has no auto-reload at all.
 
-**After every plugin edit, restart both processes.** Do not wait for a reload
-that will not come.
+After every plugin edit, restart both processes; nothing reloads your plugin for you.
 
 ## Step 6: Ship it
 

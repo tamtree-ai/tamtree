@@ -1,67 +1,41 @@
 # Infrastructure as code
 
-Four OpenTofu stacks take a fresh cloud account to a running Tamtree. Two build
-a single server; two build a managed Kubernetes cluster with managed backing
-services.
+Build a running Tamtree in a fresh cloud account with one of four OpenTofu stacks, then keep it upgraded and tear it down safely. Two stacks build a single server; two build a managed Kubernetes cluster with managed databases and storage.
 
-| Stack | Tier | Backing services |
+!!! info "Before you start"
+    For operators who manage infrastructure with OpenTofu or Terraform. You need a cloud account, its command-line tool signed in, a domain, and [OpenTofu](https://opentofu.org) installed. A single-server stack takes about 30 minutes; a Kubernetes stack about an hour, most of it waiting for the cloud.
+
+## Pick a stack
+
+| Stack | Runs on | Databases and storage |
 |---|---|---|
-| [`hetzner-single-vm`](#hetzner-single-vm) | One VM, Compose | All bundled |
-| [`do-single-vm`](#do-single-vm) | One VM, Compose | Optional managed Postgres, optional Spaces |
+| [`hetzner-single-vm`](#hetzner-single-vm) | One server, Docker Compose | All bundled on the server |
+| [`do-single-vm`](#do-single-vm) | One server, Docker Compose | Managed Postgres and Spaces, both optional |
 | [`aws-eks`](#aws-eks) | Kubernetes | RDS, ElastiCache, S3 |
 | [`gcp-gke`](#gcp-gke) | Kubernetes | Cloud SQL, Memorystore, GCS |
 
-Which tier you want is a sizing question, not a taste one —
-[sizing.md](../size-and-cost/sizing.md) has the bands. The short version: one server carries a
-team comfortably, and the Kubernetes tier starts paying for itself when you need
-more than one machine's worth of workers or cannot tolerate a single host being
-a single point of failure.
+Choose by size, using the bands in [Sizing](../size-and-cost/sizing.md). One server carries a team comfortably. Kubernetes starts to pay for itself when you need more workers than one machine holds, or when one machine being a single point of failure is unacceptable.
 
-## OpenTofu, not Terraform
+??? note "Why OpenTofu and not Terraform"
+    Terraform 1.6 and later is licensed BUSL-1.1, which Tamtree's licence policy forbids, and the licence audit fails on it. Terraform 1.5.7 and earlier is MPL-2.0 but no longer gets security patches. OpenTofu is MPL-2.0, maintained, and runs this HCL unchanged.
 
-The choice is forced rather than aesthetic. Terraform ≥ 1.6 is **BUSL-1.1**,
-which §18.3 names as forbidden and the licence audit fails on by marker;
-Terraform ≤ 1.5.7 is MPL-2.0 but end of life, so no security patches.
-**OpenTofu** is MPL-2.0, maintained, and a drop-in for the HCL here.
+    Every module declares `required_version >= 1.5`, so Terraform 1.5.x also runs these stacks if you already have it. The project tests with OpenTofu. [`deploy/tofu/README.md`](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md) gives the full reasoning, including why OpenTofu's own MPL-2.0 licence is acceptable: the policy covers libraries Tamtree links against, and OpenTofu is a separate tool an operator installs.
 
-Every module declares `required_version >= 1.5`, so Terraform 1.5.x also runs
-these stacks if that is what you already have. We test with OpenTofu.
-[`deploy/tofu/README.md`](https://github.com/checkolo/tamtree/blob/main/deploy/tofu/README.md)
-records the full reasoning, including the §18.3 clarification that made
-OpenTofu's own MPL-2.0 acceptable — it governs linked dependencies, not
-standalone tools an operator installs.
+## Keep the state file secret
 
-## Before anything else: state holds every secret
+The stacks generate the root key, the JWT secret, the database role passwords, the object storage credentials and the restic password, so a working install needs no secrets in your `.tfvars` file. Generated or supplied, every one of them is written to the OpenTofu state, in plain text.
 
-The stacks **generate** the root key, the JWT secret, the database role
-passwords, the object-store credentials and the restic password, so a working
-install needs no secret material in your `.tfvars`. Generated or supplied, all
-of it lands in **state, in cleartext**.
+!!! warning "Anyone who can read the state can read every credential"
+    - **Never commit `terraform.tfstate`.** `.gitignore` already excludes it; do not work around that.
+    - **Encrypt the state.** OpenTofu has built-in state encryption (`terraform { encryption { … } }`), or use a backend that encrypts.
+    - **Treat the state like a password vault,** and decide on purpose who can read the backend.
+    - **Save the root key somewhere else too:** `tofu output -raw root_key`. Without it, the credentials stored in a restored backup cannot be read. The same goes for the restic password on the single-server stacks.
 
-So:
+The single-server stacks have one more exposure. Secrets reach the server as cloud-init user data, which most providers keep readable from the instance metadata service for the life of the server. Anything on that server that can reach `169.254.169.254` can read your root key. If that is not acceptable, use a Kubernetes stack with a real secret manager and `secrets.existingSecret`.
 
-- **Never commit `terraform.tfstate`.** `.gitignore` covers it; do not work
-  around that.
-- **Encrypt state at rest** — OpenTofu has built-in state encryption
-  (`terraform { encryption { … } }`), or use a backend that encrypts.
-- **Treat the state file like a password vault**, because that is what it is,
-  and decide deliberately who can read the backend. Read access to state is
-  read access to every credential the deployment has.
-- **Save the root key somewhere else as well**: `tofu output -raw root_key`.
-  Without it, a restored backup's stored credentials are unreadable. The same
-  goes for the restic password on the single-VM stacks.
+## Sign in to your provider
 
-The single-VM stacks have a second exposure worth knowing: secrets reach the
-server as **cloud-init user-data**, which most providers keep retrievable from
-the instance metadata service for the life of the server. Anything that can
-reach `169.254.169.254` from that box can read your root key. If that is not
-acceptable, use the Kubernetes tier with a real secret manager and
-`secrets.existingSecret`.
-
-## Authentication: never in a tfvars file
-
-No stack takes a credential as a variable you are expected to fill in. Each uses
-whatever your CLI already has:
+No stack asks you to put a credential in a variable. Each uses whatever your command-line tool is already signed in with:
 
 ```sh
 # Hetzner
@@ -78,13 +52,13 @@ aws sso login --profile my-profile
 gcloud auth application-default login
 ```
 
-A token in a file is a token in a backup, in a screen share, and eventually in a
-repository. `.gitignore` excludes `*.tfvars` for that reason, with
-`*.tfvars.example` as the tracked exception.
+A token saved in a file ends up in backups, in screen shares and, sooner or later, in a repository. That is why `.gitignore` excludes `*.tfvars`, keeping only `*.tfvars.example` in Git.
 
----
+## The single-server stacks
 
-## `hetzner-single-vm`
+[Provisioning on a cloud provider](cloud-providers.md) walks through both of these, including DNS, backups and the DigitalOcean options. This section lists what each one builds.
+
+### `hetzner-single-vm`
 
 ```sh
 cd deploy/tofu/stacks/hetzner-single-vm
@@ -93,19 +67,16 @@ export HCLOUD_TOKEN=...
 tofu init && tofu plan && tofu apply
 ```
 
-**Creates:** a `cpx31` server (4 vCPU / 8 GB — the *team* band), a 40 GB volume
-mounted at `/var/lib/docker` so images and the database do not share the root
-disk, a cloud firewall, and a first boot that clones the repo, generates every
-secret, and brings up the production Compose stack behind Caddy.
+It creates:
 
-The volume carries `prevent_destroy`: rebuilding the server must not be the same
-action as destroying the database.
+- a `cpx31` server, with 4 vCPU and 8 GB (the team size);
+- a 40 GB volume mounted at `/var/lib/docker`, so images and the database do not share the root disk, protected with `prevent_destroy` so rebuilding the server never deletes the database;
+- a cloud firewall;
+- a first boot that clones the repository, generates every secret, and starts the production Compose setup behind Caddy.
 
-**DNS is yours.** The stack emits the records to create and does not manage
-them. Point DNS at the server as soon as you have the IP — Caddy requests a
-certificate on startup, and until the name resolves it retries with backoff.
+The stack does not manage DNS. It prints the records to create. Point DNS at the server as soon as you have its IP address: Caddy asks for a certificate when it starts, and retries, waiting longer each time, until the name resolves.
 
-## `do-single-vm`
+### `do-single-vm`
 
 ```sh
 cd deploy/tofu/stacks/do-single-vm
@@ -114,19 +85,27 @@ export DIGITALOCEAN_TOKEN=...
 tofu init && tofu plan && tofu apply
 ```
 
-Same shape, plus two toggles the Hetzner stack does not have.
+It builds the same kind of server, with two extra settings:
 
-**`use_managed_pg`** replaces the Postgres container with a managed cluster —
-and takes **Temporal's two databases with it**, because they cannot be split
-across instances on this tier. The bundled Postgres leaves the stack entirely.
+- **`use_managed_pg`** replaces the Postgres container with a managed cluster. Temporal's two databases move with it, because on this tier they cannot sit on a separate instance, and the bundled Postgres is removed from the server.
+- **`use_spaces_backup`** creates a private Spaces bucket with versioning turned on and sends restic backups to it. Spaces keys are separate from the API token; create them under **API → Spaces Keys**.
 
-**`use_spaces_backup`** creates a private, versioned Spaces bucket and points
-restic at it. Spaces keys are separate from the API token (API → Spaces Keys).
+It uses a reserved IP address, which you can create and point DNS at before the server exists. On Hetzner the address exists only after `apply`.
 
-It uses a **reserved IP**, which you can create and point DNS at ahead of time —
-unlike Hetzner, where the address only exists after apply.
+## The Kubernetes stacks
 
-## `aws-eks`
+Each Kubernetes stack builds the cluster and its managed services, then installs the [Helm chart](kubernetes.md) into it, already connected.
+
+```mermaid
+flowchart LR
+    T["tofu apply"] --> N["Network"]
+    N --> C["Kubernetes cluster"]
+    N --> M[("Managed Postgres,<br/>Redis, object storage")]
+    C --> H["Helm chart<br/>(skip with deploy_app = false)"]
+    M -. "addresses and credentials" .-> H
+```
+
+### `aws-eks`
 
 ```sh
 cd deploy/tofu/stacks/aws-eks
@@ -135,16 +114,18 @@ export AWS_PROFILE=my-profile
 tofu init && tofu plan && tofu apply
 ```
 
-**Creates:** a VPC across 2 AZs with one NAT gateway and an S3 gateway endpoint,
-an EKS cluster with one **Graviton (arm64)** managed node group, RDS PostgreSQL
-16, ElastiCache Redis, a private S3 bucket, ingress-nginx behind an NLB, KEDA,
-and the chart from GHCR. cert-manager and external-dns are opt-in.
+It creates:
 
-**The object store uses no credential at all.** The app assumes an IAM role
-through the cluster's OIDC provider (IRSA), bound to exactly one Kubernetes
-ServiceAccount. There is no access key to leak or rotate.
+- a VPC across two availability zones, with one NAT gateway and an S3 gateway endpoint;
+- an EKS cluster with one managed node group on Graviton (arm64) machines;
+- RDS PostgreSQL 16, ElastiCache Redis and a private S3 bucket;
+- ingress-nginx behind a Network Load Balancer, KEDA, and the Tamtree chart from GHCR.
 
-## `gcp-gke`
+cert-manager and external-dns are off by default; turn them on with `install_cert_manager` and `install_external_dns`.
+
+The object storage needs no stored credential. The app takes on an IAM role through the cluster's OIDC provider (IRSA), and that role is bound to exactly one Kubernetes service account. There is no access key to leak or rotate.
+
+### `gcp-gke`
 
 ```sh
 gcloud services enable container.googleapis.com sqladmin.googleapis.com \
@@ -157,32 +138,20 @@ gcloud auth application-default login
 tofu init && tofu plan && tofu apply
 ```
 
-**Creates:** a VPC with pod/service secondary ranges and Cloud NAT, a GKE
-cluster (zonal by default) with private nodes and Workload Identity, Cloud SQL
-PostgreSQL 16 on a private IP, Memorystore Redis, a GCS bucket, ingress-nginx,
-KEDA, and the chart.
+It creates:
 
-**Zonal by default is a cost decision.** GKE's cluster fee is $0.10/hour flat
-whatever the topology, but its free tier — $74.40/month in credits per billing
-account — applies to **zonal and Autopilot clusters only**. A regional cluster
-pays the full ~$73/month that a first zonal cluster does not, *and* multiplies
-`node_count` by the region's zone count. [costs.md](../size-and-cost/costs.md) prices both.
+- a VPC with secondary ranges for pods and services, and Cloud NAT;
+- a GKE cluster in one zone by default, with private nodes and Workload Identity;
+- Cloud SQL PostgreSQL 16 on a private IP, Memorystore Redis and a GCS bucket;
+- ingress-nginx, KEDA, and the Tamtree chart.
 
-**The object store here does use a key, and that is not an inconsistency.**
-Tamtree's object store speaks S3 — `boto3` is the only client in the tree — so
-GCS is reached over its S3-compatible XML API, which authenticates with HMAC
-keys. Workload Identity issues OAuth tokens that boto3 cannot present. The stack
-creates one HMAC key scoped to a single bucket and says so in its outputs.
-Workload Identity is still enabled and bound, because everything else you add
-later will want it and turning it on afterwards means recreating node pools.
-[deployment-review.md §31](../../contributing/ship-it/deployment-review.md) has the full account.
+**One zone by default, to save money.** GKE charges a flat $0.10 an hour per cluster whatever its layout. Its free tier, $74.40 a month in credits per billing account, covers zonal and Autopilot clusters only. A regional cluster (`regional = true`) therefore pays the full fee of about $73 a month that a first zonal cluster does not, and also multiplies `node_count` by the number of zones in the region. [What it costs](../size-and-cost/costs.md) prices both.
 
-### The two-step first apply
+**The object storage here uses a key.** Tamtree talks to object storage over the S3 protocol, with `boto3` as its only client. GCS is reached through its S3-compatible XML API, which accepts HMAC keys, and Workload Identity issues OAuth tokens that `boto3` cannot send. The stack creates one HMAC key limited to a single bucket and says so in its outputs. Workload Identity is still turned on and bound, because other services you add later will want it, and turning it on afterwards means recreating the node pools. Finding 31 in [Deployment review](../../contributing/ship-it/deployment-review.md) has the details.
 
-Both Kubernetes stacks build a cluster **and** install into it, so the Kubernetes
-and Helm providers are configured from the cluster's own outputs — which are
-unknown on a first apply. If OpenTofu refuses with an unknown-provider-
-configuration error:
+### The first apply may take two steps
+
+OpenTofu sets up the Kubernetes and Helm providers from the cluster's own outputs, and on a first apply those outputs do not exist yet. If OpenTofu stops with an error about an unknown provider configuration, build the cluster first, then everything else:
 
 ```sh
 tofu apply -target=module.eks                    # aws-eks
@@ -190,49 +159,30 @@ tofu apply -target=google_container_cluster.this # gcp-gke
 tofu apply
 ```
 
-This is a known shape of the problem rather than a bug in these stacks. It is
-also why `deploy_app` exists: set it false to build infrastructure only, which
-is what you want if Argo CD or Flux owns your workloads.
+This is a known limit of building a cluster and installing into it in one stack. It is also why `deploy_app` exists: set it to `false` to build only the infrastructure, which is what you want when Argo CD or Flux manages your workloads.
 
-## Temporal
+### Choose how Temporal runs
 
 Both Kubernetes stacks take a `temporal_mode`:
 
 | Mode | What runs | Use it for |
 |---|---|---|
-| `self_hosted` *(default)* | The official Temporal chart, state on the stack's managed Postgres | Everything real |
-| `bundled` | The application chart's single-container auto-setup | An afternoon's evaluation |
-| `cloud` | **Refused at plan time** | Nothing, yet |
+| `self_hosted` (default) | The official Temporal chart, keeping its data on the stack's managed Postgres | Any real use |
+| `bundled` | The Tamtree chart's single-container Temporal | An afternoon's evaluation |
+| `cloud` | Refused when you run `plan` | Nothing yet |
 
-**Why `cloud` is refused.** Temporal Cloud requires mTLS or an API key on every
-client connection. The application's Temporal client accepts neither — it
-connects with an address, a namespace and a data converter, and no setting
-supplies a credential. Wiring the address up anyway would build a cluster that
-looks healthy and whose every worker fails to connect, with a failure that reads
-as a network problem. The stacks refuse the mode instead, so you find out in a
-five-minute plan rather than after an apply. Lifting this needs a change in the
-application.
+`cloud` is refused because Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither: it connects with an address, a namespace and a data converter, and no setting passes a credential. A cluster built that way would look healthy while every worker failed to connect, and the failure would look like a network problem. Refusing at `plan` time tells you in five minutes. Supporting Temporal Cloud needs a change in Tamtree itself.
 
-**`self_hosted` puts two databases on your managed instance.** They are
-Temporal's own — `temporal` and `temporal_visibility` — with schemas Temporal
-creates and migrates. This matters more than their size suggests: Temporal's
-database grows **faster than the application's own** (5.76 MB per 1 000 runs,
-measured in [sizing.md](../size-and-cost/sizing.md)). A backup that dumps only `tamtree` is not
-backing up your run history. See [backup-restore.md](../keep-it-running/backup-restore.md).
+`self_hosted` puts two more databases on your managed Postgres, `temporal` and `temporal_visibility`. Temporal creates and migrates their schemas. They grow faster than Tamtree's own database (5.76 MB per 1,000 runs, measured in [Sizing](../size-and-cost/sizing.md)), so a backup that dumps only `tamtree` does not include your run history. See [Backup and restore](../keep-it-running/backup-restore.md).
 
-One more thing that cannot be undone: `temporal_num_history_shards` is fixed at
-creation. Changing it on a live cluster corrupts task routing, and the only
-migration is a new cluster and a replay. The default of 512 is right for
-anything these stacks size.
+!!! warning "Choose the shard count once"
+    `temporal_num_history_shards` is fixed when the cluster is created. Changing it on a live cluster breaks task routing, and the only way out is a new cluster and a replay. The default, 512, suits every size these stacks build.
 
-## State backends
+## Store the state remotely
 
-The stacks ship **no backend block**, so state is local by default. That is
-deliberate — a first apply should not require you to have provisioned a bucket
-first — and it is not where to leave it for anything you care about.
+The stacks ship with no backend block, so state stays on your machine by default. That keeps the first apply simple, since you do not need a bucket before you start, but move it before you rely on the deployment.
 
-An S3-compatible backend, which works against AWS S3, Cloudflare R2, MinIO,
-Hetzner Object Storage and the rest:
+An S3-compatible backend works with AWS S3, Cloudflare R2, MinIO, Hetzner Object Storage and others:
 
 ```hcl
 terraform {
@@ -261,19 +211,15 @@ terraform {
 }
 ```
 
-Enable **versioning** on the bucket. State corruption is recoverable if you kept
-the previous version and unrecoverable if you did not. Enable **encryption**,
-and restrict read access — see the secrets section above for why that is a
-security boundary rather than housekeeping.
+On the state bucket:
 
-Use a distinct `key`/`prefix` per stack. Two stacks sharing one state file will
-each plan to destroy the other's resources.
+- **Turn on versioning.** A corrupted state can be recovered if you kept the previous version, and cannot if you did not.
+- **Turn on encryption and limit who can read it.** As [Keep the state file secret](#keep-the-state-file-secret) explains, reading the state means reading every credential.
+- **Give each stack its own `key` or `prefix`.** Two stacks sharing one state file will each plan to destroy the other's resources.
 
 ## Lockfiles
 
-`.terraform.lock.hcl` is committed per stack. It pins provider versions *and
-their checksums*, so `init` on another machine resolves to the same providers
-rather than to whatever is current. Regenerate deliberately:
+Each stack commits its `.terraform.lock.hcl`. It pins provider versions and their checksums, so `init` on another machine gets exactly the same providers. Update it on purpose:
 
 ```sh
 tofu init -upgrade                              # your platform only
@@ -282,14 +228,11 @@ tofu providers lock -platform=darwin_arm64 \
                     -platform=linux_arm64       # every platform your team uses
 ```
 
-The multi-platform form matters on mixed teams: a lockfile generated on one
-architecture makes `init` fail on another, and it reads as a broken lockfile
-rather than an incomplete one.
+Use the second form on a team with mixed machines. A lockfile made on one architecture makes `init` fail on another, and the error looks like a broken lockfile when it is only an incomplete one.
 
-## Upgrading
+## Upgrade
 
-An upgrade is a version variable and a plan. Nothing here needs a special
-procedure — which is the point of pinning everything in the first place.
+An upgrade is a change to a version variable, then a plan and an apply. Because everything is pinned, there is no special procedure.
 
 ```sh
 # Application: chart and image move together on a release.
@@ -297,27 +240,27 @@ tofu plan -var chart_version=0.2.0 -var image_tag=v0.2.0
 tofu apply -var chart_version=0.2.0 -var image_tag=v0.2.0
 ```
 
-**Read the plan.** Some changes replace rather than update, and on the data
-resources that matters:
+Read the plan before you apply. Some changes replace a resource instead of updating it, and for the databases that matters:
 
-| Change | What it does |
+| Change | What happens |
 |---|---|
-| `chart_version`, `image_tag` | Rolling update. Migrations and `provision-roles` run as chart hooks. |
-| `kubernetes_version` | Control plane, then nodes. Do it one minor at a time. |
-| `postgres_version` major | **In-place major upgrade or replacement** — take a snapshot first. |
-| `node_machine_type` / `node_instance_types` | Replaces the node pool. Pods reschedule; PodDisruptionBudgets keep it orderly. |
-| `temporal_num_history_shards` | **Do not.** See above. |
-| `vpc_cidr`, subnet ranges | Replaces the network, and everything in it. |
+| `chart_version`, `image_tag` | A rolling update. Migrations and `provision-roles` run as chart hooks. |
+| `kubernetes_version` | The control plane, then the nodes. Move one minor version at a time. |
+| `postgres_version`, major | An in-place major upgrade or a replacement. **Take a snapshot first.** |
+| `node_machine_type` / `node_instance_types` | Replaces the node pool. Pods move to the new nodes; PodDisruptionBudgets keep it orderly. |
+| `temporal_num_history_shards` | **Do not change it.** See [Choose how Temporal runs](#choose-how-temporal-runs). |
+| `vpc_cidr`, subnet ranges | Replaces the network and everything in it. |
 
-The application's own upgrade ordering — migrations before `provision-roles`
-before serving traffic — is the chart's job and happens inside the release.
-[kubernetes.md](kubernetes.md) covers it.
+The chart handles Tamtree's own order inside the release: migrations, then `provision-roles`, then serving traffic. [Running on Kubernetes](kubernetes.md) covers it.
 
-## Teardown
+## Tear down
 
-Neither Kubernetes stack destroys on the first attempt, deliberately. The two
-guards exist because the alternative is a stack where a mistyped workspace name
-deletes a production database.
+Neither Kubernetes stack can be destroyed in one step. Two guards stop it, so that a mistyped workspace name cannot delete a production database:
+
+- `db_deletion_protection` (on by default) refuses to delete the database;
+- `bucket_force_destroy` (off by default) stops OpenTofu from emptying the object storage bucket, so destroying a bucket with files in it fails.
+
+Turn both off, then destroy:
 
 ```sh
 # aws-eks
@@ -331,28 +274,24 @@ tofu apply -var bucket_force_destroy=true
 tofu destroy
 ```
 
-Two things commonly outlive a destroy:
+Two things often survive a destroy:
 
-- **A load balancer**, if the Service that created it was removed after the
-  network it depended on. Delete the `ingress-nginx` release first.
-- **On GCP, the private-services peering**, which cannot release its reserved
-  range until the Cloud SQL instance is actually gone.
+- **A load balancer,** if the Service that created it was removed after the network it depended on. Delete the `ingress-nginx` release first.
+- **On GCP, the private services peering,** which cannot release its reserved range until the Cloud SQL instance is fully gone.
 
-On the single-VM stacks, the Hetzner volume's `prevent_destroy` will stop a
-destroy until you remove it — which is the guard working, not a problem.
+On Hetzner, the volume's `prevent_destroy` stops a destroy until you remove it from the configuration. That is the guard doing its job.
 
 ## What CI checks, and what it cannot
 
-CI runs `tofu fmt -check`, `init -backend=false`, `validate` and `tflint` across
-every module and stack, and renders the chart values each Kubernetes stack
-generates against the real chart. It holds **no cloud credentials, ever** —
-`plan` and `apply` are yours, against your own account.
+CI runs `tofu fmt -check`, `init -backend=false`, `validate` and `tflint` on every module and stack, and renders the chart values each Kubernetes stack produces against the real chart. CI never holds cloud credentials, so `plan` and `apply` are yours to run, in your own account.
 
-That is a real limit, and it is worth stating rather than implying. Validation
-proves the configuration is internally consistent and that every argument and
-module input exists. It cannot prove that an instance class is offered in your
-region, that an API is enabled, that a quota allows the node pool, or that a
-provider's behaviour matches its schema. **Those surface at `plan`** — so run one
-and read it before you apply.
+Validation proves the configuration is consistent and that every argument and module input exists. It cannot prove that a machine type is offered in your region, that an API is turned on, that your quota allows the node pool, or that a provider behaves the way its schema says. Those problems appear at `plan`, so run one and read it before you apply.
 
-No stack in this repository has been applied against a live cloud API.
+!!! warning "Not yet applied against a real cloud"
+    No stack in this repository has been applied against a live cloud API. Read your first `plan` with that in mind.
+
+## Next
+
+- [Running on Kubernetes](kubernetes.md), for the chart these stacks install
+- [What it costs](../size-and-cost/costs.md), for the monthly price of each stack
+- [Backup and restore](../keep-it-running/backup-restore.md)

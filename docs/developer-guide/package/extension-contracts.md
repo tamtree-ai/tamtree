@@ -63,8 +63,8 @@ Two groups carry no extension family and are not in the table:
 - `tamtree.model_providers` is reserved for Tamtree's own model support, and is refused if you use it.
   Chat models are served by a `ModelProfile` over LiteLLM, and no in-process case
   for a chat model exists. `tamtree.embedding_providers` and `tamtree.rerankers`
-  are the two families that *do* have one: a bundled ONNX model, a local runtime
- , which is why they exist and this does not.
+  are the two families that *do* have one (a bundled ONNX model, a local runtime),
+which is why they exist and this does not.
 
 **Triggers are the one family stated only in the prose matrix.** A trigger is a
 `NodeManifest.kind`, not an entry-point group, so it has no row here. Its
@@ -267,8 +267,8 @@ def register(registrar: PluginRegistrar) -> None:
 Test it without a registry: pass `tamtree_plugin_sdk.testing.RecordingRegistrar()`
 and assert on `registrar.get(group, name)`.
 
-**Always handle `host is None`.** Ephemeral registries: `tamtree seed`, template
-validation, local `tamtree run`: have no service behind them.
+**Always handle `host is None`.** Temporary registries (`tamtree seed`, template
+validation, local `tamtree run`) have no service behind them.
 
 | Call | Notes |
 |---|---|

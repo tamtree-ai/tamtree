@@ -101,6 +101,10 @@ class _AwsRoleCredentialHook(CustomLogger):
                     " will not sign it"
                 )
             return None
+        if not _is_bedrock(kwargs):
+            # AWS keys go to AWS only; the model API never pairs a role with
+            # another provider, so this is a bug, not a setting.
+            raise AwsRoleCredentialError("only a Bedrock model can sign in through an AWS role")
         if _source is None:
             raise AwsRoleCredentialError(
                 "this Bedrock model signs in through an AWS role, but nothing in this"

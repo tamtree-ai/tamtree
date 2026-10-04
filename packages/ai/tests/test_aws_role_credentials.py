@@ -250,3 +250,14 @@ def test_the_sync_path_refuses_a_role_backed_profile(source: list[Any], signed: 
     with pytest.raises(AwsRoleCredentialError, match="async-only"):
         next(iter(chat.stream("hi")))
     assert signed.credentials is None
+
+
+async def test_a_role_on_another_provider_is_refused(source: list[Any], signed: _Signed) -> None:
+    with pytest.raises(AwsRoleCredentialError, match="only a Bedrock model"):
+        await litellm.acompletion(
+            model="openai/gpt-5",
+            messages=[{"role": "user", "content": "hi"}],
+            api_key="sk-test",
+            **{ROLE_REFERENCE: _ROLE.model_dump()},
+        )
+    assert source == []

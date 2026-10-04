@@ -9,22 +9,123 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_ai.aws_role_credentials import AwsRoleReference, register_aws_role_source
 
 # `tamtree_ai.models` is the litellm-only Router layer (no langchain), so
 # importing it here does not drag the harness stack into the server import
 # graph (§20.2 rule 3) — the same layer `models_api` already imports.
 from tamtree_ai.models import ModelProfile, test_connection
+from tamtree_plugin_sdk import AwsCredentials, NodeConfigurationError, StepExecutionError
 
 from tamtree_server.credential_types import aws_credential_params
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
-__all__ = ["PostgresModelResolver"]
+__all__ = ["MODELS_SESSION_NAME", "PostgresModelResolver", "bedrock_role_keys"]
+
+#: What a Bedrock model's role session is called in the customer's CloudTrail.
+MODELS_SESSION_NAME = "tamtree-models"
+
+#: STS answers that a retry can fix. `aws_identity` reports every STS failure
+#: as `IdentityUnavailable`, so the cause underneath is what tells them apart.
+_TRANSIENT_STS_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "RequestLimitExceeded",
+        "ServiceUnavailable",
+        "InternalFailure",
+        "InternalError",
+        "RequestTimeout",
+        "RequestTimeoutException",
+    }
+)
+
+
+def _is_transient(error: BaseException) -> bool:
+    from botocore.exceptions import (  # type: ignore[import-untyped]
+        ClientError,
+        ConnectionClosedError,
+        ConnectTimeoutError,
+        EndpointConnectionError,
+        ReadTimeoutError,
+    )
+
+    cause = error.__cause__
+    if isinstance(cause, ClientError):
+        return cause.response.get("Error", {}).get("Code", "") in _TRANSIENT_STS_CODES
+    return isinstance(
+        cause,
+        ConnectionClosedError | ConnectTimeoutError | EndpointConnectionError | ReadTimeoutError,
+    )
+
+
+async def bedrock_role_keys(reference: AwsRoleReference, region: str) -> AwsCredentials:
+    """Keys for a role-backed Bedrock call (the hook in `aws_role_credentials`
+    asks on every call; `aws_identity` caches them for ~12 minutes).
+
+    Its failures are classified here, at the boundary, the way a Cloud Function
+    step's are: a role Tamtree cannot assume (trust policy, External ID, no AWS
+    identity to assume from, a role in Tamtree's own account) is a
+    `NodeConfigurationError` that is never retried; STS throttling or an
+    unreachable endpoint is a `StepExecutionError`, and the step's retry
+    setting decides. Either reaches the step as the cascade's last error."""
+    from tamtree_nodes.functions.aws_identity import aws_credentials_for
+    from tamtree_plugin_sdk import FunctionTrustError, IdentityUnavailable
+
+    fields = {"role_arn": reference.role_arn, "external_id": reference.external_id}
+    try:
+        return await aws_credentials_for(
+            "aws_role", fields, region=region, session_name=MODELS_SESSION_NAME, purpose="models"
+        )
+    except FunctionTrustError as error:
+        raise NodeConfigurationError(f"Bedrock: {error} It needs {error.missing}.") from error
+    except IdentityUnavailable as error:
+        if _is_transient(error):
+            raise StepExecutionError(
+                f"Bedrock: AWS could not issue keys just now: {error}."
+            ) from error
+        raise NodeConfigurationError(
+            f"Bedrock: the AWS role connection cannot be used: {error}."
+        ) from error
+
+
+def _register_bedrock_role_source() -> None:
+    # The resolver is the only thing that puts a role reference on a profile,
+    # so a process that has one can also turn it into keys: api, worker, and
+    # any CLI command that resolves models alike.
+    register_aws_role_source(bedrock_role_keys)
+
+
+def _profile_credential(
+    credential_type: str | None, credential_id: Any, decrypted: str, params: dict[str, Any]
+) -> tuple[str | None, dict[str, str], AwsRoleReference | None]:
+    """A decrypted credential as the model layer takes it: a bearer key, SigV4
+    params, or (for an `aws_role` connection) a role reference — never keys,
+    which the hook fetches per call. A role connection's default region fills
+    in only when the model names none of its own, since the connection is
+    shared and the region is the model's."""
+    if credential_type == "aws_sigv4":
+        # AWS keys ride in `credential_params` (merged into the LiteLLM call),
+        # not as a bearer `api_key`. Reserved AssumeRole fields are dropped.
+        return None, aws_credential_params(json.loads(decrypted)), None
+    if credential_type == "aws_role":
+        fields = json.loads(decrypted)
+        if not params.get("aws_region_name") and str(fields.get("region") or "").strip():
+            params["aws_region_name"] = str(fields["region"]).strip()
+        reference = AwsRoleReference(
+            connection_id=str(credential_id),
+            role_arn=str(fields.get("role_arn") or "").strip(),
+            external_id=str(fields.get("external_id") or "").strip(),
+        )
+        return None, {}, reference
+    return decrypted, {}, None
 
 
 class PostgresModelResolver:
     def __init__(self, db: AsyncEngine, crypto: EnvelopeCrypto) -> None:
         self._db = db
         self._crypto = crypto
+        _register_bedrock_role_source()
 
     async def resolve_profile(
         self, workspace_id: str, name: str | None = None
@@ -50,8 +151,10 @@ class PostgresModelResolver:
             ).first()
             if row is None:
                 return None
+            params = dict(row.params or {})
             api_key = None
             credential_params: dict[str, str] = {}
+            aws_role = None
             if row.data_enc is not None:
                 decrypted = await self._crypto.decrypt(
                     conn,
@@ -59,21 +162,18 @@ class PostgresModelResolver:
                     row.data_enc,
                     aad=credential_aad(workspace_id, str(row.credential_id)),
                 )
-                if row.credential_type == "aws_sigv4":
-                    # AWS keys ride in `credential_params` (merged into the
-                    # LiteLLM call), not as a bearer `api_key`. Reserved
-                    # AssumeRole fields are dropped here — ignored in v1.
-                    credential_params = aws_credential_params(json.loads(decrypted))
-                else:
-                    api_key = decrypted
+                api_key, credential_params, aws_role = _profile_credential(
+                    row.credential_type, row.credential_id, decrypted, params
+                )
         return {
             "id": str(row.id),
             "name": row.name,
             "provider": row.provider,
             "model": row.model,
-            "params": row.params or {},
+            "params": params,
             "api_key": api_key,
             "credential_params": credential_params,
+            "aws_role": aws_role.model_dump() if aws_role is not None else None,
             "is_default": row.is_default,
             # P5.1: carried so a *caller* can branch on what the profile is for.
             # P5.2 is the first: a rerank profile reaches a rerank endpoint, a
@@ -106,8 +206,10 @@ class PostgresModelResolver:
             ).first()
             if row is None:
                 return {"ok": False, "message": "model profile not found", "latency_ms": 0}
+            params = dict(row.params or {})
             api_key = None
             credential_params: dict[str, str] = {}
+            aws_role = None
             if row.data_enc is not None:
                 decrypted = await self._crypto.decrypt(
                     conn,
@@ -115,18 +217,18 @@ class PostgresModelResolver:
                     row.data_enc,
                     aad=credential_aad(workspace_id, str(row.credential_id)),
                 )
-                if row.credential_type == "aws_sigv4":
-                    credential_params = aws_credential_params(json.loads(decrypted))
-                else:
-                    api_key = decrypted
+                api_key, credential_params, aws_role = _profile_credential(
+                    row.credential_type, row.credential_id, decrypted, params
+                )
         profile = ModelProfile(
             id=str(row.id),
             name=row.name,
             provider=row.provider,
             model=row.model,
-            params=row.params or {},
+            params=params,
             api_key=api_key,
             credential_params=credential_params,
+            aws_role=aws_role,
             is_default=row.is_default,
             # P5.1: the probe's *shape* comes from the profile — an embedding
             # model answered with a chat completion fails every time, for a

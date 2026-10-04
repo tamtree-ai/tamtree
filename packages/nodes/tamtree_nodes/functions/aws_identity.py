@@ -7,8 +7,11 @@ role's trust policy names both Tamtree's principal and that one ExternalId, so
 a second connection pointing at the same role cannot use it (the confused-deputy
 guard AWS documents for exactly this shape).
 
-Keys are cached per (role, ExternalId, region) until 80 % of their lifetime, in
-worker memory only: one AssumeRole per role per ~12 minutes, not one per call.
+Keys are cached per (role, ExternalId, region, purpose) until 80 % of their
+lifetime, in worker memory only: one AssumeRole per role per ~12 minutes, not
+one per call. The purpose keeps a connection shared by Cloud Functions and
+Bedrock models in two sessions, so CloudTrail names each by what it is for
+(the session name is fixed at the AssumeRole, and the cache ignores it).
 """
 
 import asyncio
@@ -38,7 +41,7 @@ __all__ = [
 _SESSION_S = 900
 _REFRESH_AT = 0.8
 
-_cache: dict[tuple[str, str, str], tuple[float, AwsCredentials]] = {}
+_cache: dict[tuple[str, str, str, str], tuple[float, AwsCredentials]] = {}
 _lock = threading.Lock()
 
 
@@ -50,9 +53,9 @@ def clear_cache() -> None:
 
 
 async def assume_role(
-    *, role_arn: str, external_id: str, region: str, session_name: str
+    *, role_arn: str, external_id: str, region: str, session_name: str, purpose: str = "functions"
 ) -> AwsCredentials:
-    key = (role_arn, external_id, region)
+    key = (role_arn, external_id, region, purpose)
     now = time.monotonic()
     with _lock:
         hit = _cache.get(key)
@@ -149,11 +152,17 @@ def _assumed_arn(role_arn: str, external_id: str, region: str, session_name: str
 
 
 async def aws_credentials_for(
-    credential_type: str, fields: Mapping[str, str], *, region: str, session_name: str
+    credential_type: str,
+    fields: Mapping[str, str],
+    *,
+    region: str,
+    session_name: str,
+    purpose: str = "functions",
 ) -> AwsCredentials:
     """Keys for one region from one connection — the node's and the server's
     single answer: an assumed role on `aws_role`, the stored keys on
-    `aws_sigv4`."""
+    `aws_sigv4`. `purpose` separates cached role sessions (`functions`,
+    `models`)."""
     if credential_type == "aws_role":
         role_arn = fields.get("role_arn", "").strip()
         external_id = fields.get("external_id", "").strip()
@@ -163,7 +172,11 @@ async def aws_credentials_for(
             raise IdentityUnavailable("this AWS role connection has no External ID")
         await refuse_own_account(role_arn)
         return await assume_role(
-            role_arn=role_arn, external_id=external_id, region=region, session_name=session_name
+            role_arn=role_arn,
+            external_id=external_id,
+            region=region,
+            session_name=session_name,
+            purpose=purpose,
         )
     if credential_type == "aws_sigv4":
         key_id = fields.get("aws_access_key_id", "").strip()

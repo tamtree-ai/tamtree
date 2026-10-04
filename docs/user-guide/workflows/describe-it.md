@@ -1,100 +1,90 @@
-# Building a workflow by describing it
+# Build a workflow by describing it
 
-The **Composer** is the chat panel on the right of the workflow editor. Describe the change you
-want — "fetch this feed every morning and post new items to Slack", "add a researcher agent",
-"fix this code" — and it edits the canvas for you. It is an editing assistant, not a runtime:
-it changes your draft and stops. Nothing runs, nothing is published, and nothing is saved
-anywhere until you save the flow yourself.
+Describe a change in plain words, and let the Composer propose the steps for you. You decide whether to keep them.
 
-![A crew editor with the Composer panel open on the right: suggested prompts, a text input to describe a change, and the canvas on the left showing a lead agent delegating to two crew members](../../assets/screenshots/composer-light.png#only-light)
-![A crew editor with the Composer panel open on the right: suggested prompts, a text input to describe a change, and the canvas on the left showing a lead agent delegating to two crew members](../../assets/screenshots/composer-dark.png#only-dark)
+!!! info "Before you start"
+    For people who build workflows in the app. You need a [model profile](../../get-started/key-ideas.md#model-profile), because the Composer uses an AI model; [Adding a model](../models/add-a-model.md) sets one up. Takes about 10 minutes.
 
----
+## What it is
 
-## 1. Where it is
+The Composer is the chat panel down the left side of the workflow editor. You type the change you want, such as "fetch this feed every morning and post new items to Slack", "add a researcher agent" or "fix this code". The Composer works out the steps and shows them on the canvas as a proposal.
 
-- **Pipelines** — the Composer is the editor's third column whenever no step is selected. Click a
-  step and its settings take that space; click the canvas background to come back.
-- **Crews** — the third column carries two tabs. **Build** is the Composer; **Test** is the crew
-  chat you exercise the draft with. Both stay live when you switch, so a build in progress keeps
-  running while you read the other tab.
+The Composer only edits your draft. It never runs or publishes anything. Nothing becomes part of your workflow until you apply the proposal; once you do, the editor saves it like any other change.
 
-## 2. You need a model profile
+```mermaid
+flowchart LR
+    Y["You describe<br/>a change"] --> C["Composer plans<br/>and edits"]
+    C --> P["Proposal on the canvas<br/>✦ Proposed"]
+    P -- "Apply to canvas" --> D["Part of your draft"]
+    P -- "Discard" --> X["Canvas unchanged"]
+    D -- "autosave" --> S["Saved"]
+```
 
-The Composer runs on **your own** model profiles — the same ones your workflows use. With none
-configured it shows an "Add a model" link instead of an input box, and the panel's dropdown picks
-which profile a turn uses. There is no Tamtree-hosted model behind it and no separate key to buy.
+## Where it is
 
-## 3. What one turn does
+Open any workflow in the editor. The Composer is the dock down the left side, headed **Composer**. Press ⌘\ (Ctrl+\ on Windows and Linux) to hide it and give the canvas more room, and again to bring it back; hidden, it shrinks to a narrow strip you can also click. Hiding it does not stop a request that is running.
 
-You send a message; the Composer plans, then edits. Edits stream into the panel as they happen so
-you can watch it work, but **nothing reaches the canvas until the turn finishes**. When it does,
-the whole turn lands at once.
+**New conversation** at the top of the panel clears the chat and starts again.
 
-While a turn is in flight the canvas is held: you cannot add, connect, delete, drag or edit
-steps, and the inspector greys out with "The Composer is editing this flow — your changes are
-paused." This is deliberate. The Composer is composing against the flow as it was when you hit
-send, so an edit you make halfway through would be overwritten seconds later — you would watch
-your own work disappear. On a crew, member edits and **Add member** pause for the same reason.
+## Model profiles
 
-**⏹ Stop** ends a turn — from the panel or from the chip over the canvas. Stopping is always safe:
-since nothing is applied before the turn completes, there is nothing half-finished to undo.
+The Composer uses your own [model profiles](../../get-started/key-ideas.md#model-profile), the same ones your workflows use. Tamtree has no model of its own behind it, and there is no separate key to buy. With no profile set up, the panel shows *Add a model profile to use the Composer* and an **Add a model →** link in place of the text box. When you have more than one profile, a menu in the panel picks which one a request uses.
 
-## 4. Undo is one step
+## Steps
 
-A turn that made eleven edits is **one** ⌘Z. Undo restores the canvas exactly as it was before you
-sent the message, rather than unwinding the agent's edits one at a time. Redo puts it back.
+1. Open a workflow in the editor.
+2. In the Composer, type your change in the box that says *Describe a change…* and send it.
+3. Watch the Composer work. Its edits stream into the panel as it makes them, but the canvas does not change while it works.
+4. When it finishes, the proposed steps appear on the canvas marked **✦ Proposed**, and a bar says how many changes it proposes. Each change has a row in the panel: point at a row to see which steps it touches, and click it to go to that step.
+5. Click **Apply to canvas** to make the changes part of your draft, or **Discard** to drop them. A discarded proposal stays in the panel with **Apply after all**, in case you change your mind.
+6. Finish any open items (see below). The editor saves your workflow on its own, as it does after any edit.
 
-## 5. Open items: what it could not finish
+## While the Composer works
 
-Some things the Composer will not do for you, and it says so instead of guessing:
+The canvas is locked while a request is in progress. You cannot add, connect, delete, move or edit steps, and the step settings show *The Composer is editing this flow — your changes are paused.* The Composer works from the workflow as it was when you sent the request, so anything you changed in the meantime would be lost. In a crew, editing members and **Add member** are paused for the same reason. <!-- docs-lint: quote -->
 
-- **Credentials.** It will add a Slack step; it will not connect your Slack account.
-- **Choices only you can make.** Which channel, which spreadsheet — anything behind a dropdown it
-  would have to fetch from your account.
-- **Values it would have to invent.** A required field it has no basis for.
-- **Safety notes about generated code** (below).
+**⏹ Stop** ends a request, from the panel or from the button over the canvas. Stopping is always safe: nothing reaches your draft before you apply it, so there is nothing half-done to undo.
 
-These arrive as a checklist under the reply. Each one that belongs to a step is clickable —
-clicking selects that step and opens its settings, which is where you finish the job. Safety
-notes sort to the top.
+## Undo
 
-## 6. Code steps
+One undo takes back everything one applied proposal changed, however many steps that was. Press ⌘Z (Ctrl+Z on Windows and Linux), or click **Undo** on the Composer's last reply. The canvas goes back to exactly how it was before you applied. Redo puts it back again.
 
-When a turn writes Python for a Code step, the code is checked before it lands:
+## Open items: what it could not finish
 
-- **Syntax and undefined names** are checked, and a failure is handed back to the Composer to fix
-  rather than shown to you.
-- **A test run** executes the body in the real sandbox — against your upstream step's pinned data
-  when there is some, so the code meets the shape it will actually see. If it fails, the Composer
-  gets the traceback and tries again once. If it still fails, the code lands anyway with the
-  traceback as an open item: you always get the work, and you always get told.
-- **A safety scan** flags code that deletes files, runs shell commands, reads environment
-  variables, executes strings, or reaches the network. Those land with a warning badge in the chat
-  and an open item — they are never blocked, and never test-run.
+The Composer does not guess at some things. It lists them as open items under its reply instead:
 
-**JavaScript** is written when you ask for it, and flagged as unchecked: the linting and test run
-above are Python-only, so a JS body arrives with an open item saying so rather than letting you
-assume it was checked.
+- Credentials. It adds a Slack step, but it does not connect your Slack account.
+- Choices only you can make, such as which channel or which spreadsheet. Anything picked from a list in your account is yours to choose.
+- Values it would have to make up, such as a required setting it has no information for.
+- Safety notes about code it wrote (see below).
 
-## 7. Selecting a step first
+Click an open item that belongs to a step to open that step's settings and finish the job. Safety notes come first in the list.
 
-Selecting a step before you type changes what the Composer is looking at: it sees that step's
-current settings, its neighbours, and a sample of the data flowing into it. "Fix this code" or
-"make this retry on failure" work because of that — with nothing selected, say which step you
-mean.
+## Code steps
 
-## 8. What it will not touch
+When the Composer writes Python for a Code step, Tamtree checks the code before it reaches the proposal:
 
-- **Your credentials.** The Composer never sees credential values, only that a slot needs filling.
-- **Anything outside this flow.** It edits the open draft. It does not publish, run, delete other
-  workflows, or change workspace settings.
-- **Ids it was not given.** When it references an agent or another workflow, the id comes from
-  your workspace listing; it will tell you it could not find something rather than invent one.
+- It checks the syntax and looks for names that are used but never defined. If it finds a problem, it hands the code back to the Composer to fix, and you never see the broken version.
+- It runs the code once in the same sandbox real runs use. If the step before it has pinned data, the test uses that data, so the code meets the shape it will really get. If the test fails, the Composer gets the error and tries once more. If it still fails, the code arrives anyway, with the error as an open item, so you get the work and you know what is wrong.
+- It scans for code that deletes files, runs shell commands, reads environment variables, runs text as code, or uses the network. Code that does any of these arrives with a warning badge in the chat and an open item. Tamtree never blocks it, and never test-runs it.
 
-## 9. Nothing is recorded
+The Composer writes JavaScript when you ask for it. The syntax check and test run only work for Python, so JavaScript arrives with an open item saying it was not checked.
 
-A composer turn writes no run, no conversation and no history row — it is an editing session, not
-an execution. The transcript lives in the panel for as long as the editor is open and is gone when
-you leave. Your **flow** is saved by the ordinary editor autosave, exactly as if you had made the
-edits by hand.
+## Pointing it at a step
+
+The chips above the text box show what the Composer will look at. They follow your selection on the canvas. With a step selected, the Composer sees that step's settings, the steps around it, and a sample of the data flowing into it. That is why "fix this code" or "make this retry on failure" work. With nothing selected, say which step you mean.
+
+## What it never touches
+
+- Your credentials. The Composer never sees their values, only that a step needs one.
+- Anything outside this workflow. It does not publish, run, delete other workflows or change workspace settings.
+- Things it cannot find. When it refers to an agent or another workflow, it uses the id from your workspace, and it tells you when it cannot find something.
+
+## What it keeps
+
+Nothing of its own. A Composer request creates no run, no conversation and no history. The chat stays in the panel while the editor is open and is gone when you leave. Your workflow is saved by the editor's ordinary autosave, the same as if you had made the changes by hand.
+
+## Next
+
+- [Your first workflow](../../get-started/first-workflow.md) has a short Composer exercise.
+- [Data between steps](data-between-steps.md) explains the items your steps pass along.

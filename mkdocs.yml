@@ -148,6 +148,7 @@ nav:
       - user-guide/index.md
       - Workflows:
           - user-guide/workflows/index.md
+          - Editor basics: user-guide/workflows/editor-basics.md
           - Build a workflow by describing it: user-guide/workflows/describe-it.md
           - Pipelines and crews: user-guide/workflows/pipelines-and-crews.md
           - Data between steps: user-guide/workflows/data-between-steps.md

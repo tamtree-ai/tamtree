@@ -12,7 +12,8 @@ Warns on weaker patterns a person should look at but may keep: stock words
 (humanizer §12), not-X-but-Y shapes (§1), and chatbot residue (§22).
 
 Code blocks, inline code, link targets and bare URLs are not prose and are
-skipped. adr/ (immutable), architecture.md (normative spec) and reference/
+skipped. A line that quotes the app's own text, dash included, can end with
+`<!-- docs-lint: quote -->` to skip the dash check on that line only. adr/ (immutable), architecture.md (normative spec) and reference/
 (generated) are out of scope.
 
 Pages listed in scripts/docs_lint_pending.txt have not been rewritten yet:
@@ -61,11 +62,13 @@ INLINE_CODE = re.compile(r"`[^`]*`")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 URL = re.compile(r"https?://\S+")
 HTML_COMMENT = re.compile(r"<!--.*?-->")
+QUOTE_MARK = "<!-- docs-lint: quote -->"
 
 
-def prose_lines(text: str) -> list[tuple[int, str]]:
-    """Each line of prose with its line number; code, link targets and URLs blanked."""
-    out: list[tuple[int, str]] = []
+def prose_lines(text: str) -> list[tuple[int, str, bool]]:
+    """Each prose line with its number and whether it is marked as a quote;
+    code, link targets and URLs blanked."""
+    out: list[tuple[int, str, bool]] = []
     fence: str | None = None
     for number, line in enumerate(text.splitlines(), start=1):
         match = FENCE.match(line)
@@ -78,11 +81,12 @@ def prose_lines(text: str) -> list[tuple[int, str]]:
             continue
         if fence is not None:
             continue
+        quote = QUOTE_MARK in line
         line = HTML_COMMENT.sub("", line)
         line = INLINE_CODE.sub("``", line)
         line = LINK_TARGET.sub("]()", line)
         line = URL.sub("", line)
-        out.append((number, line))
+        out.append((number, line, quote))
     return out
 
 
@@ -103,9 +107,9 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
     lines = prose_lines(text)
     codes_apply = not rel.startswith("contributing/")
 
-    for number, line in lines:
+    for number, line, quote in lines:
         where = f"docs/{rel}:{number}"
-        if DASH.search(line):
+        if DASH.search(line) and not quote:
             errors.append(f"{where}: dash in prose; use a full stop, comma, colon or brackets")
         if codes_apply:
             for pattern, name in CODES:

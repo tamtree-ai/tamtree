@@ -1,13 +1,13 @@
-# Expressions
+# Using values from earlier steps
 
-*For: Builders, and anyone editing a step's parameters · Assumes: you know what
-an item is — see [Shaping data between steps](data-between-steps.md).*
+Fill a step's settings with data from the item it is working on, or from the steps before it, by writing an expression in double curly brackets.
+
+!!! info "Before you start"
+    For anyone editing a step's settings. You should know what an [item](../../get-started/key-ideas.md#item) is; [Data between steps](data-between-steps.md) explains it. Takes about 15 minutes.
 
 ## What it is
 
-Any step parameter can hold a `{{ }}` expression instead of a fixed value. The
-expression is evaluated per item, just before the step runs, against the data
-flowing through the flow.
+Any step setting can hold a `{{ }}` expression instead of a fixed value. Just before the step runs, Tamtree works the expression out once for each item, using the data flowing through the workflow.
 
 ```
 {{ $json["customer"]["email"] }}
@@ -15,120 +15,88 @@ flowing through the flow.
 Order {{ $json["id"] }} for {{ $json["name"] }}
 ```
 
-It is **not Python**, even though it looks like it. Expressions are parsed with
-an allowlist: a construct that is not explicitly permitted is rejected rather
-than interpreted. There is no `eval`, no imports, no attribute access into
-arbitrary objects, and no way to reach the host.
+The first line reads the `email` field inside `customer` on the current item. The second checks whether the `total` from the step named *Fetch orders* is over 100. The third builds a sentence from two fields.
 
-## The one rule that trips everyone up
+Expressions look like Python, but they are a small, safe language of their own. Tamtree accepts only the forms it knows and rejects anything else.
 
-**Reach into an item with `["key"]`, not `.key`.**
+## Use `["key"]`, never `.key`
+
+Read a field on an item with square brackets and quotes:
 
 ```
 {{ $json["status"] }}      ✅
 {{ $json.status }}         ❌ not supported
 ```
 
-The dotted form has never worked. It is easy to write, it looks right, and it
-fails at run time — so if a flow is producing empty values where you expected
-data, check this first.
+The dotted form looks right but fails when the workflow runs. If a step produces empty values where you expected data, check this first.
 
-Dotted access *is* how you reach the few typed namespaces that expose named
-members: `{{ $workflow.name }}`, `{{ $execution.id }}`, `{{ $item.json }}`.
-The rule is about item data, which is a plain mapping.
+A few built-in names do use dots, because they are not item data: `{{ $workflow.name }}`, `{{ $execution.id }}` and `{{ $item.json }}`.
 
-## Types, and how a value comes out
+## What kind of value you get
 
-A parameter that is **exactly one** `{{ }}` keeps the expression's native type:
+If a setting holds exactly one `{{ }}` and nothing else, the result keeps its own type:
 
-| Parameter value | Result |
+| Setting value | Result |
 |---|---|
 | `{{ $json["items"] }}` | the list itself |
 | `{{ $json["count"] }}` | a number |
-| `{{ $json["active"] }}` | a boolean |
-| `Order {{ $json["id"] }}` | a **string** — surrounding text stringifies everything |
+| `{{ $json["active"] }}` | true or false |
+| `Order {{ $json["id"] }}` | text |
 
-That distinction matters when a parameter expects a list or a number. Wrapping
-an expression in even one space of surrounding text turns it into a string.
+Any text around the brackets, even a single space, turns the whole result into text. This matters when a setting expects a list or a number.
 
-Two more behaviours worth knowing:
+If a field does not exist, the expression gives an empty value (`None`) instead of failing. Inside text, an empty value prints as nothing, so a customer never sees the word `None` in a message.
 
-- **Missing is forgiving.** Subscripting a key that is not there yields `None`
-  rather than raising, and `None` renders as an empty string inside interpolated
-  text — printing `None` into a customer-facing message would be worse than
-  printing nothing.
-- **An unmatched `{{` stays literal.** If there is no closing `}}`, the text is
-  left exactly as typed rather than being treated as a broken expression.
+If you type `{{` without a closing `}}`, Tamtree leaves the text exactly as you typed it.
 
-## What you can reach
+## What you can read
 
-| Namespace | What it holds |
+| Name | What it holds |
 |---|---|
-| `$json` | the current item's payload |
-| `$binary` | the current item's binary references |
-| `$item` | the current item — `.json`, `.binary` |
-| `$node("Name")` | an upstream node's output — `.json` (first item) or `.items` |
-| `$node("Name", "port")` | one named output of a step that has several — an If's `true`/`false`, a Switch's `"0"`, `"1"`… |
+| `$json` | the data on the current item |
+| `$node("Name")` | the output of an earlier step, by the name shown on its box: `.json` for its first item, `.items` for all of them |
+| `$node("Name", "true")` | one branch of a step that has several, such as an If step's `true` or `false` |
 | `$vars` | workflow variables set earlier in the run |
-| `$params` | this node's own resolved parameters |
-| `$workflow` | `.id`, `.name` |
-| `$execution` | `.id`; `.resume_url` — the URL that resumes the Wait ("Until a webhook is called") after this step, or `.resume_url_for("wait step")` when there is more than one. The URL is the only key: whoever holds it can resume that Wait once, with any body. It is kept in the step's output, so anyone who can read this run can see it. Send it only to the party that should answer |
-| `$now`, `$today` | the instant the run reached this node |
-| `$env("KEY")` | an allowlisted environment variable |
+| `$now`, `$today` | the moment the run reached this step |
+| `$workflow` | the workflow's `.id` and `.name` |
 
-The exhaustive list — every function, every allowed method, every permitted
-syntax construct — is generated from the evaluator itself:
-**[Expression scope](../../reference/expression-scope.md)**.
+[Expressions in depth](../../developer-guide/build-in-code/expressions.md) lists the rest, and [Expression scope](../../reference/expression-scope.md) lists every function you can call.
 
-## Worked examples
+## Examples
 
 ```
-# Branch on a field
+# True when the status is "open", for an If step
 {{ $json["status"] == "open" }}
 
-# Build a message from two upstream steps
+# A sentence built from two steps
 {{ $node("Customer").json["name"] }} ordered {{ $json["count"] }} items
 
-# Default a missing value
+# Use the nickname, or the name if there is no nickname
 {{ $json["nickname"] or $json["name"] }}
 
-# Reshape a list
+# A list in order
 {{ sorted($json["scores"]) }}
 
-# A count, as a number rather than a string
+# How many entries a list has, as a number
 {{ len($json["items"]) }}
 
-# Carry state between steps
+# One more than a variable
 {{ $vars["attempt"] + 1 }}
 ```
 
-## Gotchas
+## If something goes wrong
 
-- **No comprehensions, no lambdas, no f-strings, no literals for
-  list/dict/set/tuple.** These are rejected by name with a plain-language error
-  rather than a parse failure, so the message tells you which construct you
-  used. Build collections with `list()`, `dict()` and `sorted()` instead.
-- **`$env` is doubly gated.** `$env("KEY")` reads only keys named in
-  `TAMTREE_EXPR_ENV_ALLOWLIST`; an allowlisted-but-unset key resolves to `None`,
-  and anything else is an error. This is deliberate — expressions are authored
-  by workspace users, and the process environment holds secrets.
-- **Not every field resolves expressions.** A step's timing parameters are read
-  from what you typed, not from the items flowing through it — a Wait computed
-  from an upstream value is not expressible today. See
-  [Shaping data between steps](data-between-steps.md).
-- **`$node("Name")` uses the node's display name**, not its id, and it only sees
-  nodes upstream of the current one.
-- **A step with branches needs the branch named.** `$node("Check")` on a step
-  whose outputs are `true` and `false` is an error listing them, rather than
-  resolving to nothing — say `$node("Check", "true")`. A branch that exists and
-  received no items is simply empty, which is not an error: that is the answer
-  to "why did nothing arrive?".
+If a value comes out empty, check that you used `["key"]` and not `.key`, and that the field name matches exactly.
 
-## See also
+If `$node("Name")` fails, check the name. It is the name shown on the step's box, not its id, and it only reaches steps that come before this one.
 
-- **[Expression scope](../../reference/expression-scope.md)** — the generated,
-  exhaustive reference.
-- **[Shaping data between steps](data-between-steps.md)** — Split Out, Aggregate and
-  Sort, which are usually the right answer when an expression is getting long.
-- **[Authoring nodes & tools](../../developer-guide/add-capabilities/nodes-and-tools.md)** — expressions resolve
-  *before* your node sees its params.
+If `$node("Check")` fails with a list of names, the step has branches, so name the one you want: `$node("Check", "true")`. A branch that exists but received no items is empty, which is not an error. An empty branch is often the answer to "why did nothing arrive?".
+
+If a Wait step ignores your expression, that is expected. The Wait step's *Seconds* and *Until* settings take the value exactly as typed.
+
+If an expression gets long, a [Split Out, Aggregate or Sort step](data-between-steps.md) usually does the job more simply.
+
+## Next
+
+- [Expressions in depth](../../developer-guide/build-in-code/expressions.md) covers every built-in name, environment variables and the language's limits.
+- [Data between steps](data-between-steps.md) shows how to change the shape of your items.

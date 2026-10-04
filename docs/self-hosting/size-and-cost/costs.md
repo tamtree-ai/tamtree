@@ -1,6 +1,6 @@
 # What it costs
 
-Estimate the monthly infrastructure bill for running Tamtree, from three worked examples, and see which choices change it most.
+Estimate the monthly infrastructure bill for running Tamtree from three worked examples, and see which choices change it most.
 
 !!! info "Before you start"
     For operators and whoever approves the spend. Know roughly which size you need (see [Sizing](sizing.md)) and how many runs you expect a month. About 15 minutes to read.
@@ -11,7 +11,7 @@ Estimate the monthly infrastructure bill for running Tamtree, from three worked 
     Rows come in two kinds:
 
     - **Verified:** read from the provider's own pricing page on 2026-07-28.
-    - **⚠️ Not verified:** the provider's page is drawn by JavaScript and could not be read. These rows have a link and no number, on purpose, so that no guessed price looks real.
+    - **⚠️ Not verified:** the provider's page is drawn by JavaScript and could not be read. These rows have a link and no number, so that no guessed price looks real.
 
     Hetzner **raised its prices on 15 June 2026**, the CPX line by about 2.4 to 2.75 times. Any Tamtree sizing advice written before that date is out of date.
 
@@ -27,10 +27,10 @@ Estimate the monthly infrastructure bill for running Tamtree, from three worked 
 | Setup | one VM, Compose | one VM + managed Postgres | Kubernetes |
 | Provider | Hetzner | DigitalOcean | AWS EKS |
 | Size | hobby to team | team | team to organisation |
-| **Verified minimum** | **about €13/month** | **about $109/month** | **about $285/month** |
+| **Verified cost, team size** | **€12.78/month** | **$108.90/month** | **$288.35/month** |
 | Not yet priced | backup storage | Spaces | storage, load balancer, egress |
 
-For the same workload, Kubernetes costs about **20 times** the single server. What it buys is managed failover, a control plane someone else patches, and the ability to add machines. Know that before you choose it.
+For the same workload, Kubernetes costs about **20 times** the single server. What it buys is managed failover, a Kubernetes control plane someone else patches, and the ability to add machines.
 
 ## Bill 1: Hetzner, one server
 
@@ -47,7 +47,7 @@ This is the biggest saving on the page. Since July 2026 the published image is b
 | **CAX31** | 8 / 16 GB | **€20.99** | CPX42 €69.49 | 70% |
 | CAX41 | 16 / 32 GB | €40.99 | CPX52 €100.49 | 59% |
 
-The June increase raised CPX prices 2.4 to 2.75 times and CAX prices about 1.31 times, so x86 now costs about **three times as much for the same vCPU and memory**. Tamtree is limited by memory, not by the speed of one core, so x86 gains you nothing here.
+The June increase raised CPX prices 2.4 to 2.75 times and CAX prices about 1.31 times, so for the three smaller sizes x86 now costs about **three times as much for the same vCPU and memory**. Tamtree is limited by memory, not by the speed of one core, so x86 gains you nothing here.
 
 ### The team-size bill
 
@@ -62,7 +62,7 @@ The June increase raised CPX prices 2.4 to 2.75 times and CAX prices about 1.31 
 
 Snapshots cost a **verified €0.0143/GB a month**, so 40 GB of snapshots is €0.57. They do not replace restic: a snapshot of a running database is only a crash-consistent image of the disk. They are cheap extra protection alongside it. See [Backup and restore](../keep-it-running/backup-restore.md).
 
-**Hobby size:** CAX11 + a 20 GB volume = €5.99 + €1.14 = **€7.13 a month**. That is the whole bill for a working install with HTTPS and backups.
+**Hobby size:** CAX11 + a 20 GB volume = €5.99 + €1.14 = **€7.13 a month**, plus wherever you keep backups. That is the whole bill for a working install with HTTPS.
 
 ### What changes this bill
 
@@ -71,7 +71,7 @@ Snapshots cost a **verified €0.0143/GB a month**, so 40 GB of snapshots is €
 | Arm to x86 | **×3.4** on the server line, for the same vCPU and memory |
 | Next size up (CAX21 to CAX31) | +€10.50 |
 | Volume size | €0.0572/GB, very little until stored files grow (see [Storage growth](#storage-growth)) |
-| Egress | Free up to 20 TB, which in practice means free |
+| Egress | Free up to 20 TB |
 | ⚠️ GPU for local models | Hetzner Cloud [does not offer GPUs](https://www.hetzner.com/dedicated-rootserver/matrix-gpu/); you need a dedicated server, priced separately. See [GPUs for local models](#gpus-for-local-models). |
 
 !!! note "The Hetzner stack still defaults to x86"
@@ -100,11 +100,11 @@ With the database one step up, at 2 vCPU / 4 GB ($60.90), the verified subtotal 
 | | Bundled container | Managed cluster |
 |---|---|---|
 | Extra cost | $0 (shares the droplet) | $30.45 to $60.90 |
-| Failover | none | automatic |
+| Failover | none | needs a standby node, at extra cost (⚠️ not verified) |
 | Point-in-time recovery | your restic snapshots | the provider's |
 | Who is woken at 3am | you | the provider |
 
-At $30 to $60 a month next to a $48 droplet, this roughly doubles the bill. It is still usually worth it once the install is more than an experiment, because a lost database is the failure you cannot fix quickly.
+At $30 to $60 a month next to a $48 droplet, this roughly doubles the bill. It is still usually worth it once the install is more than an experiment: a lost database is the failure that takes longest to fix.
 
 ### What changes this bill
 
@@ -112,7 +112,7 @@ At $30 to $60 a month next to a $48 droplet, this roughly doubles the bill. It i
 |---|---|
 | `use_managed_pg` | +$30.45 to +$60.90 |
 | Standby node | ⚠️ [not verified](https://www.digitalocean.com/pricing/managed-databases); chosen when the cluster is created |
-| Droplet 4 GB to 8 GB | $24.00 to $48.00 |
+| Droplet 4 GB instead of 8 GB | $24.00 instead of $48.00 |
 | `use_spaces_backup` | ⚠️ not verified |
 | Egress | 5,000 GiB included with the 8 GB droplet, plenty for this workload |
 
@@ -122,7 +122,7 @@ This prices **what `deploy/tofu/stacks/aws-eks` builds** with its defaults. Chec
 
 | Line | Rate | Monthly |
 |---|---|---|
-| EKS control plane | $0.10/cluster/hr | $73.00 |
+| EKS control plane fee | $0.10/cluster/hr | $73.00 |
 | Nodes: 2 × `m7g.large` (Graviton, 2 vCPU / 8 GiB) | $0.082/hr each | $119.72 |
 | RDS `db.t4g.medium`, one zone (2 vCPU / 4 GB) | $0.065/hr | $47.45 |
 | ElastiCache `cache.t4g.micro` | $0.016/hr | $11.68 |
@@ -134,7 +134,7 @@ This prices **what `deploy/tofu/stacks/aws-eks` builds** with its defaults. Chec
 | ⚠️ NAT data processing | $0.045/GB **verified**, volume unknown | not priced |
 | **Verified subtotal** | | **$288.35** |
 
-Expect the real invoice to be noticeably higher once storage, the load balancer and egress are added. Even so, **the control plane and the NAT gateway together ($105.85) cost more than the machines running Tamtree.** That is the price of Kubernetes itself, so choose it on purpose.
+Expect the real invoice to be noticeably higher once storage, the load balancer and egress are added. Note that **the control plane fee and the NAT gateway together ($105.85) cost almost as much as the two nodes running Tamtree ($119.72).** That is the price of Kubernetes itself, paid before any work runs.
 
 ### What changes this bill
 
@@ -170,7 +170,7 @@ Each trap gives a **formula**, because the answer depends on your numbers.
 
 ### Temporal Cloud or running Temporal yourself
 
-Checked 2026-07-28 against [Temporal pricing](https://temporal.io/pricing).
+Checked 2026-07-28 against [Temporal pricing](https://temporal.io/pricing). Temporal Cloud bills by *actions*: each step a workflow takes, such as starting, running an activity or setting a timer, counts as one or more.
 
 !!! warning "Tamtree cannot use Temporal Cloud yet"
     Temporal Cloud requires mTLS or an API key on every connection, and Tamtree's Temporal client supports neither, so both Kubernetes stacks refuse `temporal_mode = "cloud"` when you run `plan`. The comparison below is for when that changes, and is the case for changing it. See [Infrastructure as code](../choose-a-setup/infrastructure-as-code.md#choose-how-temporal-runs).
@@ -190,11 +190,11 @@ Above 5M billable actions the rate steps down toward $25/M. Only the two ends of
 
 | Runs/month | Actions | Cloud | Running it yourself, extra cost |
 |---|---|---|---|
-| 100,000 | 1.0M | **$100** (all included) | about $60 (one extra node) + your time |
-| 350,000 | 3.5M | **$225** | about $60 + your time |
+| 100,000 | 1.0M | **$100** (all included) | up to about $60 (one extra node) + your time |
+| 350,000 | 3.5M | **$225** | up to about $60 + your time |
 | 600,000 | 6.0M | **$350** | about $60 to $120 + your time |
 
-On the EKS stack, running Temporal yourself adds little: its pods fit the nodes you already run, and its two databases share the RDS instance you already pay for. The choice is therefore mostly about whether an hour or two of your time a month is worth more than the difference. Below about 1M actions a month, Cloud is $100 and running it yourself is about $60 plus your attention; either is reasonable.
+On the EKS stack, running Temporal yourself adds little: at first its pods fit the nodes you already run, and its two databases share the RDS instance you already pay for. The table allows for one extra node as it grows. The choice is therefore mostly about whether an hour or two of your time a month is worth more than the difference. Below about 1M actions a month, Cloud is $100 and running it yourself is about $60 plus your attention; either is reasonable.
 
 ### Managed Postgres or a container
 
@@ -257,7 +257,7 @@ Tamtree sends more outgoing traffic than a typical web app. **Live run updates k
 
 ### The EKS version deadline
 
-Verified: **$0.10/cluster/hr** during standard support, **$0.60/cluster/hr** during extended support, which is the 12 months after a Kubernetes version's first 14.
+Each Kubernetes version gets 14 months of standard support on EKS, then 12 months of extended support. Verified: **$0.10/cluster/hr** during standard support, **$0.60/cluster/hr** during extended support.
 
 ```
 $73/month  →  $438/month     # for doing nothing
@@ -279,9 +279,9 @@ Compare the GPU's monthly cost with what the same tokens would cost from an API 
 
 ### Hardened images
 
-Cost: **$0**. It is listed only because people ask.
+Cost: **$0**.
 
-Tamtree's chart runs maintained upstream images directly, with an optional GHCR mirror at almost no cost. A hardened-image subscription with a guaranteed time to fix vulnerabilities is a real product with a real price; whether you need one is a compliance question. The chart does **not** depend on any vendor's image file layout; [Running on Kubernetes](../choose-a-setup/kubernetes.md#the-bundled-services-and-why-the-chart-writes-its-own) explains why.
+Tamtree's chart runs maintained upstream images directly, with an optional GHCR mirror at almost no cost. Hardened-image subscriptions, with a guaranteed time to fix vulnerabilities, cost extra; whether you need one is a compliance question. The chart does **not** depend on any vendor's image file layout; [Running on Kubernetes](../choose-a-setup/kubernetes.md#the-bundled-services-and-why-the-chart-writes-its-own) explains why.
 
 ## Storage growth
 
@@ -300,7 +300,7 @@ monthly_growth_MB = (runs_per_month / 1000) × 13.7
 
 ### Temporal levels off; stored files do not
 
-The chart and Compose create Temporal's namespaces with **`--retention 72h`**, so Temporal's database stops growing at about three days of runs:
+The chart and Compose create Temporal's namespaces with **`--retention 72h`**: Temporal deletes a finished workflow's history 72 hours after it ends. Its database therefore stops growing at about three days of runs:
 
 | Retention | Steady size at 10k runs/month | at 100k | at 1M |
 |---|---|---|---|
@@ -308,7 +308,7 @@ The chart and Compose create Temporal's namespaces with **`--retention 72h`**, s
 | 7 days | about 13 MB | about 134 MB | about 1.3 GB |
 | 30 days | about 58 MB | about 576 MB | about 5.6 GB |
 
-The object store has daily clean-ups for some files: orphaned files under `binary/` after 30 days (`TAMTREE_BINARY_GC_TTL_DAYS`), captured model payloads when their trace rows expire, and expired resume tokens. **Run data under `runs/` is not cleaned up.** It is deleted only when someone erases a run for privacy or deletes its workspace, so it builds up for the life of the install:
+The object store has daily clean-ups for some files: orphaned files under `binary/` after 30 days (`TAMTREE_BINARY_GC_TTL_DAYS`), captured model payloads (from prompt capture) when their trace rows expire, and expired resume links (the URLs an outside system calls to continue a paused step). **Run data under `runs/` is not cleaned up.** It is deleted only when someone erases a run for privacy or deletes its workspace, so it builds up for the life of the install:
 
 | Runs/month | Object store after 1 year | App database after 1 year |
 |---|---|---|
@@ -342,9 +342,9 @@ flowchart TD
 
 **Single server with managed Postgres: when the data matters.** The same setup, with the database kept alive by the provider. **About $79 to $109 a month on DigitalOcean.** Make this move once losing the database would be a serious problem; it is the cheapest large cut in risk available. See [Bill 2](#bill-2-digitalocean-one-server-and-a-managed-database).
 
-**Kubernetes: the organisation size, or a platform team you already have.** **About $285 a month verified minimum, before storage and egress**, and the control plane plus NAT cost more than the machines running Tamtree. Worth it when you need more workers than one machine holds, or cannot accept one machine as a single point of failure. See [Running on Kubernetes](../choose-a-setup/kubernetes.md) and [Bill 3](#bill-3-aws-eks-the-medium-preset).
+**Kubernetes: the organisation size, or a platform team you already have.** **About $288 a month verified, before storage and egress**, and the control plane fee plus NAT cost almost as much as the machines running Tamtree. Worth it when you need more workers than one machine holds, or cannot accept one machine as a single point of failure. See [Running on Kubernetes](../choose-a-setup/kubernetes.md) and [Bill 3](#bill-3-aws-eks-the-medium-preset).
 
-**Compose across several servers: rare.** Two or three Docker hosts with an external Postgres and S3 works, but nothing here sets it up. If you have outgrown one server and do not want Kubernetes, it is a real option that you will run by hand.
+**Compose across several servers: rare.** Two or three Docker hosts with an external Postgres and S3 works, but nothing here sets it up. If you have outgrown one server and do not want Kubernetes, it works, but you set it up and run it by hand.
 
 **Hosted Tamtree: not available.** There is no hosted Tamtree to buy. The [reference architecture](../advanced/saas-reference.md) for one is a design only.
 

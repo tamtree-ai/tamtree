@@ -8,7 +8,7 @@ See how a hosted, multi-tenant Tamtree would be built on the standard Helm chart
 !!! warning "A design only: no supported product exists"
     This describes the infrastructure a hosted Tamtree **would** run on. There is no hosted Tamtree to buy, and nobody operates this. The companion stack, `deploy/tofu/stacks/saas-reference/`, is checked by CI but never applied.
 
-    It covers infrastructure only. Billing, entitlements, organisation structure and the admin console sit behind the `ee/` boundary, and appear here only as the interfaces the data plane calls.
+    It covers infrastructure only. Billing, entitlements, organisation structure and the admin console belong to the control plane, behind the `ee/` boundary and not in this repository. They appear here only as the interfaces the data plane calls.
 
 ## The split
 
@@ -21,7 +21,7 @@ See how a hosted, multi-tenant Tamtree would be built on the standard Helm chart
 
 **The design must never need a fork of the chart.** Everything the hosted setup needs is either a setting the chart already has, or a change to the chart itself, never a private patch. A forked chart would let the open-source and hosted deployments drift apart, and the hosted one would stop testing the open-source one. Check any future change against this rule.
 
-Everything below can be set from `values.yaml` today. Where something cannot, the page says so.
+Everything this design adds is configuration: values the chart already accepts, such as `priorityClassName`, and resources the companion stack creates. Anything not yet possible is marked as such.
 
 ## Shared tenancy uses what already ships
 
@@ -35,7 +35,7 @@ By default, tenants are **pooled**: many tenants share one cluster, one database
 | **Run limits per workspace** | a concurrency limit in each worker | Fair shares. Work over the limit fails at once with a retryable `WorkspaceBusyError` and goes back on the queue. |
 | **Rate limits per workspace** | `TAMTREE_CODE_RUN_RATE_PER_MIN`, `TAMTREE_CODE_GEN_RATE_PER_MIN` | The editor's code endpoints, which use CPU and model spend. |
 
-Four of these five share resources fairly; none separates hardware. Every pooled tenant shares a process, its memory, its CPU and its database connections. The next sections deal with what that leaves open.
+All five are enforced in software; none separates hardware. Every pooled tenant shares a process, its memory, its CPU and its database connections, and the next sections deal with what that leaves open.
 
 ## What this design adds to the chart
 
@@ -49,7 +49,7 @@ Pooled tenants share worker pools, so when the cluster is full, something must g
 | `tamtree-dedicated` | 500 | dedicated worker pools | A tenant paying for its own pool should not be evicted for a pooled one. |
 | `tamtree-pooled` | 100 | shared worker pools | The layer that stretches. |
 
-KEDA limits follow the same logic. Pooled worker pools never scale below a minimum, so there is always capacity to accept work. Dedicated pools scale **to zero**, so an idle paying tenant uses no pod resources. Pod resources are not the same as money on this stack; see the warning under [Dedicated tenants](#dedicated-tenants).
+KEDA, which adds and removes worker pods as Temporal's queues grow and shrink, follows the same logic. Pooled worker pools never scale below a minimum, so there is always capacity to accept work. Dedicated pools, [once built](#dedicated-worker-pools-designed-not-built), would scale **to zero**, so an idle paying tenant would use no pod resources. Pod resources are not the same as money on this stack; see the warning under [Dedicated tenants](#dedicated-tenants).
 
 ### 2. Outgoing traffic rules for pods that run tenant work
 
@@ -73,7 +73,7 @@ Queue limits cap how much work one tenant can have running. They do **not** cap 
 | Refused on hosted | Why |
 |---|---|
 | Code steps, and Run Code in the editor, **in the shared worker or the API** | The worker's sandbox protects one workspace's code from itself, not tenants from each other. On hosted, code runs only on the workspace's own App Runtime; see [Code on hosted](#code-on-hosted-the-app-runtime). |
-| Curated Media (ffmpeg) | It runs a binary the image does not include, on input the tenant supplies. |
+| Curated Media steps, which run ffmpeg | They run a binary the image does not include, on input the tenant supplies. |
 | Knowledge-base preparation with custom code | Same reason as Code steps. |
 | The whole `/api/admin/plugin-set` API and its screens | See below. |
 | `*` as a chat widget's allowed site | Each widget must list the sites it runs on. |
@@ -115,7 +115,7 @@ A paid tier where a tenant gets its own worker pool and task queues has been des
 
     So a dedicated pool answers noisy neighbours and resource limits. It does not protect one tenant from another tenant who breaks out of a sandbox. Do not let a pricing page or a tier table suggest otherwise. Code isolation comes from the [App Runtime](#code-on-hosted-the-app-runtime).
 
-The architecture document also describes a per-workflow form (`isolation: dedicated`, queues named `tq-flow-{id}`). Nothing in the code implements it; treat the per-workspace design above as the one to build.
+The [architecture document](../../architecture.md) also describes a per-workflow form (`isolation: dedicated`, queues named `tq-flow-{id}`). Nothing in the code implements it; treat the per-workspace design above as the one to build.
 
 ## Scaling steps
 
@@ -145,7 +145,7 @@ Reasons to move a tenant to another cell:
 | Dedicated tier | buying isolation may mean buying a whole cell, more than a pool |
 | Data residency | the only reason that cannot be negotiated |
 
-Moving a tenant is a data migration: database rows, object store prefixes, and Temporal workflows that cannot be moved while they run. **Nothing in this repository does it.** Setting up cells is easy; moving tenants between them is the hard part.
+Moving a tenant is a data migration: database rows, object store prefixes, and Temporal workflows that cannot be moved while they run. **Nothing in this repository does it.** Setting up cells is the easy part; moving tenants between them is the hard one.
 
 ## Unit economics
 
@@ -168,7 +168,7 @@ Each extra pooled tenant costs almost nothing until the cluster runs out of room
 | 200 | **$1.44** |
 | 1,000 | **$0.29** |
 
-Storage does not change this. At 13.7 MB per 1,000 runs, a tenant doing 1,000 runs a month adds **0.16 GB a year**, and one doing 10,000 runs a month adds 1.61 GB. Even a thousand busy tenants come to a few hundred GB.
+Storage changes this little. At 13.7 MB per 1,000 runs, a tenant doing 1,000 runs a month adds up to **0.16 GB a year**, and one doing 10,000 runs a month up to 1.61 GB (less in practice, since Temporal's share stops growing). A thousand tenants at 1,000 runs a month come to about 160 GB a year.
 
 **What runs out first is not in this table.** [Sizing](../size-and-cost/sizing.md) measured one Docker host levelling off at about 150 users at once, and its organisation size is an estimate. How many tenants one cluster holds before it stops absorbing more has not been measured. Read these rows as the cluster's cost divided by tenants, not as a capacity figure.
 

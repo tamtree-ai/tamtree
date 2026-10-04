@@ -178,7 +178,7 @@ Errors are not a signal. There were none at any level measured, even well past s
 
 - **Many runs.** Growth is 13.7 MB per 1,000 runs; disk does not force the move.
 - **More workers.** Each role uses about 265 MiB at rest, so a few more worker processes fit in the team size.
-- **Kubernetes seems more serious.** The checked minimum on EKS is about $285 a month, against about €13 for the Hetzner team size, and the control plane plus one NAT gateway cost more than the machines running Tamtree. [What it costs](costs.md) has the full bill.
+- **Kubernetes seems more serious.** The checked minimum on EKS is about $288 a month, against about €13 for the Hetzner team size, and the control plane plus one NAT gateway cost almost as much as the machines running Tamtree. [What it costs](costs.md) has the full bill.
 
 ## Kubernetes resource values
 

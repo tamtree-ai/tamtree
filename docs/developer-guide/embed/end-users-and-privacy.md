@@ -1,38 +1,42 @@
 # End users and privacy
 
-*For: Builders shipping Tamtree-backed experiences to their own users ·
-Assumes: [Workspaces and access](../../user-guide/workspace/members-and-access.md) for the other kind of
-identity.*
+Give each person your product serves a stable identity in Tamtree, so agents can remember them, and erase everything about one of them when asked.
+
+!!! info "Before you start"
+    For developers building products on Tamtree for their own users. [Members and access](../../user-guide/workspace/members-and-access.md) covers the other kind of identity, the people who use Tamtree itself. Erasing a person's data needs the admin role. Takes about 10 minutes.
 
 ## What it is
 
-There are two identities in Tamtree and conflating them causes real problems:
+Tamtree has two kinds of identity. Mixing them up causes real problems:
 
-| | **User** | **End user** |
+| | User | End user |
 |---|---|---|
-| Who | someone who logs into the studio | someone your workflows serve |
-| Belongs to | one or more workspaces, with a role | one workspace, no role |
-| Authenticates | yes — session, role, permissions | no — they never see Tamtree |
-| Example | you, your teammates | a visitor chatting with your embedded widget |
+| Who | someone who signs in to the Tamtree app | someone your workflows serve |
+| Belongs to | one or more workspaces, with a role | one workspace, with no role |
+| Signs in | yes: a session, a role, permissions | no: they never see Tamtree |
+| Example | you and your teammates | a visitor chatting with your website's widget |
 
-An **end user** is a stable identity for widget visitors, API callers and
-channel participants. It is what makes per-person memory possible, and it is the
-subject of a GDPR erase.
+An [end user](../../get-started/key-ideas.md#end-user) is a lasting identity for widget visitors, API callers and people in chat channels. It is what lets an agent remember a person, and it is what a data-erasure request (such as one under GDPR) applies to.
 
-## When you'd use it
+```mermaid
+flowchart LR
+    W["Widget visitor id"] --> E(("End user"))
+    S["Slack user id"] --> E
+    M["Email address"] --> E
+    E --> C["Conversations"]
+    E --> R["Runs"]
+    E --> Mem["Agent memories"]
+```
 
-- **Per-person memory.** An agent that should remember a returning visitor needs
-  something durable to hang that memory on.
-- **Answering a deletion request.** "Delete everything you hold about me" needs a
-  subject, and this is it.
-- **Joining up one person across channels** — the same human as an anonymous
-  widget visitor on Monday and a signed-in email address on Friday.
+## When to use it
 
-## How identity resolution works
+- An agent should remember a returning visitor, and needs something lasting to attach that memory to.
+- Someone asks you to delete everything you hold about them, and you need to say whose data that is.
+- The same person appears in several places, such as an anonymous widget visitor on Monday and a signed-in email address on Friday, and you want them treated as one person.
 
-An end user is resolved **get-or-create**, keyed by `(channel, external_id)` — a
-widget visitor id, a Slack user id, an email address. The identities a person
-appears under are separate rows, so one end user can carry several.
+## How Tamtree finds or creates an end user
+
+Tamtree looks up an end user by channel and id (`(channel, external_id)`), such as a widget visitor id, a Slack user id or an email address, and creates one if none exists. Each identity a person uses is a separate row, so one end user can have several.
 
 ```
 POST /api/end-users              create
@@ -41,58 +45,34 @@ GET  /api/end-users/{id}         read
 POST /api/end-users/{id}/merge   fold one identity into another
 ```
 
-**Merge is the interesting one.** It re-points everything that references the
-source identity — conversations, channel identities, per-user agent memories —
-onto the target and deletes the source. That is how an anonymous visitor who
-later signs in becomes one memory subject rather than two half-remembered ones.
+Merging moves everything that points at the source end user (conversations, channel identities and per-person agent memories) to the target, then deletes the source. That is how an anonymous visitor who later signs in becomes one person with one memory, instead of two people each half remembered.
 
-## Erasing a subject
+## Erase a person's data
 
 ```
 POST /api/privacy/erase/{end_user_id}
 ```
 
-One endpoint, and it is deliberately thorough. The fan-out is two-part because
-one store is not reachable from the API process at all:
+This one call is deliberately thorough. It works in two parts, because one store cannot be reached from the API process at all.
 
-**Synchronously**, in one transaction scoped to the workspace: the subject's
-runs and their steps, their conversations, their identity rows, and the
-`end_users` row itself. Then the runs' object-store payloads, their per-user
-agent memories, and any knowledge-base documents you name.
+At once, in one transaction within the workspace, it deletes the person's runs and their steps, their conversations, their identity rows and the end user record itself. Then it deletes the runs' stored data, the person's agent memories, and any knowledge base documents you name.
 
-**Dispatched to a worker**: the conversation checkpoints live in a schema the
-API role cannot reach by design, so a workflow on the AI worker erases those.
+Then a worker deletes the saved state of their conversations. That state lives in a database schema the API cannot reach on purpose, so a workflow on the AI worker erases it.
 
-Two things you have to supply, because Tamtree cannot infer them:
+Only one thing has to come from you: which knowledge base documents to delete. A document does not record whose data it holds, so the request body takes an optional list of document ids, and you are the one who knows which they are. Everything else goes automatically, including feedback: ratings on the person's runs go with the runs, and ratings carrying their id on other runs are deleted too, because a feedback comment is their content.
 
-- **Knowledge-base documents.** KB content has no per-subject linkage — a
-  document does not know whose data it holds. The request body carries an
-  optional list of document ids, and you are the one who knows which they are.
-- **Nothing else.** Feedback rides along automatically: rows on the subject's
-  runs cascade, and rows carrying their id on other runs are deleted explicitly,
-  because a feedback comment is subject content.
+Every erase is recorded in the audit log as `privacy.erase`.
 
-The erase is recorded as a `privacy.erase` audit event.
+## Things to know
 
-## Gotchas
+- An erase cannot be undone, and there is no trial run. Look up the person first, check it is the right one, then erase.
+- Part of the deletion happens later. The call returns before the worker has deleted the conversation state. If you need to confirm completion to a regulator, wait for the worker's part, not the API's answer.
+- End users belong to one workspace. The same person using two of your workspaces is two end users, and erasing one does not touch the other. That keeps workspaces separate, but it means a company-wide deletion request takes one call per workspace.
+- Do not use an end user to sign people in to your product. End users have no role and no permissions; signing in your own users is your application's job.
+- Merging cannot be undone.
 
-- **An erase is not reversible and there is no dry run.** Resolve the subject
-  first, confirm it is the right one, then erase.
-- **Deletion is asynchronous in part.** The synchronous half returns before the
-  worker has erased conversation checkpoints. If you need to certify completion
-  to a regulator, wait for the dispatched half rather than the API response.
-- **End users are workspace-scoped.** The same human interacting with two of
-  your workspaces is two end users, and an erase in one does not touch the
-  other. That is the tenancy boundary doing its job, but it means a
-  company-wide deletion request is one call per workspace.
-- **Do not reuse an end user as an auth subject.** They carry no role and no
-  permissions; authentication for your own users is your application's job.
-- **Merging is one-way.** There is no unmerge.
+## Next
 
-## See also
-
-- **[Workspaces and access](../../user-guide/workspace/members-and-access.md)** — users, roles, and the
-  tenancy boundary an end user sits inside.
-- **[Embeddable widget](../../user-guide/workspace/widget.md)** — where anonymous visitor identities
-  usually come from.
-- **[API reference](../connect/api.md)** — authentication for the calls above.
+- [Members and access](../../user-guide/workspace/members-and-access.md) covers Tamtree's own users and roles.
+- [Embedding the widget](widget-embed.md) is where anonymous visitor identities usually come from.
+- [API](../connect/api.md) covers authentication. The endpoints on this page are on `/api/*`, the app's own interface.

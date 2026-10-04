@@ -60,6 +60,18 @@ A workflow you are editing is a draft. Publishing saves the current draft as a p
 
 A ready-made setup you install into your workspace. A template brings a working workflow plus the agents and skills it needs, all as drafts you can change. It never carries anyone's credentials or model profiles; when you install it, you pick your own.
 
+### Slot
+
+A placeholder in a [template](#template) for something the person installing it must supply from their own workspace, such as a credential, a model or an MCP server. Installing a template means connecting each slot.
+
+### Declarative extension
+
+A new connector, step or trigger described entirely in YAML, which Tamtree's shared runtime runs. It needs no code and no restart, so it works on Tamtree Cloud.
+
+### Plugin
+
+A Python package that adds steps, tools or other extensions and runs inside Tamtree's own processes. An operator installs it into the server image, so it works on self-hosted instances.
+
 ## Running workflows
 
 ### Run

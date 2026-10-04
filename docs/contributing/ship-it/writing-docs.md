@@ -88,6 +88,6 @@ make docs-check   # fails when docs/reference/ is out of date with the code
 make docs-lint    # fails on dashes in prose, internal codes in reader tabs, a missing "Before you start" box
 ```
 
-When a line quotes the app's own wording and that wording has a dash, end the line with `<!-- docs-lint: quote -->`. The lint then skips the dash check on that line only. Use it for exact quotes of on-screen text, nothing else.
+When a line quotes the app's own wording and that wording has a dash, end the line with `<!-- docs-lint: quote -->`. The lint then skips the dash and internal-code checks on that line only. Use it for exact quotes of on-screen text, nothing else.
 
 `make docs-lint` also prints warnings for weaker patterns, such as stock words and "not just" contrasts. A warning is a prompt to look again. Leave the sentence alone if it reads well.

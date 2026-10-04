@@ -87,7 +87,7 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
     title: 'Workspace',
     lede: 'What this workspace is called, and the one control that removes it.',
-    docs: 'user-guide/workspace/members-and-access',
+    docs: 'user-guide/workspace/settings',
     render: () => <WorkspacePanel />,
   },
   members: {
@@ -111,13 +111,13 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   code: {
     title: 'Code security',
     lede: 'Which websites code steps may reach — unbounded by default.',
-    docs: 'developer-guide/add-capabilities/nodes-and-tools',
+    docs: 'user-guide/workspace/settings',
     render: () => <CodeSecurityPanel />,
   },
   catalog: {
     title: 'Community catalog',
     lede: 'Whether this workspace browses templates published by vendors and the community.',
-    docs: 'developer-guide/package/templates',
+    docs: 'user-guide/workspace/install-a-template',
     render: () => <CommunityCatalogPanel />,
   },
   audit: {
@@ -1346,7 +1346,7 @@ function SettingsHub({ cards, isAdmin }: { cards: HubCard[]; isAdmin: boolean })
         sticky
         title="Settings"
         lede="Workspace, people, keys, spend and traces."
-        docs="user-guide/workspace/members-and-access"
+        docs="user-guide/workspace/settings"
       />
 
       <CardGrid className="mt-7 max-w-6xl" minWidth="20rem">

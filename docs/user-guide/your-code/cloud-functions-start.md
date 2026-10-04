@@ -1,8 +1,9 @@
 # Your first AWS Lambda function, from zero
 
-*For: anyone who wants a flow to call their own code on AWS Lambda and has never
-used AWS · Assumes: nothing about AWS. You need a computer with a terminal and a
-web browser, and a credit or debit card for the AWS sign-up.*
+Create an AWS account and a first Lambda function, then have a Tamtree workflow call it and use its reply.
+
+!!! info "Before you start"
+    For anyone who wants a workflow to call their own code on AWS Lambda and has never used AWS. You need a computer with a terminal and a web browser, and a credit or debit card for the AWS sign-up. Nothing about AWS is assumed. Takes about 30 minutes the first time.
 
 By the end of this page you will have:
 
@@ -242,7 +243,7 @@ connection**, then come back here for step 7.
 | Good for | Trying it out; a Tamtree that has no AWS identity of its own | Production |
 | What you create in AWS | An IAM user and an access key | A role, made for you by a ready-made template |
 | What Tamtree keeps | The key and secret, encrypted | No secret: only the role's ARN |
-| Works on a self-hosted Tamtree | Always | Only once whoever runs it has given Tamtree an AWS identity ([how](aws-role.md#for-whoever-runs-tamtree)) |
+| Works on a self-hosted Tamtree | Always | Only once whoever runs it has given Tamtree an AWS identity ([how](../../self-hosting/advanced/cloud-functions-setup.md)) |
 
 Both pages use `--profile <your-profile>` and `<your-region>` in their
 commands. Write `my-aws` and your region there, e.g. `--profile my-aws` and

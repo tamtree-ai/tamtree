@@ -47,8 +47,3 @@ self-hosting/keep-it-running/backup-restore.md
 self-hosting/keep-it-running/monitoring.md
 self-hosting/size-and-cost/costs.md
 self-hosting/size-and-cost/sizing.md
-user-guide/workspace/members-and-access.md
-user-guide/workspace/widget.md
-user-guide/your-code/aws-access-keys.md
-user-guide/your-code/aws-role.md
-user-guide/your-code/cloud-functions-start.md

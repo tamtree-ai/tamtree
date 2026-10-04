@@ -138,7 +138,7 @@ export function CredentialNewPage() {
           sticky
           title="New credential"
           lede="One account or API key your agents can sign in with — stored encrypted."
-          docs="user-guide/agents-and-ai/agents"
+          docs="user-guide/workspace/credentials"
           actions={
             /* `disabled` while incomplete rather than absent: a primary that
                materialises once you type is one you cannot find before you type. */

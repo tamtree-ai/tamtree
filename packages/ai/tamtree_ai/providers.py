@@ -36,12 +36,14 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from litellm.router import Router
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator
 
+from tamtree_ai.aws_role_credentials import AwsRoleCredentialError
 from tamtree_ai.cascade import AttemptRecord, CascadeExhaustedError, CascadeOutcome, run_cascade
 from tamtree_ai.models import (
     FAKE_PROVIDER,
     MissingCredentialError,
     ModelProfile,
     build_router,
+    is_role_backed,
     missing_credential,
 )
 
@@ -219,6 +221,19 @@ class TamtreeChatModel(BaseChatModel):
             request["stop"] = stop
         return request
 
+    def _refuse_sync_if_role_backed(self) -> None:
+        """LiteLLM's sync path runs no deployment hook, so a role-backed
+        Bedrock profile never gets its keys there. Its empty keys would fail at
+        AWS anyway; this says why instead."""
+        for deployment in self.router.model_list:
+            if deployment.get("model_name") == self.model and is_role_backed(
+                deployment.get("litellm_params") or {}
+            ):
+                raise AwsRoleCredentialError(
+                    f"{self.model} signs in to AWS through a role, and role-backed Bedrock"
+                    " models are async-only"
+                )
+
     def _generate(
         self,
         messages: list[BaseMessage],
@@ -226,6 +241,7 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
+        self._refuse_sync_if_role_backed()
         response = self.router.completion(**self._request(messages, stop, **kwargs))
         return _to_result(response)
 
@@ -251,6 +267,7 @@ class TamtreeChatModel(BaseChatModel):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        self._refuse_sync_if_role_backed()
         # LL1: ask OpenAI-style providers for a final usage frame; LiteLLM
         # normalizes/strips it per provider.
         kwargs.setdefault("stream_options", {"include_usage": True})

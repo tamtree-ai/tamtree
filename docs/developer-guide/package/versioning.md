@@ -1,34 +1,32 @@
 # Versioning and compatibility
 
-*For: anyone shipping an extension someone else will keep running. · Assumes:
-you have something that works and now have to promise it keeps working.*
+Choose what version to pin, know what Tamtree refuses at start-up or import, and keep an extension working for the people who rely on it.
 
-Three different things carry a version, and they are governed by three different
-rules:
+!!! info "Before you start"
+    For anyone shipping an extension that other people keep running. You should have something that works, and now need to promise it keeps working. Takes about 15 minutes.
 
-| What | Version of | Rule | Enforced |
+## What it is
+
+Three different things carry a version, and each follows its own rule:
+
+| What | The version of | Rule | Checked |
 |---|---|---|---|
-| `[contracts] sdk` | the **SDK contracts** your code compiles against | caret range, pin low | refused at boot |
-| `[plugin] version` | your **distribution** | ordinary semver, yours to choose | not enforced — it is metadata |
-| `spec.version` | a **declarative extension's** content | must increase on every content change | refused at import (422) |
+| `[contracts] sdk` | the SDK contracts your code is built against | a caret range, pinned low | Tamtree refuses the plugin at start-up |
+| `[plugin] version` | your package on PyPI | ordinary semver, your choice | not checked; it is information |
+| `spec.version` | a declarative extension's content | must go up with every content change | the import is refused (`422`) |
 
-## `CONTRACTS_VERSION` — the number that matters
+## `CONTRACTS_VERSION`: the number that matters
 
-The plugin SDK publishes one version for the whole contract surface —
-`tamtree_plugin_sdk.CONTRACTS_VERSION`, currently **2.0.0**, which is also the
-`tamtree-plugin-sdk` distribution's version. Your manifest states the range you
-were built against:
+The plugin SDK has one version for the whole contract: `tamtree_plugin_sdk.CONTRACTS_VERSION`, now 2.0.0, which is also the `tamtree-plugin-sdk` package's version. Your manifest states the range you built against:
 
 ```toml
 [contracts]
 sdk = "^2.0"
 ```
 
-At boot, the registry compares the instance's `CONTRACTS_VERSION` against your
-requirement, and **refuses the plugin if it does not satisfy it** — naming both
-numbers. Nothing loads, so nothing half-works.
+When Tamtree starts, it compares its own `CONTRACTS_VERSION` with your range, and refuses the plugin if it does not fit, naming both numbers. Nothing loads, so nothing half works.
 
-Check what a given kit provides:
+To check what an installed SDK provides:
 
 ```sh
 uv run python -c "import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)"
@@ -36,158 +34,97 @@ uv run python -c "import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)"
 
 ### How the range is read
 
-Two requirement forms are supported, and caret is the one you want:
+Two forms are supported. Use the caret form:
 
-| Requirement | Satisfied by | Notes |
+| Range | Accepts | Notes |
 |---|---|---|
-| `^2.0` | any `2.x` at or above `2.0` | **the right answer for almost everyone** |
-| `^2.4` | any `2.x` at or above `2.4` | locks you out of 2.0–2.3 for no benefit |
-| `^0.3` | `0.3.x` only | below 1.0, caret pins major *and* minor |
-| `2.0.0` | exactly that | a prefix match: `2.0` also matches `2.0.7` |
+| `^2.0` | any `2.x` from `2.0` up | the right choice for almost everyone |
+| `^2.4` | any `2.x` from `2.4` up | shuts out 2.0 to 2.3 for no gain |
+| `^0.3` | `0.3.x` only | below 1.0, the caret fixes both major and minor |
+| `2.0.0` | exactly that | matches as a prefix: `2.0` also matches `2.0.7` |
 
-!!! tip "Pin the contract version LOW"
+!!! tip "Pin the contract version low"
+    `^2.0` means "any 2.x, from 2.0 up". A server on contracts 2.4 accepts it, and so will 2.9 and every later 2.x, so Tamtree can be upgraded without touching your plugin. Pinning `^2.4` shuts out every 2.3 server and gains nothing, because 2.4 removes nothing 2.0 had.
 
-    `^2.0` means "any 2.x, 2.0 or above". A server running contracts 2.4 accepts
-    it, and so will 2.9 and every future 2.x — **you upgrade Tamtree without
-    touching your plugin**. Pin `^2.4` and you have excluded every 2.3 server in
-    exchange for nothing, because 2.4 does not remove anything 2.0 had.
+    Raise the lower bound only when you use something newer. If you call a member added in 2.3, `^2.3` is correct. A guardrail that uses only what 2.0 had stays at `^2.0`.
 
-    Raise the floor only when you actually call something newer: a member added
-    in 2.3 makes `^2.3` honest. A guardrail that uses only what 2.0 had stays
-    `^2.0`.
+### Only additions, in practice
 
-### What "additive only" has meant in practice
+Every release from 1.0.0 to 1.45.0 only added things. `packages/plugin-sdk/tamtree_plugin_sdk/_version.py` records each one, with a note on why a `^1.x` pin still loaded.
 
-Every release from 1.0.0 to 1.45.0 was additive, and the record is in
-`packages/plugin-sdk/tamtree_plugin_sdk/_version.py` — one annotated entry per
-bump, each stating why a `^1.x` pin still loaded.
+2.0.0 is the only break so far: separating the SDK from the kernel, when the contract moved into its own published package. Its entry lists every incompatible change, and [Migrating to contracts 2.0](migrating-to-2.0.md) is the checklist. A reviewer reads that file before agreeing to a version number.
 
-**2.0.0 is the one break so far**: the SDK separation (D17), when the contract
-moved into its own published package. Its entry lists every incompatible change,
-and [Migrating to contracts 2.0](migrating-to-2.0.md) is the checklist. That is not a promise made in prose; it is
-the file a reviewer reads before agreeing to a version number.
+What this protects you from:
 
-You are protected in three ways:
+- Version mismatches are caught when Tamtree starts, not halfway through a run. A plugin built for contracts the server does not provide is refused with a clear message.
+- Within a major version, interfaces only grow: new optional fields, new methods with defaults, new enum values. Nothing is renamed or removed.
+- Breaking changes come with a grace period. A replaced interface ships next to the old one for at least one minor release, with a deprecation warning, and both work during that time, so you have a full release cycle to move.
 
-- **Version mismatches are caught at startup, not mid-run.** A plugin built
-  against contracts your server does not provide is refused with a clear message.
-  A run never fails halfway through because of version skew.
-- **Interfaces only grow within a major version.** New optional fields, new
-  methods with defaults, new enum members. Nothing is renamed or removed.
-- **Breaking changes get a grace period.** A replaced interface ships alongside
-  the old one for at least one minor release, with a deprecation warning, and
-  both are accepted during that window. You get a full release cycle to migrate.
+One exception has caught people. Several releases added members to `ExecutionContext`: `run_tool` (1.13.0), `variables` and `set_variable` (1.14.0), and `knowledge_search` and `check` (1.15.0). Tamtree passes that object to your step, so you only call it, and nothing changes for you. But if you wrote your own stand-in for it in tests instead of using `FakeExecutionContext`, your stand-in now needs those methods to pass `isinstance`. Use the SDK's stand-in and this never matters.
 
-**One caveat worth knowing**, because it is the exception that has actually
-bitten: several bumps added members to `ExecutionContext` — `run_tool` (1.13.0),
-`variables`/`set_variable` (1.14.0), `knowledge_search`/`check` (1.15.0). That is
-an object the platform hands *to* your node, so you call it rather than implement
-it, and nothing changes for you. Unless you hand-rolled your own context double
-in tests instead of using `FakeExecutionContext` — in which case it now needs
-those methods to satisfy `isinstance`. Use the kit's double and this never
-applies.
-
-### Leave `tamtree-plugin-sdk` unpinned in `dependencies`
+### Do not pin `tamtree-plugin-sdk` in `dependencies`
 
 ```toml
 [project]
 dependencies = ["tamtree-plugin-sdk"]     # no version constraint
 ```
 
-Tamtree releases publish a **Docker image and a Helm chart**, not Python wheels,
-so the kit is not on PyPI yet and a constraint like `>=1.0` fails to resolve.
-Unpinned, it is satisfied by whatever is already installed. The version discipline
-lives in `[contracts] sdk`, which is checked at boot — not in the dependency
-line, which is not.
+Tamtree releases publish a Docker image and a Helm chart, not Python wheels, so the SDK is not on PyPI yet, and a constraint such as `>=1.0` fails to resolve. Without a constraint, whatever is installed satisfies it. The version rule lives in `[contracts] sdk`, which Tamtree checks at start-up; the dependency line is not checked.
 
-## Your own distribution version
+## Your own package version
 
-`[plugin] version` is yours, is ordinary semver, and is **not enforced by
-anything**. What reads it:
+`[plugin] version` is yours, ordinary semver, and nothing enforces it. These read it:
 
-- the **boot inventory**, which records name, version and manifest hash for every
-  plugin loaded at every boot;
-- the **plugin set** and `tamtree plugin rollout`, which compare a declared set of
-  pinned requirement lines against what each process actually loaded — that
-  comparison speaks in *distribution* names and versions, not manifest names, so
-  keep the two coherent;
-- the marketplace listing, when there is one.
+- the start-up inventory, which records the name, version and manifest hash of every plugin each time Tamtree starts;
+- the plugin set and `tamtree plugin rollout`, which compare a declared list of pinned requirement lines with what each process actually loaded. That comparison uses package (distribution) names and versions, not manifest names, so keep the two consistent;
+- the marketplace listing, once there is one.
 
-Version it for your users' sake, not for the platform's. In particular, say in
-your README which Tamtree contract range you support, because a consumer whose
-operator runs an older instance has no other way to find out before the refusal.
+Version it for your users. Above all, say in your README which Tamtree contract range you support, because otherwise someone on an older instance finds out only when their plugin is refused.
 
-## Declarative extensions: the version bump rule
+## Declarative extensions: raise the version on every change
 
-A published spec's `version` must **increase on every content change**. Change
-the URL, the pagination mode, the record mapping — anything — and raise it; the
-server refuses (422) a changed spec whose version stayed put, whether it arrives
-over the API, over git sync, or in a re-imported package. The message names the
-installed version and the one to bump to.
+A published spec's `version` must go up whenever its content changes. Change the address, the paging, the record mapping, anything, and raise it. Tamtree refuses (`422`) a changed spec whose version did not change, whether it arrives over the API, Git sync or a re-imported package. The message names the installed version and the one to raise it to.
 
-The reason is that every flow already using the extension resolves it **by
-name**. An unversioned edit would change their behaviour silently, with nothing
-in any record to point at afterwards.
+Every workflow that uses the extension finds it by name, so an edit without a new version would change what they do without anything in any record to show it.
 
-Three properties worth knowing:
+Things to know:
 
-- **It does not auto-bump.** A server that quietly renumbers your file
-  legitimizes the exact silent mutation the rule exists to surface.
-- **Formatting is not change.** Comparison is over the *validated* spec, so
-  reordering keys or writing out a default costs you nothing.
-- **Going down is never allowed**, even with identical content, because consumers
-  record the version they ran against and a version that moves both ways makes
-  that record useless. A republish with identical content at a *higher* version
-  is fine.
+- Tamtree never raises the version for you. Doing that quietly would hide exactly the change the rule exists to show.
+- Formatting does not count as a change. Tamtree compares the validated spec, so reordering keys or writing out a default value costs nothing.
+- The version can never go down, even with identical content, because users record the version they ran, and a version that moves both ways makes that record useless. Republishing identical content at a higher version is fine.
 
-Recording is all it is today: a flow or an ingest run notes the version it
-resolved, but nothing **pins** to one. Per-use pinning is a marketplace-track
-question, and recording is what keeps it answerable.
+For now, Tamtree only records the version: a workflow or an import run notes the version it used, but nothing pins to one. Pinning per use is a question for the marketplace, and the record keeps it answerable.
 
-`ExtensionManifest.version` and `KnowledgeSourceSpec.version` both default to 1,
-so every manifest and spec written before versions existed still validates.
+`ExtensionManifest.version` and `KnowledgeSourceSpec.version` both default to 1, so every manifest and spec written before versions existed still validates.
 
-## How each artifact upgrades
+## How each kind upgrades
 
-The two halves of a package upgrade differently, and the difference should shape
-which tier you pick before it shapes what you promise anyone.
+The two halves of a package upgrade differently, which should shape which kind you choose, before it shapes what you promise anyone.
 
-**A declarative extension upgrades by re-import.** Bump `version`, re-import the
-package. No restart, and it works on Cloud.
+```mermaid
+flowchart LR
+    subgraph D["Declarative extension"]
+        d1["Raise version"] --> d2["Import the package again"] --> d3["Live, no restart<br/>(also on Cloud)"]
+    end
+    subgraph P["Code plugin"]
+        p1["New wheel"] --> p2["Rebuild the image"] --> p3["Restart workers<br/>(self-hosted only)"]
+    end
+```
 
-**A code plugin upgrades with the image.** Discovery is boot-time entry points,
-so a new version reaches a running instance only by rebuilding the image (or the
-venv) and restarting the workers. There is no hot reload and no auto-update
-channel — SEC-G1 is why: a plugin that could install itself at runtime would undo
-the property that plugins come only from what an operator put in the image.
+A declarative extension upgrades by importing again: raise `version` and import the package. No restart, and it works on Cloud.
+
+A code plugin upgrades with the image. Tamtree finds plugins through entry points when it starts, so a new version only reaches a running instance by rebuilding the image (or virtual environment) and restarting the workers. There is no hot reload and no automatic update, by design: a plugin that could install itself while Tamtree runs would break the rule that plugins only come from what an operator put in the image.
 
 In practice:
 
-- **Self-host:** rebuild, redeploy, restart — three tracked steps, not a manual
-  ceremony. An operator declares the new version in the **plugin set**, runs
-  `make plugins-recycle` (or a `helm upgrade` carrying the new set hash), and
-  reads `tamtree plugin rollout` to confirm every component came back running it.
-  Still plan it as a deployment — but one that drops no runs: *the process
-  restarts; your service doesn't.* An in-flight run keeps using the code it
-  started with; the next run picks up the new version. Full flow:
-  [Publishing](publishing.md#rolling-a-new-version-out) and
-  [Updating plugins without downtime](../../self-hosting/index.md#updating-plugins-without-downtime).
-- **Cloud:** you do not upgrade a plugin, because in-process plugins are not a
-  Cloud mechanism at all ([Cloud extensibility](what-runs-where.md)).
-  Verified plugins (R7) move with the shared image on Tamtree's cadence, not
-  yours.
+- **Self-hosted:** rebuild, redeploy and restart, as three tracked steps. An operator declares the new version in the plugin set, runs `make plugins-recycle` (or `helm upgrade` with the new set's hash), and checks `tamtree plugin rollout` to confirm every component came back running it. Plan it as a deployment, but one that drops no runs: each process restarts while your service keeps serving. A run already going keeps the code it started with; the next run uses the new version. See [Publishing](publishing.md#roll-out-a-new-version) and [Updating plugins without downtime](../../self-hosting/index.md#updating-plugins-without-downtime).
+- **Cloud:** you never upgrade a plugin, because plugins do not run inside Tamtree on Cloud at all ([What runs where](what-runs-where.md)). Verified plugins, once they exist, will move with the shared image, on Tamtree's schedule.
 
-**Neither half has an auto-update channel.** Nothing watches a registry for new
-versions and applies them. Consumers re-import, or their operator redeploys.
+Neither kind updates itself. Nothing watches a registry for new versions and applies them; users import again, or their operator redeploys.
 
-A **template package's resources** — flows, agents, personas — re-import as
-**drafts**. Nothing you ship activates itself. If your package `requires` a code
-plugin, your users' upgrade path runs through their operator rather than through
-your package; say so in your README.
+A template package's workflows, agents and personas import again as drafts, and nothing you ship turns itself on. If your package needs a code plugin, your users upgrade through their operator, not your package; say so in your README.
 
-## Upgrading the Tamtree you build against
-
-Three commands, and the middle one is the point:
+## Upgrade the Tamtree you build against
 
 ```sh
 # 1. bump the base version
@@ -200,15 +137,10 @@ uv run pytest tests
 # 3. deploy, and watch the startup log
 ```
 
-**Set up a nightly CI job in your repo** that installs the kit from Tamtree's
-`main` branch and runs your contract tests. That turns any upstream change into a
-red build in your repo weeks before it could become a production problem — which
-is the whole benefit of the contracts being versioned rather than implied.
+Step 2 is the one that matters. Also set up a nightly CI job in your repository that installs the SDK from Tamtree's `main` branch and runs your contract tests. Any upstream change then fails a build in your repository weeks before it could reach production, which is the reason contracts are versioned at all.
 
-## See also
+## Next
 
-- [Manifest and capabilities](manifest-and-capabilities.md) — where
-  `[contracts] sdk` sits, and everything else the manifest declares.
-- [Publishing](publishing.md) — the operator's side of a version change.
-- [Declarative extensions](declarative-extensions.md#changing-it-later) — the
-  spec version rule in the context of the tier it governs.
+- [Manifest and capabilities](manifest-and-capabilities.md): where `[contracts] sdk` goes, and everything else the manifest declares.
+- [Publishing](publishing.md): the operator's side of a version change.
+- [Declarative extensions](declarative-extensions.md#changing-it-later): the spec version rule, in context.

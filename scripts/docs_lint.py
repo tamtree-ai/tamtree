@@ -153,6 +153,8 @@ def lint(path: Path, rel: str) -> tuple[list[str], list[str]]:
 
     for number, line, quote in lines:
         where = f"docs/{rel}:{number}"
+        if re.match(r"\s*,\s", line):
+            errors.append(f"{where}: line starts with a stray comma")
         if DASH.search(line) and not quote:
             errors.append(f"{where}: dash in prose; use a full stop, comma, colon or brackets")
         if codes_apply and not quote:

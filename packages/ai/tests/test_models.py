@@ -266,7 +266,37 @@ def test_sanitize_error_strips_endpoint_urls() -> None:
     assert "https://" not in message
     assert "secret.internal" not in message
     assert "[endpoint]" in message
-    assert "AuthenticationError: invalid key" in message
+    assert message.startswith("invalid key")  # the exception-class prefix is plumbing too
+
+
+def test_sanitize_error_keeps_the_provider_sentence_and_masks_the_account() -> None:
+    """The Bedrock error a tenant saw on Test connection: LiteLLM's wrapping and
+    retry bookkeeping go, the account id in each ARN is masked, and the action
+    and resource — what the IAM policy has to name — stay."""
+    error = Exception(
+        'litellm.APIConnectionError: BedrockException - {"Message":"User:'
+        " arn:aws:iam::436826771266:user/tamtree-server is not authorized to perform:"
+        " bedrock:InvokeModel on resource: arn:aws:bedrock:us-west-2:436826771266:"
+        "inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0 because no"
+        ' identity-based policy allows the bedrock:InvokeModel action"}. Received Model'
+        " Group=Bedrock_Haiku\nAvailable Model Group Fallbacks=None LiteLLM Retried: 2 times,"
+        " LiteLLM Max Retries: 2"
+    )
+    message = _sanitize_error(error)
+    assert "436826771266" not in message
+    assert message.startswith("User: arn:aws:iam::[account]:user/tamtree-server is not")
+    assert "bedrock:InvokeModel" in message
+    assert "inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0" in message
+    for noise in ("litellm", "BedrockException", "Model Group", "Retried"):
+        assert noise not in message
+
+
+def test_sanitize_error_strips_litellm_wrapping_without_a_json_body() -> None:
+    error = Exception(
+        "litellm.AuthenticationError: AuthenticationError: OpenAIException - Incorrect API"
+        " key provided. Received Model Group=gpt\nAvailable Model Group Fallbacks=None"
+    )
+    assert _sanitize_error(error) == "Incorrect API key provided."
 
 
 # -- no fallback to the host's AWS identity ------------------------------------

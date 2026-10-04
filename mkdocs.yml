@@ -141,7 +141,9 @@ nav:
   - Home: index.md
   - Get started:
       - get-started/index.md
+      - Key ideas: get-started/key-ideas.md
       - Try it on your computer: get-started/try-it.md
+      - Your first workflow: get-started/first-workflow.md
   - User guide:
       - user-guide/index.md
       - Workflows:
@@ -253,6 +255,7 @@ nav:
           - Testing Cloud Functions against real AWS: contributing/ship-it/testing-cloud-functions.md
           - Releasing: contributing/ship-it/releasing.md
           - Deployment review: contributing/ship-it/deployment-review.md
+          - Writing docs: contributing/ship-it/writing-docs.md
       - Specs:
           - Architecture: architecture.md
           - Decision records:

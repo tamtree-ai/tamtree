@@ -1,53 +1,70 @@
-# Quickstart (Compose)
+# Try it on your computer
 
-Bring up the full stack — Postgres (+pgvector), Redis, Temporal, and Tamtree —
-in four containers with Docker Compose. Target: a running studio in under five
-minutes.
+Start Tamtree on your own computer with Docker, then open the app in your browser.
 
-## Prerequisites
+!!! info "Before you start"
+    For anyone who wants to try Tamtree. You need Docker with Compose version 2 (check with `docker compose version`) and Git. Takes about 5 minutes, plus the time the first start spends building the Tamtree image.
 
-- Docker with Compose v2 (`docker compose version`).
+## What you get
 
-## Run it
+Docker starts four containers on your computer:
 
-```sh
-cd deploy/docker
-cp .env.example .env
-
-# Generate the two required secrets (SEC-A3) into .env:
-printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
-  "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
-
-docker compose up -d      # studio at http://localhost:8000
+```mermaid
+flowchart LR
+    B["Your browser<br/>localhost:8000"] --> T["tamtree<br/>(app, webhooks, workers)"]
+    T --> P[("Postgres<br/>with pgvector")]
+    T --> R[("Redis")]
+    T --> Tm["Temporal"]
 ```
 
-`docker compose up` starts four long-running containers (Postgres, Redis,
-Temporal, and one `tamtree all` container that supervises the api + webhook +
-workers) plus three one-shot init jobs: `temporal-namespaces` creates the two
-namespaces, `migrate` applies the database schema, and `provision-roles` gives
-the non-owner runtime roles a login so the api and workers connect as them.
-Migrations run as a job — never at app boot.
+- Postgres holds your workspace data. Its pgvector add-on lets agents search documents.
+- Redis is a fast store the app uses for shared counters, such as the limit on sign-ups.
+- Temporal keeps runs going when something restarts.
+- The `tamtree` container runs the app, the address that receives webhooks, and the workers: the part of Tamtree that carries out runs.
 
-Open **http://localhost:8000**, register the first account, and you have a
-workspace.
+Three short setup jobs also run once and stop: `temporal-namespaces` creates Temporal's two namespaces, `migrate` creates the database tables, and `provision-roles` gives the app and workers their own database logins.
 
-## What to do next
+## Steps
 
-- **Describe a workflow and let the composer build it** — the fastest path from
-  nothing to a running flow. See [Building a workflow by describing
-  it](../user-guide/workflows/describe-it.md).
-- **Start from a template** — the templates catalog installs a working flow plus
-  the agents, skills and model profiles it needs, as drafts you can edit.
-- **Take the tour by hand** — [Agents](../user-guide/agents-and-ai/agents.md) for crews,
-  [Triggers](../user-guide/starting/triggers.md) for what starts a run, [Shaping data between
-  steps](../user-guide/workflows/data-between-steps.md) for the expression language, and [Stopping to ask a
-  person](../user-guide/runs/approvals.md) for approvals.
-- **Drive it from your terminal** — `tamtree login http://localhost:8000` and
-  then the [CLI](../developer-guide/connect/cli.md).
+1. Download the Tamtree source code from [GitHub](https://github.com/tamtree/tamtree), go to its `deploy/docker` folder, and make your settings file:
 
-## Optional profiles
+    ```sh
+    git clone https://github.com/tamtree/tamtree.git
+    cd tamtree/deploy/docker
+    cp .env.example .env
+    ```
 
-Additive Compose profiles turn on extra backends:
+2. Add the two secrets Tamtree needs. This command makes two random values and adds them to `.env`:
+
+    ```sh
+    printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
+      "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
+    ```
+
+3. Start everything:
+
+    ```sh
+    docker compose up -d      # app at http://localhost:8000
+    ```
+
+    The first time, Docker builds the Tamtree image from the source code. Later starts skip that.
+
+4. Open [http://localhost:8000](http://localhost:8000) and register. The first account you register gets a new workspace.
+
+## Check it worked
+
+The app opens on the Dashboard after you register. If the page does not load, run `docker compose ps -a` in the same folder. In the STATUS column, `postgres`, `redis`, `temporal` and `tamtree` should show `Up`, and `temporal-namespaces`, `migrate` and `provision-roles` should show `Exited (0)`. A job with any other exit code has failed; `docker compose logs migrate` (or the job's name) shows why.
+
+## Next
+
+- [Your first workflow](first-workflow.md) builds and runs a small workflow, with no AI model needed.
+- [Build a workflow by describing it](../user-guide/workflows/describe-it.md) shows how to let the Composer draw a workflow for you. It needs a [model profile](key-ideas.md#model-profile).
+- The Templates page in the app installs a ready-made [template](key-ideas.md#template): a working workflow with the agents, skills and model profiles it needs, as drafts you can change.
+- If you want to work from a terminal, [Using the CLI](../developer-guide/connect/cli.md) shows how to install the `tamtree` command and sign it in with `tamtree login http://localhost:8000`.
+
+## Optional extras
+
+Each of these commands turns on one extra service alongside the rest:
 
 ```sh
 docker compose --profile local-ai up -d   # Ollama, pre-wired as a local model backend
@@ -55,17 +72,17 @@ docker compose --profile qdrant  up -d    # Qdrant as the vector store (else pgv
 docker compose --profile minio   up -d    # MinIO as an S3-compatible object store
 ```
 
-## Bring your own services
+- `local-ai` adds Ollama, which runs AI models on your own computer and is already set up as a model provider.
+- `qdrant` stores document search data in Qdrant instead of Postgres.
+- `minio` adds MinIO, a file store that works like Amazon S3.
 
-Point the `*_URL` environment variables at your own managed Postgres, Redis,
-Temporal, or Qdrant and don't start the bundled service — see
-[`deploy/docker/.env.example`](https://github.com/tamtree/tamtree/blob/main/deploy/docker/.env.example)
-and the [self-host production guide](../self-hosting/index.md).
+## Use services you already run
 
-## Scale out on one host
+If you already run Postgres, Redis, Temporal or Qdrant, set the matching `*_URL` value in `.env` to point at it, and do not start the bundled one. [`deploy/docker/.env.example`](https://github.com/tamtree/tamtree/blob/main/deploy/docker/.env.example) lists every setting, and the [Self-hosting guide](../self-hosting/index.md) covers production setups.
 
-Split `tamtree all` into one container per role (the same shape as the Helm
-Deployments):
+## Run more workers on one computer
+
+By default one `tamtree` container does every job. To give each job its own container, the same layout the Kubernetes setup uses, add the scale file:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d
@@ -73,9 +90,5 @@ docker compose -f docker-compose.yml -f docker-compose.scale.yml \
   up -d --scale worker-runs=3          # scale one role independently
 ```
 
-!!! note "Single host only"
-    The default Compose object store is a shared local volume (`file://`), which
-    only works when every process can see the same disk. Multi-**node**
-    deployment needs an S3-compatible object store — either the `minio` profile
-    above or a managed bucket, and in practice the
-    [Helm path](../self-hosting/index.md).
+!!! warning "One computer only"
+    By default, Tamtree keeps run data in a folder on this computer's disk. That works only while every container shares the same disk. To spread Tamtree over several machines you need an S3-compatible file store: the `minio` extra above, or a cloud bucket. In practice, that means the [Kubernetes setup](../self-hosting/choose-a-setup/kubernetes.md).

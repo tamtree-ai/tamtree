@@ -19,6 +19,10 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
   is reverse-chronological, newest first. Historical record: **grep it, never
   read it whole** (~54K tokens). Keep notes short; see *Writing a session note*.
 - Executor protocol: §19 of the architecture doc.
+- Writing or editing anything under `docs/`: follow
+  `docs/contributing/ship-it/writing-docs.md` (one top tab per reader, the
+  "Before you start" box, the humanizer skill in `.claude/skills/humanizer/`),
+  then run `make docs-lint` and `make docs-build`.
 
 ## Reading budget (do not skip)
 

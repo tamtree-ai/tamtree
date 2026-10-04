@@ -77,7 +77,10 @@ cat > tamtree-bedrock-policy.json <<EOF
       "Resource": [
         "arn:aws:bedrock:*:${ACCOUNT}:inference-profile/*",
         "arn:aws:bedrock:*::foundation-model/*"
-      ] }
+      ] },
+    { "Effect": "Allow",
+      "Action": "bedrock:Rerank",
+      "Resource": "*" }
   ]
 }
 EOF
@@ -97,6 +100,7 @@ What the policy is for:
 |---|---|---|
 | `bedrock:InvokeModel` | Every call, including **Test connection** | Every call fails with *not authorized to perform: bedrock:InvokeModel* |
 | `bedrock:InvokeModelWithResponseStream` | Replies that stream in as they are written | Streaming replies fail; the test can still pass |
+| `bedrock:Rerank` | A **rerank** model (Amazon or Cohere Rerank) | Reranking fails with *not authorized to perform: bedrock:Rerank* |
 | `inference-profile/*` | Calling a model through an inference profile (`us.…`) | Calls through a profile are refused |
 | `foundation-model/*`, every region (`*`) | The model the profile routes to, in whichever region serves the call | Calls fail some of the time, depending on which region served them |
 

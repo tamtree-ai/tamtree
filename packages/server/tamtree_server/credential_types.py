@@ -30,8 +30,8 @@ class CredentialTypeClash(RuntimeError):
 
 
 # The subset of a decrypted `aws_sigv4` payload that becomes LiteLLM per-call
-# params. Excludes the reserved AssumeRole fields (`aws_role_arn`,
-# `aws_external_id`) — those are stored but ignored in v1 (CHG-B2).
+# params. A payload saved before D5 may still carry the retired `aws_role_arn`
+# and `aws_external_id`; they are ignored — a role is an `aws_role` connection.
 AWS_SIGV4_RUNTIME_KEYS = (
     "aws_access_key_id",
     "aws_secret_access_key",
@@ -42,7 +42,7 @@ AWS_SIGV4_RUNTIME_KEYS = (
 
 def aws_credential_params(payload: dict[str, str]) -> dict[str, str]:
     """The runtime SigV4 params from a decrypted `aws_sigv4` payload: the
-    four LiteLLM keys, empties dropped, reserved fields excluded."""
+    four LiteLLM keys, empties dropped, anything else ignored."""
     return {key: payload[key] for key in AWS_SIGV4_RUNTIME_KEYS if payload.get(key)}
 
 
@@ -104,19 +104,6 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="us-east-1",
-            ),
-            CredentialFieldSpec(
-                name="aws_role_arn",
-                label="Role ARN (reserved)",
-                secret=False,
-                required=False,
-                placeholder="arn:aws:iam::123456789012:role/…",
-            ),
-            CredentialFieldSpec(
-                name="aws_external_id",
-                label="External ID (reserved)",
-                secret=False,
-                required=False,
             ),
         ],
     ),
@@ -349,7 +336,7 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
         display_name="AWS role",
         description=(
             "A role in your AWS account that Tamtree assumes to call your Lambda "
-            "functions. No access keys are stored."
+            "functions or Bedrock models. No access keys are stored."
         ),
         auth_kind="api_key",
         fields=[

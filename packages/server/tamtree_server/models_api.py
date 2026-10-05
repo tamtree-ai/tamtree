@@ -406,16 +406,14 @@ async def _check_name_free(
 
 # -- credential payload validation -------------------------------------------
 
-# The `aws_sigv4` payload (CHG-B2). The two reserved fields are stored but never
-# acted on in v1 — they exist so a future cross-account AssumeRole resolver is an
-# additive branch, not a schema migration.
+# The `aws_sigv4` payload (CHG-B2): access keys only. The reserved
+# `aws_role_arn`/`aws_external_id` are gone (D5) — a Bedrock model that assumes
+# a role points at an `aws_role` connection instead.
 _AWS_SIGV4_REQUIRED = ("aws_access_key_id", "aws_secret_access_key")
 _AWS_SIGV4_KEYS = (
     *_AWS_SIGV4_REQUIRED,
     "aws_session_token",
     "aws_region_name",
-    "aws_role_arn",
-    "aws_external_id",
 )
 
 

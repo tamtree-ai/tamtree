@@ -291,9 +291,6 @@ async def test_aws_credential_stores_and_resolves(
             "aws_secret_access_key": "shhh-secret",
             "aws_session_token": "sess-tok",
             "aws_region_name": "us-east-1",
-            # Reserved AssumeRole fields: accepted + stored, ignored by the resolver.
-            "aws_role_arn": "arn:aws:iam::123456789012:role/tt",
-            "aws_external_id": "ext-1",
         },
     )
     assert profile["has_credential"] is True
@@ -304,10 +301,9 @@ async def test_aws_credential_stores_and_resolves(
     assert stored is not None
     cred_type, plaintext = stored
     assert cred_type == "aws_sigv4"
-    assert json.loads(plaintext)["aws_role_arn"] == "arn:aws:iam::123456789012:role/tt"
+    assert json.loads(plaintext)["aws_session_token"] == "sess-tok"
 
-    # The resolver returns runtime SigV4 params only — reserved fields dropped,
-    # no bearer api_key.
+    # The resolver returns runtime SigV4 params only — no bearer api_key.
     resolver = PostgresModelResolver(app_engine, crypto)
     resolved = await resolver.resolve_profile(workspace_id, "bedrock")
     assert resolved is not None
@@ -394,6 +390,24 @@ async def test_aws_credential_required_fields(api: tuple[httpx.AsyncClient, str]
         headers=CSRF,
     )
     assert unknown.status_code == 422, unknown.text
+    # So are the retired AssumeRole placeholders (D5): a role is an `aws_role`
+    # connection, and keys that did nothing should not look like they do.
+    for retired in ("aws_role_arn", "aws_external_id"):
+        refused = await client.post(
+            "/api/models",
+            json={
+                "name": f"retired-{retired}",
+                "provider": "bedrock",
+                "model": "m",
+                "aws_credential": {
+                    "aws_access_key_id": "AKIA",
+                    "aws_secret_access_key": "s",
+                    retired: "x",
+                },
+            },
+            headers=CSRF,
+        )
+        assert refused.status_code == 422, refused.text
 
 
 async def test_bedrock_without_own_keys_rejected(api: tuple[httpx.AsyncClient, str]) -> None:

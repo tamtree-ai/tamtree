@@ -66,20 +66,6 @@ Conditions:
           - Ref: BedrockModels
           - ""
 
-Rules:
-  SomethingToAllow:
-    Assertions:
-      - Assert:
-          Fn::Or:
-            - Fn::Equals:
-                - Ref: LambdaFunctions
-                - "true"
-            - Fn::Not:
-                - Fn::Equals:
-                    - Ref: BedrockModels
-                    - ""
-        AssertDescription: Allow Lambda functions, Bedrock models, or both.
-
 Resources:
   TamtreeFunctionsRole:
     Type: AWS::IAM::Role

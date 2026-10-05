@@ -1,38 +1,35 @@
 # Gates and boundaries
 
-*For: developers who want to know what actually blocks a merge, not what's
-believed to. Assumes: nothing — this page cross-checks `.github/workflows/`
-and the `Makefile` directly, and two of its own claims about other gates
-turned out to be wrong when checked this way (below).*
+Find out what blocks a merge: every CI job, the coverage floors, the import rules, and the checks on generated files.
 
-Every job below is read from `.github/workflows/ci.yml` on this branch, not
-inferred from a doc. If a claim here and the workflow file disagree, the
-workflow file has drifted or this page has — either way, re-derive rather
-than trust prose, including this page's.
+!!! info "Before you start"
+    For people about to open a pull request, or wondering why CI failed. You need nothing set up to read it. About 10 minutes.
 
-## What CI actually runs, per push and PR
+Everything here is read from `.github/workflows/ci.yml` and the `Makefile`. Section numbers such as §10.1 refer to the [architecture document](../../architecture.md). If this page and the workflow file disagree, the workflow file is right.
 
-| Job | Gate |
+## What CI runs on every push and pull request
+
+| Job | What it checks |
 |---|---|
 | `repo-gates` | `ruff check`, `ruff format --check`, `mypy`, `lint-imports` |
-| `migration-history` | `scripts/check_migrations_append_only.py` — a landed migration's `revision`/`down_revision`/filename is frozen (§10.1) |
-| `python-tests` | pytest per package, **coverage floor per package** (below) — includes `test_migrations_linear.py`, which fails a forked Alembic history before it merges |
-| `js-gates` | `pnpm lint`, `typecheck`, `test`, `build`, + the widget's gzip size budget |
-| `license-audit` | Python + JS license policy, the `ee/` header check, an n8n-package ban |
-| `kernel-smoke` | boots API + worker with **zero plugin packages** installed (release-blocking) |
-| `clients` | `make clients-check` — generated SDKs match the OpenAPI schema |
-| `schemas` | `make schemas-check` — generated JSON Schemas match the SDK models |
-| `docs-reference` | `make docs-check` — the six generated reference pages match the code |
-| `docs-build` | `mkdocs build --strict` — no broken internal links |
-| `build-image` → `compose-smoke`, `prod-compose-smoke`, `restore-smoke`, `helm-smoke`, `trivy-scan` | the deployment surface: Compose up, TLS termination, backup/restore, a kind/Helm install, HIGH/CRITICAL CVE scan |
-| `tofu-validate`, `tofu-chart-values` | Terraform validates; Helm chart values agree with the Terraform module's expectations |
+| `migration-history` | `scripts/check_migrations_append_only.py`: a migration already on `main` keeps its `revision`, `down_revision` and file name (§10.1) |
+| `python-tests` | pytest for each package, with a coverage floor for each (below). Includes `test_migrations_linear.py`, which fails a branch that forks the migration history. |
+| `js-gates` | `pnpm lint`, `typecheck`, `test` and `build`, and the widget's gzipped size budget |
+| `license-audit` | the licence policy for Python and JavaScript dependencies, the `ee/` header check, and a ban on n8n packages |
+| `kernel-smoke` | starts the API and a worker with no plugin packages installed. The specification makes it release-blocking (§20.1): do not release while it fails. |
+| `public-wheels` | `make public-wheels-check`: the two published packages, `tamtree-plugin-sdk` and `tamtree-exec`, install in a fresh environment without the kernel, and the example plugin's contract tests pass against them |
+| `clients` | `make clients-check`: the generated client SDKs match the OpenAPI schema |
+| `schemas` | `make schemas-check`: the generated JSON Schemas match the models |
+| `docs-reference` | `make docs-check`: the six generated reference pages (CLI, environment variables, expression scope, node types, run events, schemas) match the code |
+| `docs-build` | `mkdocs build --strict` (no broken links) and `make docs-lint` |
+| `build-image`, then `compose-smoke`, `prod-compose-smoke`, `restore-smoke`, `helm-smoke`, `trivy-scan` | the deployment: Compose starts, TLS works, backup and restore work, the chart installs on kind, and the image has no HIGH or CRITICAL CVEs |
+| `tofu-validate`, `tofu-chart-values` | each OpenTofu stack and module validates, and the chart values the stacks generate render |
 
-`live-smoke` is the one job that **doesn't** run on every push — it's
-nightly-only (`schedule` trigger), because it burns real API tokens and needs
-a local Ollama pull. Every deterministic job above runs on FakeModel;
-`live-smoke` is the one real round-trip against actual providers.
+`live-smoke` runs only on the nightly schedule, because it spends real API tokens and needs Ollama installed. It is the one job that calls real model providers; the others use a fake model.
 
-## Coverage floors (§13, `python-tests` matrix)
+## Coverage floors
+
+Each package in the `python-tests` matrix must reach its own floor (`--cov-fail-under`), so a well-tested package cannot hide a gap in a thin one (§13):
 
 | Package | Floor |
 |---|---|
@@ -40,99 +37,62 @@ a local Ollama pull. Every deterministic job above runs on FakeModel;
 | `sdk`, `ai`, `guardrails`, `evals` | 85% |
 | `server`, `nodes`, `runner` | 80% |
 
-Enforced with `--cov-fail-under` per package, not a repo-wide average — a
-well-tested package can't hide a gap in a thin one.
+The matrix still lists `sdk`, which was renamed `kernel` on 2026-09-27. That leg points at a folder that no longer exists, so it fails until the matrix is updated. `kernel`, `plugin-sdk`, `exec`, `authoring` and `testkit` have no floor of their own.
 
-## Import-linter — 7 contracts (§20.2 Open/Closed rule set)
+## Import rules
 
-`uv run lint-imports`, config in the root `pyproject.toml`
-`[tool.importlinter]`. This is CI-enforced, not a convention:
+`uv run lint-imports` checks nine contracts, set in the root `pyproject.toml` under `[tool.importlinter]`. Some contract names still say `sdk` where the package is now `kernel`.
 
-1. **Dependency direction:** `server → engine|ai|nodes|guardrails|evals|runner
-   → sdk`. Nothing below can reach up.
-2. **Nothing in `packages/` imports `ee/`.**
-3. **`deepagents`/`langchain`/`langgraph` only inside `packages/ai`** — the
-   reason a kernel-only boot never needs them.
-4. **`engine`/`ai` reach extension families only through the SDK registry** —
-   never a concrete `guardrails`/`evals`/`nodes`/`runner` import.
-5. **`sdk` imports no other Tamtree package** — it's the leaf.
-6. **`authoring` is developer-time only** — no Tamtree service imports it;
-   compile happens on the author's machine, and only the compiled YAML
-   crosses the API.
-7. **Core packages never import `plugins/*`** (vendor neutrality) — `plugins/`
-   is a sibling of `packages/`, not a child, and that placement is what makes
-   this rule legible without a wildcard match. Each plugin is listed by hand
-   in both `root_packages` and this rule's `forbidden_modules`;
-   `test_plugins_home.py` fails CI if a plugin is in one list but not the
-   other.
+1. Dependency direction: `server` → `engine`, `ai`, `nodes`, `guardrails`, `evals`, `runner` → `kernel` → `plugin-sdk` and `exec`. A package imports only from layers below it, and packages in the same layer cannot import each other.
+2. Nothing in `packages/` imports `ee/`.
+3. `deepagents`, `langchain` and `langgraph` are imported only in `packages/ai`, so a kernel-only start never needs them.
+4. `engine` and `ai` reach extension families only through the registry, never by importing a concrete class from `guardrails`, `evals`, `nodes` or `runner`.
+5. `plugin-sdk` imports no other Tamtree package.
+6. `authoring` is for developers only: no Tamtree service imports it. Workflows are compiled on the author's machine, and only the compiled YAML reaches the API.
+7. Core packages never import `plugins/*`. `plugins/` sits beside `packages/`, not inside it. Each plugin is listed by hand both in `root_packages` and in this rule; `test_plugins_home.py` fails CI if a plugin is in one list and not the other.
+8. Plugins import only the plugin SDK.
+9. `exec` imports no other Tamtree package.
 
-See [Repository map](../find-your-way/repo-map.md) for the same graph drawn as a diagram.
+[Repository map](../find-your-way/repo-map.md) draws the same layers as a diagram.
 
-## License and boundary checks (`license-audit`)
+## Licences and boundaries
 
-- **License policy:** MIT/Apache-2.0/BSD/ISC/PSF-family only, both
-  ecosystems (`pip-licenses` + `pnpm licenses list`, checked by
-  `scripts/audit_licenses.py`). GPL/LGPL/AGPL/SSPL/BUSL/fair-code fail CI.
-- **`ee/` header check** (`scripts/check_ee_headers.py`) — the open-core
-  boundary is checked mechanically, not just by import-linter Rule 2.
-- **n8n ban** — a grep across every manifest and lockfile for
-  `n8n`/`n8n-nodes`/`@n8n/`, refusing the package outright (§19.4).
+`license-audit` runs three checks:
 
-## Contracts that drift silently
+- **Licence policy.** `scripts/audit_licenses.py` reads the output of `pip-licenses` and `pnpm licenses list`. It allows MIT, Apache-2.0, the BSD family, ISC, the Python licences, PostgreSQL, Zlib, Unlicense and CC0, and fails on GPL (including LGPL and AGPL), SSPL, BUSL, Elastic, Commons Clause and fair-code licences.
+- **`ee/` headers.** `scripts/check_ee_headers.py` checks the open-core boundary file by file, alongside import Rule 2.
+- **No n8n.** A search of every manifest and lockfile for `n8n`, `n8n-nodes` and `@n8n/` fails the job if any are found (§19.4).
 
-Three generated artifacts, each with a `make X` / `make X-check` pair — the
-check target **regenerates first**, so it catches "the committed file is
-stale," not "someone hand-edited the generated output." That's a real
-distinction: a hand-edit to `docs/reference/node-types.md` would be silently
-overwritten by the regenerate step, not flagged, which is why every generated
-page carries a do-not-edit banner instead of relying on the gate.
+## Generated files
 
-| Artifact | Regenerate | Check |
+Each of these has a target that regenerates it and a check that fails when the committed copy is out of date:
+
+| What | Regenerate | Check |
 |---|---|---|
 | Typed client SDKs (`clients/`) | `make clients` | `make clients-check` |
 | Resource JSON Schemas (`schemas/`) | `make schemas` | `make schemas-check` |
-| `docs/reference/` (6 pages) | `make docs-reference` | `make docs-check` |
-| Declared plugin requirements | `tamtree plugin export-requirements` | `make plugins-requirements-check` (needs a DB — not in `ci.yml`, runs inside `compose-smoke` instead) |
-| Helm's copy of the alert rules | `make monitoring-sync` | `make monitoring-sync-check` (wired into `prod-compose-smoke`/`helm-smoke`) |
+| `docs/reference/` (six pages) | `make docs-reference` | `make docs-check` |
+| The declared plugin requirements | `tamtree plugin export-requirements` | `make plugins-requirements-check` (needs a database, so it runs inside `compose-smoke`) |
+| Helm's copy of the alert rules | `make monitoring-sync` | `make monitoring-sync-check` (runs inside `helm-smoke`) |
 
-## Two things that looked like gates and weren't
+The first three checks regenerate the files, then run `git diff --exit-code`. In CI that catches both a stale file and a hand-edit, since the regenerated copy differs from what was committed. Locally there is a trap: if you edit a generated file without committing and then run the check, it overwrites your edit without telling you. Edit the source the file is generated from, never the file. Every generated page carries a do-not-edit banner. None of these checks is part of `make gates` (lint plus tests).
 
-Found by writing this page and the `package/` section against the actual
-workflow file, not by assumption — worth remembering as a pattern, not just
-as two corrected facts:
+## Not a gate: `journey.sh`
 
-- **`journey.sh` is not release-blocking CI.** No job in `ci.yml` references
-  it; `make journey` runs a different Playwright suite than the one
-  `journey.sh` drives. It's a manual build → run → inspect walkthrough, not a
-  gate. (Deployment-review finding 24, still open on the product side — see
-  `docs/developer-guide/package/journey.md`.)
-- **`docs-check`/`schemas-check`/`clients-check` regenerate before diffing**,
-  so a hand-edit to any of the three generated surfaces is silently
-  overwritten rather than reported. If you're debugging "why didn't CI catch
-  my manual edit to `docs/reference/cli.md`" — it isn't supposed to; the
-  do-not-edit banner is the only defense against that particular mistake.
+`examples/packages/support-triage-suite/journey.sh` describes itself as release-blocking, but no CI job runs it. It is a manual walkthrough: clone, install, compile, validate, push, test, evaluate and package an example, against a running dev stack. `make journey` runs a different, Playwright-based suite. Finding 24 of the [deployment review](deployment-review.md) records the gap; see also [The package journey](../../developer-guide/package/journey.md).
 
-## Migration hygiene (§10.1)
+## Migrations stay linear
 
-Three separate mechanisms, not one gate wearing three hats:
+Three separate checks keep the Alembic history straight:
 
-- **`tamtree db upgrade` fails fast on multiple Alembic heads** (`packaged_heads()`
-  in `packages/server/tamtree_server/db/preflight.py`) — a forked history is a
-  boot refusal, not a silent pick-one.
-- **`test_migrations_linear.py`** (part of `python-tests`) fails a PR whose
-  branch forked the chain, before it merges.
-- **`test_migrations_append_only.py`** and the standalone `migration-history`
-  CI job (`scripts/check_migrations_append_only.py`) catch the narrower case
-  the linear test can't: re-parenting a migration *already on `main`* to sort
-  by timestamp stays linear and single-headed, but silently skips that
-  revision on every database already stamped past it. `make migrations-check`
-  runs the same script locally, and it's folded into `make lint`.
+- `tamtree db upgrade` refuses to run on more than one head (`packaged_heads()` in `packages/server/tamtree_server/db/preflight.py`), so a forked history stops the upgrade instead of picking one branch.
+- `test_migrations_linear.py`, part of `python-tests`, fails a branch that forks the chain, before it merges.
+- `test_migrations_append_only.py` (in `python-tests`) and the `migration-history` job (`scripts/check_migrations_append_only.py`) catch what the linear test cannot: re-parenting a migration already on `main`. The chain stays linear with one head, but every database already past that revision silently skips it. `make migrations-check` runs the same script locally, and `make lint` includes it.
 
-Full rationale in [Data model](../deep-dives/data-model.md) and architecture.md §10.1.
+[Data model](../deep-dives/data-model.md#migrations) explains why, and §10.1 of the architecture document has the full rules.
 
-## See also
+## Next
 
-- [`CONTRIBUTING.md`](../get-set-up.md) — the quickstart version of this
-  page: what to run before a commit, not the full CI picture.
-- [Repository map](../find-your-way/repo-map.md) — the package graph Rules 1–7 enforce.
-- [Releasing](releasing.md) — the gates specific to cutting a version.
+- [Get set up](../get-set-up.md): what to run before a commit.
+- [Repository map](../find-your-way/repo-map.md): the package layers the import rules enforce.
+- [Releasing](releasing.md): the checks specific to cutting a version.

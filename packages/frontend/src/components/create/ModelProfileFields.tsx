@@ -421,8 +421,10 @@ export function ModelProfileFields({
     >
       {editingName && (
         <p className="mb-4 text-sm text-ink-2">
-          Editing <span className="font-medium text-ink">{editingName}</span>. Leave the
-          credential fields blank to keep the saved key.
+          Editing <span className="font-medium text-ink">{editingName}</span>.
+          {/* A role-backed model has no key of its own to keep. */}
+          {!(isBedrock && form.awsSignIn === 'role') &&
+            ' Leave the credential fields blank to keep the saved key.'}
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2">

@@ -333,7 +333,11 @@ export function ModelDetailPage() {
               density="page"
               icon={Cpu}
               title="The model"
-              description="Which provider to call, which model to ask for, and the credential that gets you in. Leave the credential fields blank to keep the key already stored."
+              description={
+                form.provider === 'bedrock' && form.awsSignIn === 'role'
+                  ? 'Which provider to call, which model to ask for, and the AWS role connection that gets you in.'
+                  : 'Which provider to call, which model to ask for, and the credential that gets you in. Leave the credential fields blank to keep the key already stored.'
+              }
             >
               <div className="p-5">
                 <ModelProfileFields

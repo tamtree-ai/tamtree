@@ -110,9 +110,11 @@ export function CredentialEditPage() {
       setName(null);
       setData(EMPTY_DATA);
       toast(
-        Object.keys(data).length > 0
-          ? 'Saved — every linked server keeps its connection.'
-          : 'Saved.',
+        returnTo
+          ? `Saved. Back to where you were, with “${updated.name}” chosen.`
+          : Object.keys(data).length > 0
+            ? 'Saved — every linked server keeps its connection.'
+            : 'Saved.',
         'success',
       );
       navigate(returnTo ? withConnection(returnTo, updated.id) : `/credentials?id=${updated.id}`, {

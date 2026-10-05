@@ -144,11 +144,11 @@ def _node_types() -> str:
                 lines.append("")
     return _page(
         "Node types",
-        "Every node type registered in a stock instance, straight from its"
-        " `NodeManifest` — the same manifest that drives the editor's parameter"
-        " panel, so this page and the palette cannot disagree. Installing a"
-        " plugin adds to what you see in the app; this page describes the"
-        " built-in set.",
+        "Every node type a stock Tamtree instance ships with, generated from"
+        " each type's `NodeManifest`. The editor builds its palette and settings"
+        " panels from the same manifests, so they always match this list."
+        " Plugins you install add more types in the app; they are not listed"
+        " here.",
         "\n".join(lines),
     )
 
@@ -271,10 +271,10 @@ def _expression_scope() -> str:
 
     return _page(
         "Expression scope",
-        "What a `{{ }}` expression can see and do, generated from the"
-        " evaluator's own allowlists. Expressions never touch `eval`/`exec` or"
-        " raw builtins: names resolve only to the `$` namespaces and the"
-        " functions below.",
+        "What a `{{ }}` expression can read and call, generated from the"
+        " evaluator's own allowlists. Expressions never use `eval`, `exec` or"
+        " Python's built-in functions: a name can only be one of the `$`"
+        " namespaces or one of the functions below.",
         "\n".join(lines),
     )
 
@@ -387,11 +387,11 @@ def _env_vars() -> str:
 
     return _page(
         "Environment variables",
-        "Every `TAMTREE_*` variable the code reads, generated from the settings"
-        " model and from a scan of the packages. Deployment-shaped guidance for"
-        " the ones that matter most lives in the"
-        " [operations set](../self-hosting/choose-a-setup/one-server.md); this page is the complete"
-        " inventory.",
+        "Every `TAMTREE_*` environment variable the code reads, generated from"
+        " the settings model and from a scan of the packages. To learn which"
+        " ones matter when you deploy, start with"
+        " [Running on one server](../self-hosting/choose-a-setup/one-server.md) or another"
+        " setup in Self-hosting.",
         "\n".join(lines),
     )
 
@@ -463,9 +463,9 @@ def _run_events() -> str:
     lines += details
     return _page(
         "Run events",
-        "The SSE contract for a live run, generated from the `RunEvent`"
-        " discriminated union. This is what the studio, the embeddable widget,"
-        " and `tamtree run --watch` all consume.",
+        "The events a live run streams over server-sent events (SSE),"
+        " generated from the `RunEvent` union. The app, the embeddable widget"
+        " and `tamtree run --watch` all read this stream.",
         "\n".join(lines),
     )
 
@@ -522,10 +522,11 @@ def _schemas() -> str:
     lines += ["", "## Kinds", "", *details]
     return _page(
         "Resource schemas",
-        "The committed JSON Schemas for every resource kind. They are generated"
-        " from the same SDK models the server validates against, so an editor"
-        " pointed at these files agrees with what a push will accept. This page"
-        " summarises them; the files themselves are the contract.",
+        "The JSON Schemas for every resource kind, committed in `schemas/`."
+        " They are generated from the same models the server validates"
+        " against, so an editor that uses these files accepts exactly what a"
+        " push will accept. The files are the contract; the tables below"
+        " summarise them.",
         "\n".join(lines),
     )
 
@@ -593,10 +594,9 @@ def _cli() -> str:
         lines += _render_command(name, commands[name], 3)
     return _page(
         "CLI",
-        "Every command and flag, generated from the `tamtree` argument parser."
-        " For the same surface arranged by the job you are doing — with the"
-        " gotchas — read [CLI reference](../developer-guide/connect/cli.md) instead; this page is"
-        " the exhaustive list.",
+        "Every `tamtree` command and flag, generated from the CLI's argument"
+        " parser. For the commands arranged by task, with the mistakes to"
+        " avoid, read [Using the CLI](../developer-guide/connect/cli.md).",
         "\n".join(lines),
     )
 

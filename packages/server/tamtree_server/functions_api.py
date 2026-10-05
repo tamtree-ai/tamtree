@@ -10,8 +10,8 @@
 - `GET /api/credentials/{id}/aws-setup?purpose=` is what an AWS role
   connection's setup screen shows: the connection's External ID, the principal
   the role must trust, and either a one-click CloudFormation link or the
-  template and a CLI command. `purpose` (`functions` or `bedrock`) picks the
-  role's name and which of the template's permissions it switches on.
+  template and a CLI command. `purpose` (`functions`, `bedrock` or `both`)
+  picks the role's name and which of the template's permissions it switches on.
   `GET /api/functions/aws/setup` is the same thing for `purpose=functions`,
   kept for the Cloud Functions screen.
 
@@ -70,14 +70,20 @@ class FunctionOptions(BaseModel):
     error: str | None = None
 
 
-AwsPurpose = Literal["functions", "bedrock"]
+AwsPurpose = Literal["functions", "bedrock", "both"]
 
 # The template parameters each purpose switches away from their defaults. The
 # defaults are the Cloud Functions role, so `functions` needs none.
 _PURPOSE_PARAMS: dict[str, dict[str, str]] = {
     "functions": {},
     "bedrock": {"BedrockModels": "*", "LambdaFunctions": "false"},
+    "both": {"BedrockModels": "*"},
 }
+# A connection holds one role ARN, so `both` is one role. It keeps the Cloud
+# Functions name: a connection that already has that stack updates it in place
+# (`aws cloudformation deploy` on the same stack name) instead of gaining a
+# second role it cannot use.
+_PURPOSE_ROLE_NAME = {"functions": "functions", "bedrock": "bedrock", "both": "functions"}
 
 
 class AwsSetup(BaseModel):
@@ -239,7 +245,7 @@ async def _aws_setup(
     # stack-derived: an operator's AssumeRole policy is usually scoped to a
     # `tamtree-*` name prefix, and each connection's role trusts a different
     # External ID, so two connections in one account cannot share a name.
-    name = f"tamtree-{purpose}-{external_id.removeprefix('tamtree-')[:8]}"
+    name = f"tamtree-{_PURPOSE_ROLE_NAME[purpose]}-{external_id.removeprefix('tamtree-')[:8]}"
     extra = _PURPOSE_PARAMS[purpose]
     quick_create = None
     if template_url and principal:

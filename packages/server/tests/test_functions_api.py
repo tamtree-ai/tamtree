@@ -249,6 +249,28 @@ async def test_functions_setup_under_the_credential_matches_the_old_route(
     assert "BedrockModels" not in new.json()["quick_create_url"]
 
 
+async def test_both_is_the_cloud_functions_stack_with_bedrock_added(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One connection holds one role ARN, so a connection used for both is one
+    role — under the Cloud Functions stack's name, so deploying updates it."""
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::999999999999:role/tamtree")
+    monkeypatch.setenv("TAMTREE_AWS_TEMPLATE_URL", "https://s3.amazonaws.com/b/role.yaml")
+    cid = await _credential(client, "aws_role", {"role_arn": ROLE})
+    both = (
+        await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "both"})
+    ).json()
+    functions = (
+        await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "functions"})
+    ).json()
+    name = f"tamtree-functions-{both['external_id'].removeprefix('tamtree-')[:8]}"
+    assert f"--stack-name {name} " in both["cli_command"]
+    assert f"--stack-name {name} " in functions["cli_command"]
+    assert "'BedrockModels=*'" in both["cli_command"]
+    assert "LambdaFunctions" not in both["cli_command"]  # left at its default, on
+    assert "param_BedrockModels=%2A" in both["quick_create_url"]
+
+
 @pytest.mark.parametrize("params", [{}, {"purpose": "s3"}])
 async def test_setup_needs_a_known_purpose(
     client: httpx.AsyncClient, params: dict[str, str]

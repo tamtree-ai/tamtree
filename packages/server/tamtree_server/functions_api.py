@@ -7,9 +7,13 @@
   first-party lookup, which is what `load_options_method` exists for (D-H4).
   Lambda's control plane allows 15 requests a second *per account*, shared by
   every API, so a page is cached for 60 s.
-- `GET /api/functions/aws/setup` is what the AWS connection screen shows: the
-  connection's External ID, the principal the role must trust, and either a
-  one-click CloudFormation link or the template and a CLI command.
+- `GET /api/credentials/{id}/aws-setup?purpose=` is what an AWS role
+  connection's setup screen shows: the connection's External ID, the principal
+  the role must trust, and either a one-click CloudFormation link or the
+  template and a CLI command. `purpose` (`functions` or `bedrock`) picks the
+  role's name and which of the template's permissions it switches on.
+  `GET /api/functions/aws/setup` is the same thing for `purpose=functions`,
+  kept for the Cloud Functions screen.
 
 Both decrypt a stored credential to act in the customer's cloud, so both are
 `editor` routes. Neither ever returns a secret.
@@ -18,7 +22,7 @@ Both decrypt a stored credential to act in the customer's cloud, so both are
 import time
 from collections.abc import Mapping
 from importlib.resources import files
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -39,9 +43,13 @@ from tamtree_server.credentials_api import _provider, _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
 
-__all__ = ["functions_router"]
+__all__ = ["aws_setup_router", "functions_router"]
 
 functions_router = APIRouter(prefix="/api/functions", dependencies=[Depends(require_workspace)])
+# Setup belongs to the connection, not to Cloud Functions, so it lives under
+# the credential's URL — on its own router because `credentials_api` cannot
+# import this module (this module imports it).
+aws_setup_router = APIRouter(prefix="/api/credentials", dependencies=[Depends(require_workspace)])
 WorkspaceDep = Annotated[WorkspaceContext, Depends(require_workspace)]
 
 _LIST_TTL_S = 60.0
@@ -60,6 +68,16 @@ class FunctionOptions(BaseModel):
     # A picker that cannot list must still leave the free-text field usable, so
     # a refusal is a sentence here rather than a 4xx/5xx.
     error: str | None = None
+
+
+AwsPurpose = Literal["functions", "bedrock"]
+
+# The template parameters each purpose switches away from their defaults. The
+# defaults are the Cloud Functions role, so `functions` needs none.
+_PURPOSE_PARAMS: dict[str, dict[str, str]] = {
+    "functions": {},
+    "bedrock": {"BedrockModels": "*", "LambdaFunctions": "false"},
+}
 
 
 class AwsSetup(BaseModel):
@@ -184,13 +202,29 @@ async def list_functions(
     return result
 
 
+@aws_setup_router.get("/{credential_id}/aws-setup")
+async def credential_aws_setup(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    credential_id: str,
+    purpose: Annotated[AwsPurpose, Query()],
+) -> AwsSetup:
+    return await _aws_setup(deps, ctx.workspace_id, credential_id, purpose)
+
+
 @functions_router.get("/aws/setup")
 async def aws_setup(
     ctx: WorkspaceDep,
     deps: DepsDep,
     credential_id: Annotated[str, Query(min_length=1)],
 ) -> AwsSetup:
-    credential_type, fields = await _credential(deps, ctx.workspace_id, credential_id)
+    return await _aws_setup(deps, ctx.workspace_id, credential_id, "functions")
+
+
+async def _aws_setup(
+    deps: DepsDep, workspace_id: str, credential_id: str, purpose: AwsPurpose
+) -> AwsSetup:
+    credential_type, fields = await _credential(deps, workspace_id, credential_id)
     if credential_type != "aws_role":
         raise ApiError(422, "validation_error", "setup applies to AWS role connections")
     external_id = fields.get("external_id", "")
@@ -201,11 +235,12 @@ async def aws_setup(
 
         principal = await caller_principal_arn()
     template_url = settings.aws_template_url.strip() or None
-    # One role and one stack per connection, named rather than stack-derived:
-    # an operator's AssumeRole policy is usually scoped to a `tamtree-*` name
-    # prefix, and each connection's role trusts a different External ID, so
-    # two connections in one account cannot share a name.
-    name = f"tamtree-functions-{external_id.removeprefix('tamtree-')[:8]}"
+    # One role and one stack per connection and purpose, named rather than
+    # stack-derived: an operator's AssumeRole policy is usually scoped to a
+    # `tamtree-*` name prefix, and each connection's role trusts a different
+    # External ID, so two connections in one account cannot share a name.
+    name = f"tamtree-{purpose}-{external_id.removeprefix('tamtree-')[:8]}"
+    extra = _PURPOSE_PARAMS[purpose]
     quick_create = None
     if template_url and principal:
         quick_create = (
@@ -215,7 +250,9 @@ async def aws_setup(
             f"&param_TamtreePrincipalArn={quote(principal, safe='')}"
             f"&param_ExternalId={quote(external_id, safe='')}"
             f"&param_RoleName={name}"
-        )
+        ) + "".join(f"&param_{key}={quote(value, safe='')}" for key, value in extra.items())
+    # Quoted, so a shell does not glob `BedrockModels=*`.
+    overrides = "".join(f" '{key}={value}'" for key, value in extra.items())
     return AwsSetup(
         external_id=external_id,
         principal_arn=principal,
@@ -226,7 +263,7 @@ async def aws_setup(
             f"aws cloudformation deploy --stack-name {name} "
             "--template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM "
             f"--parameter-overrides TamtreePrincipalArn={principal or '<Tamtree principal ARN>'} "
-            f"ExternalId={external_id} RoleName={name}"
+            f"ExternalId={external_id} RoleName={name}{overrides}"
         ),
     )
 

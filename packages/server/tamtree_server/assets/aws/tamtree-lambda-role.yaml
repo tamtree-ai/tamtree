@@ -1,15 +1,22 @@
-# Tamtree Cloud Functions — the role Tamtree assumes to call your Lambda functions.
+# Tamtree AWS role — the role Tamtree assumes to call your Lambda functions,
+# your Bedrock models, or both.
 #
 # Creates one IAM role in your account that:
 #   - trusts only Tamtree's AWS principal, and only with this connection's
 #     External ID (AWS's guard against the "confused deputy");
-#   - may list your functions and invoke the ones whose names start with the
-#     prefix below — nothing else.
+#   - with LambdaFunctions, may list your functions and invoke the ones whose
+#     names start with FunctionNamePrefix;
+#   - with BedrockModels, may invoke the foundation models it names (directly
+#     or through an inference profile) and rerank — nothing else. No
+#     Marketplace permissions: enable each model once in the Bedrock console.
+#
+# Defaults keep the Cloud Functions role exactly as it was, so updating an
+# existing stack without new values changes nothing.
 #
 # Long-form intrinsics (Fn::Sub, Ref) rather than the !Sub shorthand, so this
 # file is plain YAML any parser can check.
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Lets Tamtree call your Lambda functions (Cloud Function steps).
+Description: Lets Tamtree call your Lambda functions (Cloud Function steps) and Bedrock models.
 
 Parameters:
   TamtreePrincipalArn:
@@ -35,6 +42,43 @@ Parameters:
     Default: tamtree-
     Description: Tamtree may invoke only functions whose names start with this.
     AllowedPattern: "^[A-Za-z0-9_-]*$"
+  LambdaFunctions:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Whether Tamtree may list and invoke your Lambda functions.
+  BedrockModels:
+    Type: String
+    Default: ""
+    Description: >-
+      The Bedrock foundation models Tamtree may invoke: "*" for all, a model ID
+      prefix such as "anthropic.*", or empty for none.
+    AllowedPattern: "^([A-Za-z0-9.:_-]*\\*?)$"
+
+Conditions:
+  AllowLambda:
+    Fn::Equals:
+      - Ref: LambdaFunctions
+      - "true"
+  AllowBedrock:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: BedrockModels
+          - ""
+
+Rules:
+  SomethingToAllow:
+    Assertions:
+      - Assert:
+          Fn::Or:
+            - Fn::Equals:
+                - Ref: LambdaFunctions
+                - "true"
+            - Fn::Not:
+                - Fn::Equals:
+                    - Ref: BedrockModels
+                    - ""
+        AssertDescription: Allow Lambda functions, Bedrock models, or both.
 
 Resources:
   TamtreeFunctionsRole:
@@ -42,7 +86,11 @@ Resources:
     Properties:
       RoleName:
         Ref: RoleName
-      Description: Assumed by Tamtree to call Lambda functions for Cloud Function steps.
+      Description:
+        Fn::If:
+          - AllowBedrock
+          - Assumed by Tamtree to call Bedrock models and, if allowed, Lambda functions.
+          - Assumed by Tamtree to call Lambda functions for Cloud Function steps.
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -57,22 +105,48 @@ Resources:
                 sts:ExternalId:
                   Ref: ExternalId
       Policies:
-        - PolicyName: tamtree-cloud-functions
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ListFunctions
-                Effect: Allow
-                Action: lambda:ListFunctions
-                Resource: "*"
-              - Sid: CallPrefixedFunctions
-                Effect: Allow
-                Action:
-                  - lambda:InvokeFunction
-                  - lambda:GetFunctionConfiguration
-                  - lambda:GetFunctionEventInvokeConfig
-                Resource:
-                  - Fn::Sub: "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${FunctionNamePrefix}*"
+        - Fn::If:
+            - AllowLambda
+            - PolicyName: tamtree-cloud-functions
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: ListFunctions
+                    Effect: Allow
+                    Action: lambda:ListFunctions
+                    Resource: "*"
+                  - Sid: CallPrefixedFunctions
+                    Effect: Allow
+                    Action:
+                      - lambda:InvokeFunction
+                      - lambda:GetFunctionConfiguration
+                      - lambda:GetFunctionEventInvokeConfig
+                    Resource:
+                      - Fn::Sub: "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${FunctionNamePrefix}*"
+            - Ref: AWS::NoValue
+        - Fn::If:
+            - AllowBedrock
+            - PolicyName: tamtree-bedrock-models
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  # A cross-region inference profile needs the profile and the
+                  # foundation model in every region it routes to, hence `*`.
+                  - Sid: InvokeModels
+                    Effect: Allow
+                    Action:
+                      - bedrock:InvokeModel
+                      - bedrock:InvokeModelWithResponseStream
+                    Resource:
+                      - Fn::Sub: "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
+                      - Fn::Sub: "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModels}"
+                  # Rerank authorizes on `*`; the rerank model itself is
+                  # covered by InvokeModels.
+                  - Sid: Rerank
+                    Effect: Allow
+                    Action: bedrock:Rerank
+                    Resource: "*"
+            - Ref: AWS::NoValue
 
 Outputs:
   RoleArn:

@@ -3,7 +3,7 @@
 
 # Resource schemas
 
-The committed JSON Schemas for every resource kind. They are generated from the same SDK models the server validates against, so an editor pointed at these files agrees with what a push will accept. This page summarises them; the files themselves are the contract.
+The JSON Schemas for every resource kind, committed in `schemas/`. They are generated from the same models the server validates against, so an editor that uses these files accepts exactly what a push will accept. The files are the contract; the tables below summarise them.
 
 **9 resource kinds.** Each schema describes the whole `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind — the contract for authored YAML, whether it arrives by [config as code](../developer-guide/connect/config-as-code.md), in a template package, or from the editor.
 

@@ -3,7 +3,7 @@
 
 # Run events
 
-The SSE contract for a live run, generated from the `RunEvent` discriminated union. This is what the studio, the embeddable widget, and `tamtree run --watch` all consume.
+The events a live run streams over server-sent events (SSE), generated from the `RunEvent` union. The app, the embeddable widget and `tamtree run --watch` all read this stream.
 
 **16 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
 

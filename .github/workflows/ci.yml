@@ -153,7 +153,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run --with mkdocs-material --with mkdocs-redirects mkdocs build --strict
       # Plain-language rules from docs/contributing/ship-it/writing-docs.md. Pages
-      # in scripts/docs_lint_pending.txt are not rewritten yet and only warn.
+      # listed in scripts/docs_lint_pending.txt, when it exists, only warn.
       - run: make docs-lint
 
   docs-reference:

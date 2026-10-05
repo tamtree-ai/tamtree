@@ -3,7 +3,7 @@
 
 # CLI
 
-Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../developer-guide/connect/cli.md) instead; this page is the exhaustive list.
+Every `tamtree` command and flag, generated from the CLI's argument parser. For the commands arranged by task, with the mistakes to avoid, read [Using the CLI](../developer-guide/connect/cli.md).
 
 **28 top-level commands.**
 

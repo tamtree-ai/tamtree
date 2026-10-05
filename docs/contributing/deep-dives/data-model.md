@@ -1,153 +1,131 @@
 # Data model
 
-*For: developers touching the app Postgres schema. · Assumes: you've read
-[Repository map](../find-your-way/repo-map.md). This page orients; the column-level spec is
-normative in [Architecture](../../architecture.md) §10 — this page links to it
-rather than restating it.*
+Learn the rules the Postgres schema follows (row-level security, table ownership, migrations, retention and access control) before you add or change a table.
 
-## The one invariant
+!!! info "Before you start"
+    For people changing Tamtree's database schema. Read [Repository map](../find-your-way/repo-map.md) first. About 15 minutes.
 
-**Every tenant-scoped table carries `workspace_id uuid NOT NULL` and Row-Level
-Security.** `users` is the sole exception, because it has no workspace until
-a membership row exists. The RLS policy is the same template everywhere
-(architecture.md §10.3):
+Section numbers such as §10 refer to the [architecture document](../../architecture.md), the authoritative specification. Its §10 holds the schema column by column.
+
+## Every workspace table has row-level security
+
+Every table that holds workspace data has a `workspace_id uuid NOT NULL` column and Postgres row-level security (RLS). The policy is the same on every table:
 
 ```sql
 ALTER TABLE t ENABLE ROW LEVEL SECURITY;
 ALTER TABLE t FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON t
-  USING (workspace_id = current_setting('app.workspace_id')::uuid);
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 ```
 
-The app connects as `tamtree_app`, which is **not** the table owner and does
-**not** have `BYPASSRLS`, so the policy actually binds — a superuser
-connection would silently skip it, which is exactly the mistake this role
-split prevents. `SET LOCAL app.workspace_id` happens once per request/activity
-scope; there is no code path that queries across workspaces by accident.
+Tamtree sets `app.workspace_id` for each transaction (`set_config('app.workspace_id', …, true)`, which lasts until the transaction ends). If it is not set, the policy matches no rows.
 
-**The one documented exception.** LangGraph's checkpointer tables
-(`checkpoints`, `checkpoint_writes`, `checkpoint_blobs`) can't carry the RLS
-template — they're keyed only by `thread_id`, and they hold the
-highest-sensitivity data in the system. Compensating isolation is structural
-instead: a dedicated Postgres schema (`threads`), a dedicated role
-(`tamtree_threads`, granted only to ai-workers), and thread keys *derived*
-from `workspace_id` so a leaked `conversation_id` can never address another
-workspace's thread. See `packages/ai/checkpointer.py` (`TenantCheckpointer`)
-and architecture.md §10.3 for the full mechanism.
+A few tables are not per workspace and have no `workspace_id`: `users` (a user has no workspace until a membership row exists), `workspaces`, `model_pricing`, `plugin_set_revisions` and `plugin_set_boot_reports` (per instance), and `error_reports` (operator data). `NON_TENANT_TABLES` in `packages/server/tests/test_migration_0002.py` lists them. `test_every_tenant_scoped_table_has_workspace_id_and_force_rls` in the same file checks every other table, so a new table without the column and the policy fails CI unless you add it to that list on purpose.
 
-## Table ownership
+The policies only bind because Tamtree does not connect as the table owner. The runtime logins are created `NOSUPERUSER NOBYPASSRLS`, and the owner or a superuser would skip the policy without any warning. In production the API and the workers check their login when they start, and refuse to run if it is a superuser or can bypass RLS.
 
-Every table has exactly one **migration owner** — the package whose Alembic
-revisions may alter it — and an explicit **write-grant set**, enforced at the
-Postgres `GRANT` layer, not just by convention:
+### The `threads` schema
 
-| Migration owner | Tables (representative) | Connects as |
+LangGraph's checkpointer tables (`checkpoints`, `checkpoint_writes`, `checkpoint_blobs`, `checkpoint_migrations`) cannot use the policy above: they are keyed only by `thread_id`. They also hold the most sensitive data in the system, full conversations. They are kept apart in other ways instead (§10.3):
+
+- they live in their own schema, `threads`, owned by its own role, `tamtree_threads`;
+- no other role is granted access to it, so only the crew workers' thread-store connection can reach them;
+- the thread key is built from the workspace, `"{workspace_id}:{conversation_id}"`, so a leaked conversation id cannot reach another workspace's thread.
+
+See `TenantCheckpointer` in `packages/ai/tamtree_ai/checkpointer.py` and migration `0048_threads_role.py`.
+
+## Who may write which table
+
+§10.1 assigns every table to one owning package. Postgres grants enforce the assignment. All migrations live in one Alembic chain in `packages/server`; ownership decides which role a migration grants writes to.
+
+| Owning package | Tables (examples) | Notes |
 |---|---|---|
-| `engine` | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | `tamtree_engine` |
-| `ai` | `agents`, `model_profiles`, `conversations`, `agent_memories`, `skills`, `tools` | (no process — see below) |
-| `evals` (batch) | `eval_suites`, `eval_runs`, `feedback`, `change_proposals` | `tamtree_batch` |
-| `guardrails` | `guardrail_events` | append-only, `tamtree_ai` + `tamtree_batch` |
-| `server` | `users`, `workspaces`, `credentials`, `templates`, `budgets`, `audit_log` | `tamtree_app` |
-| shared | `usage_ledger` | append-only, all worker roles |
-| `ai` (isolated schema) | `threads.*` | `tamtree_threads` |
+| `engine` | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | written by the workers |
+| `ai` | `agents`, `model_profiles`, `conversations`, `agent_memories`, `skills`, `tools` | |
+| `evals` | `eval_suites`, `eval_runs`, `feedback`, `change_proposals` | §10.1 names a `tamtree_batch` role; it does not exist, so batch work runs under the worker roles |
+| `guardrails` | `guardrail_events` | append only: workers may `INSERT`, nobody may `UPDATE` or `DELETE` |
+| `server` | `users`, `workspaces`, `credentials`, `templates`, `budgets`, `audit_log` | written by the API |
+| shared | `usage_ledger` | append only: the worker roles may `INSERT` |
+| `ai`, separate schema | `threads.*` | only `tamtree_threads` |
 
-**There is no `ai` process.** `tamtree_ai` names a package's tables in the
-map above, not a role anything connects as — the AI harness runs *inside* the
-worker, so its writes land as `tamtree_engine`. `provision-roles` (`make
-provision-roles`) mints logins for exactly three roles: `tamtree_app`,
-`tamtree_engine`, `tamtree_threads`.
+The migrations create four runtime roles: `tamtree_app`, `tamtree_engine`, `tamtree_ai` and `tamtree_threads`. Three of them are used as logins, one per connection URL:
 
-**Admission is a verb split, not a table split.** The API holds `INSERT` on
-engine- and ai-owned tables at their *entry* points (`runs`, `conversations`,
-`flow_versions`) and a narrow, column-scoped `UPDATE` — never a run's
-`status`, never a `run_steps` row, never any row's `workspace_id`. The worker
-owns the rest of a row's lifecycle. An ungranted request-path write is a 500,
-not a silent downgrade, because the API process holds exactly one database
-connection role.
+| Login | Setting | Used by |
+|---|---|---|
+| `tamtree_app` | `TAMTREE_DATABASE_URL_RUNTIME` | `api` and `webhook` |
+| `tamtree_engine` | `TAMTREE_ENGINE_DATABASE_URL` | the workers |
+| `tamtree_threads` | `TAMTREE_THREADS_DATABASE_URL` | the workers' thread-store connection |
 
-A grants test connects as each role and asserts a write to a non-owned table
-fails at the DB layer (`test_app_role_admission_grants.py`,
-`test_worker_role_runtime_grants.py`); adding a table without an ownership row
-fails a CI schema-inventory check.
+No process logs in as `tamtree_ai`. The agent harness runs inside the worker, so its writes arrive as `tamtree_engine`. `tamtree_ai` exists only as a target for grants. `make provision-roles` (`tamtree db provision-roles`) reads the passwords from those URLs and turns each role into a login. It touches only the four runtime roles, never the owner.
+
+The API starts work and the workers carry it out. The API holds `INSERT` on the tables where work begins (`runs`, `conversations`, `flows`, `flow_versions`, `triggers` and others), plus `UPDATE` on named columns only, such as `conversations.current_workflow_id` and `flows.draft_definition`. It may never change a run's `status` or `metadata`, or any row's `workspace_id`. The worker owns the rest of a run's life. The API connects with one role only, so a request that writes without a grant fails with a 500, and a missing grant shows up at once.
+
+Tests connect as each role and check that writes outside its grants fail in the database: `test_app_role_admission_grants.py` (the API's grants, including what it must be refused), `test_worker_role_runtime_grants.py` (the workers'), and `test_ownership_map_denies_cross_domain_writes` in `test_migration_0002.py`.
 
 ## Migrations
 
-Alembic, one linear chain, `packages/server/tamtree_server/migrations/`. Check
-the live count and head rather than trusting a number in prose — it moves
-every week:
+Tamtree uses Alembic, with one linear chain in `packages/server/tamtree_server/migrations/`. The number of revisions grows every week, so check it instead of trusting a figure written down:
 
 ```sh
 ls packages/server/tamtree_server/migrations/versions/*.py | wc -l
-uv run --directory packages/server alembic -c tamtree_server/migrations/alembic.ini heads
+uv run --directory packages/server alembic heads
 ```
 
-At the time this page was written the chain ran to `0084` (84 revisions) —
-that number will already be wrong by the time you read it, which is the kind
-of drift this page deliberately doesn't try to freeze. Architecture.md §10.1
-cites the revision that introduced a given table's *behavior* instead, which
-is a more durable claim than a running total.
+§10.1 names the revision that introduced each table's behaviour, which stays true longer than a count.
 
-**Revision ids are Unix timestamps, not sequential numbers** (`make
-migration m="short_slug"` mints `date +%s`), specifically so two branches
-adding "the next" migration never collide — a timestamp can't, where two
-`0085`s can. The history stays linear by policy, not by luck: three separate
-mechanisms enforce it, detailed in
-[Gates and boundaries](../ship-it/gates.md#migration-hygiene-101).
-Landed migrations are **append-only** — re-point your own branch's
-`down_revision`, never one already on `main`; re-parenting a landed
-migration to "tidy" the chain silently skips it on every database already
-past that point, which is a worse bug than the fork it was meant to fix.
+**New revision ids are Unix timestamps.** `make migration m="short_slug"` uses `date +%s` as the id, so two branches that each add "the next" migration never pick the same id or file name. Older revisions use four-digit numbers (`0001` to `0099`). Three separate checks keep the chain linear; see [Gates and boundaries](../ship-it/gates.md#migrations-stay-linear).
 
-**Partitioning is decided at table-creation time, not retrofitted.**
-`run_steps`, `guardrail_events`, `usage_ledger`, `online_eval_samples` are
-declared `PARTITION BY RANGE (created_at)`, monthly, in the migration that
-creates them — retrofitting partitions onto a large live table is
-prohibitively painful, so a new high-volume table needs this decision made
-before it ships, not after.
+**A migration on `main` never changes.** If your branch's migration has a stale `down_revision`, change your own migration. Do not re-parent one that has already landed to tidy the chain: every database already past that point would then skip it, which is a worse bug than the fork you meant to fix.
 
-## Retention and pruning
+**Decide partitioning when you create the table.** Five tables are partitioned by month, `PARTITION BY RANGE (created_at)`, from the migration that created them: `run_steps`, `usage_ledger`, `guardrail_events`, `online_eval_samples` and `run_events`. Adding partitions to a large live table later is very hard, so make this choice for a new high-volume table before it ships. `PartitionMaintenanceWorkflow` creates the partitions ahead of time each day ([Temporal](temporal.md#schedules)); add a new partitioned table to `PARTITIONED_TABLES` in `packages/server/tamtree_server/partitions.py`.
 
-`workspaces.settings.retention_days` (OSS default 365; `null` = forever)
-drives a monthly `RetentionPurgeWorkflow` that drops expired partitions,
-deletes the matching object-store prefixes, prunes LangGraph checkpoints to
-the last 20 per thread, and sweeps expired `idempotency_keys` rows. Full
-detail: architecture.md §10.4.
+## What deletes old data
 
-## Access control: roles and row-level security
+§10.4 describes a monthly `RetentionPurgeWorkflow`, driven by `workspaces.settings.retention_days`, that drops old partitions, deletes their files, trims checkpoints and sweeps expired idempotency keys. It has not been built. What runs today:
 
-Two enforcement layers sit under the workspace boundary, and they are independent on purpose:
-
-| Layer | Stops | Where |
+| What | Deleted by | When |
 |---|---|---|
-| RBAC | a member doing something above their role | one central route × role matrix |
-| RLS | any query reaching another workspace's rows | Postgres row-level security |
+| Traces (`run_events`) and the model payloads they point to | `TraceRetentionWorkflow`, daily | after the workspace's `trace_retention_days` (30 by default) |
+| `error_reports` | the same daily sweep | after `error_report_retention_days`, a deployment setting (90 by default) |
+| Resume tokens | `ResumeTokenSweepWorkflow`, hourly | stale tokens are revoked, and rows past retention are deleted with their callback bodies |
+| Unreferenced files under `binary/` | `BinaryGcWorkflow`, daily | after 30 days |
+| A workspace's runs, steps and conversations | privacy erase, or deleting the workspace | on request |
 
-RBAC is about permission; RLS is about isolation. A bug in the first is a privilege escalation inside one tenant. A bug in the second would be a cross-tenant leak, which is why the app never connects as a superuser in production, and boot refuses to start if the runtime role turns out to have `BYPASSRLS`.
+Nothing drops old partitions, so `run_steps` and the other partitioned tables keep growing. `TenantCheckpointer.prune()` can trim a thread to its last 20 checkpoints, but nothing calls it yet. No sweep deletes expired `idempotency_keys` rows.
 
-Every `/api` route is classified in one central matrix by the minimum role that may call it, and a single dependency enforces it at app assembly:
+## Roles and row-level security
 
-- Default deny. A route with no matrix entry is refused outright.
-- The matrix and the mounted routes are asserted in exact bijection. Adding a route without classifying it fails CI, not code review.
-- Handler rules layer on top and are stricter, never looser. Mandatory policy mutations, for example, require owner or admin plus an audit record even though the route's matrix minimum is `editor`. Only an owner grants or revokes `admin` and `owner`, including by invite, and the last owner can be neither demoted nor removed.
+Two separate checks guard a workspace:
 
-A member's session JWT carries their role. A role change or removal bumps the user's token version, which revokes every live session of that user, so role changes are not eventually consistent. Invites are single-use, expiring tokens (`tti_…`), redeemed at register or login; the plaintext link is returned exactly once.
+| Check | Stops | Where |
+|---|---|---|
+| Roles (RBAC) | a member doing something their role does not allow | one table of routes and minimum roles |
+| Row-level security | any query reaching another workspace's rows | Postgres policies |
 
-The workspace endpoints live on `/api/*`, the studio surface: session-authenticated and versioned with the app. There is no `/v1` equivalent; workspace administration is deliberately not part of the integration contract.
+A bug in roles lets someone do too much inside their own workspace. A bug in row-level security could leak data between workspaces, which is why the API and workers refuse to start with a login that bypasses it ([above](#every-workspace-table-has-row-level-security)).
 
-| Endpoint | Purpose |
+Every `/api` route has an entry in `STUDIO_AUTHZ_MATRIX` (`packages/server/tamtree_server/authz.py`) giving the lowest role that may call it. One dependency, `enforce_studio_authz`, applies it to every route:
+
+- **Deny by default.** A route with no entry is refused.
+- **Matrix and routes must match exactly.** `test_matrix_and_mounted_routes_are_in_bijection` in `test_authz_matrix.py` fails CI when a route is added without an entry, or an entry has no route.
+- **Handlers can only be stricter.** For example, changing a mandatory policy needs owner or admin and is audited, although the route's minimum is lower. Only an owner can grant or remove `admin` and `owner`, including through an invite. The last owner cannot be demoted or removed.
+
+A member's session token carries their role. Changing or removing a member's role increases their `users.token_version`, which ends every live session of that user, so the change takes effect at once. Invites are single-use tokens that expire (`tti_…`), redeemed when the person registers or logs in. The invite link is shown once only.
+
+The workspace endpoints are under `/api/*`, the app's own surface: they use a session login and change with the app. There is no `/v1` version, because workspace administration is not part of the public API.
+
+| Endpoint | Does |
 |---|---|
-| `GET`/`PATCH`/`POST`/`DELETE /api/workspaces` | read, update, create, delete a workspace |
+| `GET`, `PATCH`, `POST`, `DELETE /api/workspaces` | read, update, create, delete a workspace |
 | `POST /api/workspaces/leave` | leave one |
-| `GET`/`POST` `/api/workspaces/members`, `PATCH`/`DELETE` `/api/workspaces/members/{user_id}` | list, add, re-role, remove |
-| `GET`/`POST` `/api/workspaces/invites`, `DELETE /api/workspaces/invites/{id}` | mint, list and revoke invite links |
-| `GET /api/audit` | the audit read surface |
+| `GET`, `POST /api/workspaces/members`; `PATCH`, `DELETE /api/workspaces/members/{user_id}` | list, add, change role, remove |
+| `GET`, `POST /api/workspaces/invites`; `DELETE /api/workspaces/invites/{invite_id}` | list, create and cancel invite links |
+| `GET /api/audit` | read the audit log |
 
-RLS is enforced by connecting as a non-owner role. In development a single superuser connection makes RLS inert, which is why the production boot guard exists. Test isolation against a real runtime role.
+In development a single superuser connection is common, and it turns row-level security off without a sign. Test isolation with a real runtime role, as the grants tests do.
 
-## See also
+## Next
 
-- [Architecture](../../architecture.md) §10 — column-level schema, normative.
-- [Repository map](../find-your-way/repo-map.md) — which package owns which table, restated
-  from the package side.
-- [Gates and boundaries](../ship-it/gates.md) — the grants tests and
-  schema-inventory check that enforce this page's claims.
+- [Architecture](../../architecture.md) §10: the schema, column by column.
+- [Repository map](../find-your-way/repo-map.md): which package owns which tables, seen from the package side.
+- [Gates and boundaries](../ship-it/gates.md): the checks that enforce these rules in CI.

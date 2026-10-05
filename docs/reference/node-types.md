@@ -3,7 +3,7 @@
 
 # Node types
 
-Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
+Every node type a stock Tamtree instance ships with, generated from each type's `NodeManifest`. The editor builds its palette and settings panels from the same manifests, so they always match this list. Plugins you install add more types in the app; they are not listed here.
 
 **54 node types** in 9 palette categories.
 

@@ -1,9 +1,9 @@
 # Testing Cloud Functions against real AWS
 
-*For: developers changing the Cloud Function step, its AWS providers or the
-resume route, who need to prove it against real Lambda. Assumes: two AWS
-accounts you control, the AWS CLI, and the dev stack (`make dev`, `make
-worker`).*
+Prove a change to the Cloud Function step against real AWS Lambda, across two AWS accounts, for both kinds of connection.
+
+!!! info "Before you start"
+    For people changing the Cloud Function step, its AWS providers or the resume route. You need two AWS accounts you control, the AWS CLI, and the dev stack running (`make dev`, `make worker`). About an hour, including setup and clean-up.
 
 The automated tests cover the Cloud Function step with a fake Lambda client and
 a faked AssumeRole (`packages/nodes/tests/test_cloud_function.py`,
@@ -104,7 +104,7 @@ role](../../user-guide/your-code/aws-role.md), deploying the stack into account 
    role ARN yet.
 2. After pasting it, **Test** must say *connected as* the assumed-role session
    in account B (`…:assumed-role/tamtree-functions-…/tamtree-connection-test`),
-   *— the role requires this connection's External ID*.
+   *— the role requires this connection's External ID*. <!-- docs-lint: quote -->
 3. Prove the refusal yourself. This must fail with `AccessDenied`:
 
    ```sh

@@ -1,0 +1,220 @@
+/*
+ * Tamtree docs theme: the app's Meridian look carried onto MkDocs Material.
+ *
+ * Source of truth: packages/frontend/src/index.css. The docs build can't
+ * import the frontend package, so the token values below are copies; a
+ * palette change there has to be made here too. Tokens are prefixed --tt- so
+ * they can't collide with Material's own variables.
+ *
+ * Sections: tokens, Material variable mapping, chrome, content.
+ */
+
+/* ---- Tokens (light: :root; dark: :root[data-theme='dark']) ---- */
+
+[data-md-color-scheme="default"] {
+  --tt-page: #f8fafc;  --tt-surface: #ffffff;  --tt-surface-2: #f1f5f9;
+  --tt-ink: #0f172a;   --tt-ink-2: #334155;    --tt-ink-3: #64748b;
+  --tt-line: #ecf0f5;  --tt-line-2: #cbd5e1;
+  --tt-brand: #ea580c; --tt-brand-hover: #d24d0a; --tt-brand-ink: #ea580c;
+  --tt-brand-soft: rgba(234, 88, 12, 0.09);
+  --tt-focus: #2563eb; --tt-focus-ring: rgba(37, 99, 235, 0.2);
+  --tt-good: #2f9e8b;    --tt-good-soft: #eefaf7;
+  --tt-warn: #be7f2d;    --tt-warn-soft: #fdf7ec;
+  --tt-danger: #cc5f6b;  --tt-danger-soft: #fdf1f2;
+  --tt-running: #5b8ed6; --tt-running-soft: #f0f6fd;
+  --tt-code-kw: #7c3aed; --tt-code-str: #197a3d; --tt-code-num: #1c5cab;
+  --tt-code-com: #94a3b8; --tt-code-fn: #b1005e; --tt-code-type: #0a7ea4;
+  --tt-shadow-pop: 0 8px 24px -6px rgba(16, 21, 34, 0.16), 0 2px 6px -2px rgba(16, 21, 34, 0.1);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 222; /* Material derives its translucent greys from this; 222 is the slate hue of #0f172a */
+  --tt-page: #0b1120;  --tt-surface: #0f172a;  --tt-surface-2: #1e293b;
+  --tt-ink: #f1f5f9;   --tt-ink-2: #cbd5e1;    --tt-ink-3: #94a3b8;
+  --tt-line: #192335;  --tt-line-2: #334155;
+  --tt-brand: #f97316; --tt-brand-hover: #fb8c3c; --tt-brand-ink: #fb923c;
+  --tt-brand-soft: rgba(249, 115, 22, 0.16);
+  --tt-focus: #60a5fa; --tt-focus-ring: rgba(96, 165, 250, 0.28);
+  --tt-good: #2eb47c;    --tt-good-soft: rgba(46, 180, 124, 0.16);
+  --tt-warn: #d99417;    --tt-warn-soft: rgba(217, 148, 23, 0.16);
+  --tt-danger: #e4636d;  --tt-danger-soft: rgba(228, 99, 109, 0.16);
+  --tt-running: #4f9de8; --tt-running-soft: rgba(79, 157, 232, 0.16);
+  --tt-code-kw: #b794f6; --tt-code-str: #4fc24f; --tt-code-num: #77aef0;
+  --tt-code-com: #64748b; --tt-code-fn: #f472b6; --tt-code-type: #38bdf8;
+  --tt-shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+}
+
+/* ---- Meridian onto Material's variables (both schemes) ---- */
+
+[data-md-color-scheme="default"],
+[data-md-color-scheme="slate"] {
+  --tt-glass: color-mix(in srgb, var(--tt-surface) 88%, transparent);
+
+  --md-default-bg-color: var(--tt-page);
+  --md-default-fg-color: var(--tt-ink);
+  --md-default-fg-color--light: var(--tt-ink-3);
+  --md-default-fg-color--lighter: var(--tt-line-2);
+  --md-default-fg-color--lightest: var(--tt-line);
+  --md-typeset-color: var(--tt-ink-2);
+
+  /* The header is a light bar with dark ink, like the app's top bar. */
+  --md-primary-fg-color: var(--tt-surface);
+  --md-primary-fg-color--light: var(--tt-surface);
+  --md-primary-fg-color--dark: var(--tt-surface-2);
+  --md-primary-bg-color: var(--tt-ink);
+  --md-primary-bg-color--light: var(--tt-ink-3);
+
+  --md-accent-fg-color: var(--tt-brand-hover);
+  --md-accent-fg-color--transparent: var(--tt-brand-soft);
+  --md-typeset-a-color: var(--tt-brand-ink);
+
+  --md-text-font-family: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --md-code-font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --md-code-bg-color: var(--tt-surface-2);
+  --md-code-fg-color: var(--tt-ink);
+  --md-code-hl-color: var(--tt-focus);
+  --md-code-hl-color--light: var(--tt-focus-ring);
+  --md-code-hl-keyword-color: var(--tt-code-kw);
+  --md-code-hl-string-color: var(--tt-code-str);
+  --md-code-hl-number-color: var(--tt-code-num);
+  --md-code-hl-comment-color: var(--tt-code-com);
+  --md-code-hl-function-color: var(--tt-code-fn);
+  --md-code-hl-constant-color: var(--tt-code-type);
+  --md-code-hl-special-color: var(--tt-code-fn);
+  --md-code-hl-name-color: var(--tt-ink);
+  --md-code-hl-variable-color: var(--tt-ink-2);
+  --md-code-hl-operator-color: var(--tt-ink-3);
+  --md-code-hl-punctuation-color: var(--tt-ink-3);
+  --md-code-hl-generic-color: var(--tt-ink-3);
+
+  --md-typeset-table-color: var(--tt-line);
+  --md-typeset-table-color--light: var(--tt-surface-2);
+  --md-admonition-bg-color: var(--tt-surface);
+  --md-admonition-fg-color: var(--tt-ink-2);
+  --md-footer-bg-color: var(--tt-surface);
+  --md-footer-bg-color--dark: var(--tt-surface);
+  --md-footer-fg-color: var(--tt-ink-2);
+  --md-footer-fg-color--light: var(--tt-ink-3);
+  --md-footer-fg-color--lighter: var(--tt-ink-3);
+
+  /* Hairline-first: nothing rests on a shadow; only popovers float. */
+  --md-shadow-z1: none;
+  --md-shadow-z2: var(--tt-shadow-pop);
+  --md-shadow-z3: var(--tt-shadow-pop);
+
+  /* Mermaid: neutral nodes (Material's default tints them with the accent,
+     which in Meridian would make every node look like a primary action). */
+  --md-mermaid-node-bg-color: var(--tt-surface);
+  --md-mermaid-node-fg-color: var(--tt-line-2);
+  --md-mermaid-label-fg-color: var(--tt-ink);
+  --md-mermaid-label-bg-color: var(--tt-page);
+  --md-mermaid-edge-color: var(--tt-ink-3);
+}
+
+/* ---- Chrome ---- */
+
+/* Header + sticky tabs are one glass bar with one hairline under it. */
+.md-header,
+.md-header--shadow {
+  background-color: var(--tt-glass);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 -1px 0 var(--tt-line);
+}
+.md-header__topic:first-child { letter-spacing: -0.01em; }
+.md-tabs { background-color: transparent; }
+.md-tabs__link { color: var(--tt-ink-3); opacity: 1; font-weight: 500; }
+.md-tabs__link:is(:hover, :focus) { color: var(--tt-ink); }
+.md-tabs__item--active .md-tabs__link { color: var(--tt-brand-ink); }
+.md-tabs__item--active { box-shadow: inset 0 -2px 0 var(--tt-brand); }
+
+/* Search field: the app's input (surface-2 well, line-2 edge, blue focus). */
+@media screen and (min-width: 60em) {
+  .md-header .md-search__form {
+    background-color: var(--tt-surface-2);
+    border: 1px solid var(--tt-line-2);
+    border-radius: 6px;
+  }
+  .md-header .md-search__form:hover { background-color: var(--tt-surface-2); }
+  [data-md-toggle="search"]:checked ~ .md-header .md-search__form {
+    background-color: var(--tt-surface);
+    border-color: var(--tt-focus);
+    border-radius: 6px 6px 0 0;
+    box-shadow: 0 0 0 3px var(--tt-focus-ring);
+  }
+  .md-header .md-search__icon { color: var(--tt-ink-3); }
+}
+
+/* Sidebar: ink hover (not orange), brand for the page you're on, and section
+   headings as the Meridian micro-label. */
+.md-nav__link[href]:is(:hover, :focus) { color: var(--tt-ink); }
+.md-nav__link--active,
+.md-nav__link--active:is(:hover, :focus) { color: var(--tt-brand-ink); font-weight: 600; }
+.md-nav--primary .md-nav__item--section > .md-nav__link {
+  font-size: 0.55rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tt-ink-3);
+}
+
+.md-footer,
+.md-footer-meta { border-top: 1px solid var(--tt-line); }
+.md-progress { background-color: var(--tt-brand); }
+:focus-visible { outline-color: var(--tt-focus); }
+
+/* ---- Content (.md-typeset) ---- */
+
+.md-typeset :is(h1, h2, h3, h4) { color: var(--tt-ink); letter-spacing: -0.01em; }
+.md-typeset h1 { font-size: 1.75em; font-weight: 700; }  /* 28px, --t-display */
+.md-typeset h2 { font-size: 1.25em; font-weight: 650; }  /* 20px, --t-title */
+.md-typeset h3 { font-size: 1.0625em; font-weight: 600; }
+.md-typeset a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.md-typeset :not(pre) > code { border: 1px solid var(--tt-line); border-radius: 6px; }
+.md-typeset pre > code { border: 1px solid var(--tt-line); border-radius: 10px; }
+.md-typeset .tabbed-labels::before { background-color: var(--tt-brand); }
+
+.md-typeset table:not([class]) {
+  border: 1px solid var(--tt-line);
+  border-radius: 10px;
+  font-size: 0.7rem;
+}
+.md-typeset table:not([class]) th {
+  background-color: var(--tt-surface-2);
+  color: var(--tt-ink-3);
+  font-size: 0.55rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Admonitions: hairline box, 3px state edge, -soft wash on the title.
+   Info/note -> running blue; tip -> good; warning -> warn; danger -> danger.
+   `[class]` lifts specificity to tie Material's `.md-typeset .admonition.note`
+   so this sheet (loaded later) wins without !important. */
+.md-typeset :is(.admonition, details) { --tt-adm: var(--tt-running); --tt-adm-soft: var(--tt-running-soft); }
+.md-typeset :is(.admonition, details):is(.tip, .hint, .important, .success, .check, .done) { --tt-adm: var(--tt-good); --tt-adm-soft: var(--tt-good-soft); }
+.md-typeset :is(.admonition, details):is(.warning, .caution, .attention, .question, .help, .faq) { --tt-adm: var(--tt-warn); --tt-adm-soft: var(--tt-warn-soft); }
+.md-typeset :is(.admonition, details):is(.danger, .error, .failure, .fail, .missing, .bug) { --tt-adm: var(--tt-danger); --tt-adm-soft: var(--tt-danger-soft); }
+.md-typeset :is(.admonition, details)[class] {
+  border: 1px solid var(--tt-line);
+  border-left: 3px solid var(--tt-adm);
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: 0.7rem;
+}
+.md-typeset :is(.admonition, details)[class] > :is(.admonition-title, summary) { background-color: var(--tt-adm-soft); }
+.md-typeset :is(.admonition, details)[class] > :is(.admonition-title, summary)::before { background-color: var(--tt-adm); }
+
+/* Home-page grid cards: the app's hairline card; hover lights the edge
+   instead of lifting it on a shadow. */
+.md-typeset .grid.cards > :is(ul, ol) > li,
+.md-typeset .grid > .card {
+  background-color: var(--tt-surface);
+  border: 1px solid var(--tt-line);
+  border-radius: 10px;
+}
+.md-typeset .grid.cards > :is(ul, ol) > li:is(:hover, :focus-within),
+.md-typeset .grid > .card:is(:hover, :focus-within) { border-color: var(--tt-brand); box-shadow: none; }

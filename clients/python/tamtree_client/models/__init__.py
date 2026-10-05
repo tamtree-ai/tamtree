@@ -309,6 +309,7 @@ from .model_collection_members_in import ModelCollectionMembersIn
 from .model_collection_out import ModelCollectionOut
 from .model_collection_page import ModelCollectionPage
 from .model_collection_update import ModelCollectionUpdate
+from .model_credential_ref import ModelCredentialRef
 from .model_pricing_create import ModelPricingCreate
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
@@ -883,6 +884,7 @@ __all__ = (
     "ModelCollectionOut",
     "ModelCollectionPage",
     "ModelCollectionUpdate",
+    "ModelCredentialRef",
     "ModelPricingCreate",
     "ModelPricingOut",
     "ModelPricingPage",

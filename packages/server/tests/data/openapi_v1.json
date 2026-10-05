@@ -10872,6 +10872,30 @@
         "title": "ModelCollectionUpdate",
         "type": "object"
       },
+      "ModelCredentialRef": {
+        "description": "Which credential row a profile points at \u2014 never what is in it. For an\n`aws_role` connection this is the shared connection the model page links\nto; for `api_key` / `aws_sigv4` it is the model's own key row.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "title": "ModelCredentialRef",
+        "type": "object"
+      },
       "ModelPricingCreate": {
         "description": "T14. `(provider, model)` is the book's key and cannot be edited after the\nfact \u2014 a row that names the wrong model is deleted and re-added, because\nrenaming one silently re-prices every future call for both names.",
         "properties": {
@@ -11059,6 +11083,17 @@
             "title": "Collection Ids",
             "type": "array"
           },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
           "is_default": {
             "default": false,
             "title": "Is Default",
@@ -11116,6 +11151,16 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCredentialRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "has_credential": {
             "title": "Has Credential",
@@ -11189,7 +11234,7 @@
         "type": "object"
       },
       "ModelProfileUpdate": {
-        "description": "Partial update. Each credential field is tri-state: absent/None = keep\nthe stored credential, an empty value (``\"\"`` for `api_key`, ``{}`` for\n`aws_credential`) = remove it, anything else = replace it. A request may\ncarry at most one of `api_key` / `aws_credential` (a profile holds one\ncredential row).",
+        "description": "Partial update. Each credential field is tri-state: absent/None = keep\nthe stored credential, an empty value (``\"\"`` for `api_key` and\n`connection_id`, ``{}`` for `aws_credential`) = remove it, anything else =\nreplace it. A request may carry at most one of `api_key` /\n`aws_credential` / `connection_id` (a profile holds one credential row).\nRemoving or replacing a connection only unpoints the model: the connection\nis shared and stays.",
         "properties": {
           "api_key": {
             "anyOf": [
@@ -11229,6 +11274,17 @@
               }
             ],
             "title": "Collection Ids"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
           },
           "is_default": {
             "anyOf": [

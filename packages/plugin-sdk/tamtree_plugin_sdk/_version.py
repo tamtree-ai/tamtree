@@ -614,4 +614,11 @@ from typing import Final
 # credential type whose signing secret verifies the callback), and
 # `NodeManifest.constraints` (`ParamConstraint`) — stored param combinations a
 # node refuses at save. Both default to nothing, so every plugin loads as is.
-CONTRACTS_VERSION: Final = "2.1.0"
+#
+# 2.2.0 (bedrock-aws-role B1.4): additive for readers, optional for writers —
+# the 1.30.0 precedent. `ModelProfileCreate`/`ModelProfileUpdate` gain an
+# optional `connection_id` (a Bedrock model's shared AWS role connection), and
+# `ModelProfileOut` an optional `credential` (`ModelCredentialRef`: id, name,
+# type — never its contents). No `/v1` path changed; the schemas reach the
+# OpenAPI document and the generated clients as components.
+CONTRACTS_VERSION: Final = "2.2.0"

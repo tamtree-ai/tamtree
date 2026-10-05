@@ -1,56 +1,39 @@
 # Adding a node type
 
-*For: developers adding a node to Tamtree itself — the built-in set the
-palette ships with. · Assumes: you've read [Repository map](../find-your-way/repo-map.md) and
-can run the gates from [Contributing](../get-set-up.md).*
+Add a new step to the set every Tamtree instance ships with, from the Python class to its icon in the editor.
 
-Nodes are **one of fifteen extension families**, and this page walks that one
-end to end because it touches the most layers — manifest, registry, engine,
-studio, generated docs. Read it as the worked example: the shape it follows is
-the shape the other thirteen follow.
-[Where a change goes](../find-your-way/where-a-change-goes.md) is the map of all of them, plus the
-core surfaces that aren't families at all.
+!!! info "Before you start"
+    For people changing what a stock Tamtree instance offers. Read [Repository map](../find-your-way/repo-map.md), and be able to run the checks in [Get set up](../get-set-up.md). About 20 minutes.
 
-[Authoring nodes & tools](../../developer-guide/add-capabilities/nodes-and-tools.md) answers a different
-question again. It is for someone building **on** Tamtree, who ships their node
-as a package other people install. This page is for changing what a stock
-instance offers out of the box.
+A *node type* is a kind of step, such as Sort or HTTP Request; a *node* is one step of that type in a workflow. Nodes are one of the fifteen extension families: the kinds of part a package can plug into Tamtree, such as nodes, tools and guardrails. Nodes touch the most layers (the manifest, the registry, the engine, the editor and the generated reference), so they make the best worked example. The other fourteen follow the same shape, and [Where a change goes](../find-your-way/where-a-change-goes.md) maps all of them, plus the core files that are not families.
 
-## First: does it belong in-tree?
+To ship a node as a package other people install, rather than in Tamtree itself, read [Nodes and tools](../../developer-guide/add-capabilities/nodes-and-tools.md) instead.
 
-The kernel ships **zero** nodes of its own. Everything in the palette arrives
-through the same `tamtree.nodes` entry point a third-party plugin uses, so
-"first-party" is a distribution decision, not a technical privilege.
+Section numbers such as §17.2 refer to the [architecture document](../../architecture.md), the authoritative specification.
+
+## Decide where it belongs
+
+The kernel ships no nodes of its own. Every node in the palette, built-in or not, arrives through the same `tamtree.nodes` entry point a third-party plugin uses. Being built in is a decision about distribution; it gives a node no extra powers.
 
 | Where | What goes there |
 |---|---|
-| `packages/nodes` | Anything a stock instance must have with no extras installed: triggers, control flow, data shaping, HTTP, code execution, the launch connector set. Depends on `tamtree-kernel` and nothing else. |
-| `packages/ai` | Nodes that call a model (`AI_NODES`). Kept out of `engine`'s and `server`'s hard dependency graph so a kernel-only boot never imports langchain/litellm. |
-| `plugins/` | First-party but **optional** — something Tamtree ships that the kernel doesn't need. Nothing in `packages/*` may import it (import-linter Rule 7). |
-| A package outside this repo | Everything else. The bar for the built-in set is "a stock instance is wrong without it", not "it would be nice to have". |
+| `packages/nodes` | anything a stock instance must have with nothing extra installed: triggers, control flow, data shaping, HTTP, running code, the launch set of connectors. Its only Tamtree dependencies are `tamtree-kernel` and `tamtree-exec`. |
+| `packages/ai` | nodes that call a model (`AI_NODES`), kept out of the dependencies of `engine` and `server` so a kernel-only start never imports LangChain or LiteLLM |
+| `plugins/` | built by the Tamtree team but optional: something Tamtree ships that the kernel does not need. Nothing in `packages/*` may import it (import-linter Rule 7). |
+| a package outside this repo | everything else. A node is built in only if a stock instance would be wrong without it, not because it would be nice to have. |
 
-If the answer is a plugin, stop here and read
-[Code plugins](../../developer-guide/package/plugins.md) instead — the class you write is
-identical, only the packaging differs.
+If it should be a plugin, read [Code plugins](../../developer-guide/package/plugins.md) instead. The class you write is the same; only the packaging differs.
 
-## The two halves
+## A node has two halves
 
-A node is a Python manifest plus a class, and a drawing in the frontend. **The
-frontend learns nothing automatically.** Manifests live in Python and reach the
-studio over `GET /api/node-types`, so the palette will list a new node the
-moment it's registered — but its icon, its category colour and any lint rule
-that names it are separate, hand-maintained maps in TypeScript. A node added on
-the Python side alone works and looks half-finished.
+A node is a Python class with a manifest, plus an icon in the editor. The editor does not learn everything on its own. Manifests are served to the app by `GET /api/node-types`, so the palette lists a new node as soon as it is registered. But a built-in node's icon, and any editor check that names it, live in TypeScript maps you edit by hand. A node added only on the Python side works, but looks unfinished.
 
 ### The Python half
 
-Every node is a class with a `manifest` class var and an `async execute`,
-satisfying the `Node` protocol in `tamtree_kernel.context`. `ProgrammaticNode`
-(`packages/kernel/tamtree_kernel/nodes.py`) is the convenience base; the protocol is
-the actual contract, so a plain class works too.
+Every node is a class with a `manifest` class attribute and an `async execute`, which together satisfy the `Node` protocol in `tamtree_plugin_sdk.context`. `ProgrammaticNode` (`packages/plugin-sdk/tamtree_plugin_sdk/nodes.py`) is a convenient base class, but the protocol is the real contract, so a plain class works too. The real Sort node, in `packages/nodes/tamtree_nodes/data.py`, is a plain class:
 
 ```python
-class SortNode(ProgrammaticNode):
+class SortNode:
     name: ClassVar[str] = "tamtree.sort"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.sort",
@@ -64,154 +47,95 @@ class SortNode(ProgrammaticNode):
         return {"main": sorted(ctx.input_items(), key=...)}
 ```
 
-`_manifest()` in `packages/nodes/tamtree_nodes/utility.py` fills the defaults
-(`kind: action`, one `main` in, one `main` out) so a manifest states only what
-is unusual about it. Connectors use `connector_manifest()` in
-`connectors/_helpers.py` for the same reason.
+`_manifest()` in `packages/nodes/tamtree_nodes/utility.py` fills in the defaults (`kind: action`, one `main` input, one `main` output), so a manifest states only what is unusual about it. Connectors use `connector_manifest()` in `connectors/_helpers.py` for the same reason.
 
-The manifest is not documentation — it **is** the editor's parameter panel, the
-palette entry, and the generated reference page. A param's `description` is
-what an author reads in the studio, which is why the ones that ship read as
-sentences aimed at a workflow author rather than at you.
+The editor builds the step's settings panel, its palette entry and its generated reference page from the manifest. A param's `description` is what a workflow author reads in the editor, so write it as a sentence for them, not for a developer.
 
-**The class-level `name` and `manifest.name` must be the same string**, and
-nothing checks that they are. `PluginRegistry` keys the node on the class
-attribute (`getattr(instance, "name", entry_point.name)`) while the palette and
-the reference page render the manifest, so a mismatch ships a node the studio
-offers under one name and the engine cannot resolve under the other. It costs
-one line to state it twice; it costs an afternoon to find.
+The class attribute `name` and `manifest.name` must be the same string. The entry point yields the whole `UTILITY_NODES` list, and the registry registers each node in it under its class attribute (`getattr(instance, "name", entry_point.name)`), while the palette and the reference page show the manifest. If they differ, the editor offers the node under one name and the engine looks for it under the other. For built-in nodes, `packages/nodes/tests/test_utility.py` checks every entry in `UTILITY_NODES`; nothing checks a plugin's nodes.
 
-Things the shape of `execute` decides for you:
+How to write `execute`:
 
-- **Return a port map**, `dict[port_name, list[Item]]`. Emit nothing on a port
-  and everything downstream of it is pruned from the plan rather than executed
-  and discarded — that's how `If`/`Switch` route.
-- **`ctx.param(name, item=item)` per item**, not once. Params carry `{{ }}`
-  expressions that resolve against the item being processed; hoisting the call
-  out of the loop silently breaks per-item expressions.
-- **`ctx.http()`, never raw `httpx`** for a user-supplied URL — that's the
-  SSRF seam (SEC-C1/C2), and §19.4 prohibits bypassing it anywhere in the
-  tree. Non-HTTP connectors (S3, Postgres) call `ctx.validate_egress(host)`
-  to land under the same policy.
-- **Binaries go through `ctx.put_binary` / `ctx.get_binary`.** Bytes never
-  inline into step JSON; items carry named `BinaryRef`s into the object store.
-- **Raise `NodeConfigurationError` for anything a retry cannot fix.** A plain
-  raise is treated as transient and burns the retry budget before surfacing as
-  `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED`, which buries the message the author
-  needs. A misconfiguration is not a flaky API.
+- **Return a map of ports to items**, `dict[port_name, list[Item]]`. If you put nothing on a port, the steps connected to it are skipped entirely. That is how If and Switch route items.
+- **Call `ctx.param(name, item=item)` once per item.** Params can hold `{{ }}` expressions that are worked out against the item being processed. If you call it once outside the loop, per-item expressions stop working and nothing warns you.
+- **Use `ctx.http()` for any URL a user supplies, never `httpx` directly.** It is the client that blocks requests to private addresses and hosts off the allowlist (security findings SEC-C1 and SEC-C2), and §19.4 forbids bypassing it anywhere. Connectors that do not use HTTP, such as S3 and Postgres, call `ctx.validate_egress(host)` to apply the same policy.
+- **Store files with `ctx.put_binary` and read them with `ctx.get_binary`.** Bytes never go inline into a step's stored JSON; items carry named `BinaryRef`s that point into the object store.
+- **Raise the right error.** How the run reports a failure depends on what you raise:
 
-### The frontend half
+| You raise | Retried? | What the author sees |
+|---|---|---|
+| `NodeConfigurationError` (from `tamtree_plugin_sdk`) | no | your message, as a problem with the workflow's settings |
+| `StepExecutionError` | yes, within the step's retry settings | your message, as the step failing |
+| anything else | yes, within the step's retry settings | a generic error with a reference for the operator |
 
-This section is for a node landing **in this repo** — `packages/nodes` or
-`packages/ai`. A plugin author shipping a node from their own package does
-**not** touch any of this: set `manifest.icon` to a bundled SVG path instead
-(`docs/developer-guide/package/manifest-and-capabilities.md#icon`) and the palette resolves
-it with no core-repo commit and no frontend PR. What follows is the
-first-party path only — it still needs a frontend change because a built-in
-node has no package of its own to bundle an icon into.
+Use `NodeConfigurationError` for anything a retry cannot fix, such as a required setting left blank. Any other exception is retried first, and its real message is hidden from the author behind `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED` and a generic sentence.
 
-Three files in `packages/frontend/src/editor/`, and only the first is
-mandatory:
+### The editor half
 
-- **`node-icons.tsx`** — a lucide component in `TYPE_ICON` (W2.6: this used to
-  be a hand-drawn glyph in a `GLYPHS` record; the tile shrink to 60px gave
-  every category its own ink border and wash, so colour now carries the
-  differentiation the drawings used to carry alone, and lucide is what the
-  rest of the app's chrome already uses — see the module's own header for the
-  full reasoning). If the node type is a real-world brand with an official
-  mark (a new connector, say), add its slug to `BRAND_ICON_TYPE` instead —
-  vendor it first via `npx @thesvg/cli add <slug>` into
-  `packages/frontend/src/editor/brand-marks/`, hand-fix the generated file per
-  that folder's `index.ts` header (it never spreads `{...props}`, and often
-  needs `style="…"` strings converted to objects), then wire it into
-  `BRAND_ICON` there. A missing `TYPE_ICON`/`BRAND_ICON_TYPE` entry degrades
-  to the category icon rather than breaking.
-- **`node-icons.test.tsx`** — add the type to `REGISTERED_TYPES`. The list is
-  the frontend's record of what it has drawings for, and adding it there is
-  what turns "no icon" from invisible into a failing test.
-- **`flow-lint.ts`** — only if the editor must reason about your node
-  specifically (`LOOP_TYPES`, `RESPOND_TYPES`, `VARIABLE_WRITER_TYPES` and
-  friends are one-element sets naming a type). Needing an entry here is a
-  signal — see [When it isn't just a node](#when-it-isnt-just-a-node).
+This applies to a node built into this repo, in `packages/nodes` or `packages/ai`. A plugin's node needs no change here: it sets `icon` on its manifest to an SVG file bundled in its package ([Icon](../../developer-guide/package/manifest-and-capabilities.md#icon)), and the editor uses that before anything else. A built-in node has no package of its own to bundle an icon in, so it needs a frontend change.
+
+Three files in `packages/frontend/src/editor/`. Every built-in node needs the first two; the third is only for special cases:
+
+- **`node-icons.tsx`**: add a lucide icon to `TYPE_ICON`. If the node is for a real-world brand with an official logo (a new connector, say), add its slug to `BRAND_ICON_TYPE` instead:
+    1. download the logo with `npx @thesvg/cli add <slug>` into `packages/frontend/src/editor/brand-marks/`;
+    2. fix the generated file by hand as the header of that folder's `index.ts` describes (it must not spread `{...props}`, and `style="…"` strings often need to become objects);
+    3. add it to `BRAND_ICON` in that `index.ts`.
+
+    Without an entry, the node falls back to its category's icon instead of breaking.
+- **`node-icons.test.tsx`**: add the type to `REGISTERED_TYPES`, the list of types the editor has icons for. Once it is there, a missing icon fails a test instead of going unnoticed.
+- **`flow-lint.ts`**: only if the editor must reason about your node by name. Sets such as `LOOP_TYPES`, `RESPOND_TYPES` and `VARIABLE_WRITER_TYPES` each name one type. Needing an entry here is a warning sign; see [When a node needs the engine](#when-a-node-needs-the-engine).
 
 ## Every file a new node touches
 
 | File | What to add |
 |---|---|
-| `packages/nodes/tamtree_nodes/<module>.py` | The class + manifest, and its name in the module's `__all__` |
-| `packages/nodes/tamtree_nodes/__init__.py` | Import it, add it to the `UtilityNode` union, to `UTILITY_NODES`, and to `__all__` |
-| `packages/nodes/tests/test_<module>.py` | Unit tests against `FakeContext` |
-| `packages/nodes/tests/test_discovery.py` | Its type name in `EXPECTED_NODES` (optional — the assertion is `>=` — but that's the point of the list) |
-| `packages/frontend/src/editor/node-icons.tsx` | `TYPE_ICON` entry (or `BRAND_ICON_TYPE` for a real-world brand) — **first-party only**; a plugin sets `manifest.icon` instead and touches no frontend file |
-| `packages/frontend/src/editor/node-icons.test.tsx` | `REGISTERED_TYPES` entry |
-| `docs/reference/node-types.md` | **Never by hand** — `make docs-reference` |
-| `docs/architecture.md` | The behaviour, per the rule in `CLAUDE.md` |
+| `packages/nodes/tamtree_nodes/<module>.py` | the class and manifest, and its name in the module's `__all__` |
+| `packages/nodes/tamtree_nodes/__init__.py` | import it, and add it to the `UtilityNode` type union, to `UTILITY_NODES` and to `__all__` (in code, the built-in nodes are called utility nodes) |
+| `packages/nodes/tests/test_<module>.py` | unit tests using `FakeContext` |
+| `packages/nodes/tests/test_discovery.py` | its type name in `EXPECTED_NODES`. The test only checks that these are present, so leaving it out passes, but the list is there to record them. |
+| `packages/frontend/src/editor/node-icons.tsx` | a `TYPE_ICON` entry, or `BRAND_ICON_TYPE` for a real-world brand. Built-in nodes only. |
+| `packages/frontend/src/editor/node-icons.test.tsx` | a `REGISTERED_TYPES` entry |
+| `docs/reference/node-types.md` | never by hand: run `make docs-reference` |
+| `docs/architecture.md` | the node's behaviour; the repo's `CLAUDE.md` makes this document the authority on behaviour |
 
-`pyproject.toml` and `tamtree-plugin.toml` need no edit: both point the
-`tamtree.nodes` entry point at `tamtree_nodes:UTILITY_NODES`, so appending to
-that list is the registration. `packages/ai` does the same with `AI_NODES`.
+`pyproject.toml` and `tamtree-plugin.toml` need no change. Both point the `tamtree.nodes` entry point at `tamtree_nodes:UTILITY_NODES`, so adding to that list registers the node. `packages/ai` does the same with `AI_NODES`.
 
-There is no migration and no server change. A node type is not a row in any
-table — `FlowDefinition` stores the type name as a string, and the registry
-resolves it at plan time.
+There is no migration and no server change. A node type is not a row in any table: `FlowDefinition` stores the type name as a string, and the registry looks it up when the run's plan is built.
 
 ## A new category
 
-`category` is display-only — it is never persisted in a `FlowDefinition`, a
-`run_steps` row, or a port contract — but a category the frontend has never
-heard of silently gets grey and sorts last. Adding one means three more
-entries, all in `packages/frontend/src/editor/`:
+`category` only affects display. It is never stored in a `FlowDefinition`, a `run_steps` row or a port contract. The palette has nine categories, in this order: Triggers, AI, Knowledge, Logic, Data, Human, Connectors, Files & media, Flow. A category the editor does not know sorts after all of them, takes its colour from the node's `kind` instead of its category, and shows a text character where the icon would be.
 
-- `palette-mode.ts` → `CATEGORY_ORDER`, which is a learner's ladder (what
-  starts a flow → what does the work → how it branches → how it ships), not
-  alphabetical. Categories not named there append alphabetically, which is
-  deliberately how a *plugin* category behaves: never hard-code one in.
-- `tiles.ts` → `CATEGORY_TILE`, or the section renders in the neutral wash.
-- `node-icons.tsx` → `CATEGORY_ICON`, the fallback for a type with no icon of
-  its own.
+To add one, edit three maps in `packages/frontend/src/editor/`:
 
-`TILED_CATEGORIES` exists so a test can pin the first two lists together.
-Prefer an existing category: nine sections is already at the limit of what a
-palette can present, and the cost of a tenth is paid by every author.
+- `palette-mode.ts`, `CATEGORY_ORDER`. The order teaches a newcomer: what starts a workflow, what does the work, how it branches, how results go out. Categories not listed sort alphabetically after it. Plugin categories behave that way on purpose, so never add a plugin's category to this list.
+- `tiles.ts`, `CATEGORY_TILE`, which gives the category its colour.
+- `node-icons.tsx`, `CATEGORY_ICON`, the fallback for a type with no icon of its own.
 
-## Versioning
+`TILED_CATEGORIES` lets `tiles.test.ts` check that `CATEGORY_ORDER` and `CATEGORY_TILE` agree. Prefer an existing category: nine sections is already about as many as a palette can show.
 
-`NodeManifest.version` is an integer a flow pins as `NodeInstance.type_version`
-when it is authored. `GET /v1/node-types` serves the pair so
-`tamtree validate --against <url>` can check a compiled flow's pins before a
-push.
+## Versions
 
-Bump it when an existing flow, replayed unchanged, would behave differently:
-a param renamed or removed, a default whose change alters output, a port
-renamed. Do **not** bump for a new optional param, a better description, or a
-bug fix that makes the node do what it always claimed — a bump invalidates
-every author's pin, so spending one on a typo is a tax on them.
+`NodeManifest.version` is a whole number. A workflow records it as `NodeInstance.type_version` when the step is added. `GET /v1/node-types` returns both, so `tamtree validate --against <url>` can check a compiled workflow's versions before a push.
 
-`CONTRACTS_VERSION` (`packages/kernel/tamtree_kernel/_version.py`) is a different
-number and moves only when the §17.2/§17.3 *shapes* move — a new `ParamType`, a
-new `ExecutionContext` member. Adding a node never touches it. If you do move
-it, a new `ParamType` also needs a renderer arm in `ParamPanel.tsx`, or the
-studio falls through to a text box for it.
+Increase it when an existing workflow, run again unchanged, would behave differently: a param renamed or removed, a default changed in a way that changes the output, a port renamed. Do not increase it for a new optional param, a better description, or a bug fix that makes the node do what it always claimed. Every increase invalidates the version each author's workflows recorded.
 
-## When it isn't just a node
+`CONTRACTS_VERSION` (`packages/plugin-sdk/tamtree_plugin_sdk/_version.py`) is a different number. It changes only when the shapes in §17.2 and §17.3 change, such as a new `ParamType` or a new `ExecutionContext` member, so adding a node never changes it. If your node needs a new `ParamType`, that is a contract change: increase `CONTRACTS_VERSION`, and add a renderer for the new type in `ParamPanel.tsx`, or the editor shows a plain text box for it.
 
-Most nodes are self-contained: the engine dispatches them through the registry
-and never learns their names. A handful are not, and they are named in
-frozensets at the top of `packages/engine/tamtree_engine/activities/pipeline.py`
-— `WAIT_NODE_TYPES`, `APPROVAL_NODE_TYPES`, `CREW_NODE_TYPES`,
-`SUBFLOW_NODE_TYPES`, `LOOP_NODE_TYPES` — plus `DEFAULT_LOOP_TYPES` in
-`graph.py`.
+## When a node needs the engine
 
-Needing an entry in one of those means your node needs the *workflow* to do
-something for it: a durable timer, a park-and-resume, a child workflow. That is
-a change to the engine with a change to its determinism story, not a node
-addition, and it belongs in a design discussion before it belongs in a branch.
-[Engine internals](engine.md) is the orientation; architecture.md §6 is the
-normative spec.
+Most nodes are self-contained: the engine runs them through the registry and never learns their names. A few are not. They are named in sets at the top of `packages/engine/tamtree_engine/activities/pipeline.py` (`WAIT_NODE_TYPES`, `APPROVAL_NODE_TYPES`, `CREW_NODE_TYPES`, `SUBFLOW_NODE_TYPES`, `LOOP_NODE_TYPES`) and in `graph.py` (`DEFAULT_LOOP_TYPES` and its neighbours).
+
+A node that needs an entry there needs the Temporal workflow to do something for it: a durable timer, a pause until a person answers, a child workflow. That makes it an engine change, one that affects how replays stay deterministic. Discuss the design before you start a branch. [Engine internals](engine.md) explains the engine, and §6 of the architecture document is the specification.
 
 ## Testing it
 
-Three layers, cheapest first:
+There are three layers, cheapest first.
+
+- **Unit tests.** `FakeContext` (also importable as `NodeTestContext` from `tamtree_nodes.testing`) runs `execute` directly, with no engine and no network. Pin the node's behaviour here.
+- **Discovery.** `test_discovery.py` checks the node arrives through real entry points, the same way a third-party plugin's would.
+- **Goldens.** A workflow in `examples/*.flow.json` runs end to end on a real Temporal test environment, and each step's output is compared with a saved copy. Add one when an author would use the node in a realistic workflow. To accept an intended change, run `UPDATE_GOLDENS=1 uv run pytest packages/nodes/tests/test_goldens.py`, then read the diff, which records what you changed.
+
+A unit test looks like this:
 
 ```python
 from tamtree_plugin_sdk.testing import FakeContext
@@ -223,20 +147,7 @@ async def test_sort_orders_by_the_named_field() -> None:
     assert [i.json_["n"] for i in outputs["main"]] == [1, 2]
 ```
 
-- **Unit** — `FakeContext` (aliased `NodeTestContext` in
-  `tamtree_nodes.testing`) drives `execute` directly with no engine and no
-  network. This is where the behaviour is pinned. Note that `ctx.param` returns
-  `None` for a param a flow never set: the engine resolves against stored
-  params, not manifest defaults, so a test that cares about a default must
-  leave the param out rather than restate it.
-- **Discovery** — `test_discovery.py` proves the node arrives through real
-  entry points, the same path a third-party plugin takes.
-- **Golden** — a flow in `examples/*.flow.json` runs end-to-end on a real
-  Temporal test environment and its per-node output is diffed against a
-  committed golden. Worth adding when the node is something an author would
-  reach for in a realistic flow. Regenerate an intentional change with
-  `UPDATE_GOLDENS=1 uv run pytest packages/nodes/tests/test_goldens.py`, and
-  read the diff — that file is the record of what you changed.
+A manifest `default` is only shown in the editor; it is never stored with the workflow. When the author leaves a param unset, `ctx.param` returns `None`, in the engine and in `FakeContext` alike. So `execute` must apply the default itself, as Sort does with `ctx.param("keys") or []`. To test that, leave the param out of `params`.
 
 ## Before you commit
 
@@ -247,24 +158,13 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 make docs-reference     # regenerate docs/reference/node-types.md
 ```
 
-`docs/reference/node-types.md` is generated from the manifests of *every
-installed plugin* via `PluginRegistry`, so it and the palette cannot disagree —
-which only holds if you regenerate in the same commit. `make docs-check` is the
-CI gate that catches you, and like `schemas-check` and `clients-check` nothing
-else runs it locally: a break survives until CI says so.
+`docs/reference/node-types.md` is generated from the manifests of every installed plugin through `PluginRegistry`, so it matches the palette as long as you regenerate it in the same commit. `make docs-check` is the CI check that catches a stale reference. Like `schemas-check` and `clients-check`, it is not part of `make gates` (lint plus tests), so a stale reference is only caught in CI.
 
-## See also
+## Next
 
-- [Where a change goes](../find-your-way/where-a-change-goes.md) — the other thirteen families and
-  the core surfaces that aren't families.
-- [Authoring nodes & tools](../../developer-guide/add-capabilities/nodes-and-tools.md) — the same class,
-  shipped as a package someone installs.
-- [Node types](../../reference/node-types.md) — every built-in manifest,
-  generated. The best way to see a well-formed manifest is to read one that
-  ships.
-- [Architecture](../../architecture.md) §17.2–17.3 — the normative manifest and
-  execution-context contracts; §6.6 for the per-node error and routing table.
-- [Gates and boundaries](../ship-it/gates.md) — what enforces the package
-  layering this page assumes.
-- [`packages/nodes/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/nodes/README.md)
-  — file-by-file orientation for the package.
+- [Where a change goes](../find-your-way/where-a-change-goes.md): the other fourteen families, and the core files that are not families.
+- [Nodes and tools](../../developer-guide/add-capabilities/nodes-and-tools.md): the same class, shipped as a package someone installs.
+- [Node types](../../reference/node-types.md): every built-in manifest, generated. Reading one that ships is the best way to see a well-formed manifest.
+- [Architecture](../../architecture.md) §17.2 and §17.3: the manifest and execution-context contracts; §6.6 for each step's error and routing rules.
+- [Gates and boundaries](../ship-it/gates.md): what enforces the package layering this page assumes.
+- [`packages/nodes/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/nodes/README.md): a file-by-file guide to the package.

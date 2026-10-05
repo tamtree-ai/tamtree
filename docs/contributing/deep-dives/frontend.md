@@ -1,78 +1,55 @@
 # Frontend
 
-*For: developers building or restyling a Studio page. · Assumes: you've read
-[Repository map](../find-your-way/repo-map.md)'s entry for `packages/frontend`.*
+Find your way around `packages/frontend`, the app's React code, and the rules a new or restyled page must follow.
 
-React 19, `react-router` 8, TanStack Query 5 for server state, Vite 8 +
-Tailwind 4, `@xyflow/react` for the flow canvas, `@tiptap` and CodeMirror 6
-for editing surfaces, Radix UI primitives. 37 routes, one file per route
-under `src/pages/`, organized by resource area rather than URL depth.
+!!! info "Before you start"
+    For people building or restyling a page in the app. Read the `packages/frontend` entry in [Repository map](../find-your-way/repo-map.md) first. About 10 minutes.
 
-## The design system is enforced, not just conventional
+## The stack
 
-Two benchmark pages carry the whole pattern, and everything else is judged
-against them:
+React 19 with `react-router` 8, TanStack Query 5 for data from the server, Vite 8 and Tailwind 4. The workflow canvas uses `@xyflow/react`; text and code editors use Tiptap and CodeMirror 6; menus, popovers and selects use Radix UI. Each route has its own file under `src/pages/`, named after the record it shows (`AgentsPage.tsx`, `AgentDetailPage.tsx`), not after its URL.
 
-- **Detail pages** — `AgentDetailPage.tsx` (`/agents/:id`): hero, two-column
-  grid, sections, a right rail, a sticky save bar.
-- **Listing pages** — `AgentsPage.tsx` (`/agents`): shell header + lede, a
-  stat strip, a toolbar, tabs, a card grid or table, and all four states
-  (loading, empty, error, populated).
+## Pages follow two benchmarks
 
-Not every page has been retrofitted yet. Named non-conforming detail pages:
-`KnowledgeDetailPage`, `PolicyDetailPage`, `RunDetailPage`, `SkillDetailPage`.
-Most listing pages besides `AgentsPage` are partial (`ToolsPage`,
-`KnowledgePage`, `SkillsPage`) or unmigrated (`AssetsPage`, `FlowsPage`,
-`MemoriesPage`, `PersonasPage`, `ModelsPage`, `CredentialsPage`,
-`EvalsPage`, `RunsPage`, `TemplatesPage`, `PluginsPage`, `ProposalsPage`,
-`WidgetsPage`). This is a retrofit backlog, not a set of exceptions — a new
-listing or detail page is expected to match the benchmark from the start.
+Two sample pages set the shape every page follows. Both are dev-only routes, built only from shipped components:
 
-The two Claude Code skills that encode this (`detail-page`, `listing-page`)
-reference this package directly and are the fuller spec for both patterns;
-this page is the orientation, not a restatement.
+| Benchmark | Route | File | Shape |
+|---|---|---|---|
+| Listing | `/foundations/list` | `src/pages/foundations/samples/SampleListPage.tsx` | an in-page header with the main action, a row of stat tiles, a toolbar with filters, view and sort, tabs, a card grid or table, page numbers, and all four states (loading, empty, error, populated) |
+| Detail | `/foundations/form` | `src/pages/foundations/samples/SampleFormPage.tsx` | a sticky header with the action buttons, a two-column grid of sections, a right-hand rail, and a sticky bar to discard changes |
 
-Shared primitives live in `src/components/ui/` (59 files): `page-header.tsx`
-(the hero), `section.tsx`, `sticky-action-bar.tsx`, `rail-widget.tsx`,
-`meta-bar.tsx`, `stat-strip.tsx`/`stat-tile.tsx`, `card-grid.tsx`,
-`entity-card.tsx`, `list-toolbar.tsx`, `row-list.tsx`, `tabs.tsx`,
-`filter-chip.tsx`, `view-toggle.tsx`, `empty-state.tsx`, and more. Design
-tokens (type scale, spacing rhythm, radii, `shadow-card`) are normative —
-nothing raw, no hex, no bare Tailwind palette classes. `layouts/AppShell.tsx`
-owns the page `<h1>` and nav via `usePageHeader(...)`; a page never renders
-its own back-link or a second heading.
+The Agents pages (`/agents` and `/agents/:id`) were the benchmarks before these and still use the older shape; do not copy them. A new page matches its benchmark from the start.
 
-## State and API pattern
+`src/pages/page-conformance.test.ts` enforces this. Its rules fail on the old shapes: a raw hex colour, a hand-written table, textarea or label, a listing whose header sits in the app's top bar, and others. `ALLOW` lists the files that already broke a rule when the test went in. The list only shrinks: the test also fails when a listed file no longer breaks its rule, so the commit that fixes a page must delete its line. To see which pages still need work, read `ALLOW`.
 
-No custom-hook-per-resource layer. TanStack Query's `useQuery`/`useMutation`
-are called directly in page components; `src/lib/<resource>.ts` files hold
-pure, typed fetch functions the pages call inside those hooks (`lib/api.ts`
-is the shared fetch wrapper — cookie session auth, `X-Tamtree-Client: studio`
-header, a typed `ApiError`). Derived or presentational logic — card
-summaries, rollups — lives in dedicated pure `lib/*-card.ts`/`*-rollup.ts`
-files rather than inline in the component.
+Reusable parts live in `src/components/ui/`: `page-header.tsx`, `section.tsx`, `field.tsx`, `sticky-action-bar.tsx`, `rail-widget.tsx`, `meta-bar.tsx`, `stat-strip.tsx` and `stat-tile.tsx`, `card-grid.tsx`, `entity-card.tsx`, `data-table.tsx`, `list-toolbar.tsx`, `row-list.tsx`, `tabs.tsx`, `filter-chip.tsx`, `view-toggle.tsx`, `pagination.tsx`, `empty-state.tsx` and more. If you are writing layout markup that another page could use, it belongs there. Use the design tokens (type scale, spacing, radii, `shadow-card`) for every value: no hex colours and no plain Tailwind palette classes.
+
+`layouts/AppShell.tsx` draws the top bar. A page sets what it shows with `usePageHeader(...)`: a listing sets nothing there and renders its own `PageHeader`; a detail page sets `back`, and the bar shows a breadcrumb such as *Home › Agents › New Agent*. The top bar never holds a page's main action.
+
+## Data and API calls
+
+There is no layer of custom hooks per resource. Pages call TanStack Query's `useQuery` and `useMutation` themselves. `src/lib/<resource>.ts` files hold plain, typed fetch functions that pages call inside those hooks.
+
+`lib/api.ts` is the shared fetch wrapper for the session-authenticated `/api` surface:
+
+- it sends the session cookie (`credentials: 'same-origin'`), and is never used for `/v1`;
+- every request that changes something carries `X-Tamtree-Client: studio`, which forces a CORS preflight that the locked CORS origin then guards;
+- error responses become a typed `ApiError`.
+
+Logic that only derives or formats data, such as card summaries and totals, lives in its own plain module (`lib/*-card.ts`, `lib/*-rollup.ts`), not inside a component.
 
 ## Testing
 
-Vitest + Testing Library for unit/component tests, colocated as
-`*.test.tsx` next to source. Playwright e2e specs live in the repo-root
-`e2e/` directory (33 specs), including screenshot/visual specs
-(`*-shots.spec.ts` — the harness [Phase 6](../../developer-guide/package/index.md) of the
-docs-completeness project builds on). Specs run `--workers=1` against a
-shared dev workspace, so tests must not assume isolation from each other's
-data.
+Unit and component tests use Vitest and Testing Library, in `*.test.tsx` files next to the code they test.
 
-## Not `packages/widget`
+End-to-end tests use Playwright and live in the repo-root `e2e/` folder, about a hundred specs. They need the dev stack running. The `*-shots.spec.ts` specs take screenshots; `make docs-shots` runs `docs-shots.spec.ts` to regenerate the screenshots in these docs. All specs share one dev workspace, so run them with `--workers=1` and do not assume another spec has left the data alone.
 
-The embeddable chat widget is a separate package on Preact, not React,
-built specifically to stay under a 50 kB gzip budget, with its own inlined
-styles rather than shared Tailwind/design tokens. It shares no components
-with this package — only the backend API contract. See
-[`packages/widget/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/widget/README.md).
+## The chat widget is a separate package
 
-## See also
+The embeddable chat widget, `packages/widget`, is built on Preact, not React, to stay under a 50 kB gzipped budget. CI checks the size with `pnpm --filter @tamtree/widget size`. It carries its own inline styles instead of the app's Tailwind tokens, and shares no components with `packages/frontend`, only the API. See [`packages/widget/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/widget/README.md).
 
-- [`packages/frontend/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/frontend/README.md)
-  — directory-level orientation.
-- [Gates and boundaries](../ship-it/gates.md) — `pnpm lint`/`typecheck`/
-  `test`/`build`, and the widget's size gate.
+## Next
+
+- [`packages/frontend/README.md`](https://github.com/tamtree/tamtree/blob/main/packages/frontend/README.md): the folders, one by one.
+- [Gates and boundaries](../ship-it/gates.md): `pnpm lint`, `typecheck`, `test` and `build`, and the widget's size check.
+- [Adding a node type](adding-a-node.md): the editor files a new step touches.

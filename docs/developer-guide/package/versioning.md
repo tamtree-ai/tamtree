@@ -17,7 +17,7 @@ Three different things carry a version, and each follows its own rule:
 
 ## `CONTRACTS_VERSION`: the number that matters
 
-The plugin SDK has one version for the whole contract: `tamtree_plugin_sdk.CONTRACTS_VERSION`, now 2.0.0, which is also the `tamtree-plugin-sdk` package's version. Your manifest states the range you built against:
+The plugin SDK has one version for the whole contract: `tamtree_plugin_sdk.CONTRACTS_VERSION`, now 2.1.0, which is also the `tamtree-plugin-sdk` package's version. Your manifest states the range you built against:
 
 ```toml
 [contracts]

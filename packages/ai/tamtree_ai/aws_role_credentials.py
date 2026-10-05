@@ -24,6 +24,10 @@ this hook never saw is signed with nothing and AWS refuses it; and the hook
 refuses any Bedrock call that has neither keys nor a role reference. LiteLLM's
 *sync* path runs no deployment hook, so a role-backed profile is async-only
 (`TamtreeChatModel` refuses it there).
+
+The one LiteLLM call that skips the Router — the direct `arerank` — runs no
+deployment hook either, so it calls `apply_aws_role_keys` itself: the hook's
+own body, so the two paths cannot drift.
 """
 
 from collections.abc import Awaitable, Callable
@@ -38,6 +42,7 @@ __all__ = [
     "AwsRoleCredentialError",
     "AwsRoleReference",
     "AwsRoleSource",
+    "apply_aws_role_keys",
     "install",
     "register_aws_role_source",
 ]
@@ -87,38 +92,45 @@ def _is_bedrock(kwargs: dict[str, Any]) -> bool:
     )
 
 
+async def apply_aws_role_keys(kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """Swap a call's role reference for keys, in place, and return the kwargs;
+    `None` when the call carries no reference and needs nothing. Refuses a
+    Bedrock call with neither keys nor a role, and a role on anything else."""
+    raw = kwargs.pop(ROLE_REFERENCE, None)
+    if raw is None:
+        if _is_bedrock(kwargs) and not (
+            kwargs.get("aws_access_key_id") and kwargs.get("aws_secret_access_key")
+        ):
+            raise AwsRoleCredentialError(
+                "this Bedrock call has neither access keys nor an AWS role, so Tamtree"
+                " will not sign it"
+            )
+        return None
+    if not _is_bedrock(kwargs):
+        # AWS keys go to AWS only; the model API never pairs a role with
+        # another provider, so this is a bug, not a setting.
+        raise AwsRoleCredentialError("only a Bedrock model can sign in through an AWS role")
+    if _source is None:
+        raise AwsRoleCredentialError(
+            "this Bedrock model signs in through an AWS role, but nothing in this"
+            " process can assume one"
+        )
+    reference = AwsRoleReference.model_validate(raw)
+    region = kwargs.get("aws_region_name")
+    if not region:
+        raise AwsRoleCredentialError("this Bedrock call has no region to assume its role in")
+    keys = await _source(reference, str(region))
+    kwargs["aws_access_key_id"] = keys.access_key_id
+    kwargs["aws_secret_access_key"] = keys.secret_access_key
+    kwargs["aws_session_token"] = keys.session_token or ""
+    return kwargs
+
+
 class _AwsRoleCredentialHook(CustomLogger):
     async def async_pre_call_deployment_hook(
         self, kwargs: dict[str, Any], call_type: Any
     ) -> dict[str, Any] | None:
-        raw = kwargs.pop(ROLE_REFERENCE, None)
-        if raw is None:
-            if _is_bedrock(kwargs) and not (
-                kwargs.get("aws_access_key_id") and kwargs.get("aws_secret_access_key")
-            ):
-                raise AwsRoleCredentialError(
-                    "this Bedrock call has neither access keys nor an AWS role, so Tamtree"
-                    " will not sign it"
-                )
-            return None
-        if not _is_bedrock(kwargs):
-            # AWS keys go to AWS only; the model API never pairs a role with
-            # another provider, so this is a bug, not a setting.
-            raise AwsRoleCredentialError("only a Bedrock model can sign in through an AWS role")
-        if _source is None:
-            raise AwsRoleCredentialError(
-                "this Bedrock model signs in through an AWS role, but nothing in this"
-                " process can assume one"
-            )
-        reference = AwsRoleReference.model_validate(raw)
-        region = kwargs.get("aws_region_name")
-        if not region:
-            raise AwsRoleCredentialError("this Bedrock call has no region to assume its role in")
-        keys = await _source(reference, str(region))
-        kwargs["aws_access_key_id"] = keys.access_key_id
-        kwargs["aws_secret_access_key"] = keys.secret_access_key
-        kwargs["aws_session_token"] = keys.session_token or ""
-        return kwargs
+        return await apply_aws_role_keys(kwargs)
 
 
 def install() -> None:

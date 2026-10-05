@@ -89,3 +89,21 @@ export const testCredential = (id: string) =>
 
 /** Browser redirect to start OAuth2 authorization for a stored credential. */
 export const oauthAuthorizeUrl = (id: string) => `/api/credentials/${id}/authorize`;
+
+/**
+ * A page that sends someone off to make a connection ("Create new" on a
+ * Bedrock model) passes `return_to`, and the credential pages carry it through
+ * to the save. Only a path inside this app is honoured: a `return_to` naming
+ * another origin would turn the credential form into an open redirect.
+ */
+export function safeReturnTo(value: string | null): string | null {
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
+    return null;
+  }
+  return value;
+}
+
+/** Back to the page that asked for a new connection, with it chosen. */
+export function withConnection(returnTo: string, id: string): string {
+  return `${returnTo}${returnTo.includes('?') ? '&' : '?'}connection=${encodeURIComponent(id)}`;
+}

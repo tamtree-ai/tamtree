@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -49,16 +49,23 @@ function stubApi(items: Credential[] = [stored], probeMessage = 'connected') {
   return fetchMock;
 }
 
-function mount(id = 'cred-1') {
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
+}
+
+function mount(id = 'cred-1', search = '') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[`/credentials/${id}/edit`]}>
+        <MemoryRouter initialEntries={[`/credentials/${id}/edit${search}`]}>
           <HeaderHarness>
+            <LocationProbe />
             <Routes>
               <Route path="/credentials/:id/edit" element={<CredentialEditPage />} />
               <Route path="/credentials" element={<span>the listing</span>} />
+              <Route path="/models/new" element={<span>the model form</span>} />
             </Routes>
           </HeaderHarness>
         </MemoryRouter>
@@ -101,6 +108,23 @@ describe('CredentialEditPage', () => {
       expect(put).toBeDefined();
       expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({ name: 'Stripe live' });
     });
+  });
+
+  it('goes back to the page that asked for the connection, with it chosen', async () => {
+    stubApi();
+    mount('cred-1', '?purpose=bedrock&return_to=%2Fmodels%2Fnew');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Stripe live' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('the model form')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe('/models/new?connection=cred-1');
+  });
+
+  it('ignores a return_to that leaves the app', async () => {
+    stubApi();
+    mount('cred-1', '?return_to=%2F%2Fevil.example');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Stripe live' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('the listing')).toBeTruthy();
   });
 
   it('rotates the secret in place, sending the whole payload', async () => {

@@ -59,12 +59,12 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function mount() {
+function mount(entry = '/credentials/new') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/credentials/new']}>
+        <MemoryRouter initialEntries={[entry]}>
           <HeaderHarness>
             <LocationProbe />
             <CredentialNewPage />
@@ -123,6 +123,30 @@ describe('CredentialNewPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent('/credentials/cred-role/edit'),
+    );
+  });
+
+  it('carries what the role is for and where to return on to the setup', async () => {
+    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
+    mount('/credentials/new?type=api_key&purpose=bedrock&return_to=%2Fmodels%2Fnew');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/credentials/cred-role/edit?purpose=bedrock&return_to=%2Fmodels%2Fnew',
+      ),
+    );
+  });
+
+  it('drops a return_to that leaves the app, and an unknown purpose', async () => {
+    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
+    mount('/credentials/new?type=api_key&purpose=s3&return_to=%2F%2Fevil.example');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/credentials/cred-role/edit'),
     );
   });
 

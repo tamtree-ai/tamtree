@@ -1,12 +1,13 @@
 # Deployment review
 
-A standing review of the gap between what Tamtree's deployment artifacts ship today and what a
-production self-host actually needs. Every gap has a **disposition**, so nothing here is a
-complaint without an owner.
+Look up a known gap between what Tamtree's deployment files ship and what a production self-hosted instance needs, and what was decided about it.
 
-**Verified against `main` @ `46f1686` (2026-07-27.)** Every claim below was read at that commit;
-absence claims ("nothing in the repo does X") were checked by grep across the whole tree, not by
-reading one file. Re-verify before acting on a row — this document ages the moment it is written.
+!!! info "Before you start"
+    For people changing `deploy/`, the Helm chart, the OpenTofu stacks or the image. Read the summary table first, then only the findings you need.
+
+This is a dated record. Every claim in it was read at commit `46f1686` on `main` (2026-07-27), and claims that something is missing were checked by searching the whole repository. Findings were added after that date too, and many cite their own commits. The code has moved since, so check a finding against the current code before you act on it. The page is kept as written, so it is exempt from the docs lint and still uses the planning codes of the time: P*n* is a phase of the deployment-infrastructure work, D-DI*n* is one of its decisions, and § numbers point to sections of this page or of the [architecture document](../../architecture.md).
+
+Every gap has a disposition, so each one has an owner.
 
 **Dispositions** are one of:
 

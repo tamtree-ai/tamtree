@@ -19,8 +19,9 @@ Warns on weaker patterns a person should look at but may keep: stock words
 Code blocks, inline code, link targets and bare URLs are not prose and are
 skipped. A line that quotes the app's own text, dash included, can end with
 `<!-- docs-lint: quote -->` to skip the dash and internal-code checks on that
-line only. adr/ (immutable), architecture.md (normative spec) and reference/
-(generated) are out of scope.
+line only. adr/ (immutable), architecture.md (normative spec), reference/
+(generated) and the deployment review (a dated record, verified at one commit)
+are out of scope.
 
 Pages listed in scripts/docs_lint_pending.txt have not been rewritten yet:
 their failures print as warnings until they are, and each rewrite removes its
@@ -39,7 +40,7 @@ PENDING_FILE = REPO / "scripts" / "docs_lint_pending.txt"
 MKDOCS_YML = REPO / "mkdocs.yml"
 NAV_ENTRY = re.compile(r"^\s*-\s+(?:.*?:\s+)?\"?(\S+?\.md)\"?\s*$")
 
-OUT_OF_SCOPE = ("adr/", "reference/", "architecture.md")
+OUT_OF_SCOPE = ("adr/", "reference/", "architecture.md", "contributing/ship-it/deployment-review.md")
 READER_TABS = ("get-started/", "user-guide/", "developer-guide/", "self-hosting/")
 BOX = re.compile(r'^!!! info "Before you start"')
 BOX_WITHIN_LINES = 15

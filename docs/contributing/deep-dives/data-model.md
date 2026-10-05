@@ -73,7 +73,7 @@ uv run --directory packages/server alembic heads
 
 §10.1 names the revision that introduced each table's behaviour, which stays true longer than a count.
 
-**New revision ids are Unix timestamps.** `make migration m="short_slug"` uses `date +%s` as the id, so two branches that each add "the next" migration never pick the same id or file name. Older revisions use four-digit numbers (`0001` to `0099`). Three separate checks keep the chain linear; see [Gates and boundaries](../ship-it/gates.md#migration-hygiene-101).
+**New revision ids are Unix timestamps.** `make migration m="short_slug"` uses `date +%s` as the id, so two branches that each add "the next" migration never pick the same id or file name. Older revisions use four-digit numbers (`0001` to `0099`). Three separate checks keep the chain linear; see [Gates and boundaries](../ship-it/gates.md#migrations-stay-linear).
 
 **A migration on `main` never changes.** If your branch's migration has a stale `down_revision`, change your own migration. Do not re-parent one that has already landed to tidy the chain: every database already past that point would then skip it, which is a worse bug than the fork you meant to fix.
 

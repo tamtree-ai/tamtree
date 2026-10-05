@@ -6,19 +6,30 @@ edit_uri: ""
 
 theme:
   name: material
+  # Colours, type and chrome come from the app's Meridian theme
+  # (packages/frontend/src/index.css), carried over in
+  # docs/stylesheets/tamtree.css. `custom` tells Material not to apply a
+  # palette of its own. The scheme names stay default/slate: #only-light and
+  # #only-dark screenshots key off them.
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: green
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-night
         name: Dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: green
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
         name: Light mode
+  # The app ships no webfont; the stylesheet sets the same system stack.
+  font: false
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
   features:
     - navigation.tabs
     - navigation.tabs.sticky
@@ -31,6 +42,9 @@ theme:
     - search.highlight
     - toc.follow
     - content.code.copy
+
+extra_css:
+  - stylesheets/tamtree.css
 
 # `redirects` keeps every pre-2026-10 URL working: bookmarks, links from other
 # sites, and "Learn more" links in app builds older than the restructure.

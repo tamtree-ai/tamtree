@@ -10,6 +10,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -56,7 +57,14 @@ def models_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
 @pytest.fixture
 async def api(models_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
     """A session-authenticated client plus its workspace id."""
-    transport = httpx.ASGITransport(app=models_app)
+    async with _session(models_app) as signed_in:
+        yield signed_in
+
+
+@asynccontextmanager
+async def _session(app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """A fresh user on `app`: their session-authenticated client and workspace."""
+    transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         register = await client.post(
             "/api/auth/register",
@@ -1194,6 +1202,30 @@ async def test_an_unknown_collection_is_a_404_not_a_silent_drop(
 # -- AWS role connections (bedrock-aws-role B1.3/B1.4) -----------------------------
 
 _ROLE_ARN = "arn:aws:iam::123456789012:role/tamtree-bedrock"
+
+
+@pytest.fixture
+def role_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
+    """`models_app`, plus the credential provider `/api/credentials` writes
+    through (a discovered registry), so a test can create the AWS role
+    connection a model points at."""
+    from tamtree_server.credentials import configure as configure_credentials
+
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4()), crypto=crypto),
+        auth=AuthDeps(db=app_engine, jwt_secret="models-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def role_api(role_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    async with _session(role_app) as signed_in:
+        yield signed_in
+
+
 _SIGV4 = {"aws_access_key_id": "AKIATEST", "aws_secret_access_key": "shhh-secret"}
 
 
@@ -1221,9 +1253,9 @@ async def _credential_row(admin_engine: AsyncEngine, credential_id: str) -> Any:
 
 
 async def test_a_bedrock_model_points_at_an_aws_role_connection(
-    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+    role_api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
 ) -> None:
-    client, workspace_id = api
+    client, workspace_id = role_api
     connection = await _role_connection(client)
     profile = await _create(
         client,
@@ -1259,9 +1291,9 @@ async def test_a_bedrock_model_points_at_an_aws_role_connection(
 
 
 async def test_a_connection_is_checked_before_a_model_points_at_it(
-    api: tuple[httpx.AsyncClient, str], models_app: FastAPI
+    role_api: tuple[httpx.AsyncClient, str], role_app: FastAPI
 ) -> None:
-    client, _ = api
+    client, _ = role_api
     connection = await _role_connection(client)
     bedrock = {"provider": "bedrock", "model": "us.anthropic.claude-haiku-4-5"}
 
@@ -1288,26 +1320,15 @@ async def test_a_connection_is_checked_before_a_model_points_at_it(
     )
 
     # Another workspace's connection is not this workspace's to use.
-    transport = httpx.ASGITransport(app=models_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as other:
-        registered = await other.post(
-            "/api/auth/register",
-            json={
-                "name": "Other",
-                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
-                "password": "correct horse ok",
-            },
-            headers=CSRF,
-        )
-        assert registered.status_code == 201, registered.text
+    async with _session(role_app) as (other, _):
         theirs = await _role_connection(other, "Their AWS")
     assert "does not exist" in await refused(**bedrock, connection_id=theirs["id"])
 
 
 async def test_a_model_never_deletes_or_overwrites_a_connection(
-    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+    role_api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
-    client, _ = api
+    client, _ = role_api
     connection = await _role_connection(client)
     before = await _credential_row(admin_engine, connection["id"])
     profile = await _create(
@@ -1350,11 +1371,11 @@ async def test_a_model_never_deletes_or_overwrites_a_connection(
 
 
 async def test_a_deleted_connection_leaves_its_models_saying_so(
-    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+    role_api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
 ) -> None:
     from tamtree_ai.models import ModelProfile, missing_credential
 
-    client, workspace_id = api
+    client, workspace_id = role_api
     connection = await _role_connection(client)
     profile = await _create(
         client,

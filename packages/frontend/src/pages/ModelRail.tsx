@@ -69,6 +69,17 @@ export function ModelRail({
     queryFn: listModelCollections,
   });
   const standings = collectionStandings(collections.data?.items, profile.id);
+  // A role-backed Bedrock model signs in through a shared connection: a failed
+  // test is usually the role's setup, which lives on the connection's page.
+  const role = profile.credential?.type === 'aws_role' ? profile.credential : null;
+  const roleLink = role && (
+    <Link
+      to={`/credentials/${role.id}/edit?purpose=bedrock`}
+      className="font-semibold text-brand hover:underline"
+    >
+      {role.name}
+    </Link>
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -96,21 +107,33 @@ export function ModelRail({
             )}
           </>
         ) : (
-          <p className="text-xs text-danger-ink">{result.message}</p>
+          <>
+            <p className="text-xs text-danger-ink">{result.message}</p>
+            {roleLink && (
+              <p className="mt-1.5 text-xs text-ink-3">
+                This model signs in through the shared AWS role connection {roleLink}. Its page has
+                the role’s setup and a Test of its own.
+              </p>
+            )}
+          </>
         )}
       </RailWidget>
 
       <RailWidget icon={KeyRound} label="Credential">
-        <RailStat
-          label="Stored key"
-          value={
-            profile.has_credential ? (
-              <span className="text-good-ink">Saved</span>
-            ) : (
-              <span className="text-ink-3">None</span>
-            )
-          }
-        />
+        {roleLink ? (
+          <RailStat label="Signs in with" value={roleLink} />
+        ) : (
+          <RailStat
+            label="Stored key"
+            value={
+              profile.has_credential ? (
+                <span className="text-good-ink">Saved</span>
+              ) : (
+                <span className="text-ink-3">None</span>
+              )
+            }
+          />
+        )}
         <RailStat label="Used for" value={modalityLabel(profile.modality)} />
         <RailStat label="Workspace default" value={profile.is_default ? 'Yes' : 'No'} />
       </RailWidget>

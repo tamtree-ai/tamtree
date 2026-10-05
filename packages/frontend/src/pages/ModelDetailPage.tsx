@@ -21,7 +21,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, MoreHorizontal, PlugZap, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import {
   Badge,
@@ -50,8 +50,11 @@ import {
 import {
   ModelProfileFields,
   composeModelProfileBody,
+  hasStoredAwsKeys,
   modelProfileFormCanSave,
   modelProfileFormFromProfile,
+  takeModelDraft,
+  withReturnedConnection,
   type ModelProfileFormState,
 } from '../components/create/ModelProfileFields';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
@@ -89,10 +92,25 @@ export function ModelDetailPage() {
      below reads as "deleted" and paints for a frame. Re-seeding is keyed on the
      id so a background refetch cannot throw away what has been typed since. */
   const [seededId, setSeededId] = useState<string | null>(null);
+  /* Back from "Create new AWS role connection" with `?connection=`: the seed
+     is what was typed before leaving, with the new connection chosen — unsaved,
+     so the page reads dirty until Save. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const returned = searchParams.get('connection');
   if (profile && seededId !== profile.id) {
     setSeededId(profile.id);
-    setForm(modelProfileFormFromProfile(profile));
+    setForm(
+      returned
+        ? withReturnedConnection(
+            takeModelDraft(`/models/${profile.id}`) ?? modelProfileFormFromProfile(profile),
+            returned,
+          )
+        : modelProfileFormFromProfile(profile),
+    );
   }
+  useEffect(() => {
+    if (returned && seededId) setSearchParams({}, { replace: true });
+  }, [returned, seededId, setSearchParams]);
 
   const [result, setResult] = useState<TestConnectionResult | undefined>(undefined);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -147,6 +165,8 @@ export function ModelDetailPage() {
       form.modality !== (profile.modality || 'chat') ||
       form.model.trim() !== profile.model.trim() ||
       form.apiKey.trim() !== '' ||
+      form.awsSignIn !== modelProfileFormFromProfile(profile).awsSignIn ||
+      form.connectionId !== modelProfileFormFromProfile(profile).connectionId ||
       form.awsAccessKeyId.trim() !== '' ||
       form.awsSecretAccessKey.trim() !== '' ||
       form.awsSessionToken.trim() !== '' ||
@@ -168,7 +188,7 @@ export function ModelDetailPage() {
   const test = useMutation({
     mutationFn: async () => {
       if (dirty) {
-        if (!form || !modelProfileFormCanSave(form, { hasStoredKey: profile?.has_credential })) {
+        if (!form || !profile || !modelProfileFormCanSave(form, { hasStoredKey: hasStoredAwsKeys(profile) })) {
           toast('Fill in the required fields before testing.', 'error');
           return null;
         }
@@ -242,7 +262,11 @@ export function ModelDetailPage() {
               items={[
                 `${providerLabel(profile.provider)} · ${profile.model}`,
                 modalityLabel(profile.modality),
-                profile.has_credential ? 'Key saved' : 'No key',
+                profile.credential?.type === 'aws_role'
+                  ? `AWS role · ${profile.credential.name}`
+                  : profile.has_credential
+                    ? 'Key saved'
+                    : 'No key',
                 profile.is_default && <Badge key="default" tone="brand">Workspace default</Badge>,
               ]}
             />
@@ -292,7 +316,7 @@ export function ModelDetailPage() {
               <Button
                 disabled={
                   !dirty ||
-                  !modelProfileFormCanSave(form, { hasStoredKey: profile?.has_credential }) ||
+                  !modelProfileFormCanSave(form, { hasStoredKey: hasStoredAwsKeys(profile) }) ||
                   save.isPending
                 }
                 onClick={() => save.mutate()}
@@ -319,6 +343,7 @@ export function ModelDetailPage() {
                   onSubmit={() => save.mutate()}
                   showCollections
                   editingName={profile.name}
+                  returnTo={`/models/${profile.id}`}
                   error={
                     save.isError
                       ? save.error instanceof Error
@@ -367,10 +392,12 @@ export function ModelDetailPage() {
         left={
           <span>
             You have unsaved changes.
-            {!modelProfileFormCanSave(form, { hasStoredKey: profile.has_credential }) &&
-              (form.name.trim() && form.model.trim()
-                ? ' A Bedrock model needs both an AWS access key ID and a secret access key.'
-                : ' A model needs both a name and a model id.')}
+            {!modelProfileFormCanSave(form, { hasStoredKey: hasStoredAwsKeys(profile) }) &&
+              (!form.name.trim() || !form.model.trim()
+                ? ' A model needs both a name and a model id.'
+                : form.awsSignIn === 'role'
+                  ? ' A Bedrock model needs an AWS role connection.'
+                  : ' A Bedrock model needs both an AWS access key ID and a secret access key.')}
           </span>
         }
         actions={

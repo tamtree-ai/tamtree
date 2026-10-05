@@ -185,6 +185,8 @@ nav:
           - user-guide/models/index.md
           - Adding and using a model: user-guide/models/add-a-model.md
           - AWS Bedrock, step by step: user-guide/models/bedrock.md
+          - Bedrock with an AWS role: user-guide/models/bedrock-role.md
+          - Bedrock with access keys: user-guide/models/bedrock-access-keys.md
           - Model prices: user-guide/models/model-prices.md
       - Runs and results:
           - user-guide/runs/index.md

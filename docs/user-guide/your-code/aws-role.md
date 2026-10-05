@@ -38,7 +38,10 @@ connection is saved. Saving takes you to the connection's edit page.
 
 ## 2. Create the role in your AWS account
 
-The edit page has a section called **Set up the role in AWS**. It shows:
+The edit page has a section called **Set up the role in AWS**. Under *What the
+role is for*, keep *Lambda functions*. Choose *Both* if Bedrock models should
+sign in with this connection too; [Bedrock with an AWS role](../models/bedrock-role.md)
+covers that side. The section then shows:
 
 - the connection's **External ID**;
 - **Tamtree's AWS principal**, the identity your role will trust;

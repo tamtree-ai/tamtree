@@ -10,7 +10,9 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from tamtree_ai.aws_role_credentials import AwsRoleReference, register_aws_role_source
 from tamtree_ai.rerankers import LiteLlmReranker, LlmReranker, _parse_scores
+from tamtree_plugin_sdk import AwsCredentials
 from tamtree_plugin_sdk.testing.contracts import RerankerContract
 from tamtree_plugin_sdk.vectorstore import Chunk, ScoredChunk
 
@@ -170,6 +172,48 @@ async def test_bedrock_keys_reach_the_gateway() -> None:
     assert seen["aws_region_name"] == "us-east-1"  # the default, not the host's AWS_REGION
     # Blank, so LiteLLM never fills it from the host's AWS_SESSION_TOKEN.
     assert seen["aws_session_token"] == ""
+
+
+async def test_a_role_backed_bedrock_profile_reaches_the_gateway_with_the_roles_keys() -> None:
+    """The direct `arerank` runs no Router deployment hook, so the reranker swaps
+    the role reference for keys itself — without that it signs with nothing,
+    AWS refuses, and the fallback quietly keeps the retrieval order (B4.1)."""
+    asked: list[tuple[str, str]] = []
+    seen: dict[str, Any] = {}
+
+    async def _source(reference: AwsRoleReference, region: str) -> AwsCredentials:
+        asked.append((reference.role_arn, region))
+        return AwsCredentials(access_key_id="ASIA", secret_access_key="role-s", session_token="t")
+
+    async def _call(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return await _arerank([{"index": 2, "relevance_score": 0.9}])()
+
+    role = {
+        "connection_id": "c1",
+        "role_arn": "arn:aws:iam::123456789012:role/tamtree-bedrock-x",
+        "external_id": "tamtree-x",
+    }
+    profile = {
+        **_CHAT_PROFILE,
+        "provider": "bedrock",
+        "api_key": None,
+        "params": {"aws_region_name": "us-west-2"},
+        "aws_role": role,
+    }
+    register_aws_role_source(_source)
+    try:
+        with patch("litellm.arerank", _call):
+            result = await LiteLlmReranker().rerank(
+                "ws", "q", _candidates(3), top_n=1, profile=profile
+            )
+    finally:
+        register_aws_role_source(None)
+    assert [c.chunk.id for c in result] == ["c2"]  # the gateway's order, not the fallback
+    assert asked == [(role["role_arn"], "us-west-2")]
+    assert (seen["aws_access_key_id"], seen["aws_secret_access_key"]) == ("ASIA", "role-s")
+    assert seen["aws_session_token"] == "t"
+    assert "tamtree_aws_role" not in seen  # the reference never reaches the provider
 
 
 def _completion(content: str) -> Any:

@@ -78,6 +78,16 @@ async def test_credential_types_listed(api: tuple[httpx.AsyncClient, str]) -> No
     client, _ = api
     items = (await client.get("/api/credentials/types")).json()["items"]
     assert any(item["type"] == "api_key" for item in items)
+    # Access keys only: the reserved AssumeRole placeholders are gone (D5).
+    (sigv4,) = [item for item in items if item["type"] == "aws_sigv4"]
+    assert {field["name"] for field in sigv4["fields"]} == {
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+        "aws_region_name",
+    }
+    (role,) = [item for item in items if item["type"] == "aws_role"]
+    assert "Bedrock models" in role["description"]
 
 
 async def test_create_list_delete_roundtrip(api: tuple[httpx.AsyncClient, str]) -> None:

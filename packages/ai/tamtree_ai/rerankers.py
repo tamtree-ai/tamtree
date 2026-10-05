@@ -35,6 +35,7 @@ from typing import Any, ClassVar
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
 from tamtree_plugin_sdk.vectorstore import ScoredChunk
 
+from tamtree_ai.aws_role_credentials import apply_aws_role_keys
 from tamtree_ai.models import (
     FAKE_PROVIDER,
     MissingCredentialError,
@@ -111,15 +112,19 @@ class LiteLlmReranker:
             # Router's no-host-credential rule (`missing_credential`) itself.
             if (reason := missing_credential(resolved)) is not None:
                 raise MissingCredentialError(reason)
-            response = await litellm.arerank(
-                model=f"{resolved.provider}/{resolved.model}",
-                query=query,
-                documents=[_snippet(candidate) for candidate in candidates],
-                top_n=top_n,
+            call: dict[str, Any] = {
+                "model": f"{resolved.provider}/{resolved.model}",
+                "query": query,
+                "documents": [_snippet(candidate) for candidate in candidates],
+                "top_n": top_n,
                 **({"api_key": resolved.api_key} if resolved.api_key else {}),
                 **resolved.credential_params,
                 **(bedrock_call_params(resolved) if resolved.provider == "bedrock" else {}),
-            )
+            }
+            # No Router, so no deployment hook: swap a role reference for keys
+            # here, or a role-backed reranker is signed with nothing.
+            await apply_aws_role_keys(call)
+            response = await litellm.arerank(**call)
             results = _rerank_results(response)
         except Exception:
             logger.warning("rerank through the model gateway failed; keeping the original order")

@@ -164,6 +164,35 @@ async def test_a_role_is_assumed_once_then_cached(monkeypatch: pytest.MonkeyPatc
     aws_identity.clear_cache()
 
 
+async def test_each_purpose_gets_its_own_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A connection shared by Cloud Functions and Bedrock models assumes the
+    role once per purpose, so CloudTrail names each session by what it is for
+    rather than by whichever caller happened to fill the cache first."""
+    aws_identity.clear_cache()
+    sessions: list[str] = []
+
+    def assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
+        sessions.append(session_name)
+        return KEYS
+
+    monkeypatch.setattr(aws_identity, "_assume", assume)
+    fields = {"role_arn": ROLE, "external_id": "x"}
+    monkeypatch.setattr(aws_identity, "refuse_own_account", _no_refusal)
+    for _ in range(2):
+        await aws_identity.aws_credentials_for(
+            "aws_role", fields, region="us-east-1", session_name="tamtree-run-1"
+        )
+        await aws_identity.aws_credentials_for(
+            "aws_role", fields, region="us-east-1", session_name="tamtree-models", purpose="models"
+        )
+    assert sessions == ["tamtree-run-1", "tamtree-models"]
+    aws_identity.clear_cache()
+
+
+async def _no_refusal(role_arn: str) -> None:
+    return None
+
+
 async def test_the_principal_is_reported_as_the_role_not_the_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

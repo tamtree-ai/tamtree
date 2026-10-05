@@ -81,7 +81,7 @@ embeddings model. The **Connection** card shows the result.
 |---|---|
 | An invalid or incorrect API key | Paste the key again, or create a new one with the provider. |
 | A model that is not found or does not exist | Check the *Model* ID against the provider's list. It is case-sensitive. |
-| *… has no AWS access key* | A Bedrock model needs its own key pair. See [the Bedrock page](bedrock.md). |
+| *… has no AWS access key or AWS role* | A Bedrock model needs an AWS role connection or its own key pair. If it had a connection, the connection was deleted. See [the Bedrock page](bedrock.md). |
 | Connection refused, or the server cannot be reached (Ollama) | The *Server address* is wrong or not reachable from Tamtree's server. |
 | Rate limited, or quota or credit exhausted | The provider account is out of credit or at its limit. Fix it with the provider. |
 

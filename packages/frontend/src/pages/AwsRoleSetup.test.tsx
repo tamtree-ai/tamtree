@@ -19,11 +19,11 @@ const BASE = {
   cli_command: 'aws cloudformation deploy --stack-name tamtree-cloud-functions',
 };
 
-function setup() {
+function setup(props: Partial<React.ComponentProps<typeof AwsRoleSetup>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <AwsRoleSetup credentialId="cred-1" />
+      <AwsRoleSetup credentialId="cred-1" {...props} />
     </QueryClientProvider>,
   );
 }
@@ -39,7 +39,19 @@ describe('AwsRoleSetup', () => {
     setup();
     expect(await screen.findByText('tamtree-0f3a')).toBeInTheDocument();
     expect(screen.getByText('arn:aws:iam::999999999999:role/tamtree')).toBeInTheDocument();
-    expect(getAwsSetup).toHaveBeenCalledWith('cred-1');
+    expect(getAwsSetup).toHaveBeenCalledWith('cred-1', 'functions');
+  });
+
+  it('asks again for the purpose chosen, starting from the one it was given', async () => {
+    vi.mocked(getAwsSetup).mockResolvedValue(BASE);
+    setup({ initialPurpose: 'bedrock' });
+    expect(await screen.findByRole('radio', { name: /Bedrock models/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(getAwsSetup).toHaveBeenCalledWith('cred-1', 'bedrock');
+    fireEvent.click(screen.getByRole('radio', { name: /^Both/ }));
+    await vi.waitFor(() => expect(getAwsSetup).toHaveBeenCalledWith('cred-1', 'both'));
   });
 
   it('offers one click when a template is published', async () => {

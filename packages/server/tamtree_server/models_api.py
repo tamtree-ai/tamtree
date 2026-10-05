@@ -81,6 +81,9 @@ class ModelProfileCreate(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     api_key: str | None = None
     aws_credential: dict[str, str] | None = None
+    #: A Bedrock model's shared `aws_role` connection (Credentials page), used
+    #: in place of keys. The model points at it; it never owns it.
+    connection_id: str | None = None
     is_default: bool = False
     modality: str = Field(default="chat", pattern=_MODALITY_PATTERN)
     #: Collections to join, appended to each one's tail. A new profile is never
@@ -92,10 +95,12 @@ class ModelProfileCreate(BaseModel):
 
 class ModelProfileUpdate(BaseModel):
     """Partial update. Each credential field is tri-state: absent/None = keep
-    the stored credential, an empty value (``""`` for `api_key`, ``{}`` for
-    `aws_credential`) = remove it, anything else = replace it. A request may
-    carry at most one of `api_key` / `aws_credential` (a profile holds one
-    credential row)."""
+    the stored credential, an empty value (``""`` for `api_key` and
+    `connection_id`, ``{}`` for `aws_credential`) = remove it, anything else =
+    replace it. A request may carry at most one of `api_key` /
+    `aws_credential` / `connection_id` (a profile holds one credential row).
+    Removing or replacing a connection only unpoints the model: the connection
+    is shared and stays."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     provider: str | None = Field(default=None, min_length=1, max_length=100)
@@ -103,6 +108,7 @@ class ModelProfileUpdate(BaseModel):
     params: dict[str, Any] | None = None
     api_key: str | None = None
     aws_credential: dict[str, str] | None = None
+    connection_id: str | None = None
     is_default: bool | None = None
     modality: str | None = Field(default=None, pattern=_MODALITY_PATTERN)
     #: Absent = leave membership alone. Present = the complete set: collections
@@ -110,6 +116,16 @@ class ModelProfileUpdate(BaseModel):
     #: collection the profile already belongs to is never disturbed — a save on
     #: this form must not silently re-point a collection's default.
     collection_ids: list[str] | None = None
+
+
+class ModelCredentialRef(BaseModel):
+    """Which credential row a profile points at — never what is in it. For an
+    `aws_role` connection this is the shared connection the model page links
+    to; for `api_key` / `aws_sigv4` it is the model's own key row."""
+
+    id: str
+    name: str
+    type: str
 
 
 class ModelProfileOut(BaseModel):
@@ -122,6 +138,7 @@ class ModelProfileOut(BaseModel):
     params: dict[str, Any]
     is_default: bool
     has_credential: bool
+    credential: ModelCredentialRef | None = None
     #: P5.1: what the profile is for — `chat` | `embedding` | `rerank`.
     modality: str
     #: The model collections this profile belongs to. A flat set: which
@@ -193,8 +210,9 @@ class UnpricedModelPage(BaseModel):
 _PROFILE_SELECT = (
     "SELECT p.id, p.name, p.provider, p.model, p.params, p.is_default, p.modality,"
     " p.credential_id IS NOT NULL AS has_credential, p.created_at, p.updated_at,"
-    " p.credential_id"
+    " p.credential_id, c.name AS credential_name, c.type AS credential_type"
     " FROM model_profiles p"
+    " LEFT JOIN credentials c ON c.id = p.credential_id"
 )
 
 
@@ -207,6 +225,13 @@ def _profile_out(row: Any, collection_ids: list[str] | None = None) -> ModelProf
         params=row.params or {},
         is_default=row.is_default,
         has_credential=row.has_credential,
+        credential=(
+            ModelCredentialRef(
+                id=str(row.credential_id), name=row.credential_name, type=row.credential_type
+            )
+            if row.credential_id is not None and row.credential_type is not None
+            else None
+        ),
         modality=str(row.modality or "chat"),
         collection_ids=collection_ids or [],
         created_at=row.created_at,
@@ -381,16 +406,14 @@ async def _check_name_free(
 
 # -- credential payload validation -------------------------------------------
 
-# The `aws_sigv4` payload (CHG-B2). The two reserved fields are stored but never
-# acted on in v1 — they exist so a future cross-account AssumeRole resolver is an
-# additive branch, not a schema migration.
+# The `aws_sigv4` payload (CHG-B2): access keys only. The reserved
+# `aws_role_arn`/`aws_external_id` are gone (D5) — a Bedrock model that assumes
+# a role points at an `aws_role` connection instead.
 _AWS_SIGV4_REQUIRED = ("aws_access_key_id", "aws_secret_access_key")
 _AWS_SIGV4_KEYS = (
     *_AWS_SIGV4_REQUIRED,
     "aws_session_token",
     "aws_region_name",
-    "aws_role_arn",
-    "aws_external_id",
 )
 
 
@@ -497,14 +520,51 @@ async def _store_model_credential(
     return credential_id
 
 
+#: Credential types a model creates, and so may overwrite or delete. Anything
+#: else (an `aws_role` connection) is shared: a model only ever points at it.
+_MODEL_OWNED_TYPES = ("api_key", "aws_sigv4")
+
+
 async def _drop_credential(
     conn: AsyncConnection, workspace_id: str, credential_id: str | None
 ) -> None:
+    """Delete a model's own key row. A shared connection is never deleted
+    here, whatever the caller passes: the type check is in the statement."""
     if credential_id is not None:
         await conn.execute(
-            text("DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"),
+            text(
+                "DELETE FROM credentials WHERE id = :id AND workspace_id = :ws"
+                " AND type IN ('api_key', 'aws_sigv4')"
+            ),
             {"id": credential_id, "ws": workspace_id},
         )
+
+
+async def _owned_credential(
+    conn: AsyncConnection, workspace_id: str, credential_id: str | None
+) -> str | None:
+    """`credential_id` if the model owns that row (so new keys may overwrite
+    it), else `None` (so they go in a new row and the connection is left)."""
+    credential_type = await _credential_type(conn, workspace_id, credential_id)
+    return credential_id if credential_type in _MODEL_OWNED_TYPES else None
+
+
+async def _role_connection(
+    conn: AsyncConnection, workspace_id: str, connection_id: str, provider: str
+) -> str:
+    """Validate a `connection_id` for a model: this workspace's own `aws_role`
+    connection, on a Bedrock model. Returns the id to point at."""
+    if provider != "bedrock":
+        raise ApiError(
+            422, "validation_error", "Only a Bedrock model can sign in through an AWS role."
+        )
+    _check_uuid(connection_id, "connection_id")
+    credential_type = await _credential_type(conn, workspace_id, connection_id)
+    if credential_type is None:
+        raise ApiError(422, "validation_error", "That AWS role connection does not exist.")
+    if credential_type != "aws_role":
+        raise ApiError(422, "validation_error", "connection_id must name an AWS role connection.")
+    return connection_id
 
 
 async def _credential_type(
@@ -522,17 +582,34 @@ async def _credential_type(
 
 
 def _guard_bedrock_credential(provider: str, credential_type: str | None) -> None:
-    """A Bedrock profile must carry this workspace's own AWS keys.
+    """A Bedrock profile must sign in with this workspace's own AWS identity:
+    an AWS role connection, or its own access keys.
 
-    Without them LiteLLM signs with the host's AWS credential chain — the
+    Without either, LiteLLM signs with the host's AWS credential chain — the
     operator's account and bill, not the workspace's. The model layer refuses
     such a call (`tamtree_ai.models.missing_credential`); this stops the profile
-    being saved in a shape that can only fail."""
-    if provider == "bedrock" and credential_type != "aws_sigv4":
+    being saved in a shape that can only fail. An AWS role is for Bedrock only:
+    its keys must never reach another provider."""
+    if provider == "bedrock" and credential_type not in ("aws_sigv4", "aws_role"):
         raise ApiError(
             422,
             "validation_error",
-            "A Bedrock model needs your own AWS access key ID and secret access key.",
+            "A Bedrock model needs an AWS role connection, or your own AWS access key ID"
+            " and secret access key.",
+        )
+    if provider != "bedrock" and credential_type == "aws_role":
+        raise ApiError(
+            422, "validation_error", "Only a Bedrock model can sign in through an AWS role."
+        )
+
+
+def _one_credential(api_key: Any, aws_credential: Any, connection_id: Any) -> None:
+    given = [value for value in (api_key, aws_credential, connection_id) if value is not None]
+    if len(given) > 1:
+        raise ApiError(
+            422,
+            "validation_error",
+            "provide only one of api_key, aws_credential or connection_id",
         )
 
 
@@ -764,22 +841,29 @@ async def list_profiles(
 async def create_profile(
     body: ModelProfileCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ModelProfileOut:
-    if body.api_key and body.aws_credential:
-        raise ApiError(
-            422, "validation_error", "provide either api_key or aws_credential, not both"
-        )
+    _one_credential(body.api_key or None, body.aws_credential or None, body.connection_id or None)
     _reject_aws_params(body.params)
     _validate_base_url(body.params)
     _guard_chat_only_default(body.is_default, body.modality)
     _guard_bedrock_credential(
         body.provider,
-        "aws_sigv4" if body.aws_credential else "api_key" if body.api_key else None,
+        "aws_role"
+        if body.connection_id
+        else "aws_sigv4"
+        if body.aws_credential
+        else "api_key"
+        if body.api_key
+        else None,
     )
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
         credential_id = None
-        if body.api_key:
+        if body.connection_id:
+            credential_id = await _role_connection(
+                conn, ctx.workspace_id, body.connection_id, body.provider
+            )
+        elif body.api_key:
             credential_id = await _store_model_credential(
                 conn, _crypto(deps), ctx.workspace_id, body.name, body.api_key, "api_key", None
             )
@@ -822,10 +906,7 @@ async def create_profile(
 async def update_profile(
     profile_id: str, body: ModelProfileUpdate, ctx: WorkspaceDep, deps: DepsDep
 ) -> ModelProfileOut:
-    if body.api_key is not None and body.aws_credential is not None:
-        raise ApiError(
-            422, "validation_error", "provide either api_key or aws_credential, not both"
-        )
+    _one_credential(body.api_key, body.aws_credential, body.connection_id)
     _reject_aws_params(body.params)
     _validate_base_url(body.params)
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -842,10 +923,14 @@ async def update_profile(
             await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)
 
         credential_id = str(current.credential_id) if current.credential_id else None
+        provider = body.provider or current.provider
+        removing = body.api_key == "" or body.aws_credential == {} or body.connection_id == ""
         # Judged on the effective provider and credential, like the default
         # guard above: a rename of a keyless Bedrock profile is refused too.
-        if body.api_key == "" or body.aws_credential == {}:
+        if removing:
             effective_credential_type = None
+        elif body.connection_id is not None:
+            effective_credential_type = "aws_role"
         elif body.api_key is not None:
             effective_credential_type = "api_key"
         elif body.aws_credential is not None:
@@ -854,18 +939,28 @@ async def update_profile(
             effective_credential_type = await _credential_type(
                 conn, ctx.workspace_id, credential_id
             )
-        _guard_bedrock_credential(body.provider or current.provider, effective_credential_type)
-        if body.api_key == "" or body.aws_credential == {}:
-            await _drop_credential(conn, ctx.workspace_id, credential_id)
+        _guard_bedrock_credential(provider, effective_credential_type)
+        # A shared connection is never overwritten: new keys for a model that
+        # pointed at one go in a new row of the model's own.
+        owned_id = await _owned_credential(conn, ctx.workspace_id, credential_id)
+        if removing:
+            await _drop_credential(conn, ctx.workspace_id, owned_id)
             credential_id = None
+        elif body.connection_id is not None:
+            connection_id = await _role_connection(
+                conn, ctx.workspace_id, body.connection_id, provider
+            )
+            if connection_id != credential_id:
+                await _drop_credential(conn, ctx.workspace_id, owned_id)
+            credential_id = connection_id
         elif body.api_key is not None:
             credential_id = await _store_model_credential(
-                conn, _crypto(deps), ctx.workspace_id, name, body.api_key, "api_key", credential_id
+                conn, _crypto(deps), ctx.workspace_id, name, body.api_key, "api_key", owned_id
             )
         elif body.aws_credential is not None:
             plaintext = _validate_aws_credential(body.aws_credential)
             credential_id = await _store_model_credential(
-                conn, _crypto(deps), ctx.workspace_id, name, plaintext, "aws_sigv4", credential_id
+                conn, _crypto(deps), ctx.workspace_id, name, plaintext, "aws_sigv4", owned_id
             )
 
         if body.is_default:
@@ -924,6 +1019,8 @@ async def delete_profile(profile_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
         # The FK is ON DELETE SET NULL — remove the orphaned key material too.
+        # A shared AWS role connection is not orphaned: `_drop_credential`
+        # leaves it.
         credential_id = str(row.credential_id) if row.credential_id else None
         await conn.execute(
             text("DELETE FROM model_profiles WHERE id = :id AND workspace_id = :ws"),

@@ -22,7 +22,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Lock, Plug } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import {
   Button,
@@ -47,12 +47,15 @@ import {
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
+import { isAwsPurpose } from '../lib/cloud-functions';
 import {
   listCredentialTypes,
   listCredentials,
   oauthAuthorizeUrl,
+  safeReturnTo,
   testCredential,
   updateCredential,
+  withConnection,
   type Credential,
   type CredentialTypeSpec,
   type TestConnectionResult,
@@ -68,6 +71,12 @@ export function CredentialEditPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  // Set when a model's "Create new" sent someone here: the setup opens on that
+  // purpose, and saving goes back to the model with this connection chosen.
+  const [searchParams] = useSearchParams();
+  const purposeParam = searchParams.get('purpose');
+  const initialPurpose = isAwsPurpose(purposeParam) ? purposeParam : undefined;
+  const returnTo = safeReturnTo(searchParams.get('return_to'));
 
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
@@ -101,12 +110,16 @@ export function CredentialEditPage() {
       setName(null);
       setData(EMPTY_DATA);
       toast(
-        Object.keys(data).length > 0
-          ? 'Saved — every linked server keeps its connection.'
-          : 'Saved.',
+        returnTo
+          ? `Saved. Back to where you were, with “${updated.name}” chosen.`
+          : Object.keys(data).length > 0
+            ? 'Saved — every linked server keeps its connection.'
+            : 'Saved.',
         'success',
       );
-      navigate(`/credentials?id=${updated.id}`, { replace: true });
+      navigate(returnTo ? withConnection(returnTo, updated.id) : `/credentials?id=${updated.id}`, {
+        replace: true,
+      });
     },
     onError: () => toast('Couldn’t save that credential. Try again.', 'error'),
   });
@@ -287,7 +300,9 @@ export function CredentialEditPage() {
               </div>
             </Section>
 
-            {credential.type === 'aws_role' && <AwsRoleSetup credentialId={credential.id} />}
+            {credential.type === 'aws_role' && (
+              <AwsRoleSetup credentialId={credential.id} initialPurpose={initialPurpose} />
+            )}
 
             <Section
               density="page"

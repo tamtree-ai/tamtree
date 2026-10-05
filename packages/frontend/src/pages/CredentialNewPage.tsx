@@ -42,10 +42,12 @@ import {
   useToast,
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { isAwsPurpose } from '../lib/cloud-functions';
 import {
   createCredential,
   listCredentialTypes,
   oauthAuthorizeUrl,
+  safeReturnTo,
   type CredentialTypeSpec,
 } from '../lib/credentials';
 import { CredentialRailEmpty, CredentialSecretFields } from './CredentialFields';
@@ -84,9 +86,16 @@ export function CredentialNewPage() {
       toast(`Saved “${created.name}”.`, 'success');
       // §17.13: an AWS role connection is only half made on save — the role's
       // trust policy needs the External ID it was just given, and the setup
-      // that hands it out is on the edit page. Go there, not to the listing.
+      // that hands it out is on the edit page. Go there, not to the listing,
+      // carrying what the role is for and where to return once it is set up.
       if (created.type === 'aws_role') {
-        navigate(`/credentials/${created.id}/edit`, { replace: true });
+        const onward = new URLSearchParams();
+        const purpose = searchParams.get('purpose');
+        if (isAwsPurpose(purpose)) onward.set('purpose', purpose);
+        const returnTo = safeReturnTo(searchParams.get('return_to'));
+        if (returnTo) onward.set('return_to', returnTo);
+        const query = onward.toString();
+        navigate(`/credentials/${created.id}/edit${query ? `?${query}` : ''}`, { replace: true });
         return;
       }
       // `replace`, so Back from the listing does not return to a create form

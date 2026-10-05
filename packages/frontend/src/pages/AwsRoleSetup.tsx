@@ -8,18 +8,51 @@
  * else), so this screen is the one place it is shown. With a published
  * template it is one click ("Launch in AWS"); without one, the template and a
  * CLI command do the same.
+ *
+ * One template serves Lambda functions, Bedrock models or both; the purpose
+ * picks which permissions the stack switches on and what the role is called.
+ * A connection holds one role ARN, so a connection used for both needs
+ * "Both" — not the two single-purpose stacks, whose second role could never be
+ * pasted in. Arriving from a model's "Create new" presets Bedrock.
  */
 import { useQuery } from '@tanstack/react-query';
 import { Check, Cloud, Copy, Download, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button, Notice, Section, Skeleton } from '../components/ui';
-import { getAwsSetup } from '../lib/cloud-functions';
+import { Button, Notice, RadioGroup, Section, Skeleton } from '../components/ui';
+import { getAwsSetup, type AwsPurpose } from '../lib/cloud-functions';
 
-export function AwsRoleSetup({ credentialId }: { credentialId: string }) {
+const PURPOSE_OPTIONS: { value: AwsPurpose; name: string; description: string }[] = [
+  {
+    value: 'functions',
+    name: 'Lambda functions',
+    description: 'Cloud Function steps call your functions whose names start with tamtree-.',
+  },
+  {
+    value: 'bedrock',
+    name: 'Bedrock models',
+    description:
+      'Models sign in with this role. Enable each model once in your Bedrock console first.',
+  },
+  {
+    value: 'both',
+    name: 'Both',
+    description:
+      'One role for both. If this connection already has its Lambda stack, deploying this updates it.',
+  },
+];
+
+export function AwsRoleSetup({
+  credentialId,
+  initialPurpose = 'functions',
+}: {
+  credentialId: string;
+  initialPurpose?: AwsPurpose;
+}) {
+  const [purpose, setPurpose] = useState<AwsPurpose>(initialPurpose);
   const setup = useQuery({
-    queryKey: ['aws-setup', credentialId],
-    queryFn: () => getAwsSetup(credentialId),
+    queryKey: ['aws-setup', credentialId, purpose],
+    queryFn: () => getAwsSetup(credentialId, purpose),
   });
 
   return (
@@ -27,10 +60,16 @@ export function AwsRoleSetup({ credentialId }: { credentialId: string }) {
       density="page"
       icon={Cloud}
       title="Set up the role in AWS"
-      description="Tamtree calls your Lambda functions through a role in your account. The role trusts Tamtree only together with this connection's External ID."
+      description="Tamtree calls your Lambda functions or Bedrock models through a role in your account. The role trusts Tamtree only together with this connection's External ID."
       footnote="When the stack is created, paste its RoleArn output into Role ARN below, save, and use Test. The test also checks that the role refuses Tamtree without the External ID."
     >
       <div className="flex flex-col gap-4 p-5">
+        <RadioGroup
+          legend="What the role is for"
+          value={purpose}
+          onChange={setPurpose}
+          options={PURPOSE_OPTIONS}
+        />
         {setup.isPending && <Skeleton className="h-16" />}
         {setup.isError && (
           <Notice tone="error" title="Couldn’t load the setup details">

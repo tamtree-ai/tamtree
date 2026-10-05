@@ -258,11 +258,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # moves the workspace onto a different execution substrate, so it sits with
     # the other governance acts.
     ("GET", "/api/app-runtime"): _VIEWER,
-    # §17.13 Cloud Functions: both decrypt a stored credential and act in the
-    # customer's cloud (list their functions, name their External ID), so both
-    # sit with the credential routes at `editor`, not with the read-only GETs.
+    # §17.13 Cloud Functions and AWS role setup: each decrypts a stored
+    # credential and acts in the customer's cloud (list their functions, name
+    # their External ID), so they sit with the credential routes at `editor`,
+    # not with the read-only GETs.
     ("GET", "/api/functions/list"): _EDITOR,
     ("GET", "/api/functions/aws/setup"): _EDITOR,
+    ("GET", "/api/credentials/{credential_id}/aws-setup"): _EDITOR,
     ("POST", "/api/app-runtime"): _ADMIN,
     ("PATCH", "/api/app-runtime"): _ADMIN,
     ("DELETE", "/api/app-runtime"): _ADMIN,

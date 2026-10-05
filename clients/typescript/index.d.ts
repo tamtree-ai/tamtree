@@ -4966,6 +4966,20 @@ export interface components {
             name?: string | null;
         };
         /**
+         * ModelCredentialRef
+         * @description Which credential row a profile points at — never what is in it. For an
+         *     `aws_role` connection this is the shared connection the model page links
+         *     to; for `api_key` / `aws_sigv4` it is the model's own key row.
+         */
+        ModelCredentialRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+        };
+        /**
          * ModelPricingCreate
          * @description T14. `(provider, model)` is the book's key and cannot be edited after the
          *     fact — a row that names the wrong model is deleted and re-added, because
@@ -5023,6 +5037,8 @@ export interface components {
             } | null;
             /** Collection Ids */
             collection_ids?: string[];
+            /** Connection Id */
+            connection_id?: string | null;
             /**
              * Is Default
              * @default false
@@ -5056,6 +5072,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            credential?: components["schemas"]["ModelCredentialRef"] | null;
             /** Has Credential */
             has_credential: boolean;
             /** Id */
@@ -5088,10 +5105,12 @@ export interface components {
         /**
          * ModelProfileUpdate
          * @description Partial update. Each credential field is tri-state: absent/None = keep
-         *     the stored credential, an empty value (``""`` for `api_key`, ``{}`` for
-         *     `aws_credential`) = remove it, anything else = replace it. A request may
-         *     carry at most one of `api_key` / `aws_credential` (a profile holds one
-         *     credential row).
+         *     the stored credential, an empty value (``""`` for `api_key` and
+         *     `connection_id`, ``{}`` for `aws_credential`) = remove it, anything else =
+         *     replace it. A request may carry at most one of `api_key` /
+         *     `aws_credential` / `connection_id` (a profile holds one credential row).
+         *     Removing or replacing a connection only unpoints the model: the connection
+         *     is shared and stays.
          */
         ModelProfileUpdate: {
             /** Api Key */
@@ -5102,6 +5121,8 @@ export interface components {
             } | null;
             /** Collection Ids */
             collection_ids?: string[] | null;
+            /** Connection Id */
+            connection_id?: string | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Modality */

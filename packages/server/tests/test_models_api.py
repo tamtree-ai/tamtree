@@ -10,6 +10,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -56,7 +57,14 @@ def models_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
 @pytest.fixture
 async def api(models_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
     """A session-authenticated client plus its workspace id."""
-    transport = httpx.ASGITransport(app=models_app)
+    async with _session(models_app) as signed_in:
+        yield signed_in
+
+
+@asynccontextmanager
+async def _session(app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    """A fresh user on `app`: their session-authenticated client and workspace."""
+    transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         register = await client.post(
             "/api/auth/register",
@@ -283,9 +291,6 @@ async def test_aws_credential_stores_and_resolves(
             "aws_secret_access_key": "shhh-secret",
             "aws_session_token": "sess-tok",
             "aws_region_name": "us-east-1",
-            # Reserved AssumeRole fields: accepted + stored, ignored by the resolver.
-            "aws_role_arn": "arn:aws:iam::123456789012:role/tt",
-            "aws_external_id": "ext-1",
         },
     )
     assert profile["has_credential"] is True
@@ -296,10 +301,9 @@ async def test_aws_credential_stores_and_resolves(
     assert stored is not None
     cred_type, plaintext = stored
     assert cred_type == "aws_sigv4"
-    assert json.loads(plaintext)["aws_role_arn"] == "arn:aws:iam::123456789012:role/tt"
+    assert json.loads(plaintext)["aws_session_token"] == "sess-tok"
 
-    # The resolver returns runtime SigV4 params only — reserved fields dropped,
-    # no bearer api_key.
+    # The resolver returns runtime SigV4 params only — no bearer api_key.
     resolver = PostgresModelResolver(app_engine, crypto)
     resolved = await resolver.resolve_profile(workspace_id, "bedrock")
     assert resolved is not None
@@ -386,6 +390,24 @@ async def test_aws_credential_required_fields(api: tuple[httpx.AsyncClient, str]
         headers=CSRF,
     )
     assert unknown.status_code == 422, unknown.text
+    # So are the retired AssumeRole placeholders (D5): a role is an `aws_role`
+    # connection, and keys that did nothing should not look like they do.
+    for retired in ("aws_role_arn", "aws_external_id"):
+        refused = await client.post(
+            "/api/models",
+            json={
+                "name": f"retired-{retired}",
+                "provider": "bedrock",
+                "model": "m",
+                "aws_credential": {
+                    "aws_access_key_id": "AKIA",
+                    "aws_secret_access_key": "s",
+                    retired: "x",
+                },
+            },
+            headers=CSRF,
+        )
+        assert refused.status_code == 422, refused.text
 
 
 async def test_bedrock_without_own_keys_rejected(api: tuple[httpx.AsyncClient, str]) -> None:
@@ -1189,3 +1211,204 @@ async def test_an_unknown_collection_is_a_404_not_a_silent_drop(
         headers=CSRF,
     )
     assert refused.status_code == 404, refused.text
+
+
+# -- AWS role connections (bedrock-aws-role B1.3/B1.4) -----------------------------
+
+_ROLE_ARN = "arn:aws:iam::123456789012:role/tamtree-bedrock"
+
+
+@pytest.fixture
+def role_app(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> FastAPI:
+    """`models_app`, plus the credential provider `/api/credentials` writes
+    through (a discovered registry), so a test can create the AWS role
+    connection a model points at."""
+    from tamtree_server.credentials import configure as configure_credentials
+
+    configure_credentials(engine=app_engine, crypto=crypto)
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4()), crypto=crypto),
+        auth=AuthDeps(db=app_engine, jwt_secret="models-test-secret-0123456789abcdef"),
+    )
+
+
+@pytest.fixture
+async def role_api(role_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    async with _session(role_app) as signed_in:
+        yield signed_in
+
+
+_SIGV4 = {"aws_access_key_id": "AKIATEST", "aws_secret_access_key": "shhh-secret"}
+
+
+async def _role_connection(
+    client: httpx.AsyncClient, name: str = "AWS prod", region: str = "eu-west-1"
+) -> dict[str, Any]:
+    response = await client.post(
+        "/api/credentials",
+        json={"name": name, "type": "aws_role", "data": {"role_arn": _ROLE_ARN, "region": region}},
+        headers=CSRF,
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _credential_row(admin_engine: AsyncEngine, credential_id: str) -> Any:
+    async with admin_engine.begin() as conn:
+        return (
+            await conn.execute(
+                text("SELECT id, type, data_enc FROM credentials WHERE id = :id"),
+                {"id": credential_id},
+            )
+        ).first()
+
+
+async def test_a_bedrock_model_points_at_an_aws_role_connection(
+    role_api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    client, workspace_id = role_api
+    connection = await _role_connection(client)
+    profile = await _create(
+        client,
+        "bedrock-role",
+        provider="bedrock",
+        model="us.anthropic.claude-haiku-4-5",
+        connection_id=connection["id"],
+    )
+    assert profile["has_credential"] is True
+    assert profile["credential"] == {"id": connection["id"], "name": "AWS prod", "type": "aws_role"}
+
+    # The resolver hands the model layer a role reference, never keys, and the
+    # connection's region only because the model names none of its own.
+    resolver = PostgresModelResolver(app_engine, crypto)
+    resolved = await resolver.resolve_profile(workspace_id, "bedrock-role")
+    assert resolved is not None
+    assert resolved["api_key"] is None
+    assert resolved["credential_params"] == {}
+    assert resolved["params"] == {"aws_region_name": "eu-west-1"}
+    role = resolved["aws_role"]
+    assert role["connection_id"] == connection["id"]
+    assert role["role_arn"] == _ROLE_ARN
+    assert role["external_id"].startswith("tamtree-")
+
+    await client.put(
+        f"/api/models/{profile['id']}",
+        json={"params": {"aws_region_name": "us-west-2"}},
+        headers=CSRF,
+    )
+    resolved = await resolver.resolve_profile(workspace_id, "bedrock-role")
+    assert resolved is not None
+    assert resolved["params"] == {"aws_region_name": "us-west-2"}  # the model's own wins
+
+
+async def test_a_connection_is_checked_before_a_model_points_at_it(
+    role_api: tuple[httpx.AsyncClient, str], role_app: FastAPI
+) -> None:
+    client, _ = role_api
+    connection = await _role_connection(client)
+    bedrock = {"provider": "bedrock", "model": "us.anthropic.claude-haiku-4-5"}
+
+    async def refused(**payload: Any) -> str:
+        response = await client.post(
+            "/api/models", json={"name": f"m-{uuid.uuid4().hex[:6]}", **payload}, headers=CSRF
+        )
+        assert response.status_code == 422, response.text
+        return response.text
+
+    assert "Only a Bedrock model" in await refused(
+        provider="openai", model="gpt-test", connection_id=connection["id"]
+    )
+    keys = await client.post(
+        "/api/credentials",
+        json={"name": "not a role", "type": "api_key", "data": {"api_key": "sk-x"}},
+        headers=CSRF,
+    )
+    assert "AWS role connection" in await refused(**bedrock, connection_id=keys.json()["id"])
+    assert "does not exist" in await refused(**bedrock, connection_id=str(uuid.uuid4()))
+    assert "invalid connection_id" in await refused(**bedrock, connection_id="nope")
+    assert "only one of" in await refused(
+        **bedrock, connection_id=connection["id"], aws_credential=_SIGV4
+    )
+
+    # Another workspace's connection is not this workspace's to use.
+    async with _session(role_app) as (other, _):
+        theirs = await _role_connection(other, "Their AWS")
+    assert "does not exist" in await refused(**bedrock, connection_id=theirs["id"])
+
+
+async def test_a_model_never_deletes_or_overwrites_a_connection(
+    role_api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    client, _ = role_api
+    connection = await _role_connection(client)
+    before = await _credential_row(admin_engine, connection["id"])
+    profile = await _create(
+        client,
+        "bedrock-shared",
+        provider="bedrock",
+        model="us.anthropic.claude-haiku-4-5",
+        connection_id=connection["id"],
+    )
+
+    # Role → keys: the keys go in a new row of the model's own.
+    switched = await client.put(
+        f"/api/models/{profile['id']}", json={"aws_credential": _SIGV4}, headers=CSRF
+    )
+    assert switched.status_code == 200, switched.text
+    own = switched.json()["credential"]
+    assert own["type"] == "aws_sigv4" and own["id"] != connection["id"]
+    after = await _credential_row(admin_engine, connection["id"])
+    assert (after.type, after.data_enc) == (before.type, before.data_enc)
+
+    # Keys → role: the model's own key row goes, the connection is pointed at.
+    back = await client.put(
+        f"/api/models/{profile['id']}", json={"connection_id": connection["id"]}, headers=CSRF
+    )
+    assert back.status_code == 200, back.text
+    assert back.json()["credential"]["id"] == connection["id"]
+    assert await _credential_row(admin_engine, own["id"]) is None
+
+    # A role-backed model cannot become another provider's.
+    moved = await client.put(
+        f"/api/models/{profile['id']}", json={"provider": "openai"}, headers=CSRF
+    )
+    assert moved.status_code == 422, moved.text
+
+    # Deleting the model leaves the shared connection.
+    deleted = await client.delete(f"/api/models/{profile['id']}", headers=CSRF)
+    assert deleted.status_code == 204
+    after = await _credential_row(admin_engine, connection["id"])
+    assert (after.type, after.data_enc) == (before.type, before.data_enc)
+
+
+async def test_a_deleted_connection_leaves_its_models_saying_so(
+    role_api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    from tamtree_ai.models import ModelProfile, missing_credential
+
+    client, workspace_id = role_api
+    connection = await _role_connection(client)
+    profile = await _create(
+        client,
+        "bedrock-orphan",
+        provider="bedrock",
+        model="us.anthropic.claude-haiku-4-5",
+        connection_id=connection["id"],
+    )
+    gone = await client.delete(f"/api/credentials/{connection['id']}", headers=CSRF)
+    assert gone.status_code == 204, gone.text
+
+    listed = (await client.get("/api/models", headers=CSRF)).json()["items"]
+    [orphan] = [item for item in listed if item["id"] == profile["id"]]
+    assert orphan["has_credential"] is False
+    assert orphan["credential"] is None
+
+    resolved = await PostgresModelResolver(app_engine, crypto).resolve_profile(
+        workspace_id, "bedrock-orphan"
+    )
+    assert resolved is not None and resolved["aws_role"] is None
+    reason = missing_credential(ModelProfile.model_validate(resolved))
+    assert reason is not None and "connection was deleted" in reason

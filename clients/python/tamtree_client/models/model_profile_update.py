@@ -17,15 +17,18 @@ T = TypeVar("T", bound="ModelProfileUpdate")
 @_attrs_define
 class ModelProfileUpdate:
     """Partial update. Each credential field is tri-state: absent/None = keep
-    the stored credential, an empty value (``""`` for `api_key`, ``{}`` for
-    `aws_credential`) = remove it, anything else = replace it. A request may
-    carry at most one of `api_key` / `aws_credential` (a profile holds one
-    credential row).
+    the stored credential, an empty value (``""`` for `api_key` and
+    `connection_id`, ``{}`` for `aws_credential`) = remove it, anything else =
+    replace it. A request may carry at most one of `api_key` /
+    `aws_credential` / `connection_id` (a profile holds one credential row).
+    Removing or replacing a connection only unpoints the model: the connection
+    is shared and stays.
 
         Attributes:
             api_key (Union[None, Unset, str]):
             aws_credential (Union['ModelProfileUpdateAwsCredentialType0', None, Unset]):
             collection_ids (Union[None, Unset, list[str]]):
+            connection_id (Union[None, Unset, str]):
             is_default (Union[None, Unset, bool]):
             modality (Union[None, Unset, str]):
             model (Union[None, Unset, str]):
@@ -37,6 +40,7 @@ class ModelProfileUpdate:
     api_key: Union[None, Unset, str] = UNSET
     aws_credential: Union["ModelProfileUpdateAwsCredentialType0", None, Unset] = UNSET
     collection_ids: Union[None, Unset, list[str]] = UNSET
+    connection_id: Union[None, Unset, str] = UNSET
     is_default: Union[None, Unset, bool] = UNSET
     modality: Union[None, Unset, str] = UNSET
     model: Union[None, Unset, str] = UNSET
@@ -71,6 +75,12 @@ class ModelProfileUpdate:
 
         else:
             collection_ids = self.collection_ids
+
+        connection_id: Union[None, Unset, str]
+        if isinstance(self.connection_id, Unset):
+            connection_id = UNSET
+        else:
+            connection_id = self.connection_id
 
         is_default: Union[None, Unset, bool]
         if isinstance(self.is_default, Unset):
@@ -119,6 +129,8 @@ class ModelProfileUpdate:
             field_dict["aws_credential"] = aws_credential
         if collection_ids is not UNSET:
             field_dict["collection_ids"] = collection_ids
+        if connection_id is not UNSET:
+            field_dict["connection_id"] = connection_id
         if is_default is not UNSET:
             field_dict["is_default"] = is_default
         if modality is not UNSET:
@@ -183,6 +195,15 @@ class ModelProfileUpdate:
             return cast(Union[None, Unset, list[str]], data)
 
         collection_ids = _parse_collection_ids(d.pop("collection_ids", UNSET))
+
+        def _parse_connection_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        connection_id = _parse_connection_id(d.pop("connection_id", UNSET))
 
         def _parse_is_default(data: object) -> Union[None, Unset, bool]:
             if data is None:
@@ -250,6 +271,7 @@ class ModelProfileUpdate:
             api_key=api_key,
             aws_credential=aws_credential,
             collection_ids=collection_ids,
+            connection_id=connection_id,
             is_default=is_default,
             modality=modality,
             model=model,

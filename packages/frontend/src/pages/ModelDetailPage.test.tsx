@@ -69,7 +69,13 @@ function stubApi(
     probeDim = null,
     agents = [],
     collections = [],
-  }: { probeDim?: number | null; agents?: unknown[]; collections?: unknown[] } = {},
+    credentials = [],
+  }: {
+    probeDim?: number | null;
+    agents?: unknown[];
+    collections?: unknown[];
+    credentials?: unknown[];
+  } = {},
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -87,6 +93,7 @@ function stubApi(
     if (url.startsWith('/api/model-collections')) {
       return Promise.resolve(body({ items: collections }));
     }
+    if (url === '/api/credentials') return Promise.resolve(body({ items: credentials }));
     return Promise.resolve(body({ items }));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -128,7 +135,22 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+const roleConnection = (id: string, name: string) => ({
+  id,
+  name,
+  type: 'aws_role',
+  has_secret: true,
+  created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-10-01T00:00:00Z',
+});
+
+const roleBacked = () =>
+  profile({ credential: { id: 'cred-role', name: 'Prod AWS role', type: 'aws_role' } });
 
 describe('ModelDetailPage', () => {
   it('renders the record name as the only <h1>', async () => {
@@ -174,6 +196,79 @@ describe('ModelDetailPage', () => {
     // Credential fields left blank → not sent, so the stored key is kept.
     expect(put.body.api_key).toBeUndefined();
     expect(put.body.aws_credential).toBeUndefined();
+  });
+
+  it('reopens a role-backed model on its shared connection and keeps it on save', async () => {
+    const fetchMock = stubApi([roleBacked()], {
+      credentials: [roleConnection('cred-role', 'Prod AWS role')],
+    });
+    mount();
+    expect(await screen.findByText('AWS role · Prod AWS role')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /AWS role/ })).toHaveAttribute('aria-checked', 'true');
+    expect(await screen.findByRole('link', { name: 'Prod AWS role' })).toHaveAttribute(
+      'href',
+      '/credentials/cred-role/edit?purpose=bedrock',
+    );
+    expect(screen.getByText(/Shared: everything using/)).toBeTruthy();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'us.anthropic.x' } });
+    fireEvent.click(saveButton());
+    const put = await putBody(fetchMock);
+    expect(put.body.connection_id).toBe('cred-role');
+    expect(put.body.aws_credential).toBeUndefined();
+  });
+
+  it('points a failed test of a role-backed model at its shared connection', async () => {
+    const fetchMock = stubApi([roleBacked()], {
+      credentials: [roleConnection('cred-role', 'Prod AWS role')],
+    });
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/test')) {
+        return Promise.resolve(
+          body({
+            ok: false,
+            message: 'Bedrock: the AWS role connection cannot be used: AccessDenied.',
+            latency_ms: 0,
+            dim: null,
+          }),
+        );
+      }
+      if (url === '/api/credentials') {
+        return Promise.resolve(body({ items: [roleConnection('cred-role', 'Prod AWS role')] }));
+      }
+      if (url.startsWith('/api/agents') || url.startsWith('/api/model-collections')) {
+        return Promise.resolve(body({ items: [] }));
+      }
+      return Promise.resolve(body({ items: [roleBacked()] }));
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText(/cannot be used: AccessDenied/)).toBeTruthy();
+    expect(screen.getByText(/signs in through the shared AWS role connection/)).toBeTruthy();
+  });
+
+  it('will not move a role-backed model to access keys without a key pair', async () => {
+    stubApi([roleBacked()], { credentials: [roleConnection('cred-role', 'Prod AWS role')] });
+    mount();
+    fireEvent.click(await screen.findByRole('radio', { name: /Access keys/ }));
+    // Dirty, but there is no stored pair for blank fields to keep.
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/needs both an AWS access key ID and a secret/)).toBeTruthy();
+  });
+
+  it('comes back from a new connection with it chosen, unsaved', async () => {
+    const fetchMock = stubApi([profile()], {
+      credentials: [roleConnection('cred-new', 'New AWS role')],
+    });
+    mount('/models/p1?connection=cred-new');
+    expect(await screen.findByRole('link', { name: 'New AWS role' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /AWS role/ })).toHaveAttribute('aria-checked', 'true');
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(saveButton());
+    const put = await putBody(fetchMock);
+    expect(put.body.connection_id).toBe('cred-new');
   });
 
   it('reopens a keyed gateway keyed, and posts no base_url', async () => {

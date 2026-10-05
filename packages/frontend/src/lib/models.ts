@@ -31,6 +31,12 @@ export const MODALITY_HINT: Record<Modality, string> = {
 export const modalityLabel = (modality: string): string =>
   MODALITY_LABEL[modality as Modality] ?? modality;
 
+export interface ModelCredentialRef {
+  id: string;
+  name: string;
+  type: string;
+}
+
 export interface ModelProfile {
   id: string;
   name: string;
@@ -39,6 +45,10 @@ export interface ModelProfile {
   params: Record<string, unknown>;
   is_default: boolean;
   has_credential: boolean;
+  /** Which credential row the profile points at, never what is in it. An
+   *  `aws_role` one is a shared connection; `api_key`/`aws_sigv4` are the
+   *  model's own key. Absent or null when nothing is stored. */
+  credential?: ModelCredentialRef | null;
   modality: string;
   /** Which model collections this profile is in — a flat set, not an order.
    *  Where it sits inside each one (and therefore whether it is that
@@ -56,6 +66,9 @@ export interface ModelProfileCreate {
   api_key?: string;
   /** Per-workspace Bedrock SigV4 keys (mutually exclusive with `api_key`). */
   aws_credential?: Record<string, string>;
+  /** A Bedrock model that signs in through a shared `aws_role` connection
+   *  (mutually exclusive with the two above). */
+  connection_id?: string;
   is_default?: boolean;
   modality?: string;
   /** Collections to join. Each join appends to that collection's tail — a new
@@ -65,8 +78,8 @@ export interface ModelProfileCreate {
 
 /**
  * Each credential is tri-state: omitted = keep the stored credential, an empty
- * value ('' for `api_key`, `{}` for `aws_credential`) = remove it, else
- * replace. At most one of `api_key` / `aws_credential` per request.
+ * value ('' for `api_key` or `connection_id`, `{}` for `aws_credential`) =
+ * remove it, else replace. At most one of the three per request.
  */
 export interface ModelProfileUpdate {
   name?: string;
@@ -75,6 +88,7 @@ export interface ModelProfileUpdate {
   params?: Record<string, unknown>;
   api_key?: string;
   aws_credential?: Record<string, string>;
+  connection_id?: string;
   is_default?: boolean;
   modality?: string;
   /** Omitted = leave membership alone. Sent = the complete set. Positions

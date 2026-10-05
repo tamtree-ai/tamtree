@@ -40,6 +40,20 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Bedrock models can sign in through an AWS role.** A Bedrock model can choose
+  a shared *AWS role* connection instead of storing an access key. Tamtree
+  assumes the role with the connection's External ID and fetches fresh keys on
+  every call, so long agent runs and large imports keep working. The setup
+  screen's new *What the role is for* choice (Lambda functions, Bedrock models,
+  Both) hands out the matching CloudFormation command. `CONTRACTS_VERSION` is
+  2.2.0: the model schemas gain an optional `connection_id` and `credential`.
+  See ADR 0006 and *Bedrock with an AWS role* in the user guide.
+  **Operators:** republish the role template at `TAMTREE_AWS_TEMPLATE_URL`, and
+  add `arn:aws:iam::*:role/tamtree-bedrock-*` to the `sts:AssumeRole` policy of
+  Tamtree's AWS identity. A role made only for Bedrock is named
+  `tamtree-bedrock-…`, and a policy that lists only `tamtree-functions-*`
+  refuses it.
+
 - **`metadata.catalog` on the template manifest.** An entirely optional block
   (`TemplateCatalog` in `tamtree_sdk`) carrying catalog display metadata —
   title, category, integrations, primitives, tags, summary, author, license,

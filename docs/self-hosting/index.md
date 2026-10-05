@@ -110,10 +110,10 @@ In production, run a real Temporal cluster:
 
 ## AWS Bedrock
 
-Bedrock needs nothing on the server. Each Bedrock model profile holds its own workspace's AWS access key, on a self-hosted instance as on a shared hosted one. [Using a model on AWS Bedrock](../user-guide/models/bedrock.md) goes step by step.
+A Bedrock model signs in one of two ways. With access keys, it needs nothing on the server: the model profile holds its own workspace's key, on a self-hosted instance as on a shared hosted one. With an AWS role, the server needs an AWS identity that may assume the workspace's `tamtree-bedrock-*` role, the same identity Cloud Functions use: see [Cloud Functions: setting up Tamtree's AWS identity](advanced/cloud-functions-setup.md). [Using a model on AWS Bedrock](../user-guide/models/bedrock.md) goes step by step.
 
 !!! warning "No fallback to the server's AWS identity, keys or region"
-    A Bedrock profile without a key pair is refused when it is saved and again when it is used. Tamtree never lets LiteLLM sign requests with the worker's own credentials (`AWS_*` variables, an instance profile, IRSA), and a blank region means `us-east-1`, never the worker's `AWS_REGION`. Those credentials belong to the operator, so falling back to them would run a workspace's model on the operator's account and bill. AWS credentials on the worker are still used for an `s3://` object store and for Cloud Function roles, never for Bedrock.
+    A Bedrock profile with neither a key pair nor an AWS role connection is refused when it is saved and again when it is used. Tamtree never lets LiteLLM sign requests with the worker's own credentials (`AWS_*` variables, an instance profile, IRSA), and a blank region means `us-east-1`, never the worker's `AWS_REGION`. Those credentials belong to the operator, so falling back to them would run a workspace's model on the operator's account and bill. AWS credentials on the worker are still used for an `s3://` object store and to assume the roles users create for Cloud Functions and Bedrock, never to call Bedrock directly.
 
     The same applies to every provider. When they start, the API and worker remove the environment variables LiteLLM would otherwise use to fill a blank setting (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_BASE`, `AWS_BEARER_TOKEN_BEDROCK` and the rest of `HOST_MODEL_ENV` in `packages/ai/tamtree_ai/models.py`), and log which ones they ignored. Put the key on the model profile instead ([Adding and using a model](../user-guide/models/add-a-model.md)).
 

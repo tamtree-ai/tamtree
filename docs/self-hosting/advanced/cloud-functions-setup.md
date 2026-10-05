@@ -1,6 +1,6 @@
 # Cloud Functions: setting up Tamtree's AWS identity
 
-Give your Tamtree instance the AWS identity it needs before users can connect Cloud Function steps to their own AWS accounts with a role.
+Give your Tamtree instance the AWS identity it needs before users can connect Cloud Function steps or Bedrock models to their own AWS accounts with a role.
 
 !!! info "Before you start"
     For operators who run a Tamtree instance, self-hosted or hosted for others. If you use hosted Tamtree, skip this page: its operator has done it. You need an AWS account for Tamtree and the AWS command-line tool. Users then follow [Connecting with an AWS role](../../user-guide/your-code/aws-role.md). Takes about 20 minutes.
@@ -30,8 +30,11 @@ The rules:
 - **It must be an IAM user or role.** AWS refuses `AssumeRole` from an
   account's root credentials, including a root `aws login` profile.
 - **It needs permission to assume the roles:** `sts:AssumeRole` on
-  `arn:aws:iam::*:role/tamtree-functions-*`, or on the accounts you expect. The
+  `arn:aws:iam::*:role/tamtree-functions-*` and
+  `arn:aws:iam::*:role/tamtree-bedrock-*`, or on the accounts you expect. The
   role names are fixed for this reason, so the policy can match them by prefix.
+  A role made for Lambda functions, or for both, is named `tamtree-functions-…`.
+  A role made only for Bedrock models is named `tamtree-bedrock-…`.
 - **Both the api and the worker use it.** The api runs **Test** and shows the
   principal on the setup screen; the worker makes the calls.
 - **`TAMTREE_AWS_PRINCIPAL_ARN` is optional.** When it is blank, Tamtree asks
@@ -64,7 +67,7 @@ aws iam create-user --profile my-aws --user-name tamtree-server
 
 aws iam put-user-policy --profile my-aws --user-name tamtree-server \
   --policy-name tamtree-assume-function-roles \
-  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Resource":"arn:aws:iam::*:role/tamtree-functions-*"}]}'
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Resource":["arn:aws:iam::*:role/tamtree-functions-*","arn:aws:iam::*:role/tamtree-bedrock-*"]}]}'
 
 aws iam create-access-key --profile my-aws --user-name tamtree-server
 ```

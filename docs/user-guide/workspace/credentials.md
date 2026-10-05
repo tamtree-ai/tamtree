@@ -31,7 +31,7 @@ The app lists credentials on the **Credentials** page.
 | OAuth2 | *Client ID*, *Client secret*, *Authorize URL*, *Token URL*, *Scopes* (such as `read write`) and an optional *Userinfo URL* |
 | Webhook signing secret | *Signing secret*, used to [check who is calling a webhook](../starting/triggers.md#check-who-is-calling-a-webhook) |
 | AWS access keys | *AWS access key ID*, *AWS secret access key*, and optionally *AWS session token* and *AWS region*; see [Connecting with AWS access keys](../your-code/aws-access-keys.md) |
-| AWS role | *Role ARN* and a *Default region*. Tamtree generates the *External ID*. See [Connecting with an AWS role](../your-code/aws-role.md). |
+| AWS role | *Role ARN* and a *Default region*. Tamtree generates the *External ID*. Used by Cloud Function steps and Bedrock models. See [Connecting with an AWS role](../your-code/aws-role.md) and [Bedrock with an AWS role](../models/bedrock-role.md). |
 | HTTPS function | *Endpoint URL*, *Signing secret*, an optional *Bearer token*, and whether to *Require signed callbacks*, for Cloud Function steps that call an HTTPS endpoint |
 | Service types | Ready-made types for *Slack API*, *GitHub API*, *Telegram bot*, *Notion integration*, *Google API*, *AWS S3 (and S3-compatible)* and *Postgres*. Pick the one for your service, such as *Slack API* for Slack; the fields it needs appear once you pick it. |
 

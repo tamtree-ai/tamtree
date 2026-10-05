@@ -91,8 +91,9 @@ function in the region.
    expire and would stop the step working.
 5. **Save**.
 
-A Bedrock model does not use this connection: it stores its own key on the
-model profile. See [Using a model on AWS Bedrock](../models/bedrock.md).
+A Bedrock model does not use this connection: it signs in with an AWS role
+connection, or stores its own key on the model profile. See
+[Using a model on AWS Bedrock](../models/bedrock.md).
 
 ## 3. Test the connection
 

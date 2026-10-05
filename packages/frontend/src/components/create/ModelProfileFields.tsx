@@ -11,8 +11,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
+import {
+  Field,
+  Input,
+  RadioGroup,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui';
 import { cn } from '../../lib/utils';
+import { listCredentials } from '../../lib/credentials';
 import { listModelCollections } from '../../lib/model-collections';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import {
@@ -34,6 +44,10 @@ const MODEL_PLACEHOLDERS: Record<string, string> = {
 };
 const DEFAULT_MODEL_PLACEHOLDER = 'e.g. claude-sonnet-5';
 
+/** How a Bedrock model signs in to AWS: through a shared `aws_role`
+ *  connection, or with access keys stored on the model itself. */
+export type AwsSignIn = 'role' | 'keys';
+
 export const EMPTY_MODEL_PROFILE_FORM = {
   name: '',
   provider: 'anthropic',
@@ -42,6 +56,10 @@ export const EMPTY_MODEL_PROFILE_FORM = {
   apiKey: '',
   baseUrl: '',
   region: '',
+  /** A role is the recommended way in: no long-lived key is stored, and one
+   *  connection serves every model in the workspace. */
+  awsSignIn: 'role' as AwsSignIn,
+  connectionId: '',
   awsAccessKeyId: '',
   awsSecretAccessKey: '',
   awsSessionToken: '',
@@ -53,9 +71,10 @@ export const EMPTY_MODEL_PROFILE_FORM = {
 export type ModelProfileFormState = typeof EMPTY_MODEL_PROFILE_FORM;
 
 /**
- * A Bedrock profile needs the workspace's own AWS key pair — there is no
- * fallback to the AI worker's AWS identity. On an edit, `hasStoredKey` means the
- * pair is already saved and blank fields keep it.
+ * A Bedrock profile needs the workspace's own way into AWS — an AWS role
+ * connection or an access key pair; there is no fallback to the AI worker's
+ * AWS identity. On an edit, `hasStoredKey` means the pair is already saved and
+ * blank fields keep it (see `hasStoredAwsKeys`).
  */
 export function modelProfileFormCanSave(
   form: ModelProfileFormState,
@@ -63,10 +82,17 @@ export function modelProfileFormCanSave(
 ): boolean {
   if (form.name.trim() === '' || form.model.trim() === '') return false;
   if (form.provider !== 'bedrock') return true;
+  if (form.awsSignIn === 'role') return form.connectionId !== '';
   const keyId = form.awsAccessKeyId.trim() !== '';
   const secret = form.awsSecretAccessKey.trim() !== '';
   return keyId === secret && (keyId || hasStoredKey);
 }
+
+/** Whether blank key fields would keep a stored key: the profile has a
+ *  credential of its own, not a pointer at a shared role connection. Switching
+ *  a role-backed model to access keys has no stored pair to keep. */
+export const hasStoredAwsKeys = (profile: ModelProfile): boolean =>
+  profile.has_credential && profile.credential?.type !== 'aws_role';
 
 /**
  * Build the request body shared by create and update. A Bedrock profile
@@ -90,8 +116,9 @@ export function composeModelProfileBody(
   { collections = false }: { collections?: boolean } = {},
 ): ModelProfileCreate {
   const isBedrock = form.provider === 'bedrock';
+  const viaRole = isBedrock && form.awsSignIn === 'role';
   const awsCredential =
-    isBedrock && form.awsAccessKeyId.trim()
+    isBedrock && !viaRole && form.awsAccessKeyId.trim()
       ? {
           aws_access_key_id: form.awsAccessKeyId.trim(),
           aws_secret_access_key: form.awsSecretAccessKey.trim(),
@@ -112,11 +139,15 @@ export function composeModelProfileBody(
         ? { base_url: form.baseUrl.trim() }
         : {},
     ...(collections ? { collection_ids: form.collectionIds } : {}),
-    ...(awsCredential
-      ? { aws_credential: awsCredential }
-      : form.apiKey.trim()
-        ? { api_key: form.apiKey.trim() }
-        : {}),
+    ...(viaRole
+      ? form.connectionId
+        ? { connection_id: form.connectionId }
+        : {}
+      : awsCredential
+        ? { aws_credential: awsCredential }
+        : form.apiKey.trim()
+          ? { api_key: form.apiKey.trim() }
+          : {}),
   };
 }
 
@@ -124,6 +155,7 @@ export function composeModelProfileBody(
  * the stored key is kept unless the user retypes one. */
 export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfileFormState {
   const params = profile.params ?? {};
+  const role = profile.credential?.type === 'aws_role' ? profile.credential : null;
   return {
     name: profile.name,
     provider: profile.provider,
@@ -132,11 +164,137 @@ export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfile
     apiKey: '',
     baseUrl: typeof params.base_url === 'string' ? params.base_url : '',
     region: typeof params.aws_region_name === 'string' ? params.aws_region_name : '',
+    // A Bedrock model already on keys stays on keys; anything else opens on
+    // the recommended role.
+    awsSignIn: !role && profile.provider === 'bedrock' && profile.has_credential ? 'keys' : 'role',
+    connectionId: role?.id ?? '',
     awsAccessKeyId: '',
     awsSecretAccessKey: '',
     awsSessionToken: '',
     collectionIds: profile.collection_ids ?? [],
   };
+}
+
+/* "Create new" leaves the page, so what has been typed is parked in
+   sessionStorage under the page's path and picked up when the credential pages
+   send the person back with `?connection=`. Secrets are never parked: the
+   person comes back to the role path, which needs none. */
+const draftKey = (path: string) => `tamtree:model-draft:${path}`;
+
+export function stashModelDraft(path: string, form: ModelProfileFormState): void {
+  const parked: ModelProfileFormState = {
+    ...form,
+    apiKey: '',
+    awsAccessKeyId: '',
+    awsSecretAccessKey: '',
+    awsSessionToken: '',
+  };
+  try {
+    sessionStorage.setItem(draftKey(path), JSON.stringify(parked));
+  } catch {
+    // Storage blocked: coming back starts from the saved record instead.
+  }
+}
+
+export function takeModelDraft(path: string): ModelProfileFormState | null {
+  try {
+    const raw = sessionStorage.getItem(draftKey(path));
+    sessionStorage.removeItem(draftKey(path));
+    return raw ? { ...EMPTY_MODEL_PROFILE_FORM, ...(JSON.parse(raw) as object) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The form as it is when a new role connection comes back to it. */
+export const withReturnedConnection = (
+  form: ModelProfileFormState,
+  connectionId: string,
+): ModelProfileFormState => ({ ...form, provider: 'bedrock', awsSignIn: 'role', connectionId });
+
+/**
+ * The AWS role connection a Bedrock model signs in through. It is shared:
+ * other models and Cloud Function steps may use the same role, so the hint
+ * says so and links to the connection, where its setup lives.
+ *
+ * "Create new" goes to the credential form with the type and purpose preset
+ * and comes back here afterwards (`returnTo`). Without a page to return to —
+ * the create drawer — it opens in a new tab instead, and the list refreshes
+ * when the person comes back to this one.
+ */
+function AwsRoleConnectionField({
+  formId,
+  form,
+  onChange,
+  returnTo,
+}: {
+  formId: string;
+  form: ModelProfileFormState;
+  onChange: (form: ModelProfileFormState) => void;
+  returnTo?: string;
+}) {
+  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const roles = (credentials.data?.items ?? []).filter((item) => item.type === 'aws_role');
+  const chosen = roles.find((item) => item.id === form.connectionId);
+  const create = new URLSearchParams({ type: 'aws_role', purpose: 'bedrock' });
+  if (returnTo) create.set('return_to', returnTo);
+
+  return (
+    <Field
+      htmlFor={`${formId}-aws-role`}
+      label="AWS role connection"
+      className="sm:col-span-2"
+      hint={
+        <>
+          {chosen && (
+            <>
+              Shared: everything using{' '}
+              <Link
+                to={`/credentials/${chosen.id}/edit?purpose=bedrock`}
+                className="font-semibold text-brand hover:underline"
+              >
+                {chosen.name}
+              </Link>{' '}
+              signs in to AWS the same way.{' '}
+            </>
+          )}
+          <Link
+            to={`/credentials/new?${create.toString()}`}
+            className="font-semibold text-brand hover:underline"
+            {...(returnTo
+              ? { onClick: () => stashModelDraft(returnTo, form) }
+              : { target: '_blank', rel: 'noopener noreferrer' })}
+          >
+            Create new AWS role connection
+          </Link>
+        </>
+      }
+    >
+      <Select
+        value={form.connectionId || undefined}
+        onValueChange={(value) => onChange({ ...form, connectionId: value })}
+      >
+        <SelectTrigger id={`${formId}-aws-role`}>
+          <SelectValue
+            placeholder={
+              credentials.isLoading
+                ? 'Loading…'
+                : roles.length === 0
+                  ? 'No AWS role connections yet'
+                  : 'Choose a connection'
+            }
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {roles.map((role) => (
+            <SelectItem key={role.id} value={role.id}>
+              {role.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
 }
 
 /**
@@ -229,6 +387,7 @@ export function ModelProfileFields({
   error,
   editingName,
   showCollections = false,
+  returnTo,
 }: {
   formId: string;
   form: ModelProfileFormState;
@@ -243,6 +402,10 @@ export function ModelProfileFields({
    *  to a working model — it tells you afterwards that the model is in no
    *  collection, rather than asking a question you have no context for yet. */
   showCollections?: boolean;
+  /** This page's path, which "Create new AWS role connection" returns to with
+   *  the new connection chosen. Unset in the drawer, which has no page of its
+   *  own to come back to. */
+  returnTo?: string;
 }) {
   const provider = providerFor(form.provider);
   const isBedrock = form.provider === 'bedrock';
@@ -353,43 +516,77 @@ export function ModelProfileFields({
           </Field>
         ) : isBedrock ? (
           <>
-            <Field htmlFor={`${formId}-aws-key`} label="AWS access key ID">
-              {(field) => (
-                <Input
-                  {...field}
-                  placeholder="AKIA…"
-                  value={form.awsAccessKeyId}
-                  onChange={(event) => onChange({ ...form, awsAccessKeyId: event.target.value })}
-                />
-              )}
-            </Field>
-            <Field htmlFor={`${formId}-aws-secret`} label="AWS secret access key">
-              {(field) => (
-                <Input
-                  {...field}
-                  type="password"
-                  placeholder="Paste the secret access key"
-                  value={form.awsSecretAccessKey}
-                  onChange={(event) => onChange({ ...form, awsSecretAccessKey: event.target.value })}
-                />
-              )}
-            </Field>
-            <Field htmlFor={`${formId}-aws-token`} label="AWS session token (optional)">
-              {(field) => (
-                <Input
-                  {...field}
-                  type="password"
-                  placeholder="For temporary credentials"
-                  value={form.awsSessionToken}
-                  onChange={(event) => onChange({ ...form, awsSessionToken: event.target.value })}
-                />
-              )}
-            </Field>
+            <RadioGroup<AwsSignIn>
+              legend="Sign in to AWS with"
+              className="sm:col-span-2"
+              value={form.awsSignIn}
+              onChange={(value) => onChange({ ...form, awsSignIn: value })}
+              options={[
+                {
+                  value: 'role',
+                  name: 'AWS role (recommended)',
+                  description:
+                    'Tamtree assumes a role in your account. No keys are stored, and one role serves every model.',
+                },
+                {
+                  value: 'keys',
+                  name: 'Access keys',
+                  description: 'An IAM user’s access key, stored encrypted with this model.',
+                },
+              ]}
+            />
+            {form.awsSignIn === 'role' ? (
+              <AwsRoleConnectionField
+                formId={formId}
+                form={form}
+                onChange={onChange}
+                returnTo={returnTo}
+              />
+            ) : (
+              <>
+                <Field htmlFor={`${formId}-aws-key`} label="AWS access key ID">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      placeholder="AKIA…"
+                      value={form.awsAccessKeyId}
+                      onChange={(event) => onChange({ ...form, awsAccessKeyId: event.target.value })}
+                    />
+                  )}
+                </Field>
+                <Field htmlFor={`${formId}-aws-secret`} label="AWS secret access key">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      type="password"
+                      placeholder="Paste the secret access key"
+                      value={form.awsSecretAccessKey}
+                      onChange={(event) => onChange({ ...form, awsSecretAccessKey: event.target.value })}
+                    />
+                  )}
+                </Field>
+                <Field htmlFor={`${formId}-aws-token`} label="AWS session token (optional)">
+                  {(field) => (
+                    <Input
+                      {...field}
+                      type="password"
+                      placeholder="For temporary credentials"
+                      value={form.awsSessionToken}
+                      onChange={(event) => onChange({ ...form, awsSessionToken: event.target.value })}
+                    />
+                  )}
+                </Field>
+              </>
+            )}
             <Field htmlFor={`${formId}-region`} label="AWS region (optional)">
               {(field) => (
                 <Input
                   {...field}
-                  placeholder="us-east-1 if left blank"
+                  placeholder={
+                    form.awsSignIn === 'role'
+                      ? 'The connection’s region if left blank'
+                      : 'us-east-1 if left blank'
+                  }
                   value={form.region}
                   onChange={(event) => onChange({ ...form, region: event.target.value })}
                 />
@@ -420,9 +617,18 @@ export function ModelProfileFields({
       </div>
       {isBedrock && (
         <p className="mt-3 text-xs text-ink-3">
-          Bedrock runs on your own AWS account: enter an access key from an IAM user that may call{' '}
-          <code>bedrock:InvokeModel</code> (stored encrypted). Enable model access for the model in
-          your Bedrock console first.
+          {form.awsSignIn === 'role' ? (
+            <>
+              Bedrock runs on your own AWS account, through a role that may call{' '}
+              <code>bedrock:InvokeModel</code>. The connection’s setup creates it.
+            </>
+          ) : (
+            <>
+              Bedrock runs on your own AWS account: enter an access key from an IAM user that may
+              call <code>bedrock:InvokeModel</code> (stored encrypted).
+            </>
+          )}{' '}
+          Enable model access for the model in your Bedrock console first.
         </p>
       )}
       {error && <p className="mt-3 text-sm text-danger-ink">{error}</p>}

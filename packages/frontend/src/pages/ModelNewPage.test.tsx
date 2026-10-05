@@ -14,10 +14,22 @@ function body(payload: unknown, status = 200) {
   });
 }
 
+const ROLE_CONNECTION = {
+  id: 'cred-role',
+  name: 'Prod AWS role',
+  type: 'aws_role',
+  has_secret: true,
+  created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-10-01T00:00:00Z',
+};
+
 function stubApi() {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST' && String(input) === '/api/models') {
       return Promise.resolve(body({ id: 'm-new', name: 'Fast drafts' }, 201));
+    }
+    if (String(input) === '/api/credentials') {
+      return Promise.resolve(body({ items: [ROLE_CONNECTION] }));
     }
     return Promise.resolve(body({ items: [] }));
   });
@@ -26,20 +38,22 @@ function stubApi() {
 }
 
 function LocationProbe() {
-  return <span data-testid="location">{useLocation().pathname}</span>;
+  const location = useLocation();
+  return <span data-testid="location">{location.pathname + location.search}</span>;
 }
 
-function mount() {
+function mount(entry = '/models/new') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/models/new']}>
+        <MemoryRouter initialEntries={[entry]}>
           <HeaderHarness>
             <LocationProbe />
             <Routes>
               <Route path="/models/new" element={<ModelNewPage />} />
               <Route path="/models/:id" element={<p>Detail page</p>} />
+              <Route path="/credentials/new" element={<p>New credential</p>} />
             </Routes>
           </HeaderHarness>
         </MemoryRouter>
@@ -67,7 +81,10 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 describe('ModelNewPage', () => {
   it('renders exactly one <h1>', () => {
@@ -113,6 +130,7 @@ describe('ModelNewPage', () => {
 
     fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
     fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Access keys/ }));
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock Claude' } });
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
@@ -135,6 +153,7 @@ describe('ModelNewPage', () => {
 
     fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
     fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Access keys/ }));
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock BYO' } });
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
@@ -164,6 +183,65 @@ describe('ModelNewPage', () => {
       },
     });
     expect(posted.api_key).toBeUndefined();
+  });
+
+  it('signs a Bedrock model in through an AWS role connection by default', async () => {
+    const fetchMock = stubApi();
+    mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+    expect(screen.getByRole('radio', { name: /AWS role/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByLabelText('AWS access key ID')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock via role' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
+    // A role path with no connection chosen has nothing to sign in with.
+    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.pointerDown(screen.getByLabelText('AWS role connection'), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'Prod AWS role' }));
+    // Shared, and says so, linking to the connection's setup.
+    expect(screen.getByRole('link', { name: 'Prod AWS role' })).toHaveAttribute(
+      'href',
+      '/credentials/cred-role/edit?purpose=bedrock',
+    );
+    fireEvent.click(addButton());
+
+    const posted = await postBody(fetchMock);
+    expect(posted.connection_id).toBe('cred-role');
+    expect(posted.aws_credential).toBeUndefined();
+    expect(posted.api_key).toBeUndefined();
+  });
+
+  it('parks the form on "Create new" and picks it up with the new connection', async () => {
+    stubApi();
+    const first = mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Parked' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
+    const create = screen.getByRole('link', { name: 'Create new AWS role connection' });
+    expect(create).toHaveAttribute(
+      'href',
+      '/credentials/new?type=aws_role&purpose=bedrock&return_to=%2Fmodels%2Fnew',
+    );
+    fireEvent.click(create);
+    expect(await screen.findByText('New credential')).toBeTruthy();
+    first.unmount();
+
+    mount('/models/new?connection=cred-role');
+    expect(((await screen.findByLabelText('Name')) as HTMLInputElement).value).toBe('Parked');
+    expect((screen.getByLabelText('Model') as HTMLInputElement).value).toBe('anthropic.claude');
+    expect(await screen.findByRole('link', { name: 'Prod AWS role' })).toBeTruthy();
+    expect((addButton() as HTMLButtonElement).disabled).toBe(false);
+    await vi.waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/models/new'),
+    );
   });
 
   it('creates an OpenRouter profile with a key and a vendor/model id', async () => {

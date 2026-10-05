@@ -18,7 +18,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Cpu } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import {
   Button,
@@ -36,18 +36,32 @@ import {
   ModelProfileFields,
   composeModelProfileBody,
   modelProfileFormCanSave,
+  takeModelDraft,
+  withReturnedConnection,
 } from '../components/create/ModelProfileFields';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { createModelProfile, type ModelProfile } from '../lib/models';
 import { ModelRailEmpty } from './ModelRail';
 
 const FORM_ID = 'model-new-form';
+const PATH = '/models/new';
 
 export function ModelNewPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [form, setForm] = useState(EMPTY_MODEL_PROFILE_FORM);
+  /* Back from "Create new AWS role connection" with `?connection=`: pick up
+     what was typed before leaving, with the new connection chosen. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const returned = searchParams.get('connection');
+  const [form, setForm] = useState(() =>
+    returned
+      ? withReturnedConnection(takeModelDraft(PATH) ?? EMPTY_MODEL_PROFILE_FORM, returned)
+      : EMPTY_MODEL_PROFILE_FORM,
+  );
+  useEffect(() => {
+    if (returned) setSearchParams({}, { replace: true });
+  }, [returned, setSearchParams]);
 
   const create = useMutation({
     mutationFn: () => createModelProfile(composeModelProfileBody(form, { collections: true })),
@@ -116,6 +130,7 @@ export function ModelNewPage() {
                   onChange={setForm}
                   onSubmit={() => create.mutate()}
                   showCollections
+                  returnTo={PATH}
                   error={
                     create.isError
                       ? create.error instanceof Error

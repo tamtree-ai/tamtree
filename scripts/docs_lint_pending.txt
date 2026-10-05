@@ -1,4 +1,0 @@
-# Pages not yet rewritten to docs/contributing/ship-it/writing-docs.md.
-# scripts/docs_lint.py reports their failures as warnings, not errors.
-# Remove a page from this list in the same commit that rewrites it; when the
-# list is empty, delete this file.

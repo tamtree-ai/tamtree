@@ -23,9 +23,11 @@ line only. adr/ (immutable), architecture.md (normative spec), reference/
 (generated) and the deployment review (a dated record, verified at one commit)
 are out of scope.
 
-Pages listed in scripts/docs_lint_pending.txt have not been rewritten yet:
-their failures print as warnings until they are, and each rewrite removes its
-page from that file. Usage: `python scripts/docs_lint.py [--all-warnings]`.
+scripts/docs_lint_pending.txt is optional. During a large rewrite, list the
+pages not yet rewritten there, one path per line under docs/: their failures
+print as warnings until they are, and each rewrite removes its page from the
+file. Delete the file when it is empty; with no file, every page is checked.
+Usage: `python scripts/docs_lint.py [--all-warnings]`.
 """
 
 from __future__ import annotations

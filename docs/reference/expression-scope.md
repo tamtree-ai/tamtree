@@ -3,7 +3,7 @@
 
 # Expression scope
 
-What a `{{ }}` expression can see and do, generated from the evaluator's own allowlists. Expressions never touch `eval`/`exec` or raw builtins: names resolve only to the `$` namespaces and the functions below.
+What a `{{ }}` expression can read and call, generated from the evaluator's own allowlists. Expressions never use `eval`, `exec` or Python's built-in functions: a name can only be one of the `$` namespaces or one of the functions below.
 
 ## Namespaces
 

@@ -39,7 +39,7 @@ from tamtree_ai.models import (
     FAKE_PROVIDER,
     MissingCredentialError,
     ModelProfile,
-    bedrock_region,
+    bedrock_call_params,
     build_router,
     missing_credential,
 )
@@ -118,11 +118,7 @@ class LiteLlmReranker:
                 top_n=top_n,
                 **({"api_key": resolved.api_key} if resolved.api_key else {}),
                 **resolved.credential_params,
-                **(
-                    {"aws_region_name": bedrock_region(resolved)}
-                    if resolved.provider == "bedrock"
-                    else {}
-                ),
+                **(bedrock_call_params(resolved) if resolved.provider == "bedrock" else {}),
             )
             results = _rerank_results(response)
         except Exception:

@@ -4,8 +4,13 @@
  * workflow-generated assets (everything `Save Asset` persists). One table, one
  * API, one page — provenance is derived, not a second system.
  *
- * Library grid (image thumbs, audio/video players, icon fallback) with a table
- * toggle, and filters by kind / source / tag / name / date. Viewer role is
+ * The library's unit is the *output*: everything one run saved, grouped by the
+ * server (`GET /api/assets/groups`) so a run's files never straddle two pages.
+ * A run of six files used to be six unrelated cards — a video, its subtitles,
+ * transcript, manifest, cover and thumbnail — and a library of 27 runs read as
+ * 97 tiles, most of them a grey file glyph. `Group by: Files` is the old flat
+ * list, for when the file *is* what you are looking for. Filters (kind /
+ * source / tag / name / date) narrow the files before grouping. Viewer role is
  * read-only — the UI never offers an action the authz matrix (§P9.3) would
  * reject.
  *
@@ -22,18 +27,22 @@ import { Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Table, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
-import { formatTimestamp } from '../lib/format';
+import { contentsSummary } from '../lib/asset-groups';
+import { formatTimestamp, relativeTime } from '../lib/format';
+import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
 import { useSession } from '../lib/session';
 import {
   assetKindLabel,
   assetSourceLabel,
   formatBytes,
+  listAssetGroups,
   listAssets,
   ASSET_KINDS,
   type Asset,
+  type AssetGroup,
   type AssetFilters,
   type AssetSource,
 } from '../lib/assets';
@@ -50,6 +59,33 @@ interface FilterState {
 }
 
 const EMPTY_FILTERS: FilterState = { kind: '', source: '', tags: '', q: '', after: '', before: '' };
+
+type GroupBy = 'output' | 'file';
+
+const GROUP_BY_OPTIONS = [
+  { value: 'output', label: 'Outputs' },
+  { value: 'file', label: 'Files' },
+];
+
+const GROUP_BY_KEY = 'tamtree.assets.groupBy';
+
+/** Guarded both ways, like `useListView`: a blocked `localStorage` throws, and
+ *  a remembered preference is worth less than a page that renders. */
+function readGroupBy(): GroupBy {
+  try {
+    return localStorage.getItem(GROUP_BY_KEY) === 'file' ? 'file' : 'output';
+  } catch {
+    return 'output';
+  }
+}
+
+function writeGroupBy(value: GroupBy): void {
+  try {
+    localStorage.setItem(GROUP_BY_KEY, value);
+  } catch {
+    // storage unavailable: the choice still applies for this page view
+  }
+}
 
 function toQuery(filters: FilterState, offset: number): AssetFilters {
   const tag = filters.tags
@@ -77,21 +113,40 @@ export function AssetsPage() {
   const [offset, setOffset] = useState(0);
   const [view, setView] = useListView('assets');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [groupBy, setGroupByState] = useState<GroupBy>(readGroupBy);
+  const grouped = groupBy === 'output';
 
   const query = useMemo(() => toQuery(filters, offset), [filters, offset]);
   const assets = useQuery({
     queryKey: ['assets', query],
     queryFn: () => listAssets(query),
+    enabled: !grouped,
   });
+  const groups = useQuery({
+    queryKey: ['asset-groups', query],
+    queryFn: () => listAssetGroups(query),
+    enabled: grouped,
+  });
+  const active = grouped ? groups : assets;
 
-  // Reset paging whenever a filter changes; keep the selection only if it's
-  // still in the current page.
+  // Every narrowing control resets paging.
   const patchFilter = (patch: Partial<FilterState>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
     setOffset(0);
   };
 
+  const setGroupBy = (value: GroupBy) => {
+    writeGroupBy(value);
+    setGroupByState(value);
+    setOffset(0);
+  };
+
   const items = assets.data?.items ?? [];
+  const groupItems = groups.data?.items ?? [];
+  const total = groups.data?.total ?? 0;
+  const pageCount = pageCountOf(total, PAGE_SIZE);
+  const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
+  const shown = grouped ? groupItems.length : items.length;
 
   /** Only what the revealed row holds — the search box is on the toolbar. */
   const activeFilters = [filters.kind, filters.source, filters.tags, filters.after, filters.before]
@@ -107,7 +162,7 @@ export function AssetsPage() {
         sticky
         title="Assets"
         lede="Your workspace’s library of images, audio, video, and brand files."
-        docs="user-guide/agents-and-ai/agents"
+        docs="user-guide/runs/assets"
         actions={
           canWrite && (
             <Button
@@ -132,17 +187,19 @@ export function AssetsPage() {
           setFilters(EMPTY_FILTERS);
           setOffset(0);
         }}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
       />
 
-      {assets.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
-      {assets.isError && (
+      {active.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
+      {active.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your assets — refresh to try again.
         </p>
       )}
 
-      {assets.data &&
-        items.length === 0 &&
+      {active.data &&
+        shown === 0 &&
         /* The page had one empty state for both cases, so "your search matched
            nothing" and "you have no assets" offered the same advice — upload
            your first file — which is wrong advice for the first. */
@@ -188,7 +245,30 @@ export function AssetsPage() {
           />
         ))}
 
-      {items.length > 0 &&
+      {grouped && groupItems.length > 0 && (
+        <>
+          {view === 'cards' ? (
+            <CardGrid className="mt-6" minWidth="16rem">
+              {groupItems.map((group) => (
+                <OutputCard key={group.key} group={group} />
+              ))}
+            </CardGrid>
+          ) : (
+            <OutputTable groups={groupItems} />
+          )}
+          <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
+            <Pagination
+              page={page}
+              pageCount={pageCount}
+              onPageChange={(next) => setOffset((next - 1) * PAGE_SIZE)}
+              total={total}
+              pageSize={PAGE_SIZE}
+            />
+          </div>
+        </>
+      )}
+
+      {!grouped && items.length > 0 &&
         (view === 'cards' ? (
           <div className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
             {items.map((asset) => (
@@ -199,7 +279,7 @@ export function AssetsPage() {
           <AssetTable items={items} />
         ))}
 
-      {items.length > 0 && (
+      {!grouped && items.length > 0 && (
         <div className="mt-6 flex items-center justify-between">
           <span className="text-xs text-ink-3">
             Showing {offset + 1}–{offset + items.length}
@@ -243,6 +323,8 @@ function FilterBar({
   onToggleOpen,
   activeCount,
   onClear,
+  groupBy,
+  onGroupBy,
 }: {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
@@ -252,6 +334,8 @@ function FilterBar({
   onToggleOpen: () => void;
   activeCount: number;
   onClear: () => void;
+  groupBy: GroupBy;
+  onGroupBy: (value: GroupBy) => void;
 }) {
   return (
     <>
@@ -277,6 +361,15 @@ function FilterBar({
               options={CARD_TABLE_VIEW_OPTIONS}
               withLabels
               aria-label="Assets view"
+            />
+            {/* Where Sort sits on other listings: an ordering choice, never a
+                filter, so it can never cause an empty result. */}
+            <FilterChip
+              label={`Group by: ${groupBy === 'output' ? 'Outputs' : 'Files'}`}
+              options={GROUP_BY_OPTIONS}
+              selected={groupBy}
+              defaultValue="output"
+              onSelect={(value) => onGroupBy(value === 'file' ? 'file' : 'output')}
             />
           </>
         }
@@ -397,5 +490,102 @@ function AssetTable({ items }: { items: Asset[] }) {
         ))}
       </tbody>
     </Table>
+  );
+}
+
+/** Where an output came from, in words: its workflow, or that someone uploaded it. */
+function provenance(group: AssetGroup): string {
+  if (group.flow_name) return group.flow_name;
+  return group.run_id ? 'Workflow output' : 'Uploaded';
+}
+
+/**
+ * One output. A run's files open the output page; a lone file (an upload, or a
+ * run that saved one thing) opens the asset itself — there is nothing to
+ * group, so a stop in between would only be a click.
+ */
+function OutputCard({ group }: { group: AssetGroup }) {
+  const single = group.items.length === 1 ? group.items[0] : null;
+  const to = single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`;
+  const visual = group.cover ?? single;
+  return (
+    <EntityCard
+      to={to}
+      cover={
+        <div className="flex h-36 items-center justify-center overflow-hidden bg-surface-2">
+          {visual && <AssetPreview asset={visual} compact />}
+        </div>
+      }
+      title={<span title={group.title}>{group.title}</span>}
+      description={provenance(group)}
+      chips={
+        single ? undefined : (
+          <>
+            {contentsSummary(group.items).map((entry) => (
+              <CountChip key={entry.role} count={entry.count} label={entry.label} />
+            ))}
+          </>
+        )
+      }
+      footer={
+        <>
+          <span className="tabular-nums">
+            {single
+              ? `${assetKindLabel(single.kind)} · ${formatBytes(single.size_bytes)}`
+              : `${group.items.length} files · ${formatBytes(group.size_bytes)}`}
+          </span>
+          <span className="ml-auto shrink-0" title={formatTimestamp(group.created_at)}>
+            {relativeTime(group.created_at)}
+          </span>
+        </>
+      }
+    />
+  );
+}
+
+function OutputTable({ groups }: { groups: AssetGroup[] }) {
+  return (
+    <TableFrame className="mt-6" label="Outputs">
+      <Table>
+        <thead>
+          <Tr>
+            <Th>Name</Th>
+            <Th>From</Th>
+            <Th>Contents</Th>
+            <Th numeric>Size</Th>
+            <Th>Added</Th>
+          </Tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => {
+            const single = group.items.length === 1 ? group.items[0] : null;
+            return (
+              <Tr key={group.key}>
+                <TdTitle className="max-w-[18rem] truncate" title={group.title}>
+                  <Link
+                    to={single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`}
+                    className="hover:underline"
+                  >
+                    {group.title}
+                  </Link>
+                </TdTitle>
+                <Td className="text-ink-2">{provenance(group)}</Td>
+                <Td className="text-ink-2">
+                  {single
+                    ? assetKindLabel(single.kind)
+                    : contentsSummary(group.items)
+                        .map((entry) => `${entry.count} ${entry.label}`)
+                        .join(', ')}
+                </Td>
+                <Td numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
+                <Td className="text-ink-2" title={formatTimestamp(group.created_at)}>
+                  {relativeTime(group.created_at)}
+                </Td>
+              </Tr>
+            );
+          })}
+        </tbody>
+      </Table>
+    </TableFrame>
   );
 }

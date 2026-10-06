@@ -12,7 +12,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Asset } from '../lib/assets';
+import type { Asset, AssetGroup } from '../lib/assets';
 import { AssetsPage } from './AssetsPage';
 
 const asset = (overrides: Partial<Asset>): Asset => ({
@@ -30,7 +30,21 @@ const asset = (overrides: Partial<Asset>): Asset => ({
   ...overrides,
 });
 
-function stubApi(assets: Asset[], role = 'editor') {
+/** Each asset as a group of one — what the server returns for uploads. */
+const singles = (assets: Asset[]): AssetGroup[] =>
+  assets.map((a) => ({
+    key: a.id,
+    run_id: a.created_by_run_id,
+    flow_id: null,
+    flow_name: null,
+    title: a.name,
+    created_at: a.created_at,
+    size_bytes: a.size_bytes,
+    cover: a.mime_type.startsWith('image/') ? a : null,
+    items: [a],
+  }));
+
+function stubApi(assets: Asset[], role = 'editor', groups: AssetGroup[] = singles(assets)) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -56,6 +70,7 @@ function stubApi(assets: Asset[], role = 'editor') {
       return json(asset({ name: 'renamed.png' }));
     if (url.includes('/api/assets') && method === 'DELETE')
       return Promise.resolve(new Response(null, { status: 204 }));
+    if (url.includes('/api/assets/groups')) return json({ items: groups, total: groups.length });
     if (url.includes('/api/assets')) return json({ items: assets });
     return json({ items: assets });
   });
@@ -76,6 +91,7 @@ function mount() {
         <Routes>
           <Route path="/assets" element={<AssetsPage />} />
           <Route path="/assets/new" element={<p>Upload page</p>} />
+          <Route path="/assets/outputs/:runId" element={<p>Output page</p>} />
           <Route path="/assets/:id" element={<p>Detail page</p>} />
         </Routes>
       </MemoryRouter>
@@ -83,7 +99,31 @@ function mount() {
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+const RUN = '01980000-0000-7000-8000-0000000000aa';
+const skit = (name: string, mime_type: string, kind: string, id: string) =>
+  asset({ id, name, mime_type, kind, source: 'generated', created_by_run_id: RUN, metadata: {} });
+const skitFiles = [
+  skit('The Plant.cover.png', 'image/png', 'image', 's1'),
+  skit('The Plant.mp4', 'video/mp4', 'video', 's2'),
+  skit('The Plant.srt', 'application/x-subrip', 'other', 's3'),
+  skit('The Plant.thumbnail.png', 'image/png', 'image', 's4'),
+];
+const skitGroup: AssetGroup = {
+  key: RUN,
+  run_id: RUN,
+  flow_id: 'f1',
+  flow_name: 'Stick skits',
+  title: 'The Plant',
+  created_at: '2026-07-08T10:00:00',
+  size_bytes: 4 * 4096,
+  cover: skitFiles[0],
+  items: skitFiles,
+};
 
 describe('AssetsPage', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
@@ -185,4 +225,51 @@ describe('AssetsPage', () => {
     expect(within(screen.getByRole('table')).getByText('Uploaded')).toBeTruthy();
   });
 
+  /* The library's unit is the output: a run's six files used to be six
+     unrelated cards. */
+  it('shows a run as one output card, with its workflow and what it holds', async () => {
+    stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    const card = await screen.findByRole('link', { name: /The Plant/ });
+    expect(screen.getByText('Stick skits')).toBeTruthy();
+    expect(screen.getByText('1 video')).toBeTruthy();
+    expect(screen.getByText('2 images')).toBeTruthy();
+    expect(screen.getByText('1 subtitle track')).toBeTruthy();
+    expect(screen.queryByText('The Plant.srt')).toBeNull();
+    fireEvent.click(card);
+    expect(await screen.findByText('Output page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe(`/assets/outputs/${RUN}`);
+  });
+
+  it('asks the server for groups by default and the flat list under Group by: Files', async () => {
+    const fetchMock = stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    await screen.findByRole('link', { name: /The Plant/ });
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/assets/groups'))).toBe(true);
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Group by: Outputs/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Files' }));
+    expect(await screen.findByText('The Plant.srt')).toBeTruthy();
+    expect(localStorage.getItem('tamtree.assets.groupBy')).toBe('file');
+  });
+
+  it('remembers Group by across a remount', async () => {
+    localStorage.setItem('tamtree.assets.groupBy', 'file');
+    stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    expect(await screen.findByText('The Plant.srt')).toBeTruthy();
+  });
+
+  it('lists outputs in the table view with their workflow and contents', async () => {
+    stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    await screen.findByRole('link', { name: /The Plant/ });
+    fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('Stick skits')).toBeTruthy();
+    expect(within(table).getByText('1 video, 2 images, 1 subtitle track')).toBeTruthy();
+  });
 });

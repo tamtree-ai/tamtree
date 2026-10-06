@@ -20,6 +20,7 @@ import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentNewPage } from './pages/AgentNewPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AssetDetailPage } from './pages/AssetDetailPage';
+import { AssetOutputPage } from './pages/AssetOutputPage';
 import { AssetNewPage } from './pages/AssetNewPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
@@ -130,6 +131,7 @@ export function App() {
           <Route path="/assets" element={<AssetsPage />} />
           {/* Before `:id`, or `new` matches the detail route as an id. */}
           <Route path="/assets/new" element={<AssetNewPage />} />
+          <Route path="/assets/outputs/:runId" element={<AssetOutputPage />} />
           <Route path="/assets/:id" element={<AssetDetailPage />} />
           <Route path="/memories" element={<MemoriesPage />} />
           <Route path="/evals" element={<EvalsPage />} />

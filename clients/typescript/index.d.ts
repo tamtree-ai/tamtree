@@ -1545,6 +1545,41 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * AssetGroupOut
+         * @description One output in the library — every asset a run saved, or one upload.
+         *     `key` is the run id, else the lone asset's id; `cover` is the asset that
+         *     pictures the output (an image, else a video), if any.
+         */
+        AssetGroupOut: {
+            cover: components["schemas"]["AssetOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Flow Id */
+            flow_id: string | null;
+            /** Flow Name */
+            flow_name: string | null;
+            /** Items */
+            items: components["schemas"]["AssetOut"][];
+            /** Key */
+            key: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Title */
+            title: string;
+        };
+        /** AssetGroupPage */
+        AssetGroupPage: {
+            /** Items */
+            items: components["schemas"]["AssetGroupOut"][];
+            /** Total */
+            total: number;
+        };
         /** AssetOut */
         AssetOut: {
             /** Content Hash */

@@ -455,7 +455,7 @@ async def test_groups_bundle_a_runs_files_newest_first(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     ws = await _workspace_of(api)
-    older = await _seed_flow_run(admin_engine, ws, "Stick skits")
+    older = await _seed_flow_run(admin_engine, ws, "Reader skits")
     newer = await _seed_flow_run(admin_engine, ws, "Stick skits")
     for name, mime in [
         ("The Plant.mp4", "video/mp4"),

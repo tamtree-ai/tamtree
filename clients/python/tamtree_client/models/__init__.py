@@ -33,6 +33,8 @@ from .approval_out import ApprovalOut
 from .approval_out_metadata_type_0 import ApprovalOutMetadataType0
 from .approval_out_pending_tool_type_0 import ApprovalOutPendingToolType0
 from .approval_page import ApprovalPage
+from .asset_group_out import AssetGroupOut
+from .asset_group_page import AssetGroupPage
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
@@ -608,6 +610,8 @@ __all__ = (
     "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
+    "AssetGroupOut",
+    "AssetGroupPage",
     "AssetOut",
     "AssetOutMetadata",
     "AssetOutSource",

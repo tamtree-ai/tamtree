@@ -102,6 +102,27 @@ class AssetPage(BaseModel):
     items: list[AssetOut]
 
 
+class AssetGroupOut(BaseModel):
+    """One output in the library — every asset a run saved, or one upload.
+    `key` is the run id, else the lone asset's id; `cover` is the asset that
+    pictures the output (an image, else a video), if any."""
+
+    key: str
+    run_id: str | None
+    flow_id: str | None
+    flow_name: str | None
+    title: str
+    created_at: datetime
+    size_bytes: int
+    cover: AssetOut | None
+    items: list[AssetOut]
+
+
+class AssetGroupPage(BaseModel):
+    items: list[AssetGroupOut]
+    total: int
+
+
 class AssetPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
     metadata: dict[str, Any] | None = None
@@ -242,13 +263,58 @@ async def list_assets(
     q: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    run_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AssetPage:
     if kind is not None and kind not in assets_service.ASSET_KINDS:
         raise ApiError(422, "validation_error", f"unknown kind {kind!r}")
+    if run_id is not None:
+        _uuid_or_422(run_id, "run_id")
     async with _tx(deps, ctx.workspace_id) as conn:
         records = await assets_service.list_assets(
+            conn,
+            ctx.workspace_id,
+            kind=kind,
+            source=source,
+            tags=tag,
+            name_query=q,
+            created_after=created_after,
+            created_before=created_before,
+            run_id=run_id,
+            limit=limit,
+            offset=offset,
+        )
+    return AssetPage(items=[_out(r) for r in records])
+
+
+def _uuid_or_422(value: str, field: str) -> None:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        raise ApiError(422, "validation_error", f"{field} must be a UUID") from None
+
+
+@assets_router.get("/groups")
+async def list_asset_groups(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    kind: str | None = None,
+    source: Literal["uploaded", "generated"] | None = None,
+    tag: Annotated[list[str] | None, Query()] = None,
+    q: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 24,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AssetGroupPage:
+    """The library as outputs: assets grouped by the run that saved them (an
+    upload is a group of one), newest first, paged by group. Same filters as
+    the flat list; they narrow the files before grouping."""
+    if kind is not None and kind not in assets_service.ASSET_KINDS:
+        raise ApiError(422, "validation_error", f"unknown kind {kind!r}")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        groups, total = await assets_service.list_asset_groups(
             conn,
             ctx.workspace_id,
             kind=kind,
@@ -260,7 +326,23 @@ async def list_assets(
             limit=limit,
             offset=offset,
         )
-    return AssetPage(items=[_out(r) for r in records])
+    return AssetGroupPage(
+        items=[
+            AssetGroupOut(
+                key=group.key,
+                run_id=group.run_id,
+                flow_id=group.flow_id,
+                flow_name=group.flow_name,
+                title=group.title,
+                created_at=group.created_at,
+                size_bytes=group.size_bytes,
+                cover=_out(group.cover) if group.cover else None,
+                items=[_out(r) for r in group.items],
+            )
+            for group in groups
+        ],
+        total=total,
+    )
 
 
 @assets_router.get("/{asset_id}")

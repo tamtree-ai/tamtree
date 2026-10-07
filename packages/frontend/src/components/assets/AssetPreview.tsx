@@ -80,6 +80,9 @@ export function AssetPreview({
           data-testid="asset-snippet"
           className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-3 text-left font-mono text-xs leading-snug text-ink-2"
         >
+          {/* Holds the badge's corner, so the first line wraps around it
+              rather than running underneath. */}
+          {badge && <span aria-hidden className="float-right ml-2 h-5 w-11" />}
           {lines.join('\n')}
         </pre>
         {badge && (

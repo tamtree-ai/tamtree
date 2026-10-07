@@ -72,7 +72,7 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
-from tamtree_engine.assets import DbAssetStore, live_asset_keys
+from tamtree_engine.assets import DbAssetStore, finished_run_ids, live_asset_keys
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
@@ -151,6 +151,7 @@ from tamtree_engine.stores import (
     gc_orphan_objects,
     nested_trigger_input_key,
     run_options_key,
+    run_scratch_key,
     step_output_key,
     trigger_input_key,
 )
@@ -848,8 +849,9 @@ class PipelineActivities:
         `WorkspaceObjectStore`). TTL-based, never reference-traced: see
         `gc_orphan_objects` in `stores.py` for why the TTL alone is safe.
 
-        AD1.1: the same pass drops asset bytes whose row is gone, checked
-        against the DB per workspace. A worker with no DB handle skips that."""
+        AD1.1: the same pass drops asset bytes whose row is gone, and (AD2.3)
+        run-scoped scratch of runs finished more than the TTL ago, both checked
+        against the DB per workspace. A worker with no DB handle skips those."""
         asset_db = self._ctx.asset_db
         counts = await gc_orphan_objects(
             self._store(),
@@ -859,8 +861,15 @@ class PipelineActivities:
             live_asset_keys=(
                 functools.partial(live_asset_keys, asset_db) if asset_db is not None else None
             ),
+            finished_run_ids=(
+                functools.partial(finished_run_ids, asset_db) if asset_db is not None else None
+            ),
         )
-        return BinaryGcResult(deleted=counts.binaries, assets_deleted=counts.assets)
+        return BinaryGcResult(
+            deleted=counts.binaries,
+            assets_deleted=counts.assets,
+            run_binaries_deleted=counts.run_binaries,
+        )
 
     @activity.defn
     @run_error_boundary
@@ -3696,7 +3705,8 @@ class _NodeExecutionContext:
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
         binary_id = str(uuid7())
-        key = f"ws/{self.workspace_id}/binary/{binary_id}"
+        # AD2.1: under the run's folder, so a parked run keeps its scratch.
+        key = run_scratch_key(self.workspace_id, self.run_id, binary_id)
         await self._store.put_bytes(key, data)
         return BinaryRef(
             id=binary_id,

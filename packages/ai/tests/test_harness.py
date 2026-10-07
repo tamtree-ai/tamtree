@@ -1393,7 +1393,7 @@ class _NullRuntime:
 
 async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> None:
     """P14 T6: a tool that writes binary through the passed `binary_store`
-    lands its bytes under `ws/{ws}/binary/…` and the resulting ref is
+    lands its bytes under `ws/{ws}/runs/{run}/binary/…` (AD2.1) and the ref is
     collected into the segment's shared `binary_sink` (refs only, §6.2)."""
     from tamtree_ai.harness import _TurnClock, runtime_tool
     from tamtree_plugin_sdk.items import BinaryRef
@@ -1434,7 +1434,7 @@ async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> Non
 
     assert list(sink) == ["tc-1:poster"]
     ref = sink["tc-1:poster"]
-    assert ref.storage_key.startswith("ws/ws-1/binary/")
+    assert ref.storage_key.startswith("ws/ws-1/runs/run-9/binary/")
     assert ref.mime_type == "image/png"
     assert store.blobs[ref.storage_key] == b"PNGDATA"
 

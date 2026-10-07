@@ -732,20 +732,22 @@ class _TurnClock:
 class _CrewBinaryPutter:
     """P14 T6 `BinaryPutter`: the workspace-bound binary-write handle a
     `ToolRuntime` gets during a crew segment. Mints keys under this run's
-    `ws/{workspace_id}/binary/…` prefix (so writes are inherently
-    tenant-scoped) — the same body as the engine's
+    `ws/{workspace_id}/runs/{run_id}/binary/…` folder (AD2.1; writes are
+    inherently tenant-scoped) — the same body as the engine's
     `_NodeExecutionContext.put_binary`. Cross-tenant *reads* of a forged
     ref are still rejected at dereference by the T1 `WorkspaceObjectStore`."""
 
-    def __init__(self, store: "ObjectStore", workspace_id: str) -> None:
+    def __init__(self, store: "ObjectStore", workspace_id: str, run_id: str) -> None:
         self._store = store
         self._workspace_id = workspace_id
+        self._run_id = run_id
 
     async def put_binary(
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
         binary_id = str(uuid7())
-        key = f"ws/{self._workspace_id}/binary/{binary_id}"
+        # mirrors `tamtree_engine.stores.run_scratch_key`
+        key = f"ws/{self._workspace_id}/runs/{self._run_id}/binary/{binary_id}"
         await self._store.put_bytes(key, data)
         return BinaryRef(
             id=binary_id,
@@ -781,7 +783,7 @@ def runtime_tool(
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> str:
         binary_store = (
-            _CrewBinaryPutter(object_store, workspace_id) if object_store is not None else None
+            _CrewBinaryPutter(object_store, workspace_id, run_id) if object_store is not None else None
         )
         # P14 F2: the `binary_store` kwarg (contracts 1.2.0) is additive at
         # load time but not at call time — a third-party ToolRuntime still on

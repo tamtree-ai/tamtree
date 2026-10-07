@@ -25,7 +25,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.models import RunInput
-from tamtree_engine.stores import LiveAssetKeys
+from tamtree_engine.stores import FinishedRunIds, LiveAssetKeys, run_scratch_key
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
@@ -370,6 +370,75 @@ async def test_gc_never_touches_assets_without_a_lookup() -> None:
 
     assert counts.assets == 0
     assert await store.get_bytes("ws/w1/assets/a1/content") == b"x"
+
+
+def _finished(runs: dict[str, set[str]], calls: list[str] | None = None) -> FinishedRunIds:
+    """A `finished_run_ids` stand-in: `runs` maps a workspace to the run ids
+    that finished long enough ago (or have no row)."""
+
+    async def lookup(workspace_id: str, run_ids: Sequence[str], before: datetime) -> set[str]:
+        if calls is not None:
+            calls.append(workspace_id)
+        return set(run_ids) & runs.get(workspace_id, set())
+
+    return lookup
+
+
+async def test_gc_sweeps_run_scratch_only_once_its_run_has_finished() -> None:
+    """AD2.3: run-scoped scratch goes once its run is long finished. A run
+    still parked keeps its scratch however old it is — the bug D5 (a) fixes."""
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    old = now - timedelta(days=90)
+    done = run_scratch_key("w1", "run-done", "b1")
+    parked = run_scratch_key("w1", "run-parked", "b2")
+    young = run_scratch_key("w1", "run-done", "b3")
+    output = "ws/w1/runs/run-done/steps/n1/output.json"
+    for key in (done, parked, young):
+        await store.put_bytes(key, b"x")
+    await store.put_json(output, {"main": []})
+    for key in (done, parked, output):
+        store.set_mtime(key, old)
+    calls: list[str] = []
+
+    counts = await gc_orphan_objects(
+        store,
+        now=now,
+        ttl=timedelta(days=30),
+        finished_run_ids=_finished({"w1": {"run-done"}}, calls),
+    )
+
+    assert counts.run_binaries == 1
+    assert await store.get_bytes(done) is None
+    assert await store.get_bytes(parked) == b"x"  # parked 90 days: kept
+    assert await store.get_bytes(young) == b"x"  # finished run, object inside the TTL
+    assert await store.get_json(output) == {"main": []}  # only `binary/` leaves
+    assert calls == ["w1"]
+
+
+async def test_gc_never_touches_run_scratch_without_a_lookup() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    key = run_scratch_key("w1", "r1", "b1")
+    await store.put_bytes(key, b"x")
+    store.set_mtime(key, now - timedelta(days=400))
+
+    counts = await gc_orphan_objects(store, now=now, ttl=timedelta(days=30))
+
+    assert counts.run_binaries == 0
+    assert await store.get_bytes(key) == b"x"
+
+
+async def test_run_scratch_key_passes_the_tenant_fence() -> None:
+    """AD2.2: the run-scoped layout is readable through `WorkspaceObjectStore`
+    like the global one, and still fenced to its own workspace."""
+    ws, inner = _ws_store("w1")
+    key = run_scratch_key("w1", "r1", "b1")
+    await ws.put_bytes(key, b"x")
+    assert await ws.get_bytes(key) == b"x"
+    await inner.put_bytes(run_scratch_key("w2", "r1", "b1"), b"y")
+    with pytest.raises(ObjectStoreTenantError):
+        await ws.get_bytes(run_scratch_key("w2", "r1", "b1"))
 
 
 async def test_ws_store_iter_keys_and_delete_are_tenant_guarded() -> None:

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ __all__ = [
     "content_key",
     "create_asset",
     "detect_kind",
+    "finished_run_ids",
     "get_asset",
     "list_assets",
     "live_asset_keys",
@@ -379,6 +381,49 @@ async def live_asset_keys(
             {"keys": list(storage_keys)},
         )
         return {row.storage_key for row in rows}
+
+
+async def finished_run_ids(
+    connect: AssetTxFactory,
+    workspace_id: str,
+    run_ids: Sequence[str],
+    finished_before: datetime,
+) -> set[str]:
+    """AD2.3: which of `run_ids` may lose their run-scoped scratch — finished
+    (succeeded, failed, cancelled) before `finished_before`, or with no row at
+    all (a run removed without its folder). A queued, running or parked run is
+    never returned, however old. Read under `workspace_id`'s RLS, like
+    `live_asset_keys`; ids that are not uuids are left alone."""
+    ids = [run_id for run_id in run_ids if _is_uuid(run_id)]
+    if not ids:
+        return set()
+    async with connect() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        rows = await conn.execute(
+            text(
+                "SELECT id::text AS id, status::text AS status, completed_at, created_at"
+                " FROM runs WHERE id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": ids},
+        )
+        present: dict[str, bool] = {}
+        for row in rows:
+            ended = row.completed_at or row.created_at
+            present[row.id] = row.status in _FINISHED_RUN_STATES and ended < finished_before
+    return {run_id for run_id in ids if present.get(run_id, True)}
+
+
+_FINISHED_RUN_STATES = frozenset({"succeeded", "failed", "cancelled"})
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _to_info(record: AssetRecord) -> AssetInfo:

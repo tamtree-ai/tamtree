@@ -1645,6 +1645,7 @@ class BinaryGcResult(BaseModel):
 
     deleted: int = 0
     assets_deleted: int = 0
+    run_binaries_deleted: int = 0  # AD2.3: `ws/{ws}/runs/{run}/binary/{id}` of finished runs
 
 
 # -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------

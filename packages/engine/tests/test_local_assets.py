@@ -95,6 +95,10 @@ async def test_local_run_saves_loads_and_lists_assets(client: Client) -> None:
     result = await run_flow_locally(client, definition, registry=registry)
 
     assert result.output.status == "succeeded"  # no "asset store is not configured"
+    # AD2.1: the scratch a step mints lives under its run's folder, and the next
+    # activity (Save Asset) still dereferences it across the boundary.
+    minted = result.node_outputs["gen"]["main"][0]["binary"]["data"]["storage_key"]
+    assert "/runs/" in minted and "/binary/" in minted
     # Save produced exactly one asset (fresh, not a dedupe hit).
     saved = result.node_outputs["save"]["main"]
     assert len(saved) == 1

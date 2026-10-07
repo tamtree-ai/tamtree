@@ -244,7 +244,7 @@ async def _usage_summary(deps: V1Deps, workspace_id: str) -> UsageSummaryOut:
             await conn.execute(
                 text(
                     "SELECT COALESCE(SUM(size_bytes), 0) AS b,"
-                    " COALESCE(SUM(size_bytes) FILTER (WHERE deleted_at IS NOT NULL), 0) AS t"
+                    " COALESCE(SUM(size_bytes) FILTER (WHERE deleted_at IS NOT NULL), 0) AS trash"
                     " FROM assets WHERE workspace_id = :ws"
                 ),
                 {"ws": workspace_id},
@@ -260,7 +260,7 @@ async def _usage_summary(deps: V1Deps, workspace_id: str) -> UsageSummaryOut:
         cost_estimated=totals.cost_estimated,
         unpriced_calls=int(totals.unpriced_calls),
         storage_bytes=int(storage.b),
-        storage_trash_bytes=int(storage.t),
+        storage_trash_bytes=int(storage.trash),
         budget=budget,
     )
 

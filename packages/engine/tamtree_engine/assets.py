@@ -479,10 +479,13 @@ KEEP_TAG = "keep"
 
 # What retention moves to the trash (AD4.1, D8): live run outputs not used
 # since `:cutoff`, never uploads, never `keep`-tagged. Binds `:cutoff` and
-# `:keep`; shared by the sweep and the server's preview so the two agree.
+# `:keep`; shared by the sweep and the server's preview so the two agree. The
+# COALESCE matters: a file with no tags makes the keep test NULL, and NOT NULL
+# would leave it out.
 RETENTION_CANDIDATES = (
     f"{LIVE} AND created_by_run_id IS NOT NULL AND last_used_at < :cutoff"
-    " AND NOT (jsonb_typeof(metadata -> 'tags') = 'array' AND metadata -> 'tags' ? :keep)"
+    " AND NOT COALESCE(jsonb_typeof(metadata -> 'tags') = 'array'"
+    " AND metadata -> 'tags' ? :keep, false)"
 )
 
 
@@ -534,7 +537,7 @@ async def sweep_asset_trash(
                     text(
                         "UPDATE assets SET deleted_at = :now WHERE id IN ("
                         f" SELECT id FROM assets WHERE {RETENTION_CANDIDATES}"
-                        " ORDER BY last_used_at LIMIT :limit)"
+                        " ORDER BY last_used_at LIMIT :limit) RETURNING id"
                     ),
                     {
                         "now": now,
@@ -543,7 +546,7 @@ async def sweep_asset_trash(
                         "limit": max_per_workspace,
                     },
                 )
-                trashed += moved.rowcount or 0
+                trashed += len(moved.all())
             keys = [
                 row.storage_key
                 for row in await conn.execute(

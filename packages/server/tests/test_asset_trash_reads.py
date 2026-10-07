@@ -21,7 +21,8 @@ _FILES = [
     "server/tamtree_server/privacy_api.py",
 ]
 _READ = re.compile(r"\bFROM assets\b|\bJOIN assets\b|\bUPDATE assets\b")
-_MARKERS = ("deleted_at", "LIVE", "{where}", "trash-aware:")
+# `RETENTION_CANDIDATES` embeds `LIVE`.
+_MARKERS = ("deleted_at", "LIVE", "{where}", "trash-aware:", "RETENTION_CANDIDATES")
 # How many lines around a match may carry the marker: a statement is split
 # over several string literals.
 _WINDOW = 4

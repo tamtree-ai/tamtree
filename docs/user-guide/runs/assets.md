@@ -25,5 +25,7 @@ To see every file separately, set **Group by** to **Files**.
 ## Finding a file
 
 - **Search** matches file names.
-- **Filters** narrows by kind, source (uploaded or generated), tags and date added. In the Outputs view, filters narrow the files first, so an output shows only its matching files.
-- **Cards** and **Table** switch between the picture grid and a denser list.
+- The **kind chips** under the search box show how many files of each kind the library holds; click one to see only that kind. The **tag chips** beside them work the same way, and picking several tags shows files that carry all of them.
+- **Filters** narrows by tags, date added and, once anything has been uploaded, source (uploaded or generated). In the Outputs view, filters narrow the files first, so an output shows only its matching files.
+- **Cards** and **Table** switch between the picture grid and a denser list. Both are split under date headings: Today, Yesterday, This week, This month, then by month.
+- Text files such as subtitles, transcripts and JSON show their first few lines on the card, and every file that is not a picture shows its type, such as **SRT** or **JSON**.

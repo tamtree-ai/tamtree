@@ -12,7 +12,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Asset, AssetGroup } from '../lib/assets';
+import type { Asset, AssetFacets, AssetGroup } from '../lib/assets';
 import { AssetsPage } from './AssetsPage';
 
 const asset = (overrides: Partial<Asset>): Asset => ({
@@ -44,7 +44,31 @@ const singles = (assets: Asset[]): AssetGroup[] =>
     items: [a],
   }));
 
-function stubApi(assets: Asset[], role = 'editor', groups: AssetGroup[] = singles(assets)) {
+/** What the server would count for `assets`, unfiltered. */
+const facetsOf = (assets: Asset[]): AssetFacets => {
+  const tally = (values: string[]) =>
+    [...new Set(values)].map((value) => ({
+      value,
+      count: values.filter((v) => v === value).length,
+    }));
+  return {
+    kinds: tally(assets.map((a) => a.kind)),
+    sources: {
+      uploaded: assets.filter((a) => a.source === 'uploaded').length,
+      generated: assets.filter((a) => a.source === 'generated').length,
+    },
+    tags: tally(assets.flatMap((a) => (a.metadata.tags as string[] | undefined) ?? [])),
+  };
+};
+
+const SUBTITLES = '1\n00:00:01,000 --> 00:00:02,000\nHello from the plant.\n';
+
+function stubApi(
+  assets: Asset[],
+  role = 'editor',
+  groups: AssetGroup[] = singles(assets),
+  facets: AssetFacets = facetsOf(assets),
+) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -55,6 +79,8 @@ function stubApi(assets: Asset[], role = 'editor', groups: AssetGroup[] = single
           headers: { 'Content-Type': 'application/json' },
         }),
       );
+    if (url.includes('/api/assets/facets')) return json(facets);
+    if (url.endsWith('/content')) return Promise.resolve(new Response(SUBTITLES));
     if (url.endsWith('/api/auth/me')) {
       return json({
         id: 'u1',
@@ -172,17 +198,19 @@ describe('AssetsPage', () => {
     const fetchMock = stubApi([asset({})]);
     mount();
     await screen.findByText('logo.png');
-    // Kind is behind the Filters disclosure now — five filters across the full
-    // width of the page, four of them usually untouched, is what it is for.
-    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'audio' } });
+    // Kind is a chip row in view now, not a select behind Filters — and it
+    // offers only the kinds the library holds.
+    expect(screen.queryByRole('button', { name: 'Audio 0' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Logo 1' }));
 
     const call = await vi.waitFor(() => {
-      const hit = fetchMock.mock.calls.find(([u]) => String(u).includes('kind=audio'));
+      const hit = fetchMock.mock.calls.find(([u]) => String(u).includes('kind=logo'));
       if (!hit) throw new Error('no filtered request yet');
       return hit;
     });
-    expect(String(call[0])).toContain('kind=audio');
+    expect(String(call[0])).toContain('kind=logo');
+    // The picked chip stays, so it can be put back.
+    expect(screen.getByRole('button', { name: 'Logo 1' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   /* A card is a link now, not a button that reveals a panel — so the asset it
@@ -276,5 +304,67 @@ describe('AssetsPage', () => {
     const table = screen.getByRole('table');
     expect(within(table).getByText('Stick skits')).toBeTruthy();
     expect(within(table).getByText('1 video, 2 images, 1 subtitle track')).toBeTruthy();
+  });
+
+  it('counts the library by kind and tag, and toggles a tag into the query', async () => {
+    const fetchMock = stubApi([
+      asset({}),
+      asset({ id: 'a2', name: 'hero.png', kind: 'image', metadata: { tags: ['brand', 'hero'] } }),
+    ]);
+    mount();
+    await screen.findByText('logo.png');
+    expect(screen.getByRole('button', { name: 'All 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Image 1' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '#hero 1' }));
+    await vi.waitFor(() => {
+      if (!fetchMock.mock.calls.some(([u]) => String(u).includes('groups?tag=hero'))) {
+        throw new Error('no tagged request yet');
+      }
+    });
+    expect(screen.getByRole('button', { name: '#hero 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('hides Source until something has been uploaded', async () => {
+    stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    await screen.findByRole('link', { name: /The Plant/ });
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    expect(screen.queryByLabelText('Source')).toBeNull();
+  });
+
+  it('offers Source once an upload exists', async () => {
+    stubApi([asset({})]);
+    mount();
+    await screen.findByText('logo.png');
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    expect(screen.getByLabelText('Source')).toBeTruthy();
+  });
+
+  it('heads each run of outputs with its date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 8, 18, 0));
+    try {
+      stubApi([
+        asset({}),
+        asset({ id: 'a2', name: 'old.png', created_at: '2026-05-02T10:00:00' }),
+      ]);
+      mount();
+      await screen.findByText('logo.png');
+      expect(screen.getByRole('heading', { level: 2, name: 'Today' })).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 2, name: 'May' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
+      expect(within(screen.getByRole('table')).getByText('Today')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows what a text file says instead of a glyph', async () => {
+    localStorage.setItem('tamtree.assets.groupBy', 'file');
+    stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    const snippet = await screen.findByTestId('asset-snippet');
+    expect(snippet.textContent).toBe('Hello from the plant.');
+    expect(screen.getByText('SRT')).toBeTruthy();
   });
 });

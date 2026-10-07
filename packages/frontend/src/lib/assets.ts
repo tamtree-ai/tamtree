@@ -102,6 +102,27 @@ export function listAssetGroups(filters: AssetFilters = {}) {
   return api<{ items: AssetGroup[]; total: number }>(`/api/assets/groups${qs ? `?${qs}` : ''}`);
 }
 
+
+export interface FacetCount {
+  value: string;
+  count: number;
+}
+
+/** File counts per filter value (`GET /api/assets/facets`). Each dimension is
+ *  counted under every other filter but not its own, so picking a kind leaves
+ *  the other kinds counted; `tags` is the top tags under all filters. */
+export interface AssetFacets {
+  kinds: FacetCount[];
+  sources: Record<AssetSource, number>;
+  tags: FacetCount[];
+}
+
+export function getAssetFacets(filters: AssetFilters = {}) {
+  // Counts are over the whole filtered library, not one page of it.
+  const qs = filterParams({ ...filters, limit: undefined, offset: undefined, run_id: undefined }).toString();
+  return api<AssetFacets>(`/api/assets/facets${qs ? `?${qs}` : ''}`);
+}
+
 export const getAsset = (id: string) => api<Asset>(`/api/assets/${id}`);
 
 export interface AssetUploadFields {

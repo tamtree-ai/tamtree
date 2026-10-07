@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { contentsSummary, fileBadge, fileRole, outputTitle, primaryAsset } from './asset-groups';
+import {
+  contentsSummary,
+  dateSection,
+  fileBadge,
+  fileRole,
+  isTextPreviewable,
+  outputTitle,
+  primaryAsset,
+  sectionByDate,
+  snippetLines,
+} from './asset-groups';
 
 const file = (name: string, mime_type: string, kind = 'other') => ({ name, mime_type, kind });
 
@@ -88,5 +98,73 @@ describe('outputTitle', () => {
 
   it('is a lone file\'s own name', () => {
     expect(outputTitle(named('brand.png'), 'Skits')).toBe('brand.png');
+  });
+});
+
+describe('isTextPreviewable', () => {
+  const sized = (name: string, mime_type: string, size_bytes = 100) => ({ name, mime_type, size_bytes });
+  it.each([
+    [sized('Skit.txt', 'text/plain'), true],
+    [sized('Skit.manifest.json', 'application/json'), true],
+    [sized('Skit.srt', 'application/x-subrip'), true],
+    [sized('Skit.vtt', 'application/octet-stream'), true],
+    [sized('Skit.mp4', 'video/mp4'), false],
+    [sized('big.txt', 'text/plain', 64 * 1024 + 1), false],
+  ])('%o → %s', (asset, expected) => {
+    expect(isTextPreviewable(asset)).toBe(expected);
+  });
+});
+
+describe('snippetLines', () => {
+  it('keeps the first lines of plain text, dropping trailing blanks', () => {
+    expect(snippetLines('a\nb\n\nc\nd\ne\nf\ng', 'x.txt')).toEqual(['a', 'b', '', 'c', 'd', 'e']);
+    expect(snippetLines('one\r\ntwo\n\n', 'x.txt')).toEqual(['one', 'two']);
+  });
+
+  it('reads subtitles as what is said, not cue numbers and timings', () => {
+    const srt = '1\n00:00:01,000 --> 00:00:02,000\nHello there.\n\n2\n00:00:03,000 --> 00:00:04,000\nHi.\n';
+    expect(snippetLines(srt, 'Skit.srt')).toEqual(['Hello there.', 'Hi.']);
+    expect(snippetLines('WEBVTT\n\n00:01.000 --> 00:02.000\nHey', 'Skit.vtt')).toEqual(['Hey']);
+  });
+});
+
+describe('dateSection', () => {
+  // A Wednesday, so Monday the 5th is still this week.
+  const now = new Date(2026, 9, 7, 15, 0);
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).toISOString();
+  it.each([
+    [at(2026, 9, 7, 1), 'Today'],
+    [at(2026, 9, 6), 'Yesterday'],
+    [at(2026, 9, 5), 'This week'],
+    [at(2026, 9, 2), 'This month'],
+    [at(2026, 8, 30), 'September'],
+    [at(2025, 11, 31), 'December 2025'],
+  ])('%s → %s', (iso, label) => {
+    expect(dateSection(iso, now)).toBe(label);
+  });
+
+  it('puts yesterday ahead of this week when yesterday was last week', () => {
+    const monday = new Date(2026, 9, 5, 9);
+    expect(dateSection(at(2026, 9, 4), monday)).toBe('Yesterday');
+    expect(dateSection(at(2026, 9, 3), monday)).toBe('This month');
+  });
+});
+
+describe('sectionByDate', () => {
+  it('cuts a newest-first list into runs that share a heading', () => {
+    const now = new Date(2026, 9, 7, 15, 0);
+    const items = [
+      { id: 'a', at: new Date(2026, 9, 7, 9).toISOString() },
+      { id: 'b', at: new Date(2026, 9, 7, 8).toISOString() },
+      { id: 'c', at: new Date(2026, 9, 6, 9).toISOString() },
+      { id: 'd', at: new Date(2026, 7, 1, 9).toISOString() },
+    ];
+    expect(
+      sectionByDate(items, (item) => item.at, now).map((s) => [s.label, s.items.map((i) => i.id)]),
+    ).toEqual([
+      ['Today', ['a', 'b']],
+      ['Yesterday', ['c']],
+      ['August', ['d']],
+    ]);
   });
 });

@@ -154,7 +154,7 @@ export function AssetOutputPage() {
                       key={item.id}
                       icon={
                         <span className="flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-surface-2">
-                          <AssetPreview asset={item} compact />
+                          <AssetPreview asset={item} variant="icon" />
                         </span>
                       }
                       title={

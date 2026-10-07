@@ -22,14 +22,14 @@
  * and `/assets/:id`.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
-import { contentsSummary } from '../lib/asset-groups';
+import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
@@ -38,10 +38,11 @@ import {
   assetKindLabel,
   assetSourceLabel,
   formatBytes,
+  getAssetFacets,
   listAssetGroups,
   listAssets,
-  ASSET_KINDS,
   type Asset,
+  type AssetFacets,
   type AssetGroup,
   type AssetFilters,
   type AssetSource,
@@ -87,11 +88,15 @@ function writeGroupBy(value: GroupBy): void {
   }
 }
 
-function toQuery(filters: FilterState, offset: number): AssetFilters {
-  const tag = filters.tags
+function tagList(tags: string): string[] {
+  return tags
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean);
+}
+
+function toQuery(filters: FilterState, offset: number): AssetFilters {
+  const tag = tagList(filters.tags);
   return {
     kind: filters.kind || undefined,
     source: filters.source || undefined,
@@ -128,6 +133,15 @@ export function AssetsPage() {
     enabled: grouped,
   });
   const active = grouped ? groups : assets;
+  // Paging never changes a count, so the facets are keyed off page one.
+  const facetQuery = useMemo(() => toQuery(filters, 0), [filters]);
+  const facets = useQuery({
+    queryKey: ['asset-facets', facetQuery],
+    queryFn: () => getAssetFacets(facetQuery),
+    // The chips are the control being pressed: they must not vanish while the
+    // counts for the new filter load.
+    placeholderData: keepPreviousData,
+  });
 
   // Every narrowing control resets paging.
   const patchFilter = (patch: Partial<FilterState>) => {
@@ -148,9 +162,12 @@ export function AssetsPage() {
   const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
   const shown = grouped ? groupItems.length : items.length;
 
-  /** Only what the revealed row holds — the search box is on the toolbar. */
-  const activeFilters = [filters.kind, filters.source, filters.tags, filters.after, filters.before]
-    .filter(Boolean).length;
+  /** Only what the revealed row holds — the search box is on the toolbar and
+   *  the kind chips are on screen beneath it. */
+  const activeFilters = [filters.source, filters.tags, filters.after, filters.before].filter(
+    Boolean,
+  ).length;
+  const narrowed = activeFilters > 0 || Boolean(filters.q) || Boolean(filters.kind);
 
   return (
     /* Plain `LIST_PAGE_FRAME` again. The page used to be a flex row with its own
@@ -189,7 +206,20 @@ export function AssetsPage() {
         }}
         groupBy={groupBy}
         onGroupBy={setGroupBy}
+        showSource={
+          Boolean(filters.source) || facets.isError || (facets.data?.sources.uploaded ?? 0) > 0
+        }
       />
+
+      {facets.data && (
+        <FacetChips
+          facets={facets.data}
+          kind={filters.kind}
+          tags={tagList(filters.tags)}
+          onKind={(kind) => patchFilter({ kind })}
+          onTags={(tags) => patchFilter({ tags: tags.join(', ') })}
+        />
+      )}
 
       {active.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
       {active.isError && (
@@ -203,7 +233,7 @@ export function AssetsPage() {
         /* The page had one empty state for both cases, so "your search matched
            nothing" and "you have no assets" offered the same advice — upload
            your first file — which is wrong advice for the first. */
-        (activeFilters > 0 || filters.q ? (
+        (narrowed ? (
           <EmptyState
             className="mt-6"
             variant="results"
@@ -248,11 +278,16 @@ export function AssetsPage() {
       {grouped && groupItems.length > 0 && (
         <>
           {view === 'cards' ? (
-            <CardGrid className="mt-6" minWidth="16rem">
-              {groupItems.map((group) => (
-                <OutputCard key={group.key} group={group} />
-              ))}
-            </CardGrid>
+            sectionByDate(groupItems, (group) => group.created_at).map((section) => (
+              <section key={section.label} aria-label={section.label}>
+                <SectionHeading label={section.label} />
+                <CardGrid className="mt-3" minWidth="16rem">
+                  {section.items.map((group) => (
+                    <OutputCard key={group.key} group={group} />
+                  ))}
+                </CardGrid>
+              </section>
+            ))
           ) : (
             <OutputTable groups={groupItems} />
           )}
@@ -270,11 +305,16 @@ export function AssetsPage() {
 
       {!grouped && items.length > 0 &&
         (view === 'cards' ? (
-          <div className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
-            {items.map((asset) => (
-              <AssetCard key={asset.id} asset={asset} />
-            ))}
-          </div>
+          sectionByDate(items, (asset) => asset.created_at).map((section) => (
+            <section key={section.label} aria-label={section.label}>
+              <SectionHeading label={section.label} />
+              <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
+                {section.items.map((asset) => (
+                  <AssetCard key={asset.id} asset={asset} />
+                ))}
+              </div>
+            </section>
+          ))
         ) : (
           <AssetTable items={items} />
         ))}
@@ -325,6 +365,7 @@ function FilterBar({
   onClear,
   groupBy,
   onGroupBy,
+  showSource,
 }: {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
@@ -336,6 +377,9 @@ function FilterBar({
   onClear: () => void;
   groupBy: GroupBy;
   onGroupBy: (value: GroupBy) => void;
+  /** Source is noise in a library that is all workflow output: it appears once
+   *  something has been uploaded, or while it is the active filter. */
+  showSource: boolean;
 }) {
   return (
     <>
@@ -376,22 +420,7 @@ function FilterBar({
       />
 
       <FilterRow id="asset-filters" open={open} onClear={activeCount > 0 ? onClear : undefined}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-kind">Kind</Label>
-        <select
-          id="asset-kind"
-          className={fieldClass}
-          value={filters.kind}
-          onChange={(event) => onChange({ kind: event.target.value })}
-        >
-          <option value="">All kinds</option>
-          {ASSET_KINDS.map((kind) => (
-            <option key={kind} value={kind}>
-              {assetKindLabel(kind)}
-            </option>
-          ))}
-        </select>
-      </div>
+      {showSource && (
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="asset-source">Source</Label>
         <select
@@ -405,6 +434,7 @@ function FilterBar({
           <option value="generated">Generated</option>
         </select>
       </div>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="asset-tags">Tags</Label>
         <Input
@@ -438,6 +468,81 @@ function FilterBar({
   );
 }
 
+/**
+ * Kind and tag chips, always in view under the toolbar, each with how many
+ * files picking it would show. Kind replaced the `Kind` select that sat behind
+ * `Filters`: the one filter most people reach for was the one you had to open
+ * a disclosure to find, and it listed every kind whether or not the library
+ * held any. Kinds with no files are left out; the picked one stays even at
+ * zero, so it can be put back. Tags toggle, and combine — a file must carry
+ * every tag picked.
+ */
+function FacetChips({
+  facets,
+  kind,
+  tags,
+  onKind,
+  onTags,
+}: {
+  facets: AssetFacets;
+  kind: string;
+  tags: string[];
+  onKind: (kind: string) => void;
+  onTags: (tags: string[]) => void;
+}) {
+  const kinds = facets.kinds.filter((entry) => entry.count > 0);
+  if (kind && !kinds.some((entry) => entry.value === kind)) kinds.push({ value: kind, count: 0 });
+  const total = facets.kinds.reduce((sum, entry) => sum + entry.count, 0);
+  const tagChips = [...facets.tags];
+  for (const tag of tags) {
+    if (!tagChips.some((entry) => entry.value === tag)) tagChips.push({ value: tag, count: 0 });
+  }
+  if (kinds.length === 0 && tagChips.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <FilterChipGroup
+        aria-label="Kind"
+        items={[
+          { value: '', label: 'All', count: total },
+          ...kinds.map((entry) => ({
+            value: entry.value,
+            label: assetKindLabel(entry.value),
+            count: entry.count,
+          })),
+        ]}
+        value={kind}
+        onChange={onKind}
+      />
+      {tagChips.length > 0 && (
+        <>
+          <span aria-hidden className="h-4 w-px bg-line-2" />
+          <div aria-label="Tags" className="flex flex-wrap items-center gap-1.5">
+            {tagChips.map((entry) => {
+              const on = tags.includes(entry.value);
+              return (
+                <FilterChip
+                  key={entry.value}
+                  label={`#${entry.value}`}
+                  count={entry.count}
+                  active={on}
+                  onClick={() =>
+                    onTags(on ? tags.filter((t) => t !== entry.value) : [...tags, entry.value])
+                  }
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A date heading over a run of cards or rows (Today, Yesterday, …, August). */
+function SectionHeading({ label }: { label: string }) {
+  return <h2 className="mt-6 text-sm font-semibold text-ink">{label}</h2>;
+}
+
 /** A card is a link now, not a button that reveals a panel: the asset it opens
  *  has a URL, so middle-click and "open in new tab" work the way they do on
  *  every other listing in the product. */
@@ -448,7 +553,7 @@ function AssetCard({ asset }: { asset: Asset }) {
       className="flex flex-col overflow-hidden rounded border border-line bg-surface text-left transition hover:border-line-2"
     >
       <div className="flex h-28 items-center justify-center overflow-hidden bg-surface-2">
-        <AssetPreview asset={asset} compact />
+        <AssetPreview asset={asset} variant="card" />
       </div>
       <div className="flex flex-col gap-0.5 p-3">
         <span className="truncate text-sm font-medium text-ink" title={asset.name}>
@@ -475,7 +580,9 @@ function AssetTable({ items }: { items: Asset[] }) {
         </Tr>
       </thead>
       <tbody>
-        {items.map((asset) => (
+        {sectionByDate(items, (asset) => asset.created_at).flatMap((section) => [
+          <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+          ...section.items.map((asset) => (
           <Tr key={asset.id}>
             <TdTitle className="max-w-[18rem] truncate pr-3" title={asset.name}>
               <Link to={`/assets/${asset.id}`} className="hover:underline">
@@ -487,7 +594,8 @@ function AssetTable({ items }: { items: Asset[] }) {
             <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
             <Td className="text-ink-2">{formatTimestamp(asset.created_at)}</Td>
           </Tr>
-        ))}
+          )),
+        ])}
       </tbody>
     </Table>
   );
@@ -507,13 +615,15 @@ function provenance(group: AssetGroup): string {
 function OutputCard({ group }: { group: AssetGroup }) {
   const single = group.items.length === 1 ? group.items[0] : null;
   const to = single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`;
-  const visual = group.cover ?? single;
+  // No cover: show the file the output is about, which for a run that saved
+  // only text is the first lines of that text rather than an empty tile.
+  const visual = group.cover ?? single ?? primaryAsset(group.items) ?? null;
   return (
     <EntityCard
       to={to}
       cover={
         <div className="flex h-36 items-center justify-center overflow-hidden bg-surface-2">
-          {visual && <AssetPreview asset={visual} compact />}
+          {visual && <AssetPreview asset={visual} variant="card" />}
         </div>
       }
       title={<span title={group.title}>{group.title}</span>}
@@ -557,7 +667,9 @@ function OutputTable({ groups }: { groups: AssetGroup[] }) {
           </Tr>
         </thead>
         <tbody>
-          {groups.map((group) => {
+          {sectionByDate(groups, (group) => group.created_at).flatMap((section) => [
+            <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+            ...section.items.map((group) => {
             const single = group.items.length === 1 ? group.items[0] : null;
             return (
               <Tr key={group.key}>
@@ -583,9 +695,22 @@ function OutputTable({ groups }: { groups: AssetGroup[] }) {
                 </Td>
               </Tr>
             );
-          })}
+            }),
+          ])}
         </tbody>
       </Table>
     </TableFrame>
+  );
+}
+
+/** The table's date heading: a full-width row, so the columns stay aligned
+ *  with their headers above it. */
+function SectionRow({ label, columns }: { label: string; columns: number }) {
+  return (
+    <Tr>
+      <Td colSpan={columns} className="bg-nested font-semibold text-ink">
+        {label}
+      </Td>
+    </Tr>
   );
 }

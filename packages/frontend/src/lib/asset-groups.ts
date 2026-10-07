@@ -128,3 +128,82 @@ export function outputTitle(items: Pick<Asset, 'name'>[], flowName?: string | nu
   const trimmed = prefix.replace(/[ .\-_]+$/, '');
   return trimmed || flowName || items[0].name;
 }
+
+/** Text files small enough to open inline. A card shows a few lines of what
+ *  the file says, which reads better than a grey glyph for a transcript or a
+ *  manifest; anything past 64 KB is not worth fetching for six lines. */
+export const TEXT_PREVIEW_MAX_BYTES = 64 * 1024;
+
+export function isTextPreviewable(
+  asset: Pick<Asset, 'name' | 'mime_type' | 'size_bytes'>,
+): boolean {
+  if (asset.size_bytes > TEXT_PREVIEW_MAX_BYTES) return false;
+  const mime = asset.mime_type.toLowerCase();
+  const ext = extensionOf(asset.name);
+  return (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    ['srt', 'vtt', 'json', 'txt', 'md', 'csv'].includes(ext)
+  );
+}
+
+/** The first `max` lines worth reading. Subtitles drop their cue numbers,
+ *  timings and `WEBVTT` header, which are most of an `.srt`'s first lines and
+ *  none of what it says. */
+export function snippetLines(text: string, name: string, max = 6): string[] {
+  const subtitles = ['srt', 'vtt'].includes(extensionOf(name));
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const kept = subtitles
+    ? lines.filter((line) => {
+        const trimmed = line.trim();
+        return trimmed !== '' && !/^\d+$/.test(trimmed) && !trimmed.includes('-->') && trimmed !== 'WEBVTT';
+      })
+    : lines;
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+  return kept.slice(0, max);
+}
+
+const MONTH = new Intl.DateTimeFormat('en', { month: 'long' });
+const MONTH_YEAR = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric' });
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+/** Which date heading an item sits under: Today, Yesterday, This week (since
+ *  Monday), This month, then the month's name, with the year once it is not
+ *  this year's. Buckets only get older, so a newest-first list stays in order. */
+export function dateSection(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  const today = startOfDay(now);
+  const day = startOfDay(date);
+  const daysAgo = Math.round((today.getTime() - day.getTime()) / 86_400_000);
+  if (daysAgo <= 0) return 'Today';
+  if (daysAgo === 1) return 'Yesterday';
+  const weekStart = new Date(today);
+  weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  if (day >= weekStart) return 'This week';
+  if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
+    return 'This month';
+  }
+  return date.getFullYear() === now.getFullYear() ? MONTH.format(date) : MONTH_YEAR.format(date);
+}
+
+export interface DateSection<T> {
+  label: string;
+  items: T[];
+}
+
+/** A newest-first list cut into runs of the same `dateSection`. */
+export function sectionByDate<T>(
+  items: T[],
+  dateOf: (item: T) => string,
+  now: Date = new Date(),
+): DateSection<T>[] {
+  const sections: DateSection<T>[] = [];
+  for (const item of items) {
+    const label = dateSection(dateOf(item), now);
+    const last = sections[sections.length - 1];
+    if (last && last.label === label) last.items.push(item);
+    else sections.push({ label, items: [item] });
+  }
+  return sections;
+}

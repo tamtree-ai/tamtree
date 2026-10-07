@@ -50,6 +50,7 @@ __all__ = [
     "detect_kind",
     "get_asset",
     "list_assets",
+    "live_asset_keys",
     "resolve_asset",
 ]
 
@@ -358,6 +359,26 @@ async def list_assets(
         )
     ).all()
     return [_row_to_record(row) for row in rows]
+
+
+async def live_asset_keys(
+    connect: AssetTxFactory, workspace_id: str, storage_keys: Sequence[str]
+) -> set[str]:
+    """AD1.1: which of `storage_keys` (`ws/{ws}/assets/{id}` prefixes) still have
+    an `assets` row in `workspace_id`. The orphan sweep deletes the rest, so the
+    lookup runs under that workspace's RLS like every other engine-role read —
+    the sweep is cross-workspace, but each question it asks is not."""
+    if not storage_keys:
+        return set()
+    async with connect() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        rows = await conn.execute(
+            text("SELECT storage_key FROM assets WHERE storage_key = ANY(:keys)"),
+            {"keys": list(storage_keys)},
+        )
+        return {row.storage_key for row in rows}
 
 
 def _to_info(record: AssetRecord) -> AssetInfo:

@@ -2,6 +2,7 @@
 test-run definition path — `load_execution_plan` on a `flow_version = 0` run
 reads the snapshot from the object store, never the flow provider."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -18,11 +19,13 @@ from tamtree_engine import (
     WorkspaceObjectStore,
     draft_definition_key,
     gc_orphan_binaries,
+    gc_orphan_objects,
     nested_trigger_input_key,
     step_output_key,
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.models import RunInput
+from tamtree_engine.stores import LiveAssetKeys
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
@@ -265,6 +268,110 @@ async def test_gc_max_deletes_bounds_one_sweep() -> None:
     assert len(remaining) == 3
 
 
+def _live(rows: dict[str, set[str]], calls: list[str] | None = None) -> LiveAssetKeys:
+    """A `live_asset_keys` stand-in: `rows` maps a workspace to the asset
+    prefixes that still have a row there."""
+
+    async def lookup(workspace_id: str, storage_keys: Sequence[str]) -> set[str]:
+        if calls is not None:
+            calls.append(workspace_id)
+        return set(storage_keys) & rows.get(workspace_id, set())
+
+    return lookup
+
+
+async def test_gc_drops_asset_prefixes_with_no_row_past_the_grace() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    old = now - timedelta(days=2)
+    # a-orphan: no row, two days old → dropped (both objects under it).
+    await store.put_bytes("ws/w1/assets/a-orphan/content", b"x")
+    await store.put_json("ws/w1/assets/a-orphan/meta", {"k": 1})
+    # a-kept: has a row → kept however old.
+    await store.put_bytes("ws/w1/assets/a-kept/content", b"k")
+    # a-young: no row, but written an hour ago (a commit may be in flight).
+    await store.put_bytes("ws/w1/assets/a-young/content", b"y")
+    # The same id in another workspace has a row only there: still an orphan in w2.
+    await store.put_bytes("ws/w2/assets/a-kept/content", b"w2")
+    for key in (
+        "ws/w1/assets/a-orphan/content",
+        "ws/w1/assets/a-orphan/meta",
+        "ws/w1/assets/a-kept/content",
+        "ws/w2/assets/a-kept/content",
+    ):
+        store.set_mtime(key, old)
+    store.set_mtime("ws/w1/assets/a-young/content", now - timedelta(hours=1))
+
+    counts = await gc_orphan_objects(
+        store,
+        now=now,
+        ttl=timedelta(days=30),
+        live_asset_keys=_live({"w1": {"ws/w1/assets/a-kept"}}),
+    )
+
+    assert counts.assets == 2
+    assert counts.binaries == 0
+    assert await store.get_bytes("ws/w1/assets/a-orphan/content") is None
+    assert await store.get_json("ws/w1/assets/a-orphan/meta") is None
+    assert await store.get_bytes("ws/w2/assets/a-kept/content") is None
+    assert await store.get_bytes("ws/w1/assets/a-kept/content") == b"k"
+    assert await store.get_bytes("ws/w1/assets/a-young/content") == b"y"
+
+
+async def test_gc_asset_prefix_is_judged_by_its_newest_object() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    await store.put_bytes("ws/w1/assets/a1/content", b"x")
+    await store.put_bytes("ws/w1/assets/a1/thumb", b"t")
+    store.set_mtime("ws/w1/assets/a1/content", now - timedelta(days=2))
+    store.set_mtime("ws/w1/assets/a1/thumb", now - timedelta(minutes=5))
+
+    counts = await gc_orphan_objects(
+        store, now=now, ttl=timedelta(days=30), live_asset_keys=_live({})
+    )
+
+    assert counts.assets == 0
+    assert await store.get_bytes("ws/w1/assets/a1/content") == b"x"
+
+
+async def test_gc_one_listing_does_both_and_caps_each_kind() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    old = now - timedelta(days=40)
+    for i in range(3):
+        await store.put_bytes(f"ws/w1/binary/b{i}", b"x")
+        await store.put_bytes(f"ws/w1/assets/a{i}/content", b"x")
+        store.set_mtime(f"ws/w1/binary/b{i}", old)
+        store.set_mtime(f"ws/w1/assets/a{i}/content", old)
+    calls: list[str] = []
+
+    counts = await gc_orphan_objects(
+        store,
+        now=now,
+        ttl=timedelta(days=30),
+        max_deletes=2,
+        live_asset_keys=_live({}, calls),
+    )
+
+    # Hitting the scratch cap does not end the listing early: assets are still
+    # collected and swept, under their own cap.
+    assert counts.binaries == 2
+    assert counts.assets == 2
+    assert calls == ["w1"]  # one lookup per workspace batch
+
+
+async def test_gc_never_touches_assets_without_a_lookup() -> None:
+    store = InMemoryObjectStore()
+    now = datetime.now(UTC)
+    await store.put_bytes("ws/w1/assets/a1/content", b"x")
+    store.set_mtime("ws/w1/assets/a1/content", now - timedelta(days=400))
+
+    counts = await gc_orphan_objects(store, now=now, ttl=timedelta(days=30))
+
+    assert counts.assets == 0
+    assert await store.get_bytes("ws/w1/assets/a1/content") == b"x"
+
+
 async def test_ws_store_iter_keys_and_delete_are_tenant_guarded() -> None:
     ws, inner = _ws_store("w1")
     await inner.put_bytes("ws/w1/binary/mine", b"x")
@@ -339,6 +446,7 @@ async def test_sweep_orphan_binaries_activity() -> None:
     await store.put_bytes("ws/w1/binary/fresh", b"f")
     result = await _activities(store).sweep_orphan_binaries(BinaryGcInput(ttl_days=30.0))
     assert result.deleted == 1
+    assert result.assets_deleted == 0  # no DB handle on this worker: assets untouched
     assert await store.get_bytes("ws/w1/binary/old") is None
     assert await store.get_bytes("ws/w1/binary/fresh") == b"f"
 

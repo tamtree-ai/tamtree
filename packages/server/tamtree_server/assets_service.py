@@ -100,9 +100,10 @@ async def delete_asset(
     risked a committed row pointing at already-deleted bytes if the process
     crashed in the window. Committing the row first flips the only residual
     failure to an orphaned *object* (row gone, bytes remain) — invisible to
-    users and reclaimed by the T9 GC sweep. `DELETE … RETURNING` gets the row's
-    key in one statement (app role holds DELETE + SELECT), so the read no longer
-    precedes the delete (K4)."""
+    users and reclaimed by the daily orphan sweep (`gc_orphan_objects`, which
+    drops an `assets/{id}` prefix with no row once it is a day old).
+    `DELETE … RETURNING` gets the row's key in one statement (app role holds
+    DELETE + SELECT), so the read no longer precedes the delete (K4)."""
     row = (
         await conn.execute(
             text("DELETE FROM assets WHERE id = :id RETURNING storage_key"),

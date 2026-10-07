@@ -285,7 +285,8 @@ async def erase_end_user(
         # (`ws/{ws}/assets/{id}`) with content at `{prefix}/content`, so
         # delete_prefix clears it. Row-before-object ordering (the DELETE
         # committed above) means a failure here leaves at most an orphaned
-        # object (T9.2 GC reclaims it), never a row pointing at absent bytes.
+        # object (the daily `gc_orphan_objects` sweep reclaims it), never a row
+        # pointing at absent bytes.
         for storage_key in asset_storage_keys:
             await deps.object_store.delete_prefix(storage_key)
 

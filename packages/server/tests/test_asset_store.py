@@ -9,12 +9,15 @@ holds (one workspace never sees another's library). Lives in the server tests
 because the RLS DB fixtures (`engine_role_engine`, `admin_engine`) do.
 """
 
+import functools
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import DbAssetStore, WorkspaceObjectStore
+from tamtree_engine import DbAssetStore, WorkspaceObjectStore, gc_orphan_objects
+from tamtree_engine.assets import live_asset_keys
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_plugin_sdk import BinaryRef
 
@@ -238,3 +241,51 @@ async def test_tenant_isolation(engine_role_engine: AsyncEngine, admin_engine: A
     assert await store_b.list() == []
     # A still sees it.
     assert (await store_a.resolve(asset_id=info.id)) is not None
+
+
+async def test_live_asset_keys_is_tenant_scoped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD1.1: the orphan sweep's row check runs under the asked workspace's
+    RLS, so a row in one workspace never keeps another's bytes alive."""
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    store_a = _store(engine_role_engine, InMemoryObjectStore(), ws_a)
+    info = await store_a.save(data=b"kept", name="kept", mime_type="text/plain")
+    key = f"ws/{ws_a}/assets/{info.id}"
+    gone = f"ws/{ws_a}/assets/{uuid.uuid4()}"
+
+    assert await live_asset_keys(engine_role_engine.begin, ws_a, [key, gone]) == {key}
+    assert await live_asset_keys(engine_role_engine.begin, ws_b, [key]) == set()
+    assert await live_asset_keys(engine_role_engine.begin, ws_a, []) == set()
+
+
+async def test_orphan_sweep_drops_rowless_asset_bytes_only(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD1.3 end to end: bytes whose row was deleted are swept; a live asset's
+    bytes and a just-written orphan are kept."""
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+    live = await store.save(data=b"live", name="live", mime_type="text/plain")
+    orphan = f"ws/{ws}/assets/{uuid.uuid4()}"
+    young = f"ws/{ws}/assets/{uuid.uuid4()}"
+    await object_store.put_bytes(f"{orphan}/content", b"orphan")
+    await object_store.put_bytes(f"{young}/content", b"young")
+    now = datetime.now(UTC)
+    object_store.set_mtime(live.content_storage_key, now - timedelta(days=3))
+    object_store.set_mtime(f"{orphan}/content", now - timedelta(days=3))
+    object_store.set_mtime(f"{young}/content", now - timedelta(hours=1))
+
+    counts = await gc_orphan_objects(
+        object_store,
+        now=now,
+        ttl=timedelta(days=30),
+        live_asset_keys=functools.partial(live_asset_keys, engine_role_engine.begin),
+    )
+
+    assert counts.assets == 1
+    assert await object_store.get_bytes(f"{orphan}/content") is None
+    assert await object_store.get_bytes(f"{young}/content") == b"young"
+    assert await object_store.get_bytes(live.content_storage_key) == b"live"

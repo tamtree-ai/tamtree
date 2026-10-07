@@ -8,6 +8,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -71,7 +72,7 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
-from tamtree_engine.assets import DbAssetStore
+from tamtree_engine.assets import DbAssetStore, live_asset_keys
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
@@ -147,7 +148,7 @@ from tamtree_engine.stores import (
     SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
-    gc_orphan_binaries,
+    gc_orphan_objects,
     nested_trigger_input_key,
     run_options_key,
     step_output_key,
@@ -845,14 +846,21 @@ class PipelineActivities:
         """P14 T9.2: reclaim run-orphan `ws/{ws}/binary/{id}` scratch across all
         workspaces (a maintenance context, so the raw store — not a
         `WorkspaceObjectStore`). TTL-based, never reference-traced: see
-        `gc_orphan_binaries` in `stores.py` for why the TTL alone is safe."""
-        deleted = await gc_orphan_binaries(
+        `gc_orphan_objects` in `stores.py` for why the TTL alone is safe.
+
+        AD1.1: the same pass drops asset bytes whose row is gone, checked
+        against the DB per workspace. A worker with no DB handle skips that."""
+        asset_db = self._ctx.asset_db
+        counts = await gc_orphan_objects(
             self._store(),
             now=datetime.now(UTC),
             ttl=timedelta(days=inp.ttl_days),
             max_deletes=inp.max_deletes,
+            live_asset_keys=(
+                functools.partial(live_asset_keys, asset_db) if asset_db is not None else None
+            ),
         )
-        return BinaryGcResult(deleted=deleted)
+        return BinaryGcResult(deleted=counts.binaries, assets_deleted=counts.assets)
 
     @activity.defn
     @run_error_boundary

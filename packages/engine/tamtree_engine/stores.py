@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -1328,6 +1329,17 @@ _WORKSPACE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
+# Asks which of one workspace's asset prefixes still have an `assets` row:
+# `(workspace_id, storage_keys) -> the keys that do`. The worker binds it to the
+# engine DB role (`assets.live_asset_keys`); RLS scopes it to that workspace.
+LiveAssetKeys = Callable[[str, Sequence[str]], Awaitable[set[str]]]
+
+# An asset's bytes are written inside the transaction that inserts its row
+# (`create_asset`), so a prefix with no row may only be waiting on a commit.
+# Leave anything this young alone.
+ASSET_ORPHAN_GRACE = timedelta(hours=24)
+
+
 async def gc_orphan_binaries(
     store: "ObjectStore",
     *,
@@ -1335,7 +1347,29 @@ async def gc_orphan_binaries(
     ttl: timedelta,
     max_deletes: int | None = None,
 ) -> int:
-    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`.
+    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`. The
+    scratch-only form of `gc_orphan_objects`; returns how many it deleted."""
+    counts = await gc_orphan_objects(store, now=now, ttl=ttl, max_deletes=max_deletes)
+    return counts.binaries
+
+
+@dataclass(frozen=True)
+class OrphanGcCounts:
+    binaries: int = 0  # `ws/{ws}/binary/{id}` scratch objects deleted
+    assets: int = 0  # `ws/{ws}/assets/{id}/` prefixes with no row, deleted
+
+
+async def gc_orphan_objects(
+    store: "ObjectStore",
+    *,
+    now: datetime,
+    ttl: timedelta,
+    max_deletes: int | None = None,
+    live_asset_keys: LiveAssetKeys | None = None,
+    asset_grace: timedelta = ASSET_ORPHAN_GRACE,
+) -> OrphanGcCounts:
+    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`, and (AD1.1)
+    asset bytes whose `assets` row is gone.
 
     A `put_binary` mints `ws/{ws}/binary/{uuid7}` and forgets it; a `Save Asset`
     graduates the bytes into `ws/{ws}/assets/…` but leaves the scratch behind.
@@ -1346,21 +1380,58 @@ async def gc_orphan_binaries(
     reclaimed — bytes are refs-only in Temporal history (§6.2), so no workflow
     history holds them and the only live holders are TTL-bounded.
 
+    Asset prefixes are reference-traced instead: the row is the reference. A
+    row delete commits before its bytes are dropped (`delete_asset`, privacy
+    erase), and a failed `create_asset` commit leaves bytes with no row; either
+    way the prefix outlives its row. A prefix is deleted when its newest object
+    is older than `asset_grace` and `live_asset_keys` finds no row for it. The
+    prefixes are collected during the same listing as the scratch, so the bucket
+    is listed once. With no `live_asset_keys` (a worker with no DB) assets are
+    never touched.
+
     Operates on the raw store across all workspaces (a maintenance context), and
-    targets exactly the `binary/` leaf (`ws/{ws}/binary/{id}`) — never `assets/`
-    or `runs/`. Returns the number of objects deleted; `max_deletes` bounds one
+    targets exactly the `binary/` leaf (`ws/{ws}/binary/{id}`) and the
+    `assets/{id}` prefix — never `runs/`. `max_deletes` bounds each kind per
     sweep so a huge backlog is drained over several runs."""
     cutoff = now - ttl
-    deleted = 0
+    asset_cutoff = now - asset_grace
+    binaries = 0
+    # `ws/{ws}/assets/{id}` -> the newest mtime under it, grouped by workspace.
+    asset_prefixes: dict[str, dict[str, datetime]] = {}
     async for key, modified in store.iter_keys("ws/"):
         parts = key.split("/")
-        is_binary_leaf = len(parts) == 4 and parts[0] == "ws" and parts[2] == "binary"
-        if is_binary_leaf and modified < cutoff:
-            await store.delete(key)
-            deleted += 1
-            if max_deletes is not None and deleted >= max_deletes:
+        if len(parts) < 4 or parts[0] != "ws":
+            continue
+        if parts[2] == "binary" and len(parts) == 4:
+            if modified < cutoff and (max_deletes is None or binaries < max_deletes):
+                await store.delete(key)
+                binaries += 1
+            if live_asset_keys is None and max_deletes is not None and binaries >= max_deletes:
                 break
-    return deleted
+        elif parts[2] == "assets" and len(parts) >= 5 and live_asset_keys is not None:
+            prefix = "/".join(parts[:4])
+            seen = asset_prefixes.setdefault(parts[1], {})
+            if prefix not in seen or modified > seen[prefix]:
+                seen[prefix] = modified
+    assets = 0
+    if live_asset_keys is not None:
+        for workspace_id, prefixes in asset_prefixes.items():
+            old = [p for p, newest in prefixes.items() if newest < asset_cutoff]
+            for start in range(0, len(old), _ASSET_LOOKUP_BATCH):
+                batch = old[start : start + _ASSET_LOOKUP_BATCH]
+                live = await live_asset_keys(workspace_id, batch)
+                for prefix in batch:
+                    if prefix in live:
+                        continue
+                    if max_deletes is not None and assets >= max_deletes:
+                        return OrphanGcCounts(binaries=binaries, assets=assets)
+                    await store.delete_prefix(prefix + "/")
+                    assets += 1
+    return OrphanGcCounts(binaries=binaries, assets=assets)
+
+
+# How many asset prefixes one `live_asset_keys` call checks.
+_ASSET_LOOKUP_BATCH = 500
 
 
 class ObjectStoreTenantError(ValueError):

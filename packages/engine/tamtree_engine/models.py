@@ -1639,9 +1639,12 @@ class BinaryGcInput(BaseModel):
 
 
 class BinaryGcResult(BaseModel):
-    """How many orphan `ws/{ws}/binary/{id}` objects the sweep reclaimed."""
+    """How many orphan `ws/{ws}/binary/{id}` objects the sweep reclaimed, and
+    (AD1.1) how many `ws/{ws}/assets/{id}/` prefixes it dropped for having no
+    `assets` row."""
 
     deleted: int = 0
+    assets_deleted: int = 0
 
 
 # -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------

@@ -41,6 +41,9 @@ from tamtree_engine.stores import ObjectStore, WorkspaceObjectStore
 
 __all__ = [
     "ASSET_KINDS",
+    "ASSET_RETENTION_SETTING",
+    "KEEP_TAG",
+    "RETENTION_CANDIDATES",
     "AssetRecord",
     "AssetTxFactory",
     "DbAssetStore",
@@ -49,9 +52,6 @@ __all__ = [
     "content_key",
     "create_asset",
     "detect_kind",
-    "ASSET_RETENTION_SETTING",
-    "KEEP_TAG",
-    "RETENTION_CANDIDATES",
     "finished_run_ids",
     "get_asset",
     "list_assets",

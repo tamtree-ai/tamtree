@@ -765,7 +765,7 @@ async def test_retention_is_off_by_default_and_previews_what_it_would_trash(
             {"ids": [stale, kept]},
         )
         await conn.execute(
-            text("UPDATE assets SET metadata = '{\"tags\": [\"keep\"]}' WHERE id = :id"),
+            text('UPDATE assets SET metadata = \'{"tags": ["keep"]}\' WHERE id = :id'),
             {"id": kept},
         )
 

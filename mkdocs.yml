@@ -191,6 +191,7 @@ nav:
       - Runs and results:
           - user-guide/runs/index.md
           - Watching your workflows run: user-guide/runs/watching-runs.md
+          - Assets: user-guide/runs/assets.md
           - Stopping to ask a person: user-guide/runs/approvals.md
           - Evaluations: user-guide/runs/evals.md
           - Feedback and suggested fixes: user-guide/runs/feedback-and-proposals.md

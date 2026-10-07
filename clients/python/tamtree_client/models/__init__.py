@@ -33,6 +33,10 @@ from .approval_out import ApprovalOut
 from .approval_out_metadata_type_0 import ApprovalOutMetadataType0
 from .approval_out_pending_tool_type_0 import ApprovalOutPendingToolType0
 from .approval_page import ApprovalPage
+from .asset_facets_out import AssetFacetsOut
+from .asset_facets_out_sources import AssetFacetsOutSources
+from .asset_group_out import AssetGroupOut
+from .asset_group_page import AssetGroupPage
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
@@ -142,6 +146,7 @@ from .extension_manifest_tier import ExtensionManifestTier
 from .extension_out import ExtensionOut
 from .extension_out_capabilities_type_0 import ExtensionOutCapabilitiesType0
 from .extension_page import ExtensionPage
+from .facet_count import FacetCount
 from .feedback_create import FeedbackCreate
 from .feedback_list_out import FeedbackListOut
 from .feedback_out import FeedbackOut
@@ -608,6 +613,10 @@ __all__ = (
     "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
+    "AssetFacetsOut",
+    "AssetFacetsOutSources",
+    "AssetGroupOut",
+    "AssetGroupPage",
     "AssetOut",
     "AssetOutMetadata",
     "AssetOutSource",
@@ -717,6 +726,7 @@ __all__ = (
     "ExtensionOut",
     "ExtensionOutCapabilitiesType0",
     "ExtensionPage",
+    "FacetCount",
     "FeedbackCreate",
     "FeedbackListOut",
     "FeedbackOut",

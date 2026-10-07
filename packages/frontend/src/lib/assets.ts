@@ -57,11 +57,27 @@ export interface AssetFilters {
   q?: string;
   created_after?: string;
   created_before?: string;
+  /** Only the assets this run saved (flat list only). */
+  run_id?: string;
   limit?: number;
   offset?: number;
 }
 
-export function listAssets(filters: AssetFilters = {}) {
+/** One output in the library (`GET /api/assets/groups`): every asset a run
+ *  saved, or a single upload. `key` is the run id, else the lone asset's id. */
+export interface AssetGroup {
+  key: string;
+  run_id: string | null;
+  flow_id: string | null;
+  flow_name: string | null;
+  title: string;
+  created_at: string;
+  size_bytes: number;
+  cover: Asset | null;
+  items: Asset[];
+}
+
+function filterParams(filters: AssetFilters): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.kind) params.set('kind', filters.kind);
   if (filters.source) params.set('source', filters.source);
@@ -69,10 +85,42 @@ export function listAssets(filters: AssetFilters = {}) {
   if (filters.q) params.set('q', filters.q);
   if (filters.created_after) params.set('created_after', filters.created_after);
   if (filters.created_before) params.set('created_before', filters.created_before);
+  if (filters.run_id) params.set('run_id', filters.run_id);
   if (filters.limit != null) params.set('limit', String(filters.limit));
   if (filters.offset != null) params.set('offset', String(filters.offset));
-  const qs = params.toString();
+  return params;
+}
+
+export function listAssets(filters: AssetFilters = {}) {
+  const qs = filterParams(filters).toString();
   return api<{ items: Asset[] }>(`/api/assets${qs ? `?${qs}` : ''}`);
+}
+
+/** The library grouped by run, paged by group, with the total group count. */
+export function listAssetGroups(filters: AssetFilters = {}) {
+  const qs = filterParams(filters).toString();
+  return api<{ items: AssetGroup[]; total: number }>(`/api/assets/groups${qs ? `?${qs}` : ''}`);
+}
+
+
+export interface FacetCount {
+  value: string;
+  count: number;
+}
+
+/** File counts per filter value (`GET /api/assets/facets`). Each dimension is
+ *  counted under every other filter but not its own, so picking a kind leaves
+ *  the other kinds counted; `tags` is the top tags under all filters. */
+export interface AssetFacets {
+  kinds: FacetCount[];
+  sources: Record<AssetSource, number>;
+  tags: FacetCount[];
+}
+
+export function getAssetFacets(filters: AssetFilters = {}) {
+  // Counts are over the whole filtered library, not one page of it.
+  const qs = filterParams({ ...filters, limit: undefined, offset: undefined, run_id: undefined }).toString();
+  return api<AssetFacets>(`/api/assets/facets${qs ? `?${qs}` : ''}`);
 }
 
 export const getAsset = (id: string) => api<Asset>(`/api/assets/${id}`);
@@ -136,8 +184,10 @@ export const deleteAsset = (id: string) =>
  *  session cookies ride along on both `<a download>` and `<img src>`. */
 export const assetContentUrl = (id: string) => `/api/assets/${id}/content`;
 
+/** A kind outside the vocabulary (a newer server, a hand-edited row) is
+ *  title-cased rather than shown as the raw enum value (WS3). */
 export function assetKindLabel(kind: string): string {
-  return ASSET_KIND_LABEL[kind as AssetKind] ?? kind;
+  return ASSET_KIND_LABEL[kind as AssetKind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
 export function assetSourceLabel(source: AssetSource): string {

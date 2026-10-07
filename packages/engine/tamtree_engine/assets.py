@@ -44,6 +44,7 @@ __all__ = [
     "AssetTxFactory",
     "DbAssetStore",
     "InMemoryAssetStore",
+    "asset_filter_sql",
     "content_key",
     "create_asset",
     "detect_kind",
@@ -281,9 +282,7 @@ async def resolve_asset(
     return None
 
 
-async def list_assets(
-    conn: AsyncConnection,
-    workspace_id: str,
+def asset_filter_sql(
     *,
     kind: str | None = None,
     source: str | None = None,
@@ -291,14 +290,15 @@ async def list_assets(
     name_query: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
-    limit: int = 100,
-    offset: int = 0,
-) -> list[AssetRecord]:
-    """List with the Phase 1 filters. `source` is derived from
-    `created_by_run_id` null-ness (uploaded vs generated); `tags` match
+    run_id: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """The library filters as a `WHERE` clause (empty when unfiltered) plus its
+    bind params — shared by the flat list here and the server's grouped list,
+    so the two can never disagree on what a filter matches. `source` is derived
+    from `created_by_run_id` null-ness (uploaded vs generated); `tags` match
     `metadata.tags` containment (all supplied tags must be present)."""
     clauses: list[str] = []
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if kind:
         clauses.append("kind = :kind")
         params["kind"] = kind
@@ -318,14 +318,43 @@ async def list_assets(
     if created_before:
         clauses.append("created_at <= :created_before")
         params["created_before"] = created_before
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    if run_id:
+        clauses.append("created_by_run_id = CAST(:run_id AS uuid)")
+        params["run_id"] = run_id
+    return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
+
+
+async def list_assets(
+    conn: AsyncConnection,
+    workspace_id: str,
+    *,
+    kind: str | None = None,
+    source: str | None = None,
+    tags: Sequence[str] | None = None,
+    name_query: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    run_id: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[AssetRecord]:
+    """List with the Phase 1 filters (see `asset_filter_sql`), newest first."""
+    where, params = asset_filter_sql(
+        kind=kind,
+        source=source,
+        tags=tags,
+        name_query=name_query,
+        created_after=created_after,
+        created_before=created_before,
+        run_id=run_id,
+    )
     rows = (
         await conn.execute(
             text(
                 f"SELECT {_COLUMNS} FROM assets {where} "
                 "ORDER BY created_at DESC LIMIT :limit OFFSET :offset"
             ),
-            params,
+            {**params, "limit": limit, "offset": offset},
         )
     ).all()
     return [_row_to_record(row) for row in rows]

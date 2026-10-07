@@ -1545,6 +1545,57 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * AssetFacetsOut
+         * @description File counts per filter value, for the library's chips. Each dimension is
+         *     counted under every other filter but not its own; `tags` is the top tags
+         *     under all filters (they combine by AND).
+         */
+        AssetFacetsOut: {
+            /** Kinds */
+            kinds: components["schemas"]["FacetCount"][];
+            /** Sources */
+            sources: {
+                [key: string]: number;
+            };
+            /** Tags */
+            tags: components["schemas"]["FacetCount"][];
+        };
+        /**
+         * AssetGroupOut
+         * @description One output in the library — every asset a run saved, or one upload.
+         *     `key` is the run id, else the lone asset's id; `cover` is the asset that
+         *     pictures the output (an image, else a video), if any.
+         */
+        AssetGroupOut: {
+            cover: components["schemas"]["AssetOut"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Flow Id */
+            flow_id: string | null;
+            /** Flow Name */
+            flow_name: string | null;
+            /** Items */
+            items: components["schemas"]["AssetOut"][];
+            /** Key */
+            key: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Title */
+            title: string;
+        };
+        /** AssetGroupPage */
+        AssetGroupPage: {
+            /** Items */
+            items: components["schemas"]["AssetGroupOut"][];
+            /** Total */
+            total: number;
+        };
         /** AssetOut */
         AssetOut: {
             /** Content Hash */
@@ -3030,6 +3081,13 @@ export interface components {
         ExtensionPage: {
             /** Items */
             items: components["schemas"]["ExtensionOut"][];
+        };
+        /** FacetCount */
+        FacetCount: {
+            /** Count */
+            count: number;
+            /** Value */
+            value: string;
         };
         /** FeedbackCreate */
         FeedbackCreate: {

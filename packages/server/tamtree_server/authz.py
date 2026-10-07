@@ -371,6 +371,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,
+    ("GET", "/api/assets/groups"): _VIEWER,
+    ("GET", "/api/assets/facets"): _VIEWER,
     ("GET", "/api/assets/{asset_id}"): _VIEWER,
     ("GET", "/api/assets/{asset_id}/content"): _VIEWER,
     ("PATCH", "/api/assets/{asset_id}"): _EDITOR,

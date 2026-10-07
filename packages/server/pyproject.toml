@@ -52,6 +52,10 @@ fastembed = ["tamtree-embeddings-fastembed"]
 # from the `s3` extra below: that one is boto3 for the platform's own object
 # store, this one is the user-facing integration.
 minio = ["tamtree-connector-minio"]
+# Social video upload — `youtube.*` nodes and the `youtube_oauth` credential
+# type, with the user's own platform apps. `pip install tamtree-server[social]`
+# pulls the plugin, whose entry points register both.
+social = ["tamtree-social-publish"]
 # S3-compatible object store (WS8/§18.1). `pip install tamtree-server[s3]`;
 # s3store.py lazy-imports boto3, so `file://` deployments never need it. It is
 # already present in the production image via tamtree-nodes.

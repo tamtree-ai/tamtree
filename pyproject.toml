@@ -46,6 +46,7 @@ members = [
     "plugins/tamtree-vectorstore-qdrant",
     "plugins/tamtree-vectorstore-opensearch",
     "plugins/tamtree-connector-minio",
+    "plugins/tamtree-social-publish",
 ]
 
 [tool.uv.sources]
@@ -65,6 +66,7 @@ tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
 tamtree-vectorstore-opensearch = { workspace = true }
 tamtree-connector-minio = { workspace = true }
+tamtree-social-publish = { workspace = true }
 
 # ⛔ REHEARSAL SCAFFOLD, 2026-08-31 — deleted with the source in
 # `packages/kernel/pyproject.toml` that names it, the day `tamtree-runtime-proto`
@@ -118,6 +120,9 @@ dev = [
     # vanished from the running app. Its tests need no container: the S3 client
     # is faked in `tests/conftest.py`.
     "tamtree-connector-minio",
+    # The `tamtree-server[social]` extra, on the same terms. Its tests fake every
+    # platform API in-process; nothing reaches YouTube.
+    "tamtree-social-publish",
 ]
 
 [tool.ruff]
@@ -149,6 +154,7 @@ mypy_path = [
     "plugins/tamtree-vectorstore-qdrant",
     "plugins/tamtree-vectorstore-opensearch",
     "plugins/tamtree-connector-minio",
+    "plugins/tamtree-social-publish",
 ]
 explicit_package_bases = true
 namespace_packages = true
@@ -208,6 +214,7 @@ root_packages = [
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
+    "tamtree_social_publish",
 ]
 include_external_packages = true
 
@@ -292,6 +299,7 @@ forbidden_modules = [
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
+    "tamtree_social_publish",
 ]
 ignore_uninstalled = true
 
@@ -341,6 +349,7 @@ forbidden_modules = [
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
+    "tamtree_social_publish",
 ]
 
 [[tool.importlinter.contracts]]
@@ -358,6 +367,7 @@ source_modules = [
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
+    "tamtree_social_publish",
 ]
 forbidden_modules = [
     "tamtree_kernel",
@@ -399,6 +409,7 @@ forbidden_modules = [
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
+    "tamtree_social_publish",
 ]
 ignore_uninstalled = true
 

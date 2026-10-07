@@ -24,6 +24,7 @@ members = [
     "tamtree-plugin-sdk",
     "tamtree-runner",
     "tamtree-server",
+    "tamtree-social-publish",
     "tamtree-testkit",
     "tamtree-vectorstore-opensearch",
     "tamtree-vectorstore-qdrant",
@@ -3771,6 +3772,7 @@ dev = [
     { name = "ruff" },
     { name = "tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed" },
+    { name = "tamtree-social-publish" },
     { name = "tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant" },
     { name = "testcontainers" },
@@ -3808,6 +3810,7 @@ dev = [
     { name = "ruff" },
     { name = "tamtree-connector-minio", editable = "plugins/tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed", editable = "plugins/tamtree-embeddings-fastembed" },
+    { name = "tamtree-social-publish", editable = "plugins/tamtree-social-publish" },
     { name = "tamtree-vectorstore-opensearch", editable = "plugins/tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant", editable = "plugins/tamtree-vectorstore-qdrant" },
     { name = "testcontainers", specifier = ">=4.14.2" },
@@ -4120,6 +4123,9 @@ qdrant = [
 s3 = [
     { name = "boto3" },
 ]
+social = [
+    { name = "tamtree-social-publish" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -4146,11 +4152,34 @@ requires-dist = [
     { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-exec", editable = "packages/exec" },
     { name = "tamtree-kernel", editable = "packages/kernel" },
+    { name = "tamtree-social-publish", marker = "extra == 'social'", editable = "plugins/tamtree-social-publish" },
     { name = "tamtree-vectorstore-opensearch", marker = "extra == 'opensearch'", editable = "plugins/tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant", marker = "extra == 'qdrant'", editable = "plugins/tamtree-vectorstore-qdrant" },
     { name = "uvicorn", specifier = ">=0.50.0" },
 ]
-provides-extras = ["qdrant", "opensearch", "fastembed", "minio", "s3"]
+provides-extras = ["qdrant", "opensearch", "fastembed", "minio", "social", "s3"]
+
+[[package]]
+name = "tamtree-social-publish"
+version = "0.1.0"
+source = { editable = "plugins/tamtree-social-publish" }
+dependencies = [
+    { name = "httpx" },
+    { name = "tamtree-plugin-sdk" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "tamtree-plugin-sdk", extra = ["testing"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx" },
+    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
+    { name = "tamtree-plugin-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/plugin-sdk" },
+]
+provides-extras = ["testing"]
 
 [[package]]
 name = "tamtree-testkit"

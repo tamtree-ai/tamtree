@@ -17,9 +17,14 @@ import { useState } from 'react';
 import {
   Button,
   ConfirmDialog,
-  fieldClass,
   EmptyState,
+  Label,
   Pagination,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Table,
   TableFrame,
   TableSkeleton,
@@ -82,25 +87,26 @@ function RetentionPanel() {
       className="mt-6 flex flex-col gap-2 rounded border border-line bg-surface p-4"
     >
       <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor="asset-retention" className="text-sm font-medium text-ink">
-          Move unused workflow outputs to the trash
-        </label>
-        <select
-          id="asset-retention"
-          className={fieldClass + ' max-w-[12rem]'}
-          value={chosen ?? ''}
+        <Label htmlFor="asset-retention">Move unused workflow outputs to the trash</Label>
+        <Select
+          value={chosen === null ? 'never' : String(chosen)}
+          onValueChange={(value) => setDraft(value === 'never' ? null : Number(value))}
           disabled={!canAdmin}
-          onChange={(event) => setDraft(event.target.value ? Number(event.target.value) : null)}
         >
-          <option value="">Never</option>
-          {[...new Set([...RETENTION_CHOICES, ...(chosen ? [chosen] : [])])]
-            .sort((a, b) => a - b)
-            .map((days) => (
-              <option key={days} value={days}>
-                After {days} days unused
-              </option>
-            ))}
-        </select>
+          <SelectTrigger id="asset-retention" className="w-52">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="never">Never</SelectItem>
+            {[...new Set([...RETENTION_CHOICES, ...(chosen ? [chosen] : [])])]
+              .sort((a, b) => a - b)
+              .map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  After {days} days unused
+                </SelectItem>
+              ))}
+          </SelectContent>
+        </Select>
         {canAdmin && dirty && (
           <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
             Save

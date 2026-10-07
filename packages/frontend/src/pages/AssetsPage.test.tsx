@@ -450,7 +450,7 @@ describe('AssetsPage', () => {
     expect(await screen.findByText('old.png')).toBeTruthy();
     expect(screen.getByText(/still counted toward your storage/)).toBeTruthy();
     // Retention is off by default (D8), and says what it never touches.
-    expect((await screen.findByLabelText(/Move unused workflow outputs/)) as HTMLSelectElement).toBeTruthy();
+    expect(await screen.findByText('Move unused workflow outputs to the trash')).toBeTruthy();
     expect(screen.getByText(/Uploads and files tagged #keep are never moved/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore old.png' }));
 

@@ -186,7 +186,7 @@ describe('AssetDetailPage', () => {
     });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete asset' }));
     // AD3.5: the dialog says what else reaches the file before anything moves.
-    expect(await screen.findByText(/also saved by 2 other runs/)).toBeTruthy();
+    expect(await screen.findByText(/used by 2 runs/)).toBeTruthy();
     expect(screen.getByText(/Brand reel/)).toBeTruthy();
     expect(screen.getByText(/will load an older file with the same name/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Move to trash' }));

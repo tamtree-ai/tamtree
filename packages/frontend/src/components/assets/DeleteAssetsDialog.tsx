@@ -98,6 +98,10 @@ function ImpactSummary({
   runId: string | null;
 }) {
   const shared = items.filter((item) => otherRuns(item, runId) > 0);
+  const sharedLine = (item: AssetImpact) =>
+    runId
+      ? `also saved by ${plural(otherRuns(item, runId), 'other run')}`
+      : `used by ${plural(item.run_count, 'run')}`;
   const named = items.filter((item) => item.flows.length > 0);
   const repointed = items.filter((item) => item.load_by_name !== 'unchanged');
   const flowNames = [...new Set(named.flatMap((item) => item.flows.map((flow) => flow.name)))];
@@ -111,7 +115,7 @@ function ImpactSummary({
         <Notice tone="warn" title="Other runs use these files">
           {shared.map((item) => (
             <span key={item.asset_id} className="block">
-              {item.name} — also saved by {plural(otherRuns(item, runId), 'other run')}
+              {item.name} — {sharedLine(item)}
             </span>
           ))}
         </Notice>
@@ -140,9 +144,10 @@ function ImpactSummary({
 }
 
 /** Runs other than the one being deleted from that saved this file. With no
- *  run given (a library selection), the file's own run is the first one. */
+ *  run given (an upload, or a library selection) a file used by more than one
+ *  run is worth saying; one run is just where it came from. */
 function otherRuns(item: AssetImpact, runId: string | null): number {
-  if (!runId) return Math.max(0, item.run_count - 1);
+  if (!runId) return item.run_count > 1 ? item.run_count : 0;
   return item.run_count - (item.run_ids.includes(runId) ? 1 : 0);
 }
 

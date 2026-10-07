@@ -4,12 +4,14 @@
  * The library's card for a run opens here. The hero plays the file the output
  * is mainly about (its video, else audio, else an image); the files below are
  * the sidecars that came with it — subtitles, transcript, manifest, stills —
- * each opening its own `/assets/:id` record. Read-only: renaming and deleting
- * stay on the single asset, where the authz matrix already gates them.
+ * each opening its own `/assets/:id` record. Renaming stays on the single
+ * asset; an editor can delete the whole output here (AD3.6) — every file in
+ * it goes to the trash together, after the impact check.
  */
 
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Files, Images, PlayCircle } from 'lucide-react';
+import { Download, Files, Images, PlayCircle, Trash2 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import {
@@ -34,16 +36,21 @@ import {
   Skeleton,
 } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
+import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { usePageHeader } from '../layouts/AppShell';
 import { contentsSummary, fileBadge, outputTitle, primaryAsset } from '../lib/asset-groups';
 import { assetContentUrl, assetKindLabel, formatBytes, listAssets } from '../lib/assets';
 import { getRun } from '../lib/flows';
 import { formatTimestamp, relativeTime } from '../lib/format';
+import { useSession } from '../lib/session';
 
 export function AssetOutputPage() {
   const { runId = '' } = useParams();
   const navigate = useNavigate();
   usePageHeader({ title: 'Output', icon: Images, back: '/assets' });
+  const session = useSession();
+  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const [deleting, setDeleting] = useState(false);
 
   const files = useQuery({
     queryKey: ['assets', { run_id: runId }],
@@ -114,6 +121,12 @@ export function AssetOutputPage() {
           }
           actions={
             <>
+              {canWrite && (
+                <Button variant="secondary" onClick={() => setDeleting(true)}>
+                  <Trash2 className="h-4 w-4" aria-hidden />
+                  Delete output
+                </Button>
+              )}
               <Link to={`/runs/${runId}`} className={buttonClass({ variant: 'secondary' })}>
                 <PlayCircle className="h-4 w-4" aria-hidden />
                 Open the run
@@ -217,6 +230,16 @@ export function AssetOutputPage() {
           </div>
         </div>
       </div>
+      {deleting && (
+        <DeleteAssetsDialog
+          isOpen
+          onClose={() => setDeleting(false)}
+          ids={items.map((item) => item.id)}
+          subject="this output"
+          runId={runId}
+          onDeleted={() => navigate('/assets', { replace: true })}
+        />
+      )}
     </div>
   );
 }

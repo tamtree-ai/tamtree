@@ -45,7 +45,14 @@ export interface Asset {
   content_hash: string | null;
   created_at: string;
   updated_at: string;
+  /** Set while the asset is in the trash. */
+  deleted_at?: string | null;
+  /** When a run last saved or reached it. */
+  last_used_at?: string | null;
 }
+
+/** List order: newest first (the default) or largest first. */
+export type AssetOrder = 'newest' | 'largest';
 
 /** Server-side list filters (`GET /api/assets`). Omitted fields are unset. */
 export interface AssetFilters {
@@ -59,6 +66,7 @@ export interface AssetFilters {
   created_before?: string;
   /** Only the assets this run saved (flat list only). */
   run_id?: string;
+  order?: AssetOrder;
   limit?: number;
   offset?: number;
 }
@@ -86,6 +94,7 @@ function filterParams(filters: AssetFilters): URLSearchParams {
   if (filters.created_after) params.set('created_after', filters.created_after);
   if (filters.created_before) params.set('created_before', filters.created_before);
   if (filters.run_id) params.set('run_id', filters.run_id);
+  if (filters.order && filters.order !== 'newest') params.set('order', filters.order);
   if (filters.limit != null) params.set('limit', String(filters.limit));
   if (filters.offset != null) params.set('offset', String(filters.offset));
   return params;
@@ -119,7 +128,13 @@ export interface AssetFacets {
 
 export function getAssetFacets(filters: AssetFilters = {}) {
   // Counts are over the whole filtered library, not one page of it.
-  const qs = filterParams({ ...filters, limit: undefined, offset: undefined, run_id: undefined }).toString();
+  const qs = filterParams({
+    ...filters,
+    limit: undefined,
+    offset: undefined,
+    run_id: undefined,
+    order: undefined,
+  }).toString();
   return api<AssetFacets>(`/api/assets/facets${qs ? `?${qs}` : ''}`);
 }
 
@@ -177,8 +192,54 @@ export interface AssetUpdate {
 export const updateAsset = (id: string, body: AssetUpdate) =>
   api<Asset>(`/api/assets/${id}`, { method: 'PATCH', body });
 
-export const deleteAsset = (id: string) =>
-  api<void>(`/api/assets/${id}`, { method: 'DELETE' });
+/** Move an asset to the trash; `permanent` deletes it for good. */
+export const deleteAsset = (id: string, { permanent = false }: { permanent?: boolean } = {}) =>
+  api<void>(`/api/assets/${id}${permanent ? '?permanent=true' : ''}`, { method: 'DELETE' });
+
+/** Move several assets (an output's files, a selection) to the trash. */
+export const bulkDeleteAssets = (ids: string[]) =>
+  api<{ trashed: string[] }>('/api/assets/bulk-delete', { method: 'POST', body: { ids } });
+
+export const restoreAsset = (id: string) =>
+  api<Asset>(`/api/assets/${id}/restore`, { method: 'POST' });
+
+/** The trash, most recently deleted first. Totals cover the whole trash. */
+export interface AssetTrash {
+  items: Asset[];
+  total_files: number;
+  total_bytes: number;
+  /** Trashed files are deleted for good after this many days. */
+  purge_after_days: number;
+}
+
+export const listTrash = ({ limit, offset }: { limit?: number; offset?: number } = {}) => {
+  const params = new URLSearchParams();
+  if (limit != null) params.set('limit', String(limit));
+  if (offset != null) params.set('offset', String(offset));
+  const qs = params.toString();
+  return api<AssetTrash>(`/api/assets/trash${qs ? `?${qs}` : ''}`);
+};
+
+export const emptyTrash = () =>
+  api<{ purged: number }>('/api/assets/trash/empty', { method: 'POST' });
+
+/** What deleting one asset touches. `flows` is a lower bound: only literal
+ *  `Load Asset` references are found. */
+export interface AssetImpact {
+  asset_id: string;
+  name: string;
+  size_bytes: number;
+  run_count: number;
+  run_ids: string[];
+  flows: { id: string; name: string }[];
+  load_by_name: 'unchanged' | 'repoints' | 'missing';
+}
+
+export function getDeleteImpact(ids: string[]) {
+  const params = new URLSearchParams();
+  for (const id of ids) params.append('ids', id);
+  return api<{ items: AssetImpact[] }>(`/api/assets/delete-impact?${params.toString()}`);
+}
 
 /** The attachment-download URL for an asset's bytes (SEC-E5). Same-origin, so
  *  session cookies ride along on both `<a download>` and `<img src>`. */

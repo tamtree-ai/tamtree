@@ -1,0 +1,223 @@
+/**
+ * The Assets page's Trash tab (AD3.6). Deleting an asset moves it here; it can
+ * be restored until the daily purge deletes it for good `purge_after_days`
+ * after it was trashed. Trashed files still count toward the workspace's
+ * storage (D6) — "Empty trash" is how to get the space back now.
+ */
+
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RotateCcw, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Pagination,
+  Table,
+  TableFrame,
+  TableSkeleton,
+  Td,
+  TdTitle,
+  Th,
+  Tr,
+  useToast,
+} from '../components/ui';
+import {
+  assetKindLabel,
+  deleteAsset,
+  emptyTrash,
+  formatBytes,
+  listTrash,
+  restoreAsset,
+  type Asset,
+} from '../lib/assets';
+import { formatTimestamp, relativeTime } from '../lib/format';
+import { clampPage, pageCountOf } from '../lib/pagination';
+
+const PAGE_SIZE = 50;
+
+export function AssetTrash({ canWrite }: { canWrite: boolean }) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [offset, setOffset] = useState(0);
+  const [emptying, setEmptying] = useState(false);
+  const [purging, setPurging] = useState<Asset | null>(null);
+
+  const trash = useQuery({
+    queryKey: ['asset-trash', offset],
+    queryFn: () => listTrash({ limit: PAGE_SIZE, offset }),
+    placeholderData: keepPreviousData,
+  });
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['asset-trash'] });
+    void queryClient.invalidateQueries({ queryKey: ['assets'] });
+    void queryClient.invalidateQueries({ queryKey: ['asset-groups'] });
+    void queryClient.invalidateQueries({ queryKey: ['asset-facets'] });
+  };
+
+  const restore = useMutation({
+    mutationFn: (asset: Asset) => restoreAsset(asset.id),
+    onSuccess: (asset) => {
+      refresh();
+      toast(`Restored “${asset.name}”.`, 'success');
+    },
+    onError: () => toast('Could not restore this file.', 'error'),
+  });
+
+  const purge = useMutation({
+    mutationFn: (asset: Asset) => deleteAsset(asset.id, { permanent: true }),
+    onSuccess: () => {
+      refresh();
+      setPurging(null);
+      toast('Deleted for good.', 'success');
+    },
+    onError: () => toast('Could not delete this file.', 'error'),
+  });
+
+  const empty = useMutation({
+    mutationFn: emptyTrash,
+    onSuccess: ({ purged }) => {
+      refresh();
+      setEmptying(false);
+      setOffset(0);
+      toast(purged === 1 ? '1 file deleted for good.' : `${purged} files deleted for good.`, 'success');
+    },
+    onError: () => toast('Could not empty the trash.', 'error'),
+  });
+
+  if (trash.isLoading) return <TableSkeleton className="mt-6" rows={4} columns={4} />;
+  if (trash.isError) {
+    return (
+      <p className="mt-6 text-sm text-danger-ink">Couldn’t load the trash — refresh to try again.</p>
+    );
+  }
+  const data = trash.data;
+  if (!data || data.total_files === 0) {
+    return (
+      <EmptyState
+        className="mt-6"
+        title="The trash is empty."
+        detail="Deleted files land here, and can be restored for 30 days."
+      />
+    );
+  }
+
+  const pageCount = pageCountOf(data.total_files, PAGE_SIZE);
+  const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
+
+  return (
+    <>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <p className="text-sm text-ink-2">
+          {data.total_files === 1 ? '1 file' : `${data.total_files} files`},{' '}
+          {formatBytes(data.total_bytes)} — still counted toward your storage. Files are deleted
+          for good {data.purge_after_days} days after they were deleted.
+        </p>
+        {canWrite && (
+          <Button
+            className="ml-auto"
+            variant="danger"
+            size="sm"
+            icon={<Trash2 className="h-4 w-4" aria-hidden />}
+            onClick={() => setEmptying(true)}
+          >
+            Empty trash
+          </Button>
+        )}
+      </div>
+
+      <TableFrame className="mt-4" label="Trash">
+        <Table>
+          <thead>
+            <Tr>
+              <Th>Name</Th>
+              <Th>Kind</Th>
+              <Th numeric>Size</Th>
+              <Th>Deleted</Th>
+              {canWrite && <Th>
+                <span className="sr-only">Actions</span>
+              </Th>}
+            </Tr>
+          </thead>
+          <tbody>
+            {data.items.map((asset) => (
+              <Tr key={asset.id}>
+                <TdTitle className="max-w-[18rem] truncate" title={asset.name}>
+                  {asset.name}
+                </TdTitle>
+                <Td className="text-ink-2">{assetKindLabel(asset.kind)}</Td>
+                <Td numeric className="text-ink-2">
+                  {formatBytes(asset.size_bytes)}
+                </Td>
+                <Td
+                  className="text-ink-2"
+                  title={asset.deleted_at ? formatTimestamp(asset.deleted_at) : undefined}
+                >
+                  {asset.deleted_at ? relativeTime(asset.deleted_at) : '—'}
+                </Td>
+                {canWrite && (
+                  <Td>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<RotateCcw className="h-4 w-4" aria-hidden />}
+                        onClick={() => restore.mutate(asset)}
+                        disabled={restore.isPending}
+                        aria-label={`Restore ${asset.name}`}
+                      >
+                        Restore
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPurging(asset)}
+                        aria-label={`Delete ${asset.name} permanently`}
+                      >
+                        Delete permanently
+                      </Button>
+                    </div>
+                  </Td>
+                )}
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      </TableFrame>
+      {pageCount > 1 && (
+        <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
+          <Pagination
+            page={page}
+            pageCount={pageCount}
+            onPageChange={(next) => setOffset((next - 1) * PAGE_SIZE)}
+            total={data.total_files}
+            pageSize={PAGE_SIZE}
+          />
+        </div>
+      )}
+
+      <ConfirmDialog
+        isOpen={emptying}
+        onClose={() => setEmptying(false)}
+        onConfirm={() => empty.mutate()}
+        title="Empty the trash?"
+        description={`${data.total_files === 1 ? '1 file' : `${data.total_files} files`} (${formatBytes(data.total_bytes)}) will be deleted for good. This cannot be undone.`}
+        confirmLabel="Empty trash"
+        danger
+        isConfirming={empty.isPending}
+      />
+      <ConfirmDialog
+        isOpen={purging !== null}
+        onClose={() => setPurging(null)}
+        onConfirm={() => purging && purge.mutate(purging)}
+        title={purging ? `Delete “${purging.name}” permanently?` : 'Delete permanently?'}
+        description="The file is deleted for good. This cannot be undone."
+        confirmLabel="Delete permanently"
+        danger
+        isConfirming={purge.isPending}
+      />
+    </>
+  );
+}

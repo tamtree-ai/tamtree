@@ -12,6 +12,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui';
 import type { Asset, AssetFacets, AssetGroup } from '../lib/assets';
 import { AssetsPage } from './AssetsPage';
 
@@ -68,6 +69,7 @@ function stubApi(
   role = 'editor',
   groups: AssetGroup[] = singles(assets),
   facets: AssetFacets = facetsOf(assets),
+  trashed: Asset[] = [],
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -91,6 +93,33 @@ function stubApi(
         role,
       });
     }
+    if (url.includes('/api/assets/bulk-delete')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { ids: string[] };
+      return json({ trashed: body.ids });
+    }
+    if (url.includes('/api/assets/delete-impact')) {
+      return json({
+        items: assets.map((a) => ({
+          asset_id: a.id,
+          name: a.name,
+          size_bytes: a.size_bytes,
+          run_count: 1,
+          run_ids: [],
+          flows: [],
+          load_by_name: 'unchanged',
+        })),
+      });
+    }
+    if (url.includes('/api/assets/trash/empty')) return json({ purged: 1 });
+    if (url.includes('/restore')) return json(trashed[0]);
+    if (url.includes('/api/assets/trash')) {
+      return json({
+        items: trashed,
+        total_files: trashed.length,
+        total_bytes: trashed.reduce((sum, a) => sum + a.size_bytes, 0),
+        purge_after_days: 30,
+      });
+    }
     if (url.includes('/api/assets') && method === 'POST') return json(assets[0] ?? asset({}), 201);
     if (url.includes('/api/assets') && method === 'PATCH')
       return json(asset({ name: 'renamed.png' }));
@@ -112,6 +141,7 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
+      <ToastProvider>
       <MemoryRouter initialEntries={['/assets']}>
         <LocationProbe />
         <Routes>
@@ -121,6 +151,7 @@ function mount() {
           <Route path="/assets/:id" element={<p>Detail page</p>} />
         </Routes>
       </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -366,5 +397,60 @@ describe('AssetsPage', () => {
     const snippet = await screen.findByTestId('asset-snippet');
     expect(snippet.textContent).toBe('Hello from the plant.');
     expect(screen.getByText('SRT')).toBeTruthy();
+  });
+
+  it('selects an output and moves all its files to the trash', async () => {
+    const fetchMock = stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    await screen.findByRole('link', { name: /The Plant/ });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select The Plant' }));
+    expect(screen.getByText(/1 selected · 4 files/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByTestId('delete-impact')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to trash' }));
+
+    expect(await screen.findByText('4 files moved to the trash.')).toBeTruthy();
+    const bulk = fetchMock.mock.calls.find(([u]) => String(u).includes('/bulk-delete'));
+    expect(JSON.parse(String((bulk?.[1] as RequestInit).body)).ids).toEqual(['s1', 's2', 's3', 's4']);
+  });
+
+  it('offers a viewer no way to select', async () => {
+    stubApi([asset({})], 'viewer');
+    mount();
+    await screen.findByText('logo.png');
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+
+  it('asks for the largest first under Sort', async () => {
+    const fetchMock = stubApi(skitFiles, 'editor', [skitGroup]);
+    mount();
+    await screen.findByRole('link', { name: /The Plant/ });
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Sort: Newest/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Largest first' }));
+    await screen.findByRole('button', { name: /Sort: Largest first/ });
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('order=largest'))).toBe(true);
+  });
+
+  it('restores from the Trash tab', async () => {
+    const gone = asset({ id: 't1', name: 'old.png', deleted_at: '2026-07-08T10:00:00' });
+    const fetchMock = stubApi([asset({})], 'editor', undefined, undefined, [gone]);
+    mount();
+    await screen.findByText('logo.png');
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Trash' }), { button: 0 });
+    fireEvent.click(screen.getByRole('tab', { name: 'Trash' }));
+    expect(await screen.findByText('old.png')).toBeTruthy();
+    expect(screen.getByText(/still counted toward your storage/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore old.png' }));
+
+    expect(await screen.findByText('Restored “old.png”.')).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/assets/t1/restore'))).toBe(
+      true,
+    );
   });
 });

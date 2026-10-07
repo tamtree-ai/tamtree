@@ -123,6 +123,21 @@ class AssetGroupPage(BaseModel):
     total: int
 
 
+class FacetCount(BaseModel):
+    value: str
+    count: int
+
+
+class AssetFacetsOut(BaseModel):
+    """File counts per filter value, for the library's chips. Each dimension is
+    counted under every other filter but not its own; `tags` is the top tags
+    under all filters (they combine by AND)."""
+
+    kinds: list[FacetCount]
+    sources: dict[str, int]
+    tags: list[FacetCount]
+
+
 class AssetPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
     metadata: dict[str, Any] | None = None
@@ -342,6 +357,39 @@ async def list_asset_groups(
             for group in groups
         ],
         total=total,
+    )
+
+
+@assets_router.get("/facets")
+async def get_asset_facets(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    kind: str | None = None,
+    source: Literal["uploaded", "generated"] | None = None,
+    tag: Annotated[list[str] | None, Query()] = None,
+    q: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+) -> AssetFacetsOut:
+    """What the library's kind, source and tag chips would match. Takes the
+    same filters as the lists."""
+    if kind is not None and kind not in assets_service.ASSET_KINDS:
+        raise ApiError(422, "validation_error", f"unknown kind {kind!r}")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        facets = await assets_service.asset_facets(
+            conn,
+            ctx.workspace_id,
+            kind=kind,
+            source=source,
+            tags=tag,
+            name_query=q,
+            created_after=created_after,
+            created_before=created_before,
+        )
+    return AssetFacetsOut(
+        kinds=[FacetCount(value=k, count=n) for k, n in facets.kinds],
+        sources=facets.sources,
+        tags=[FacetCount(value=t, count=n) for t, n in facets.tags],
     )
 
 

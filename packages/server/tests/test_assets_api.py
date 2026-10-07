@@ -541,6 +541,39 @@ async def test_list_filters_by_run_id(api: httpx.AsyncClient, admin_engine: Asyn
     assert (await api.get("/api/assets", params={"run_id": "not-a-uuid"})).status_code == 422
 
 
+async def test_facets_count_each_dimension_under_the_other_filters(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Skits")
+    await _generated(api, admin_engine, run, "Skit.mp4", "video/mp4")
+    await _generated(api, admin_engine, run, "Skit.png", "image/png")
+    await _upload(api, filename="a.png", content=b"a", data={"tags": "brand,logo"})
+    await _upload(api, filename="b.png", content=b"b", data={"tags": "brand"})
+
+    body = (await api.get("/api/assets/facets")).json()
+    assert body["kinds"] == [{"value": "image", "count": 3}, {"value": "video", "count": 1}]
+    assert body["sources"] == {"uploaded": 2, "generated": 2}
+    assert body["tags"] == [{"value": "brand", "count": 2}, {"value": "logo", "count": 1}]
+
+    # Picking a kind leaves every kind counted, but narrows sources and tags.
+    videos = (await api.get("/api/assets/facets", params={"kind": "video"})).json()
+    assert [k["value"] for k in videos["kinds"]] == ["image", "video"]
+    assert videos["sources"] == {"uploaded": 0, "generated": 1}
+    assert videos["tags"] == []
+
+    # Picking a source narrows the kinds but not the sources.
+    uploaded = (await api.get("/api/assets/facets", params={"source": "uploaded"})).json()
+    assert uploaded["kinds"] == [{"value": "image", "count": 2}]
+    assert uploaded["sources"] == {"uploaded": 2, "generated": 2}
+
+    # Tags combine by AND, so the tag counts are what co-occurs with the pick.
+    logo = (await api.get("/api/assets/facets", params={"tag": "logo"})).json()
+    assert logo["tags"] == [{"value": "brand", "count": 1}, {"value": "logo", "count": 1}]
+
+    assert (await api.get("/api/assets/facets", params={"kind": "nope"})).status_code == 422
+
+
 def _record(name: str, kind: str) -> AssetRecord:
     now = datetime.now(UTC)
     return AssetRecord(

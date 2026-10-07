@@ -9,6 +9,7 @@ keep importing from `tamtree_server.assets_service` unchanged.
 
 `list_asset_groups` is server-side too: it joins `runs`/`flows` for the
 workflow name, which is control-plane reading the engine role need not do.
+So is `asset_facets` — the library's chip counts are a UI concern.
 
 Only `update_asset`/`delete_asset` stay server-side: the engine DB role has no
 UPDATE/DELETE grant (migration 0044) and asset immutability means a node never
@@ -43,8 +44,10 @@ from tamtree_engine.assets import (
 
 __all__ = [
     "ASSET_KINDS",
+    "AssetFacets",
     "AssetGroup",
     "AssetRecord",
+    "asset_facets",
     "content_key",
     "create_asset",
     "delete_asset",
@@ -213,3 +216,79 @@ async def list_asset_groups(
             )
         groups[-1].items.append(_row_to_record(row))
     return groups, int(total)
+
+
+@dataclass(frozen=True)
+class AssetFacets:
+    """How many files each filter value would match, for the library's chips.
+    Each dimension is counted with every *other* filter applied but not its
+    own, so picking a kind leaves the other kinds' chips visible and counted.
+    Tags apply every filter: they combine by containment (AND), so the useful
+    counts are the tags that co-occur with the ones already picked."""
+
+    kinds: list[tuple[str, int]]
+    sources: dict[str, int]
+    tags: list[tuple[str, int]]
+
+
+async def asset_facets(
+    conn: AsyncConnection,
+    workspace_id: str,
+    *,
+    kind: str | None = None,
+    source: str | None = None,
+    tags: Sequence[str] | None = None,
+    name_query: str | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    tag_limit: int = 12,
+) -> AssetFacets:
+    common: dict[str, Any] = {
+        "tags": tags,
+        "name_query": name_query,
+        "created_after": created_after,
+        "created_before": created_before,
+    }
+
+    where, params = asset_filter_sql(source=source, **common)
+    kinds = (
+        await conn.execute(
+            text(
+                f"SELECT kind, count(*) AS n FROM assets {where} "
+                "GROUP BY kind ORDER BY n DESC, kind"
+            ),
+            params,
+        )
+    ).all()
+
+    where, params = asset_filter_sql(kind=kind, **common)
+    sources = (
+        await conn.execute(
+            text(
+                "SELECT count(*) FILTER (WHERE created_by_run_id IS NULL) AS uploaded, "
+                "count(*) FILTER (WHERE created_by_run_id IS NOT NULL) AS generated "
+                f"FROM assets {where}"
+            ),
+            params,
+        )
+    ).one()
+
+    where, params = asset_filter_sql(kind=kind, source=source, **common)
+    array_only = f"{where} AND" if where else "WHERE"
+    tag_rows = (
+        await conn.execute(
+            text(
+                "SELECT tag, count(*) AS n FROM assets, "
+                "jsonb_array_elements_text(metadata -> 'tags') AS tag "
+                f"{array_only} jsonb_typeof(metadata -> 'tags') = 'array' "
+                "GROUP BY tag ORDER BY n DESC, tag LIMIT :tag_limit"
+            ),
+            {**params, "tag_limit": tag_limit},
+        )
+    ).all()
+
+    return AssetFacets(
+        kinds=[(row.kind, int(row.n)) for row in kinds],
+        sources={"uploaded": int(sources.uploaded), "generated": int(sources.generated)},
+        tags=[(row.tag, int(row.n)) for row in tag_rows],
+    )

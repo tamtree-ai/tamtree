@@ -1918,6 +1918,39 @@
         "title": "ApprovalPage",
         "type": "object"
       },
+      "AssetFacetsOut": {
+        "description": "File counts per filter value, for the library's chips. Each dimension is\ncounted under every other filter but not its own; `tags` is the top tags\nunder all filters (they combine by AND).",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sources",
+            "type": "object"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kinds",
+          "sources",
+          "tags"
+        ],
+        "title": "AssetFacetsOut",
+        "type": "object"
+      },
       "AssetGroupOut": {
         "description": "One output in the library \u2014 every asset a run saved, or one upload.\n`key` is the run id, else the lone asset's id; `cover` is the asset that\npictures the output (an image, else a video), if any.",
         "properties": {
@@ -5921,6 +5954,24 @@
           "items"
         ],
         "title": "ExtensionPage",
+        "type": "object"
+      },
+      "FacetCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "FacetCount",
         "type": "object"
       },
       "FeedbackCreate": {

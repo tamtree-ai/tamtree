@@ -23,7 +23,7 @@ import json
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -31,7 +31,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine.assets import (
     _COLUMNS,
     ASSET_KINDS,
+    ASSET_RETENTION_SETTING,
+    KEEP_TAG,
     LIVE,
+    RETENTION_CANDIDATES,
     AssetRecord,
     _row_to_record,
     asset_filter_sql,
@@ -58,7 +61,10 @@ __all__ = [
     "get_asset",
     "list_asset_groups",
     "list_assets",
+    "get_retention_days",
     "purge_assets",
+    "retention_preview",
+    "set_retention_days",
     "resolve_asset",
     "restore_asset",
     "trash_assets",
@@ -183,6 +189,60 @@ async def trash_summary(conn: AsyncConnection, workspace_id: str) -> tuple[int, 
         )
     ).one()
     return int(row.n), int(row.b)
+
+
+async def get_retention_days(conn: AsyncConnection, workspace_id: str) -> int | None:
+    """AD4.1: the workspace's output retention in days, or None when off (D8)."""
+    raw = (
+        await conn.execute(
+            text(f"SELECT settings->>'{ASSET_RETENTION_SETTING}' FROM workspaces WHERE id = :ws"),
+            {"ws": workspace_id},
+        )
+    ).scalar_one_or_none()
+    try:
+        days = int(raw) if raw is not None else None
+    except ValueError:
+        return None
+    return days if days and days > 0 else None
+
+
+async def set_retention_days(conn: AsyncConnection, workspace_id: str, days: int | None) -> None:
+    """Turn retention on for `days`, or off (None). The cast stores a JSON
+    number, not a string (asyncpg binds a bare number as text)."""
+    if days is None:
+        await conn.execute(
+            text(
+                "UPDATE workspaces SET settings = settings - :key, updated_at = now()"
+                " WHERE id = :ws"
+            ),
+            {"key": ASSET_RETENTION_SETTING, "ws": workspace_id},
+        )
+        return
+    await conn.execute(
+        text(
+            "UPDATE workspaces SET settings = jsonb_set(settings, :path,"
+            " to_jsonb(CAST(:value AS int)), true), updated_at = now() WHERE id = :ws"
+        ),
+        {"path": [ASSET_RETENTION_SETTING], "value": days, "ws": workspace_id},
+    )
+
+
+async def retention_preview(
+    conn: AsyncConnection, workspace_id: str, days: int, *, now: datetime
+) -> tuple[int, int, int]:
+    """(outputs, files, bytes) that retention at `days` would move to the trash
+    on its next run — the same clause the sweep uses."""
+    row = (
+        await conn.execute(
+            text(
+                "SELECT count(DISTINCT created_by_run_id) AS outputs, count(*) AS files,"
+                " COALESCE(SUM(size_bytes), 0) AS bytes"
+                f" FROM assets WHERE {RETENTION_CANDIDATES}"
+            ),
+            {"cutoff": now - timedelta(days=days), "keep": KEEP_TAG},
+        )
+    ).one()
+    return int(row.outputs), int(row.files), int(row.bytes)
 
 
 @dataclass(frozen=True)

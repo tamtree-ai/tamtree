@@ -20,7 +20,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import WorkspaceObjectStore
+from tamtree_engine.assets import KEEP_TAG
 
 from tamtree_server import assets_service
 from tamtree_server.assets_service import LIVE, AssetRecord
@@ -149,6 +150,30 @@ class AssetImpactOut(BaseModel):
 
 class AssetDeleteImpactOut(BaseModel):
     items: list[AssetImpactOut]
+
+
+class RetentionPreview(BaseModel):
+    """What retention at `days` would move to the trash on its next run."""
+
+    days: int
+    outputs: int
+    files: int
+    bytes: int
+
+
+class AssetRetentionOut(BaseModel):
+    """Output retention (AD4, D8): run outputs not used for `retention_days`
+    move to the trash, then leave it after the trash window. Uploads and
+    `keep`-tagged files are exempt. `retention_days` null = off (the default).
+    `preview` answers for `?days=`, else for the current setting."""
+
+    retention_days: int | None
+    preview: RetentionPreview | None
+    keep_tag: str
+
+
+class AssetRetentionIn(BaseModel):
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class AssetGroupOut(BaseModel):
@@ -472,6 +497,35 @@ async def list_trash(
         total_bytes=size,
         purge_after_days=TRASH_PURGE_DAYS,
     )
+
+
+@assets_router.get("/retention")
+async def get_retention(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: Annotated[int | None, Query(ge=1, le=3650)] = None,
+) -> AssetRetentionOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = await assets_service.get_retention_days(conn, ctx.workspace_id)
+        asked = days or current
+        preview = None
+        if asked is not None:
+            outputs, files, size = await assets_service.retention_preview(
+                conn, ctx.workspace_id, asked, now=datetime.now(UTC)
+            )
+            preview = RetentionPreview(days=asked, outputs=outputs, files=files, bytes=size)
+    return AssetRetentionOut(retention_days=current, preview=preview, keep_tag=KEEP_TAG)
+
+
+@assets_router.put("/retention")
+async def put_retention(
+    body: AssetRetentionIn, ctx: WorkspaceDep, deps: DepsDep
+) -> AssetRetentionOut:
+    """Admin-only (authz matrix): retention deletes data on a schedule, so it
+    is a workspace policy, not an editor's call."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await assets_service.set_retention_days(conn, ctx.workspace_id, body.retention_days)
+    return await get_retention(ctx, deps, days=None)
 
 
 @assets_router.get("/delete-impact")

@@ -49,6 +49,9 @@ __all__ = [
     "content_key",
     "create_asset",
     "detect_kind",
+    "ASSET_RETENTION_SETTING",
+    "KEEP_TAG",
+    "RETENTION_CANDIDATES",
     "finished_run_ids",
     "get_asset",
     "list_assets",
@@ -474,6 +477,14 @@ ASSET_RETENTION_SETTING = "asset_retention_days"
 # The tag that exempts an output from retention (AD4.1).
 KEEP_TAG = "keep"
 
+# What retention moves to the trash (AD4.1, D8): live run outputs not used
+# since `:cutoff`, never uploads, never `keep`-tagged. Binds `:cutoff` and
+# `:keep`; shared by the sweep and the server's preview so the two agree.
+RETENTION_CANDIDATES = (
+    f"{LIVE} AND created_by_run_id IS NOT NULL AND last_used_at < :cutoff"
+    " AND NOT (jsonb_typeof(metadata -> 'tags') = 'array' AND metadata -> 'tags' ? :keep)"
+)
+
 
 @dataclass(frozen=True)
 class AssetTrashSweep:
@@ -522,10 +533,7 @@ async def sweep_asset_trash(
                 moved = await conn.execute(
                     text(
                         "UPDATE assets SET deleted_at = :now WHERE id IN ("
-                        f" SELECT id FROM assets WHERE {LIVE}"
-                        " AND created_by_run_id IS NOT NULL AND last_used_at < :cutoff"
-                        " AND NOT (jsonb_typeof(metadata -> 'tags') = 'array'"
-                        "          AND metadata -> 'tags' ? :keep)"
+                        f" SELECT id FROM assets WHERE {RETENTION_CANDIDATES}"
                         " ORDER BY last_used_at LIMIT :limit)"
                     ),
                     {

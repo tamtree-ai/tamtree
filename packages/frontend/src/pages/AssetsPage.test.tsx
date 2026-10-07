@@ -111,6 +111,9 @@ function stubApi(
       });
     }
     if (url.includes('/api/assets/trash/empty')) return json({ purged: 1 });
+    if (url.includes('/api/assets/retention')) {
+      return json({ retention_days: null, preview: null, keep_tag: 'keep' });
+    }
     if (url.includes('/restore')) return json(trashed[0]);
     if (url.includes('/api/assets/trash')) {
       return json({
@@ -446,6 +449,9 @@ describe('AssetsPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Trash' }));
     expect(await screen.findByText('old.png')).toBeTruthy();
     expect(screen.getByText(/still counted toward your storage/)).toBeTruthy();
+    // Retention is off by default (D8), and says what it never touches.
+    expect((await screen.findByLabelText(/Move unused workflow outputs/)) as HTMLSelectElement).toBeTruthy();
+    expect(screen.getByText(/Uploads and files tagged #keep are never moved/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore old.png' }));
 
     expect(await screen.findByText('Restored “old.png”.')).toBeTruthy();

@@ -3,6 +3,11 @@
  * be restored until the daily purge deletes it for good `purge_after_days`
  * after it was trashed. Trashed files still count toward the workspace's
  * storage (D6) — "Empty trash" is how to get the space back now.
+ *
+ * Retention (AD4) sits here too, above the list: it is the setting that fills
+ * the trash on a schedule, so it lives where its results land. Off by default
+ * (D8); only run outputs are ever moved, never uploads or `keep`-tagged files.
+ * Changing it is an admin's call; everyone sees what it is set to.
  */
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +17,7 @@ import { useState } from 'react';
 import {
   Button,
   ConfirmDialog,
+  fieldClass,
   EmptyState,
   Pagination,
   Table,
@@ -28,14 +34,88 @@ import {
   deleteAsset,
   emptyTrash,
   formatBytes,
+  getRetention,
   listTrash,
   restoreAsset,
+  setRetention,
   type Asset,
 } from '../lib/assets';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
+import { useSession } from '../lib/session';
 
 const PAGE_SIZE = 50;
+
+const RETENTION_CHOICES = [30, 60, 90, 180, 365];
+
+/** Output retention: a choice, what it would move right now, and Save. */
+function RetentionPanel() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const session = useSession();
+  const canAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const current = useQuery({ queryKey: ['asset-retention'], queryFn: () => getRetention() });
+  const [draft, setDraft] = useState<number | null | undefined>(undefined);
+  const chosen = draft === undefined ? (current.data?.retention_days ?? null) : draft;
+  const preview = useQuery({
+    queryKey: ['asset-retention', chosen],
+    queryFn: () => getRetention(chosen ?? undefined),
+    enabled: chosen !== null,
+    placeholderData: keepPreviousData,
+  });
+  const save = useMutation({
+    mutationFn: () => setRetention(chosen),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['asset-retention'] });
+      setDraft(undefined);
+      toast(chosen ? `Retention set to ${chosen} days.` : 'Retention turned off.', 'success');
+    },
+    onError: () => toast('Could not save retention.', 'error'),
+  });
+
+  if (!current.data) return null;
+  const dirty = chosen !== (current.data.retention_days ?? null);
+  const p = chosen !== null ? preview.data?.preview : null;
+  return (
+    <section
+      aria-label="Retention"
+      className="mt-6 flex flex-col gap-2 rounded border border-line bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <label htmlFor="asset-retention" className="text-sm font-medium text-ink">
+          Move unused workflow outputs to the trash
+        </label>
+        <select
+          id="asset-retention"
+          className={fieldClass + ' max-w-[12rem]'}
+          value={chosen ?? ''}
+          disabled={!canAdmin}
+          onChange={(event) => setDraft(event.target.value ? Number(event.target.value) : null)}
+        >
+          <option value="">Never</option>
+          {[...new Set([...RETENTION_CHOICES, ...(chosen ? [chosen] : [])])]
+            .sort((a, b) => a - b)
+            .map((days) => (
+              <option key={days} value={days}>
+                After {days} days unused
+              </option>
+            ))}
+        </select>
+        {canAdmin && dirty && (
+          <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending}>
+            Save
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-ink-3">
+        Uploads and files tagged #{current.data.keep_tag} are never moved.
+        {p &&
+          ` Right now this would move ${p.outputs === 1 ? '1 output' : `${p.outputs} outputs`} (${p.files === 1 ? '1 file' : `${p.files} files`}, ${formatBytes(p.bytes)}) to the trash.`}
+        {!canAdmin && ' Only an admin can change this.'}
+      </p>
+    </section>
+  );
+}
 
 export function AssetTrash({ canWrite }: { canWrite: boolean }) {
   const queryClient = useQueryClient();
@@ -96,11 +176,14 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
   const data = trash.data;
   if (!data || data.total_files === 0) {
     return (
-      <EmptyState
-        className="mt-6"
-        title="The trash is empty."
-        detail="Deleted files land here, and can be restored for 30 days."
-      />
+      <>
+        <RetentionPanel />
+        <EmptyState
+          className="mt-6"
+          title="The trash is empty."
+          detail="Deleted files land here, and can be restored for 30 days."
+        />
+      </>
     );
   }
 
@@ -109,6 +192,7 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
 
   return (
     <>
+      <RetentionPanel />
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <p className="text-sm text-ink-2">
           {data.total_files === 1 ? '1 file' : `${data.total_files} files`},{' '}

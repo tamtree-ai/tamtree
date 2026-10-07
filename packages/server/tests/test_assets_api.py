@@ -743,3 +743,43 @@ async def test_trashed_asset_is_not_patchable_or_downloadable(api: httpx.AsyncCl
     patched = await api.patch(f"/api/assets/{asset['id']}", json={"name": "x"}, headers=CSRF)
     assert patched.status_code == 404
     assert (await api.get(f"/api/assets/{asset['id']}/content")).status_code == 404
+
+
+# -- AD4: output retention -------------------------------------------------------
+
+
+async def test_retention_is_off_by_default_and_previews_what_it_would_trash(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Daily reel")
+    stale = await _generated(api, admin_engine, run, "old.mp4", "video/mp4")
+    kept = await _generated(api, admin_engine, run, "keeper.mp4", "video/mp4")
+    await _upload(api, filename="brand.png")  # uploads are never candidates
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE assets SET last_used_at = now() - interval '60 days'"
+                " WHERE id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [stale, kept]},
+        )
+        await conn.execute(
+            text("UPDATE assets SET metadata = '{\"tags\": [\"keep\"]}' WHERE id = :id"),
+            {"id": kept},
+        )
+
+    off = (await api.get("/api/assets/retention")).json()
+    assert off["retention_days"] is None and off["preview"] is None
+    assert off["keep_tag"] == "keep"
+
+    preview = (await api.get("/api/assets/retention", params={"days": 30})).json()["preview"]
+    assert preview["outputs"] == 1 and preview["files"] == 1
+
+    on = await api.put("/api/assets/retention", json={"retention_days": 30}, headers=CSRF)
+    assert on.status_code == 200, on.text
+    assert on.json()["retention_days"] == 30
+    assert on.json()["preview"]["files"] == 1
+
+    off_again = await api.put("/api/assets/retention", json={"retention_days": None}, headers=CSRF)
+    assert off_again.json()["retention_days"] is None

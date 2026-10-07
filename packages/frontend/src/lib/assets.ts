@@ -223,6 +223,23 @@ export const listTrash = ({ limit, offset }: { limit?: number; offset?: number }
 export const emptyTrash = () =>
   api<{ purged: number }>('/api/assets/trash/empty', { method: 'POST' });
 
+/** Output retention (AD4): run outputs not used for `retention_days` move to
+ *  the trash. Null = off. `preview` answers for the asked-for days. */
+export interface AssetRetention {
+  retention_days: number | null;
+  preview: { days: number; outputs: number; files: number; bytes: number } | null;
+  keep_tag: string;
+}
+
+export const getRetention = (days?: number) =>
+  api<AssetRetention>(`/api/assets/retention${days ? `?days=${days}` : ''}`);
+
+export const setRetention = (retentionDays: number | null) =>
+  api<AssetRetention>('/api/assets/retention', {
+    method: 'PUT',
+    body: { retention_days: retentionDays },
+  });
+
 /** What deleting one asset touches. `flows` is a lower bound: only literal
  *  `Load Asset` references are found. */
 export interface AssetImpact {

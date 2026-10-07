@@ -232,9 +232,14 @@ describe('AssetsPage', () => {
     mount();
     const card = await screen.findByRole('link', { name: /The Plant/ });
     expect(screen.getByText('Stick skits')).toBeTruthy();
-    expect(screen.getByText('1 video')).toBeTruthy();
-    expect(screen.getByText('2 images')).toBeTruthy();
-    expect(screen.getByText('1 subtitle track')).toBeTruthy();
+    // `CountChip` splits the count into its own span, so match the chip whole.
+    const chip = (text: string) =>
+      screen.getByText(
+        (_, node) => node?.textContent === text && node.tagName === 'SPAN' && node.children.length === 1,
+      );
+    expect(chip('1 video')).toBeTruthy();
+    expect(chip('2 images')).toBeTruthy();
+    expect(chip('1 subtitle track')).toBeTruthy();
     expect(screen.queryByText('The Plant.srt')).toBeNull();
     fireEvent.click(card);
     expect(await screen.findByText('Output page')).toBeTruthy();

@@ -1545,6 +1545,11 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** AssetDeleteImpactOut */
+        AssetDeleteImpactOut: {
+            /** Items */
+            items: components["schemas"]["AssetImpactOut"][];
+        };
         /**
          * AssetFacetsOut
          * @description File counts per filter value, for the library's chips. Each dimension is
@@ -1596,6 +1601,37 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** AssetIds */
+        AssetIds: {
+            /** Ids */
+            ids: string[];
+        };
+        /**
+         * AssetImpactOut
+         * @description What deleting one asset touches. `run_ids` is capped (`run_count` is
+         *     the true total); `flows` is a lower bound — only literal `Load Asset`
+         *     references are found. `load_by_name`: `unchanged`, `repoints` (an older
+         *     file of the same name takes over) or `missing`.
+         */
+        AssetImpactOut: {
+            /** Asset Id */
+            asset_id: string;
+            /** Flows */
+            flows: components["schemas"]["FlowRef"][];
+            /**
+             * Load By Name
+             * @enum {string}
+             */
+            load_by_name: "unchanged" | "repoints" | "missing";
+            /** Name */
+            name: string;
+            /** Run Count */
+            run_count: number;
+            /** Run Ids */
+            run_ids: string[];
+            /** Size Bytes */
+            size_bytes: number;
+        };
         /** AssetOut */
         AssetOut: {
             /** Content Hash */
@@ -1607,10 +1643,14 @@ export interface components {
             created_at: string;
             /** Created By Run Id */
             created_by_run_id: string | null;
+            /** Deleted At */
+            deleted_at?: string | null;
             /** Id */
             id: string;
             /** Kind */
             kind: string;
+            /** Last Used At */
+            last_used_at?: string | null;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;
@@ -1645,6 +1685,41 @@ export interface components {
             } | null;
             /** Name */
             name?: string | null;
+        };
+        /** AssetRetentionIn */
+        AssetRetentionIn: {
+            /** Retention Days */
+            retention_days?: number | null;
+        };
+        /**
+         * AssetRetentionOut
+         * @description Output retention (AD4, D8): run outputs not used for `retention_days`
+         *     move to the trash, then leave it after the trash window. Uploads and
+         *     `keep`-tagged files are exempt. `retention_days` null = off (the default).
+         *     `preview` answers for `?days=`, else for the current setting.
+         */
+        AssetRetentionOut: {
+            /** Keep Tag */
+            keep_tag: string;
+            preview: components["schemas"]["RetentionPreview"] | null;
+            /** Retention Days */
+            retention_days: number | null;
+        };
+        /**
+         * AssetTrashPage
+         * @description The trash, most recently deleted first. `total_files`/`total_bytes`
+         *     cover the whole trash, not the page; the bytes still count toward the
+         *     storage meter until the purge (D6).
+         */
+        AssetTrashPage: {
+            /** Items */
+            items: components["schemas"]["AssetOut"][];
+            /** Purge After Days */
+            purge_after_days: number;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Total Files */
+            total_files: number;
         };
         /**
          * AttachmentRef
@@ -3257,6 +3332,13 @@ export interface components {
             status: "published" | "pending_gate";
             /** Version */
             version: number;
+        };
+        /** FlowRef */
+        FlowRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** FlowRollup */
         FlowRollup: {
@@ -6017,6 +6099,11 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** PurgedOut */
+        PurgedOut: {
+            /** Purged */
+            purged: number;
+        };
         /** QualityRow */
         QualityRow: {
             /** Avg Score */
@@ -6083,6 +6170,20 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /**
+         * RetentionPreview
+         * @description What retention at `days` would move to the trash on its next run.
+         */
+        RetentionPreview: {
+            /** Bytes */
+            bytes: number;
+            /** Days */
+            days: number;
+            /** Files */
+            files: number;
+            /** Outputs */
+            outputs: number;
         };
         /** RolloutOut */
         RolloutOut: {
@@ -7593,6 +7694,11 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** TrashedOut */
+        TrashedOut: {
+            /** Trashed */
+            trashed: string[];
+        };
         /**
          * TriggerAttentionOut
          * @description One enabled trigger currently in error, named by its flow — the payload
@@ -7759,6 +7865,11 @@ export interface components {
             month: string;
             /** Storage Bytes */
             storage_bytes: number;
+            /**
+             * Storage Trash Bytes
+             * @default 0
+             */
+            storage_trash_bytes: number;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */

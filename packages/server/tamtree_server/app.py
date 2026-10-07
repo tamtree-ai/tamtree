@@ -374,6 +374,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_app_build_schedule,
                     ensure_app_image_gc_schedule,
                     ensure_app_runtime_schedule,
+                    ensure_asset_trash_purge_schedule,
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
                     ensure_kb_sync_schedule,
@@ -393,6 +394,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("binary-gc schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_asset_trash_purge_schedule(temporal_system)
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("asset-trash-purge schedule bootstrap failed: %s", exc)
                 try:
                     await ensure_trace_retention_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above

@@ -72,7 +72,12 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
-from tamtree_engine.assets import DbAssetStore, finished_run_ids, live_asset_keys
+from tamtree_engine.assets import (
+    DbAssetStore,
+    finished_run_ids,
+    live_asset_keys,
+    sweep_asset_trash,
+)
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
@@ -84,6 +89,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetTrashPurgeInput,
+    AssetTrashPurgeResult,
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
@@ -870,6 +877,24 @@ class PipelineActivities:
             assets_deleted=counts.assets,
             run_binaries_deleted=counts.run_binaries,
         )
+
+    @activity.defn
+    @run_error_boundary
+    async def purge_asset_trash(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
+        """AD3.4 + AD4.2: move stale run outputs to the trash where a workspace
+        has retention on, then delete what has been in the trash past the
+        window — rows first, then bytes. A worker with no DB handle has no
+        library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetTrashPurgeResult()
+        sweep = await sweep_asset_trash(
+            self._ctx.asset_db,
+            self._store(),
+            now=datetime.now(UTC),
+            trash_window=timedelta(days=inp.trash_days),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
 
     @activity.defn
     @run_error_boundary

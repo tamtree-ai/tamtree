@@ -258,6 +258,7 @@ async def erase_end_user(
                 for row in (
                     await conn.execute(
                         text(
+                            # trash-aware: erase deletes trashed rows too.
                             "DELETE FROM assets"
                             " WHERE created_by_run_id = ANY(CAST(:rids AS uuid[]))"
                             " RETURNING storage_key"

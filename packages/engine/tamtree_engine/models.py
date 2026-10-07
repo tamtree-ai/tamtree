@@ -1648,6 +1648,23 @@ class BinaryGcResult(BaseModel):
     run_binaries_deleted: int = 0  # AD2.3: `ws/{ws}/runs/{run}/binary/{id}` of finished runs
 
 
+# -- AD3.4 asset trash purge + AD4 retention (tamtree-system) --------------------
+
+
+class AssetTrashPurgeInput(BaseModel):
+    """`AssetTrashPurgeWorkflow` argument: one daily trash sweep. Trashed assets
+    older than `trash_days` are deleted for good (D7); `max_per_workspace`
+    bounds each step per workspace so a backlog drains over several ticks."""
+
+    trash_days: float = 30.0
+    max_per_workspace: int = 500
+
+
+class AssetTrashPurgeResult(BaseModel):
+    trashed: int = 0  # run outputs retention moved to the trash
+    purged: int = 0  # trashed assets deleted with their bytes
+
+
 # -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------
 
 

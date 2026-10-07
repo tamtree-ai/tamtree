@@ -783,7 +783,9 @@ def runtime_tool(
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> str:
         binary_store = (
-            _CrewBinaryPutter(object_store, workspace_id, run_id) if object_store is not None else None
+            _CrewBinaryPutter(object_store, workspace_id, run_id)
+            if object_store is not None
+            else None
         )
         # P14 F2: the `binary_store` kwarg (contracts 1.2.0) is additive at
         # load time but not at call time — a third-party ToolRuntime still on

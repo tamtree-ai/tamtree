@@ -94,7 +94,10 @@ class UsageSummaryOut(BaseModel):
     # storage axis the `assets.storage` EntitlementGate meters against (spend
     # lives in `cost_usd`; this is a distinct dimension). All-time, not
     # month-to-date: stored bytes are a standing total, not a monthly flow.
+    # Includes the trash (D6): those bytes are still stored until the purge.
     storage_bytes: int
+    # The part of `storage_bytes` in the trash — "Empty trash" frees it now.
+    storage_trash_bytes: int = 0
     budget: BudgetOut | None
 
 
@@ -236,14 +239,17 @@ async def _usage_summary(deps: V1Deps, workspace_id: str) -> UsageSummaryOut:
         month = (
             await conn.execute(text("SELECT to_char(date_trunc('month', now()), 'YYYY-MM') AS m"))
         ).scalar_one()
-        storage_bytes = (
+        # trash-aware: the meter counts trashed bytes too (D6), and says how many.
+        storage = (
             await conn.execute(
                 text(
-                    "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM assets WHERE workspace_id = :ws"
+                    "SELECT COALESCE(SUM(size_bytes), 0) AS b,"
+                    " COALESCE(SUM(size_bytes) FILTER (WHERE deleted_at IS NOT NULL), 0) AS t"
+                    " FROM assets WHERE workspace_id = :ws"
                 ),
                 {"ws": workspace_id},
             )
-        ).scalar_one()
+        ).one()
         budget = await _fetch_budget(conn, workspace_id)
     return UsageSummaryOut(
         month=str(month),
@@ -253,7 +259,8 @@ async def _usage_summary(deps: V1Deps, workspace_id: str) -> UsageSummaryOut:
         cost_exact=totals.cost_exact,
         cost_estimated=totals.cost_estimated,
         unpriced_calls=int(totals.unpriced_calls),
-        storage_bytes=int(storage_bytes),
+        storage_bytes=int(storage.b),
+        storage_trash_bytes=int(storage.t),
         budget=budget,
     )
 

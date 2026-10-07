@@ -11,10 +11,10 @@ keep importing from `tamtree_server.assets_service` unchanged.
 workflow name, which is control-plane reading the engine role need not do.
 So is `asset_facets` — the library's chip counts are a UI concern.
 
-Only `update_asset`/`delete_asset` stay server-side: the engine DB role has no
-UPDATE/DELETE grant (migration 0044) and asset immutability means a node never
-edits or removes a library row — mutation is the `/api/assets` control plane's
-job alone.
+Mutation stays server-side: `update_asset`, and the trash (`trash_assets`,
+`restore_asset`, `purge_assets`, `delete_impact`). A node never edits or
+removes a library row; the engine role's only DELETE is the daily trash purge,
+fenced by policy to rows already in the trash (migration 1791000000).
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine.assets import (
     _COLUMNS,
     ASSET_KINDS,
+    LIVE,
     AssetRecord,
     _row_to_record,
     asset_filter_sql,
@@ -46,16 +47,22 @@ __all__ = [
     "ASSET_KINDS",
     "AssetFacets",
     "AssetGroup",
+    "AssetImpact",
     "AssetRecord",
     "asset_facets",
     "content_key",
     "create_asset",
     "delete_asset",
+    "delete_impact",
     "detect_kind",
     "get_asset",
     "list_asset_groups",
     "list_assets",
+    "purge_assets",
     "resolve_asset",
+    "restore_asset",
+    "trash_assets",
+    "trash_summary",
     "update_asset",
 ]
 
@@ -80,7 +87,10 @@ async def update_asset(
         params["meta"] = json.dumps(metadata)
     row = (
         await conn.execute(
-            text(f"UPDATE assets SET {', '.join(sets)} WHERE id = :id RETURNING {_COLUMNS}"),
+            text(
+                f"UPDATE assets SET {', '.join(sets)} WHERE id = :id AND {LIVE} "
+                f"RETURNING {_COLUMNS}"
+            ),
             params,
         )
     ).first()
@@ -104,6 +114,7 @@ async def delete_asset(
     drops an `assets/{id}` prefix with no row once it is a day old).
     `DELETE … RETURNING` gets the row's key in one statement (app role holds
     DELETE + SELECT), so the read no longer precedes the delete (K4)."""
+    # trash-aware: a permanent delete takes the row from the library or the trash.
     row = (
         await conn.execute(
             text("DELETE FROM assets WHERE id = :id RETURNING storage_key"),
@@ -111,6 +122,171 @@ async def delete_asset(
         )
     ).first()
     return row.storage_key if row is not None else None
+
+
+async def trash_assets(conn: AsyncConnection, workspace_id: str, ids: Sequence[str]) -> list[str]:
+    """AD3.3: move live assets to the trash; returns the ids that moved (an id
+    already in the trash, or not in this workspace, is left out). The bytes
+    stay until the purge, so a restore is exact."""
+    rows = await conn.execute(
+        text(
+            f"UPDATE assets SET deleted_at = now() WHERE id = ANY(CAST(:ids AS uuid[])) AND {LIVE} "
+            "RETURNING id"
+        ),
+        {"ids": list(ids)},
+    )
+    return [str(row.id) for row in rows]
+
+
+async def restore_asset(
+    conn: AsyncConnection, workspace_id: str, asset_id: str
+) -> AssetRecord | None:
+    """Take an asset out of the trash; None when it is not in the trash."""
+    row = (
+        await conn.execute(
+            text(
+                "UPDATE assets SET deleted_at = NULL WHERE id = :id AND deleted_at IS NOT NULL "
+                f"RETURNING {_COLUMNS}"
+            ),
+            {"id": asset_id},
+        )
+    ).first()
+    return _row_to_record(row) if row is not None else None
+
+
+async def purge_assets(
+    conn: AsyncConnection, workspace_id: str, ids: Sequence[str] | None = None
+) -> list[str]:
+    """Delete trashed rows for good — the given ids, or (None) the whole trash —
+    and return their `storage_key`s for the caller to drop after commit. A live
+    asset is never purged here: it goes to the trash first."""
+    where = "deleted_at IS NOT NULL"
+    params: dict[str, Any] = {}
+    if ids is not None:
+        where += " AND id = ANY(CAST(:ids AS uuid[]))"
+        params["ids"] = list(ids)
+    rows = await conn.execute(
+        text(f"DELETE FROM assets WHERE {where} RETURNING storage_key"), params
+    )
+    return [row.storage_key for row in rows]
+
+
+async def trash_summary(conn: AsyncConnection, workspace_id: str) -> tuple[int, int]:
+    """(files, bytes) in the trash. D6: trashed bytes still count toward the
+    storage meter, and this is what the meter notes beside it."""
+    row = (
+        await conn.execute(
+            text(
+                "SELECT count(*) AS n, COALESCE(SUM(size_bytes), 0) AS b FROM assets "
+                "WHERE deleted_at IS NOT NULL"
+            )
+        )
+    ).one()
+    return int(row.n), int(row.b)
+
+
+@dataclass(frozen=True)
+class AssetImpact:
+    """What deleting one asset would touch (AD3.5). `run_ids` are every run that
+    saved these bytes (dedupe shares a row between runs), up to a cap;
+    `flows` name it literally in a `Load Asset` step — a lower bound, since an
+    expression or an upstream step can name it too. `load_by_name` says what
+    `Load Asset` by this name resolves to afterwards: `unchanged`, `repoints`
+    (an older asset of the same name takes over) or `missing`."""
+
+    asset_id: str
+    name: str
+    size_bytes: int
+    run_count: int
+    run_ids: list[str]
+    flows: list[tuple[str, str]]
+    load_by_name: str
+
+
+_IMPACT_RUN_CAP = 20
+
+# A `Load Asset` step in a definition that names the asset literally.
+_NAMES_ASSET = (
+    "EXISTS (SELECT 1 FROM jsonb_array_elements("
+    "CASE WHEN jsonb_typeof({col} -> 'nodes') = 'array' THEN {col} -> 'nodes' "
+    "ELSE '[]'::jsonb END) n "
+    "WHERE n ->> 'type' = 'tamtree.load_asset' "
+    "AND (n -> 'params' ->> 'asset_id' = :id OR n -> 'params' ->> 'name' = :name))"
+)
+
+
+async def delete_impact(
+    conn: AsyncConnection, workspace_id: str, ids: Sequence[str]
+) -> list[AssetImpact]:
+    """AD3.5: for each live asset in `ids`, the runs that share it, the flows
+    that name it, and what `Load Asset` by its name would resolve to once the
+    whole selection is gone."""
+    records = [
+        row
+        for row in (
+            await conn.execute(
+                text(
+                    "SELECT id, name, size_bytes, created_at FROM assets "
+                    f"WHERE id = ANY(CAST(:ids AS uuid[])) AND {LIVE} ORDER BY name, id"
+                ),
+                {"ids": list(ids)},
+            )
+        ).all()
+    ]
+    selected = [str(row.id) for row in records]
+    impacts: list[AssetImpact] = []
+    for row in records:
+        asset_id = str(row.id)
+        runs = (
+            await conn.execute(
+                text(
+                    "SELECT run_id, count(*) OVER () AS n FROM run_assets "
+                    "WHERE asset_id = :id ORDER BY created_at DESC LIMIT :cap"
+                ),
+                {"id": asset_id, "cap": _IMPACT_RUN_CAP},
+            )
+        ).all()
+        flows = (
+            await conn.execute(
+                text(
+                    "SELECT f.id, f.name FROM flows f "
+                    "LEFT JOIN flow_versions v ON v.id = f.active_version_id "
+                    f"WHERE {_NAMES_ASSET.format(col='f.draft_definition')} "
+                    f"OR {_NAMES_ASSET.format(col='v.definition')} ORDER BY f.name"
+                ),
+                {"id": asset_id, "name": row.name},
+            )
+        ).all()
+        # `Load Asset` by name takes the newest live row of that name.
+        survivors = (
+            await conn.execute(
+                text(
+                    "SELECT id, created_at FROM assets WHERE name = :name "
+                    f"AND {LIVE} AND NOT (id = ANY(CAST(:ids AS uuid[]))) "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"name": row.name, "ids": selected},
+            )
+        ).first()
+        newer_selected = any(r.name == row.name and r.created_at > row.created_at for r in records)
+        if survivors is not None and survivors.created_at > row.created_at:
+            load_by_name = "unchanged"
+        elif newer_selected:
+            load_by_name = "unchanged"  # a newer selected file of this name answers for it
+        else:
+            load_by_name = "repoints" if survivors is not None else "missing"
+        impacts.append(
+            AssetImpact(
+                asset_id=asset_id,
+                name=row.name,
+                size_bytes=int(row.size_bytes),
+                run_count=int(runs[0].n) if runs else 0,
+                run_ids=[str(r.run_id) for r in runs],
+                flows=[(str(f.id), f.name) for f in flows],
+                load_by_name=load_by_name,
+            )
+        )
+    return impacts
 
 
 @dataclass(frozen=True)
@@ -164,13 +340,15 @@ async def list_asset_groups(
     name_query: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    order: str = "newest",
     limit: int = 24,
     offset: int = 0,
 ) -> tuple[list[AssetGroup], int]:
     """The library grouped by the run that saved it, newest output first, plus
     the total number of groups. Filters apply to the assets *before* grouping,
     so a group holds only its matching files, and paging is by group — a run's
-    files never straddle two pages. A deduped asset sits in the group of the run
+    files never straddle two pages. `order="largest"` puts the outputs that
+    hold the most bytes first. A deduped asset sits in the group of the run
     that first wrote it (`created_by_run_id`), not every run that saved it."""
     where, params = asset_filter_sql(
         kind=kind,
@@ -181,22 +359,27 @@ async def list_asset_groups(
         created_before=created_before,
     )
     grouped = (
-        f"SELECT COALESCE(created_by_run_id, id) AS group_key, max(created_at) AS latest "
-        f"FROM assets {where} GROUP BY 1"
+        "SELECT COALESCE(created_by_run_id, id) AS group_key, max(created_at) AS latest, "
+        f"sum(size_bytes) AS bytes FROM assets {where} GROUP BY 1"
+    )
+    page_order, row_order = (
+        ("bytes DESC, latest DESC, group_key", "p.bytes DESC, p.latest DESC")
+        if order == "largest"
+        else ("latest DESC, group_key", "p.latest DESC")
     )
     total = (await conn.execute(text(f"SELECT count(*) FROM ({grouped}) g"), params)).scalar_one()
     rows = (
         await conn.execute(
             text(
                 f"WITH page AS ({grouped} "
-                "ORDER BY latest DESC, group_key LIMIT :limit OFFSET :offset) "
+                f"ORDER BY {page_order} LIMIT :limit OFFSET :offset) "
                 f"SELECT {', '.join('a.' + c.strip() for c in _COLUMNS.split(','))}, "
                 "p.group_key, p.latest, r.flow_id, f.name AS flow_name "
                 f"FROM (SELECT * FROM assets {where}) a "
                 "JOIN page p ON p.group_key = COALESCE(a.created_by_run_id, a.id) "
                 "LEFT JOIN runs r ON r.id = a.created_by_run_id "
                 "LEFT JOIN flows f ON f.id = r.flow_id "
-                "ORDER BY p.latest DESC, p.group_key, a.name, a.id"
+                f"ORDER BY {row_order}, p.group_key, a.name, a.id"
             ),
             {**params, "limit": limit, "offset": offset},
         )

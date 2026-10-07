@@ -60,6 +60,8 @@ with workflow.unsafe.imports_passed_through():
         AppDeploymentReconcileResult,
         AppImageGcInput,
         AppImageGcResult,
+        AssetTrashPurgeInput,
+        AssetTrashPurgeResult,
         AsyncGuardrailInput,
         BinaryGcInput,
         BinaryGcResult,
@@ -165,6 +167,7 @@ with workflow.unsafe.imports_passed_through():
 __all__ = [
     "AppBuildSweepWorkflow",
     "AppImageGcWorkflow",
+    "AssetTrashPurgeWorkflow",
     "BinaryGcWorkflow",
     "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
@@ -2450,6 +2453,23 @@ class BinaryGcWorkflow:
     async def run(self, inp: BinaryGcInput) -> BinaryGcResult:
         return await workflow.execute_activity_method(
             PipelineActivities.sweep_orphan_binaries,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class AssetTrashPurgeWorkflow:
+    """AD3.4 + AD4.2 (tamtree-system): the daily asset trash sweep — retention
+    moves stale run outputs to the trash where a workspace has it on, then
+    assets trashed past the window are deleted with their bytes. Fail-soft and
+    idempotent like `BinaryGcWorkflow`: every cutoff is absolute."""
+
+    @workflow.run
+    async def run(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
+        return await workflow.execute_activity_method(
+            PipelineActivities.purge_asset_trash,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

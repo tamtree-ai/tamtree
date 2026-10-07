@@ -28,7 +28,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -37,7 +37,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.assets import ASSET_KINDS, AssetInfo, AssetSource, content_key, detect_kind
 from tamtree_plugin_sdk.items import BinaryRef
 
-from tamtree_engine.stores import WorkspaceObjectStore
+from tamtree_engine.stores import ObjectStore, WorkspaceObjectStore
 
 __all__ = [
     "ASSET_KINDS",
@@ -54,12 +54,20 @@ __all__ = [
     "list_assets",
     "live_asset_keys",
     "resolve_asset",
+    "sweep_asset_trash",
 ]
 
 _COLUMNS = (
     "id, workspace_id, name, kind, mime_type, size_bytes, storage_key, "
-    "metadata, collection_id, created_by_run_id, content_hash, created_at, updated_at"
+    "metadata, collection_id, created_by_run_id, content_hash, created_at, updated_at, "
+    "deleted_at, last_used_at"
 )
+
+# AD3.2: the clause every read of the library carries. A trashed row is gone as
+# far as any reader is concerned — the dedupe lookup above all, or a new run is
+# handed a row the trash purge is about to drop. `test_asset_reads_skip_trash`
+# fails on a `FROM assets` that neither carries it nor says why not.
+LIVE = "deleted_at IS NULL"
 
 # A worker-boot seam: opens a transaction bound to the engine DB role (RLS
 # `app.workspace_id` is set *inside* it by `DbAssetStore`). `AsyncEngine.begin`
@@ -84,6 +92,8 @@ class AssetRecord:
     content_hash: str | None
     created_at: datetime
     updated_at: datetime
+    deleted_at: datetime | None = None  # set while the asset is in the trash (AD3)
+    last_used_at: datetime | None = None  # last save or dedupe hit by a run (AD3.1)
     # Transient per-call outcome (see `AssetInfo.deduped`): True only when
     # `create_asset` returned an existing row via content-hash dedupe.
     deduped: bool = False
@@ -148,6 +158,8 @@ def _row_to_record(row: Any) -> AssetRecord:
         content_hash=row.content_hash,
         created_at=row.created_at,
         updated_at=row.updated_at,
+        deleted_at=getattr(row, "deleted_at", None),
+        last_used_at=getattr(row, "last_used_at", None),
     )
 
 
@@ -195,7 +207,7 @@ async def create_asset(
             await conn.execute(
                 text(
                     f"SELECT {_COLUMNS} FROM assets "
-                    "WHERE workspace_id = :ws AND content_hash = :hash "
+                    f"WHERE workspace_id = :ws AND content_hash = :hash AND {LIVE} "
                     "ORDER BY created_at ASC LIMIT 1"
                 ),
                 {"ws": workspace_id, "hash": content_hash},
@@ -204,19 +216,21 @@ async def create_asset(
         if existing is not None:
             record = _row_to_record(existing)
             merged = _merge_tags(record.metadata, _tags_of(metadata))
+            # AD3.1: a dedupe hit is a use — retention ages an output from its
+            # last use, not its first save.
+            sets = "last_used_at = now()"
+            params: dict[str, Any] = {"id": record.id}
             if merged is not None:
-                updated = (
-                    await conn.execute(
-                        text(
-                            "UPDATE assets SET metadata = CAST(:meta AS jsonb), "
-                            "updated_at = now() WHERE id = :id "
-                            f"RETURNING {_COLUMNS}"
-                        ),
-                        {"id": record.id, "meta": json.dumps(merged)},
-                    )
-                ).one()
-                record = _row_to_record(updated)
-            return replace(record, deduped=True)
+                sets += ", metadata = CAST(:meta AS jsonb), updated_at = now()"
+                params["meta"] = json.dumps(merged)
+            # trash-aware: the row was just read live, by id.
+            updated = (
+                await conn.execute(
+                    text(f"UPDATE assets SET {sets} WHERE id = :id RETURNING {_COLUMNS}"),
+                    params,
+                )
+            ).one()
+            return replace(_row_to_record(updated), deduped=True)
 
     asset_id = str(uuid7())
     storage_key = f"ws/{workspace_id}/assets/{asset_id}"
@@ -250,10 +264,19 @@ async def create_asset(
     return _row_to_record(row)
 
 
-async def get_asset(conn: AsyncConnection, workspace_id: str, asset_id: str) -> AssetRecord | None:
+async def get_asset(
+    conn: AsyncConnection,
+    workspace_id: str,
+    asset_id: str,
+    *,
+    include_trashed: bool = False,
+) -> AssetRecord | None:
+    """One asset by id; a trashed one only when `include_trashed` (restore,
+    permanent delete, the trash's own preview)."""
+    live = "" if include_trashed else f" AND {LIVE}"
     row = (
         await conn.execute(
-            text(f"SELECT {_COLUMNS} FROM assets WHERE id = :id"),
+            text(f"SELECT {_COLUMNS} FROM assets WHERE id = :id{live}"),
             {"id": asset_id},
         )
     ).first()
@@ -275,7 +298,7 @@ async def resolve_asset(
         row = (
             await conn.execute(
                 text(
-                    f"SELECT {_COLUMNS} FROM assets WHERE name = :name "
+                    f"SELECT {_COLUMNS} FROM assets WHERE name = :name AND {LIVE} "
                     "ORDER BY created_at DESC LIMIT 1"
                 ),
                 {"name": name},
@@ -294,13 +317,15 @@ def asset_filter_sql(
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     run_id: str | None = None,
+    trashed: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """The library filters as a `WHERE` clause (empty when unfiltered) plus its
     bind params — shared by the flat list here and the server's grouped list,
     so the two can never disagree on what a filter matches. `source` is derived
     from `created_by_run_id` null-ness (uploaded vs generated); `tags` match
-    `metadata.tags` containment (all supplied tags must be present)."""
-    clauses: list[str] = []
+    `metadata.tags` containment (all supplied tags must be present). The clause
+    is never empty: it keeps to live assets, or with `trashed` to the trash."""
+    clauses: list[str] = ["deleted_at IS NOT NULL" if trashed else LIVE]
     params: dict[str, Any] = {}
     if kind:
         clauses.append("kind = :kind")
@@ -324,7 +349,15 @@ def asset_filter_sql(
     if run_id:
         clauses.append("created_by_run_id = CAST(:run_id AS uuid)")
         params["run_id"] = run_id
-    return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
+    return f"WHERE {' AND '.join(clauses)}", params
+
+
+# The list orders a caller may ask for, as SQL (never interpolate user input).
+_ORDER_BY = {
+    "newest": "created_at DESC, id",
+    "largest": "size_bytes DESC, created_at DESC, id",
+    "trash": "deleted_at DESC, id",
+}
 
 
 async def list_assets(
@@ -338,10 +371,14 @@ async def list_assets(
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     run_id: str | None = None,
+    trashed: bool = False,
+    order: str = "newest",
     limit: int = 100,
     offset: int = 0,
 ) -> list[AssetRecord]:
-    """List with the Phase 1 filters (see `asset_filter_sql`), newest first."""
+    """List with the Phase 1 filters (see `asset_filter_sql`), newest first —
+    or largest first (`order="largest"`), or, in the trash, most recently
+    trashed first."""
     where, params = asset_filter_sql(
         kind=kind,
         source=source,
@@ -350,12 +387,14 @@ async def list_assets(
         created_after=created_after,
         created_before=created_before,
         run_id=run_id,
+        trashed=trashed,
     )
+    order_by = _ORDER_BY["trash" if trashed and order == "newest" else order]
     rows = (
         await conn.execute(
             text(
                 f"SELECT {_COLUMNS} FROM assets {where} "
-                "ORDER BY created_at DESC LIMIT :limit OFFSET :offset"
+                f"ORDER BY {order_by} LIMIT :limit OFFSET :offset"
             ),
             {**params, "limit": limit, "offset": offset},
         )
@@ -376,6 +415,8 @@ async def live_asset_keys(
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
         )
+        # trash-aware: deliberately unfiltered — a trashed row still owns its
+        # bytes until the purge drops both.
         rows = await conn.execute(
             text("SELECT storage_key FROM assets WHERE storage_key = ANY(:keys)"),
             {"keys": list(storage_keys)},
@@ -424,6 +465,100 @@ def _is_uuid(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+# The workspace setting that turns on output retention (AD4.1, D8). Absent or
+# not a positive number = off.
+ASSET_RETENTION_SETTING = "asset_retention_days"
+
+# The tag that exempts an output from retention (AD4.1).
+KEEP_TAG = "keep"
+
+
+@dataclass(frozen=True)
+class AssetTrashSweep:
+    trashed: int = 0  # outputs retention moved to the trash this tick
+    purged: int = 0  # trashed rows (and their bytes) deleted for good
+
+
+async def sweep_asset_trash(
+    connect: AssetTxFactory,
+    store: ObjectStore,
+    *,
+    now: datetime,
+    trash_window: timedelta,
+    max_per_workspace: int = 500,
+) -> AssetTrashSweep:
+    """AD3.4 + AD4.2: the daily trash sweep, workspace by workspace.
+
+    1. Retention (only where `settings.asset_retention_days` is set): run
+       outputs not used for that many days move to the trash. Uploads and
+       `keep`-tagged assets are exempt.
+    2. Purge: rows trashed more than `trash_window` ago are deleted, then their
+       bytes. The only path that drops asset bytes — a row goes before its
+       bytes, so a failure leaves an orphaned prefix, which the orphan sweep
+       reclaims, never a row with no bytes.
+
+    Runs on the engine role, whose DELETE is fenced to trashed rows by policy.
+    `store` is the raw object store (a maintenance context)."""
+    async with connect() as conn:
+        # `workspaces` is the tenant root: no RLS, a deliberate cross-workspace read.
+        targets = (
+            await conn.execute(
+                text(
+                    "SELECT id::text AS id,"
+                    f" settings->>'{ASSET_RETENTION_SETTING}' AS days FROM workspaces"
+                )
+            )
+        ).all()
+    trashed = purged = 0
+    for target in targets:
+        retention_days = _positive_int(target.days)
+        async with connect() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": target.id}
+            )
+            if retention_days is not None:
+                moved = await conn.execute(
+                    text(
+                        "UPDATE assets SET deleted_at = :now WHERE id IN ("
+                        f" SELECT id FROM assets WHERE {LIVE}"
+                        " AND created_by_run_id IS NOT NULL AND last_used_at < :cutoff"
+                        " AND NOT (jsonb_typeof(metadata -> 'tags') = 'array'"
+                        "          AND metadata -> 'tags' ? :keep)"
+                        " ORDER BY last_used_at LIMIT :limit)"
+                    ),
+                    {
+                        "now": now,
+                        "cutoff": now - timedelta(days=retention_days),
+                        "keep": KEEP_TAG,
+                        "limit": max_per_workspace,
+                    },
+                )
+                trashed += moved.rowcount or 0
+            keys = [
+                row.storage_key
+                for row in await conn.execute(
+                    text(
+                        "DELETE FROM assets WHERE id IN ("
+                        " SELECT id FROM assets WHERE deleted_at < :cutoff"
+                        " ORDER BY deleted_at LIMIT :limit) RETURNING storage_key"
+                    ),
+                    {"cutoff": now - trash_window, "limit": max_per_workspace},
+                )
+            ]
+        for key in keys:
+            await store.delete_prefix(key + "/")
+        purged += len(keys)
+    return AssetTrashSweep(trashed=trashed, purged=purged)
+
+
+def _positive_int(value: Any) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 def _to_info(record: AssetRecord) -> AssetInfo:

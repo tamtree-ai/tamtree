@@ -122,15 +122,19 @@ export function AssetsPage() {
   const grouped = groupBy === 'output';
 
   const query = useMemo(() => toQuery(filters, offset), [filters, offset]);
+  // The grid holds the last page while a filter or page change loads, rather
+  // than flashing a skeleton under every chip press.
   const assets = useQuery({
     queryKey: ['assets', query],
     queryFn: () => listAssets(query),
     enabled: !grouped,
+    placeholderData: keepPreviousData,
   });
   const groups = useQuery({
     queryKey: ['asset-groups', query],
     queryFn: () => listAssetGroups(query),
     enabled: grouped,
+    placeholderData: keepPreviousData,
   });
   const active = grouped ? groups : assets;
   // Paging never changes a count, so the facets are keyed off page one.

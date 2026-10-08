@@ -25,3 +25,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0004](0004-kernel-never-published.md) | The kernel is never published; only contracts ship | Accepted | 2026-09-27 |
 | [0005](0005-step-suspension.md) | A step waits for an outside event by suspending in the workflow, not in an activity | Accepted | 2026-10-03 |
 | [0006](0006-bedrock-aws-role.md) | A Bedrock model may reach the customer's AWS through a role Tamtree assumes; Tamtree never signs the call itself | Accepted | 2026-10-05 |
+| [0007](0007-digest-workflow-per-key.md) | A digest batches items across runs with one Temporal workflow per key | Accepted | 2026-10-09 |

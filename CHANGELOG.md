@@ -40,6 +40,15 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Collect items and act on them once (Digest).** An *Add to Digest* step
+  collects items from many runs under a digest name and a key; a *Digest
+  Trigger* flow with the same name runs once per key with everything collected,
+  after a quiet period (15 min by default), a maximum wait (60 min) or a number
+  of items (100). The trigger panel lists waiting keys with *Release now*.
+  Migration `1790900000_digest_items` adds the `digest_items` table;
+  `CONTRACTS_VERSION` is unchanged. See ADR 0007 and *Collect items and act on
+  them once* in the user guide.
+
 - **Bedrock models can sign in through an AWS role.** A Bedrock model can choose
   a shared *AWS role* connection instead of storing an access key. Tamtree
   assumes the role with the connection's External ID and fetches fresh keys on

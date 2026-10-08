@@ -361,11 +361,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         ledger=_ledger_composer,
     )
     from tamtree_server.callbacks import HttpOutputDeliverer
+    from tamtree_server.digests import PostgresDigestStore
     from tamtree_server.resume_tokens import DbResumeTokenStore
 
     callbacks = HttpOutputDeliverer(
         db_engine, crypto, block_private=settings.egress_block_private_effective()
     )
+    runs = PostgresRunStore(db_engine)
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(
@@ -383,7 +385,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         ),
         object_store=object_store,
         flows=flows,
-        runs=PostgresRunStore(db_engine),
+        runs=runs,
+        # Digest: the waiting items and the release's runs, on the engine role.
+        # Shares the run store so a release meets the same admission gates.
+        digests=PostgresDigestStore(db_engine, runs),
         # D-E7: where the activity error boundary files its full capture, so
         # the `ERR-` ref on a tenant's banner resolves to a traceback.
         errors=PostgresErrorReporter(db_engine),

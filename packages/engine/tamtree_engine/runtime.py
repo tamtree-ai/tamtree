@@ -22,6 +22,7 @@ from tamtree_engine.stores import (
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
+    DigestStore,
     ErrorReporter,
     EvalGateway,
     EventPublisher,
@@ -105,6 +106,10 @@ class RuntimeContext:
     # mints a resume token. None ⇒ a node that asks fails the step as
     # `platform.worker_misconfigured`, and every other node is unaffected.
     resume_tokens: ResumeTokenStore | None = None
+    # Digest (D2): the waiting items and the runs a release starts. None ⇒ an
+    # Add to Digest step fails as `platform.worker_misconfigured`, and the
+    # digest workflow and sweep have nothing to read.
+    digests: DigestStore | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     # D-E7 operator-only capture for the activity fault barrier. None ⇒ the

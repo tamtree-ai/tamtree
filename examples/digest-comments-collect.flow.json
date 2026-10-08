@@ -1,0 +1,28 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "hook",
+      "type": "tamtree.webhook_trigger",
+      "position": [0.0, 0.0],
+      "params": {
+        "path": "comments_example_replace_me"
+      }
+    },
+    {
+      "id": "collect",
+      "type": "tamtree.digest_add",
+      "position": [200.0, 0.0],
+      "params": {
+        "digest": "comments",
+        "key": "{{ $json['body']['share']['id'] }}",
+        "item": "{{ $json['body'] }}"
+      }
+    }
+  ],
+  "connections": [
+    {"from_node": "hook", "to_node": "collect"}
+  ],
+  "nodes_in_order": ["hook", "collect"]
+}

@@ -71,6 +71,13 @@ _RETURN_OUTSIDE_BODY = (
     "Return only ends a sub-workflow or loop body — this flow has no Sub-workflow Trigger"
 )
 _LOOP_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# Digest: the release rule is `min(last + quiet, first + max_wait)`, so a
+# `max_wait` under the quiet period silently makes the quiet period dead. Same
+# caller-supplied-policy shape as the sets above.
+DEFAULT_DIGEST_TRIGGER_TYPES = frozenset({"tamtree.digest_trigger"})
+DEFAULT_DIGEST_ADD_TYPES = frozenset({"tamtree.digest_add"})
+_DIGEST_WAIT_UNDER_QUIET = "'Wait at most' must be at least the quiet period"
+_DIGEST_ADD_NO_DIGEST = "choose the digest to add items to"
 # `json` is deliberately absent: it is the escape hatch for a list, an object or
 # anything else that survived JSON parsing, so there is nothing to check.
 _VARIABLE_TYPES: dict[str, tuple[type, ...]] = {
@@ -586,6 +593,44 @@ def _check_crew(
     return issues
 
 
+def _check_digests(
+    definition: FlowDefinition,
+    digest_trigger_types: frozenset[str],
+    digest_add_types: frozenset[str],
+) -> list[ValidationIssue]:
+    """An Add to Digest step names its digest, and a Digest Trigger's
+    `max_wait_seconds` is at least its `quiet_seconds`.
+
+    Both are literal-only, so a stored value is the value — but an unset one
+    takes the manifest default, which this layer does not read, and a garbled
+    one is activation's to refuse with its own sentence. Only two real numbers
+    in the wrong order are this rule's business."""
+    issues: list[ValidationIssue] = []
+    for node in definition.nodes:
+        if node.type in digest_add_types:
+            digest = node.params.get("digest")
+            if not isinstance(digest, str) or not digest.strip():
+                issues.append(
+                    ValidationIssue(_DIGEST_ADD_NO_DIGEST, node_id=node.id, field="digest")
+                )
+            continue
+        if node.type not in digest_trigger_types:
+            continue
+        quiet, max_wait = node.params.get("quiet_seconds"), node.params.get("max_wait_seconds")
+        numbers = (int, float)
+        if (
+            isinstance(quiet, numbers)
+            and isinstance(max_wait, numbers)
+            and not isinstance(quiet, bool)
+            and not isinstance(max_wait, bool)
+            and max_wait < quiet
+        ):
+            issues.append(
+                ValidationIssue(_DIGEST_WAIT_UNDER_QUIET, node_id=node.id, field="max_wait_seconds")
+            )
+    return issues
+
+
 def _check_returns(
     definition: FlowDefinition,
     return_types: frozenset[str],
@@ -638,6 +683,8 @@ def validate_flow(
     loop_types: frozenset[str] = DEFAULT_LOOP_TYPES,
     return_types: frozenset[str] = DEFAULT_RETURN_TYPES,
     subworkflow_trigger_types: frozenset[str] = DEFAULT_SUBWORKFLOW_TRIGGER_TYPES,
+    digest_trigger_types: frozenset[str] = DEFAULT_DIGEST_TRIGGER_TYPES,
+    digest_add_types: frozenset[str] = DEFAULT_DIGEST_ADD_TYPES,
 ) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
     FlowValidationError whose issues each carry node id + reason. A `crew` flow
@@ -699,6 +746,7 @@ def validate_flow(
     issues.extend(_check_variables(definition, variable_writer_types))
     issues.extend(_check_loops(definition, loop_types))
     issues.extend(_check_returns(definition, return_types, subworkflow_trigger_types))
+    issues.extend(_check_digests(definition, digest_trigger_types, digest_add_types))
 
     if definition.flow_type == "crew":
         issues.extend(_check_crew(definition, manifests, crew_lead_types))

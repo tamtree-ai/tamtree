@@ -5,19 +5,19 @@
 
 Every node type a stock Tamtree instance ships with, generated from each type's `NodeManifest`. The editor builds its palette and settings panels from the same manifests, so they always match this list. Plugins you install add more types in the app; they are not listed here.
 
-**54 node types** in 9 palette categories.
+**56 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
 | Connectors | 12 |
-| Data | 5 |
+| Data | 6 |
 | Files & media | 4 |
 | Flow | 9 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
-| Triggers | 6 |
+| Triggers | 7 |
 
 ## AI
 
@@ -261,6 +261,18 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `output_field` | `string` | no | `items` | Where the collected item payloads land on the output item. |
 | `fields` | `json` | no | `{}` | Optional, e.g. {"total": {"field": "amount", "op": "sum"}}. Ops: sum, avg, min, max, count, first, last. |
 | `include_items` | `boolean` | no | `True` | Off emits only the group key and the aggregations — the summary-table shape. To dedupe: group by the key with this off. |
+
+### `tamtree.digest_add`
+
+**Add to Digest** — Collects items across runs. A Digest Trigger flow then runs once with everything collected, after the items stop arriving.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `digest` | `options` | yes | — | The Digest Trigger to send items to. |
+| `key` | `string` | no | — | Items with the same key are collected together and released together, e.g. {{ $json['body']['share']['id'] }}. Leave empty to collect everything in one group. |
+| `item` | `string` | no | `{{ $json }}` | What to store for this item (at most 64 KB). The whole item by default. |
 
 ### `tamtree.set`
 
@@ -658,6 +670,20 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `on_timeout` | `options` | no | `fail` |  |
 
 ## Triggers
+
+### `tamtree.digest_trigger`
+
+**Digest Trigger** — Starts the flow once with everything collected by Add to Digest steps, after the items stop arriving.
+
+`kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `digest_name` | `string` | yes | — | The name Add to Digest steps choose to send items here. Letters, digits, '-' and '_'; unique in this workspace. |
+| `quiet_seconds` | `number` | no | `900` | Release a key's items once no new item has arrived for this long. Each new item starts the wait again. |
+| `max_wait_seconds` | `number` | no | `3600` | Release anyway once the first item has waited this long, so a steady stream still goes out. At least the quiet period. |
+| `max_items` | `number` | no | `100` | Release straight away once this many items are waiting (up to 1,000). |
+| `fire_mode` | `options` | no | `batch` |  |
 
 ### `tamtree.error_trigger`
 

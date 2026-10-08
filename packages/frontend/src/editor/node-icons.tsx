@@ -59,8 +59,10 @@ import {
   Globe,
   HardDrive,
   Hourglass,
+  Inbox,
   Layers,
   ListChecks,
+  ListPlus,
   type LucideIcon,
   Mail,
   MessageSquare,
@@ -99,6 +101,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.webhook_trigger': Zap,
   'tamtree.schedule_trigger': Clock,
   'tamtree.poll_trigger': RefreshCw,
+  'tamtree.digest_trigger': Inbox,
   'tamtree.subworkflow_trigger': Workflow,
   'tamtree.error_trigger': TriangleAlert,
   // AI. `agent` is the crew *lead* (a group), `agent_step` is one agent
@@ -128,6 +131,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.split_out': SplitSquareHorizontal,
   'tamtree.aggregate': Combine,
   'tamtree.sort': ArrowDownUp,
+  'tamtree.digest_add': ListPlus,
   // Human
   'tamtree.approval': UserCheck,
   'tamtree.check': ShieldCheck,

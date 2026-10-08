@@ -500,6 +500,63 @@ export const rollbackFlowVersion = (id: string, version: number) =>
 export const listTriggerHealth = (id: string) =>
   api<{ items: TriggerHealth[] }>(`/api/flows/${id}/triggers`);
 
+/** One key waiting in a digest (server `DigestKeyOut`). `key` is shown as
+ *  given; `key_hash` is what Release now names. */
+export interface DigestKey {
+  key: string;
+  key_hash: string;
+  count: number;
+  first_at: string;
+  last_at: string;
+  release_at: string;
+}
+
+/** A Digest Trigger's waiting items (server `DigestWaitingOut`). */
+export interface DigestWaiting {
+  trigger_id: string;
+  digest_name: string;
+  waiting_items: number;
+  keys: DigestKey[];
+}
+
+/** An active digest the Add to Digest step can choose (server `DigestOptionOut`). */
+export interface DigestOption {
+  digest_name: string;
+  flow_id: string;
+  flow_name: string;
+}
+
+/** What is waiting in one registered Digest Trigger, oldest key first. */
+export const getDigestWaiting = (triggerId: string) =>
+  api<DigestWaiting>(`/api/triggers/${triggerId}/digest`);
+
+/** Release now: one key, or every waiting key when `keyHash` is omitted. The
+ *  release itself happens in the engine, so the next poll shows the counts drop. */
+export const releaseDigest = (triggerId: string, keyHash?: string) =>
+  api<{ keys: number }>(`/api/triggers/${triggerId}/digest/release`, {
+    method: 'POST',
+    body: { key_hash: keyHash ?? null },
+  });
+
+/** Items waiting in this flow's registered digests, summed — what the
+ *  deactivate dialog warns about (D7: they are kept, not dropped or sent). */
+export async function waitingDigestItems(
+  flowId: string,
+): Promise<{ items: number; digests: string[] }> {
+  const { items } = await listTriggerHealth(flowId);
+  const digests = await Promise.all(
+    items.filter((trigger) => trigger.kind === 'digest').map((t) => getDigestWaiting(t.trigger_id)),
+  );
+  const waiting = digests.filter((digest) => digest.waiting_items > 0);
+  return {
+    items: waiting.reduce((sum, digest) => sum + digest.waiting_items, 0),
+    digests: waiting.map((digest) => digest.digest_name),
+  };
+}
+
+/** The workspace's active digests, for the Add to Digest picker. */
+export const listDigests = () => api<{ items: DigestOption[] }>('/api/digests');
+
 /** One enabled trigger currently in error, named by its flow (server
  *  `TriggerAttentionOut`) — for the workspace-level "needs attention" banner.
  *  A failing trigger creates no run, so this is how the owner learns a workflow

@@ -13,6 +13,7 @@
  */
 import { LOAD_OPTIONS_METHODS } from '../components/fields/paramFields';
 import { listApps } from './apps';
+import { listDigests } from './flows';
 import { detectorCopy, listGuardrails } from './guardrails';
 import { listKnowledgeBases } from './knowledge';
 
@@ -51,6 +52,22 @@ LOAD_OPTIONS_METHODS.guardrail_detectors = async () => {
 LOAD_OPTIONS_METHODS.apps = async () => {
   const apps = await listApps();
   return apps.map((app) => ({ value: app.id, label: `${app.name} (${app.slug})` }));
+};
+
+/**
+ * Add to Digest's digest picker: the workspace's *active* Digest Triggers.
+ *
+ * The value is the digest's name, never the trigger id — republishing a flow
+ * recreates its trigger rows, and a step pointing at an id would break on the
+ * receiving flow's next edit. The label names the flow too, because "which
+ * workflow will these items start?" is the question the author is answering.
+ */
+LOAD_OPTIONS_METHODS.digests = async () => {
+  const { items } = await listDigests();
+  return items.map((digest) => ({
+    value: digest.digest_name,
+    label: `${digest.digest_name} (${digest.flow_name})`,
+  }));
 };
 
 export {};

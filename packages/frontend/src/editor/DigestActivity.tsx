@@ -32,8 +32,13 @@ export function DigestActivity({ triggerId }: { triggerId: string }) {
   const release = useMutation({
     mutationFn: (keyHash?: string) => releaseDigest(triggerId, keyHash),
     // The engine releases asynchronously; ask again shortly rather than
-    // pretending the counts already dropped.
-    onSuccess: () => setTimeout(() => void client.invalidateQueries({ queryKey: key }), 1500),
+    // pretending the counts already dropped. The release started runs, so the
+    // trigger's health above ("Runs started", the canvas dot) moved too.
+    onSuccess: () =>
+      setTimeout(() => {
+        void client.invalidateQueries({ queryKey: key });
+        void client.invalidateQueries({ queryKey: ['trigger-health'] });
+      }, 1500),
   });
 
   const data = waiting.data;

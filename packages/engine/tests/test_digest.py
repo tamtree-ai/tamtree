@@ -276,7 +276,7 @@ async def test_sweep_resignals_stranded_keys_and_prunes_released_rows() -> None:
 # -- graph rules ------------------------------------------------------------------
 
 
-def _manifest(name: str, kind: str = "action") -> NodeManifest:
+def _manifest(name: str, params: list[str], kind: str = "action") -> NodeManifest:
     return NodeManifest.model_validate(
         {
             "name": name,
@@ -286,14 +286,25 @@ def _manifest(name: str, kind: str = "action") -> NodeManifest:
             "kind": kind,
             "inputs": [] if kind == "trigger" else [{"name": "main"}],
             "outputs": [{"name": "main"}],
-            "params": [],
+            "params": [
+                {
+                    "name": param,
+                    "label": param,
+                    "type": "number" if "seconds" in param else "string",
+                }
+                for param in params
+            ],
         }
     )
 
 
 _MANIFESTS = {
-    "tamtree.digest_trigger": _manifest("tamtree.digest_trigger", "trigger"),
-    "tamtree.digest_add": _manifest("tamtree.digest_add"),
+    "tamtree.digest_trigger": _manifest(
+        "tamtree.digest_trigger",
+        ["digest_name", "quiet_seconds", "max_wait_seconds"],
+        kind="trigger",
+    ),
+    "tamtree.digest_add": _manifest("tamtree.digest_add", ["digest"]),
 }
 
 

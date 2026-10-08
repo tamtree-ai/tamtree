@@ -246,9 +246,9 @@ class DigestSignal(BaseModel):
 
 
 class DigestWorkflowInput(BaseModel):
-    """`DigestWorkflow` argument. `release_seq` survives Continue-As-New so a
-    release's idempotency key (`digest:{workflow_id}:{seq}`) never repeats
-    within one workflow id."""
+    """`DigestWorkflow` argument. A release's idempotency key is
+    `digest:{workflow_id}:{run_id}:{seq}:{index}`; `release_seq` is carried
+    across Continue-As-New so the count reads on in history."""
 
     key: DigestKey
     release_seq: int = 0

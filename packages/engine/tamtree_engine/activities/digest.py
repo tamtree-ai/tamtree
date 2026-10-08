@@ -64,7 +64,12 @@ class DigestActivities:
         activity crashed after commit) hands its committed runs back."""
         digests = self._digests()
         key = inp.key
-        idem_prefix = f"digest:{activity.info().workflow_id}:{inp.release_seq}:"
+        # The workflow *run* id, not just the workflow id: a key's workflow ends
+        # when nothing waits and the next add starts a new run under the same
+        # id, whose release 0 must not "recover" the previous run's release 0.
+        # An activity retry keeps the run id, which is what recovery needs.
+        info = activity.info()
+        idem_prefix = f"digest:{info.workflow_id}:{info.workflow_run_id}:{inp.release_seq}:"
         recovered = await digests.release_runs(key.workspace_id, idempotency_prefix=idem_prefix)
         if recovered:
             status = await digests.status(key)

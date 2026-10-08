@@ -25,6 +25,8 @@ EXPECTED_NODES = {
     "tamtree.save_asset",
     "tamtree.load_asset",
     "tamtree.list_assets",
+    "tamtree.digest_trigger",
+    "tamtree.digest_add",
 }
 
 

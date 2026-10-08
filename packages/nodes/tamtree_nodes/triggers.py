@@ -17,7 +17,7 @@ from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
 from tamtree_nodes.utility import _filter_param, _manifest, _payload_schema_param
 
-__all__ = ["PollTriggerNode"]
+__all__ = ["DigestTriggerNode", "PollTriggerNode"]
 
 
 class PollTriggerNode:
@@ -116,6 +116,94 @@ class PollTriggerNode:
             # — unlike the webhook's wrapped {'body': …} shape.
             _filter_param("{{ $json['status'] == 'open' }}"),
             _payload_schema_param(),
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"main": ctx.input_items() or [Item()]}
+
+
+class DigestTriggerNode:
+    """Digest (D1): the receiving end of a digest. *Add to Digest* steps in
+    other workflows drop items into the digest named here; once a key goes
+    quiet (or has waited long enough, or has enough items) the digest releases
+    and this flow starts with one item:
+    `{key, items, count, firstAt, lastAt, truncated}`.
+
+    Nothing about it is scheduled or addressed — activation registers the name
+    and the release rule, and the engine's `DigestWorkflow` starts the runs.
+    `execute` passes the injected item through (an empty item on an editor
+    test-run, like Manual)."""
+
+    name: ClassVar[str] = "tamtree.digest_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.digest_trigger",
+        display_name="Digest Trigger",
+        description=(
+            "Starts the flow once with everything collected by Add to Digest steps, "
+            "after the items stop arriving."
+        ),
+        category="Triggers",
+        kind="trigger",
+        inputs=[],
+        params=[
+            {
+                "name": "digest_name",
+                "label": "Digest name",
+                "type": "string",
+                "required": True,
+                # Registered at activation and chosen by name in Add to Digest,
+                # before any run exists.
+                "literal_only": True,
+                "description": (
+                    "The name Add to Digest steps choose to send items here. Letters, "
+                    "digits, '-' and '_'; unique in this workspace."
+                ),
+            },
+            {
+                "name": "quiet_seconds",
+                "label": "Release when quiet for (seconds)",
+                "type": "number",
+                "default": 900,
+                "literal_only": True,
+                "description": (
+                    "Release a key's items once no new item has arrived for this long. "
+                    "Each new item starts the wait again."
+                ),
+            },
+            {
+                "name": "max_wait_seconds",
+                "label": "Wait at most (seconds)",
+                "type": "number",
+                "default": 3600,
+                "literal_only": True,
+                "description": (
+                    "Release anyway once the first item has waited this long, so a "
+                    "steady stream still goes out. At least the quiet period."
+                ),
+            },
+            {
+                "name": "max_items",
+                "label": "Release after this many items",
+                "type": "number",
+                "default": 100,
+                "max_value": 1000,
+                "literal_only": True,
+                "description": (
+                    "Release straight away once this many items are waiting (up to 1,000)."
+                ),
+            },
+            {
+                "name": "fire_mode",
+                "label": "Start a run",
+                "type": "options",
+                "default": "batch",
+                "literal_only": True,
+                "options": [
+                    {"value": "batch", "label": "Once per key, with all its items"},
+                    {"value": "per_key_item", "label": "Once per item"},
+                ],
+            },
         ],
     )
 

@@ -15,11 +15,11 @@ a missing key resolves to nothing, not an error.
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
 
 from tamtree_nodes.utility import _item, _manifest
 
-__all__ = ["AggregateNode", "SetVariableNode", "SortNode", "SplitOutNode"]
+__all__ = ["AddToDigestNode", "AggregateNode", "SetVariableNode", "SortNode", "SplitOutNode"]
 
 _MISSING = object()  # a path that does not resolve, distinct from a stored None
 
@@ -420,3 +420,76 @@ class SetVariableNode:
         # workflow merges them, so a wrong type fails this step rather than
         # poisoning the run's state for everything downstream.
         return {"main": items}
+
+
+class AddToDigestNode:
+    """Digest (D1): drop each input item into a named digest, under a key.
+    The step finishes straight away — the run does not wait. The digest's own
+    flow (the one starting with that Digest Trigger) runs later, once, with
+    every item collected for the key. Aggregate works within one run; this
+    works across runs.
+
+    The add is the engine's `ctx.digests` — first-party, not part of the
+    plugin SDK — so a context without one (a third-party test harness) fails
+    the step with a sentence instead of an AttributeError."""
+
+    name: ClassVar[str] = "tamtree.digest_add"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.digest_add",
+        display_name="Add to Digest",
+        description=(
+            "Collects items across runs. A Digest Trigger flow then runs once with "
+            "everything collected, after the items stop arriving."
+        ),
+        category="Data",
+        params=[
+            {
+                "name": "digest",
+                "label": "Digest",
+                "type": "options",
+                "required": True,
+                # First-party lookup against Tamtree's own API (the active Digest
+                # Triggers), so the frontend registry, like the App picker. The
+                # stored value is the digest's *name*: trigger ids change on
+                # every republish (D8).
+                "load_options_method": "digests",
+                "description": "The Digest Trigger to send items to.",
+            },
+            {
+                "name": "key",
+                "label": "Group by",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "Items with the same key are collected together and released "
+                    "together, e.g. {{ $json['body']['share']['id'] }}. Leave empty "
+                    "to collect everything in one group."
+                ),
+            },
+            {
+                "name": "item",
+                "label": "Item to add",
+                "type": "string",
+                "default": "{{ $json }}",
+                "description": (
+                    "What to store for this item (at most 64 KB). The whole item by default."
+                ),
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        digests = getattr(ctx, "digests", None)
+        if digests is None:
+            raise NodeConfigurationError("Add to Digest can only run inside Tamtree")
+        out: list[Item] = []
+        for index, item in enumerate(ctx.input_items() or [Item()]):
+            key = ctx.param("key", item)
+            result = await digests.add(
+                ctx.param("digest", item),
+                "" if key is None else str(key),
+                ctx.param("item", item),
+                index=index,
+            )
+            out.append(_item(result, item))
+        return {"main": out}

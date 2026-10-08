@@ -22,12 +22,18 @@ from tamtree_nodes.connectors.launch import (
     TelegramSendMessageNode,
 )
 from tamtree_nodes.curated import CuratedCliToolRuntime
-from tamtree_nodes.data import AggregateNode, SetVariableNode, SortNode, SplitOutNode
+from tamtree_nodes.data import (
+    AddToDigestNode,
+    AggregateNode,
+    SetVariableNode,
+    SortNode,
+    SplitOutNode,
+)
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.rag import KnowledgeChunkNode, KnowledgeSearchNode, KnowledgeUpsertNode
-from tamtree_nodes.triggers import PollTriggerNode
+from tamtree_nodes.triggers import DigestTriggerNode, PollTriggerNode
 from tamtree_nodes.utility import (
     ApprovalNode,
     CrewNode,
@@ -80,6 +86,8 @@ UtilityNode = (
     | HttpRequestNode
     | MediaNode
     | PollTriggerNode
+    | DigestTriggerNode
+    | AddToDigestNode
     | KnowledgeSearchNode
     | KnowledgeUpsertNode
     | KnowledgeChunkNode
@@ -131,6 +139,8 @@ UTILITY_NODES: list[Any] = [
     HttpRequestNode(),
     MediaNode(),
     PollTriggerNode(),
+    DigestTriggerNode(),
+    AddToDigestNode(),
     KnowledgeSearchNode(),
     KnowledgeUpsertNode(),
     KnowledgeChunkNode(),
@@ -150,6 +160,7 @@ __all__ = [
     "CONNECTOR_NODES",
     "TOOL_RUNTIMES",
     "UTILITY_NODES",
+    "AddToDigestNode",
     "AggregateNode",
     "AppNode",
     "ApprovalNode",
@@ -158,6 +169,7 @@ __all__ = [
     "CodeNode",
     "CrewNode",
     "CuratedCliToolRuntime",
+    "DigestTriggerNode",
     "ErrorTriggerNode",
     "FilterNode",
     "HttpRequestNode",

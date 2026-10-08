@@ -79,5 +79,21 @@ It only reaches a caller when the trigger's Respond is set to *when finished*;
 with *right away* the caller already has its 202 and the step is dead. The
 `path` in the file is a placeholder — pick your own long, unguessable one.
 
+## The digest pair
+
+`digest-comments-collect.flow.json` catches one comment per webhook and drops it
+into the `comments` digest with an **Add to Digest** step, keyed by the share it
+belongs to. `digest-comments.flow.json` starts with the **Digest Trigger** of
+that name and runs once per key after the comments stop: quiet for 15 minutes,
+an hour at most. Its Set step stands in for the email, reading `count`, `key`
+and `items` off the one item a release starts with.
+
+Two files because the two ends of a digest are two workflows, joined by the
+digest's name. **The collector is not in the executed corpus:** Add to Digest
+needs the digest store, which the DB-less local runner does not have — it is
+parsed and schema-validated, and the execution paths are covered by
+`packages/engine/tests/test_digest_workflow.py`. The consumer runs standalone
+on an empty trigger item and has a golden like any other example.
+
 At P9.4 each example grows into a full template package (§17.9); the flow
 definitions stay in this format.

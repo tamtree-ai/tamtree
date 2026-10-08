@@ -141,6 +141,8 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.webhook_trigger",
         "tamtree.schedule_trigger",
         "tamtree.poll_trigger",
+        "tamtree.digest_trigger",
+        "tamtree.digest_add",
         "tamtree.noop",
         "tamtree.app",
         "tamtree.cloud_function",

@@ -14,6 +14,22 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **Credentials that take more than one form now guide you through their setup.**
+  A credential type can declare its setup as numbered steps: what the new form
+  asks, what to do outside Tamtree once it is saved, what to bring back, and a
+  test. Every credential page renders those steps the same way. An **AWS role**
+  connection now asks only for a name, then shows *1 · Create the role in AWS*,
+  *2 · Connect the role* and *3 · Test the connection* in order. Its CLI
+  commands carry highlighted `<region>` and `<profile>` placeholders (the
+  stored region fills `<region>`), and step 2 says where to find the Role ARN.
+  A half-set-up credential is listed as *setup not finished*, with a **Finish
+  setup** link. OAuth's **Connect** moved into its own step. For plugin
+  authors: `CredentialTypeSpec.setup`, and a new entry-point group,
+  `tamtree.credential_setup`, for guidance that has to be computed.
+  `CONTRACTS_VERSION` is 2.3.0 (additive): the credential schemas gain `setup`
+  and `setup_pending`, and two routes are added, `GET
+  /api/credentials/{id}/setup/{step}` and `PATCH /api/credentials/{id}/data`.
+  See ADR 0008 and *Connecting to AWS with an AWS role* in the user guide.
 - **⚠️ A Git skill import whose URL carries its own credential is now refused.**
   `https://ghp_xxx@github.com/acme/private.git` used to import: the URL was
   stored with the token stripped out, so the first clone worked and every update

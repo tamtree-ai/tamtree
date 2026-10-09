@@ -39,22 +39,23 @@ Start from any of these places:
 - **From the model form.** On **Models** → **Add model**, choose *Bedrock (AWS)*,
   keep *Sign in to AWS with* on *AWS role (recommended)*, and click **Create new
   AWS role connection**. Tamtree keeps what you typed in the form, and brings
-  you back to it when the connection is saved with its role ARN.
+  you back to it once the connection is set up.
 - **From a Cloud Function step.** Click **Create new** next to the step's
   **Connection** list.
 
-Then give the connection a name. Set **Default region** to the region your
-functions run in, or the region your Bedrock model is called in, for example
-`ap-southeast-2` or `us-east-1`. Leave **Role ARN** empty and **Save**.
+Give the connection a name and click **Save & continue setup**. That is all the
+form asks for: the role's trust policy needs the connection's External ID, and
+the External ID only exists once the connection is saved. The form lists the
+three steps that follow, and saving opens the first of them.
 
-Role ARN is optional at this point because the role does not exist yet: its
-trust policy needs the External ID, and the External ID only exists once the
-connection is saved. Saving takes you to the connection's edit page.
+Until the role ARN is saved, **Credentials** lists the connection as *setup not
+finished*. Its **Finish setting up** action, or a credential picker's **Finish
+setup** link, brings you back to the step it is waiting on.
 
 ## 2. Create the role in your AWS account
 
-The edit page has a section called **Set up the role in AWS**. Under *What the
-role is for*, choose:
+The connection's page shows its setup as three numbered steps. In the first,
+**1 · Create the role in AWS**, under *What the role is for*, choose:
 
 | Choice | The role can |
 |---|---|
@@ -62,8 +63,8 @@ role is for*, choose:
 | *Bedrock models* | Call Bedrock models, and nothing else |
 | *Both* | Both of the above. If this connection already has its Lambda stack, deploying this updates it in place. |
 
-Coming from the model form, *Bedrock models* is already chosen. The section
-then shows:
+Coming from the model form, *Bedrock models* is already chosen. The step then
+shows:
 
 - the connection's **External ID**;
 - **Tamtree's AWS principal**, the identity your role will trust;
@@ -76,40 +77,44 @@ account that should pay for Bedrock, check the stack's parameters and create
 it.
 
 With the **CLI command**, download the template, then run the command from the
-folder you saved it in. **Add `--profile` and `--region`** for that account.
-Write your own values in place of each `<…>`, angle brackets included: e.g.
-`--profile my-aws --region ap-southeast-2`.
+folder you saved it in. The command ends with `--region <region> --profile
+<profile>`, and the page highlights both: write your own values in place of
+each, angle brackets included, e.g. `--region ap-southeast-2 --profile my-aws`.
+Once the connection has a **Default region** (the page's step 2), the command
+uses it.
+Drop `--profile` to use your default AWS credentials. IAM roles are global, so
+the region only decides where the stack lives.
 
 === "Lambda functions"
 
     ```sh
-    aws cloudformation deploy --profile <your-profile> --region <your-region> \
-      --stack-name tamtree-functions-1a2b3c4d \
+    aws cloudformation deploy --stack-name tamtree-functions-1a2b3c4d \
       --template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM \
       --parameter-overrides TamtreePrincipalArn=<shown on the page> \
-        ExternalId=<shown on the page> RoleName=tamtree-functions-1a2b3c4d
+        ExternalId=<shown on the page> RoleName=tamtree-functions-1a2b3c4d \
+      --region <region> --profile <profile>
     ```
 
 === "Bedrock models"
 
     ```sh
-    aws cloudformation deploy --profile <your-profile> --region <your-region> \
-      --stack-name tamtree-bedrock-1a2b3c4d \
+    aws cloudformation deploy --stack-name tamtree-bedrock-1a2b3c4d \
       --template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM \
       --parameter-overrides TamtreePrincipalArn=<shown on the page> \
         ExternalId=<shown on the page> RoleName=tamtree-bedrock-1a2b3c4d \
-        'BedrockModels=*' LambdaFunctions=false
+        'BedrockModels=*' 'LambdaFunctions=false' \
+      --region <region> --profile <profile>
     ```
 
 === "Both"
 
     ```sh
-    aws cloudformation deploy --profile <your-profile> --region <your-region> \
-      --stack-name tamtree-functions-1a2b3c4d \
+    aws cloudformation deploy --stack-name tamtree-functions-1a2b3c4d \
       --template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM \
       --parameter-overrides TamtreePrincipalArn=<shown on the page> \
         ExternalId=<shown on the page> RoleName=tamtree-functions-1a2b3c4d \
-        'BedrockModels=*'
+        'BedrockModels=*' \
+      --region <region> --profile <profile>
     ```
 
 Keep the quotes around `'BedrockModels=*'`, so your shell does not treat the
@@ -119,7 +124,7 @@ Keep the quotes around `'BedrockModels=*'`, so your shell does not treat the
     Without `--profile`, the AWS CLI uses your default profile. If that is a
     different account, the role is created there. Tamtree cannot reach your
     functions, and for Bedrock that account pays and may not have the model
-    enabled. `aws sts get-caller-identity --profile <your-profile>` shows the
+    enabled. `aws sts get-caller-identity --profile <profile>` shows the
     account before you deploy.
 
 The stack and the role share one name: `tamtree-functions-` for *Lambda
@@ -163,17 +168,31 @@ any region in its geography.
 
 ## 3. Paste the role ARN and test
 
-When the stack is created, read its `RoleArn` output. Use the stack name from
-your command:
+The page's step **2 · Connect the role** asks for the **Role ARN**, and opens with *Where
+to find the Role ARN*:
 
-```sh
-aws cloudformation describe-stacks --profile <your-profile> --region <your-region> \
-  --stack-name tamtree-functions-1a2b3c4d \
-  --query "Stacks[0].Outputs[?OutputKey=='RoleArn'].OutputValue" --output text
-```
+- **Launched with the button:** in the CloudFormation console, open the stack,
+  then its **Outputs** tab, and copy the value of `RoleArn`.
+- **Deployed with the CLI:** the step shows a command that prints it, with the
+  same stack name and the same `<region>` and `<profile>` placeholders:
 
-Paste it into **Role ARN** on the connection's edit page, **Save**, then click
-**Test**. A passing test names the role session it reached:
+    ```sh
+    aws cloudformation describe-stacks --stack-name tamtree-functions-1a2b3c4d \
+      --query "Stacks[0].Outputs[?OutputKey=='RoleArn'].OutputValue" \
+      --output text --region <region> --profile <profile>
+    ```
+
+- **A role you made yourself:** in the IAM console, open **Roles** and then the
+  role. Its ARN is at the top of the summary. The role must trust Tamtree's
+  principal with this connection's External ID, from the page's step 1.
+
+Paste it into **Role ARN**. Set **Default region** to the region your functions
+run in, or the region your Bedrock model is called in, for example
+`ap-southeast-2` or `us-east-1`. Then click **Save changes**. The page stays
+where it is, and step 2 is marked *Done*.
+
+In **3 · Test the connection**, click **Test connection**. A passing test names
+the role session it reached:
 
 > connected as arn:aws:sts::123456789012:assumed-role/tamtree-functions-1a2b3c4d/tamtree-connection-test — the role requires this connection's External ID <!-- docs-lint: quote -->
 
@@ -185,13 +204,13 @@ it fails:
 
 | The test says | What to do |
 |---|---|
-| *this AWS role connection has no role ARN yet…* | Paste the stack's `RoleArn` output into Role ARN and save, or create the role first (step 2). |
+| *this AWS role connection has no role ARN yet…* | Paste the stack's `RoleArn` output into Role ARN and save, or create the role first ([section 2](#2-create-the-role-in-your-aws-account)). |
 | *…lets Tamtree in without an External ID…* | The role's trust policy is missing the `sts:ExternalId` condition. Use the template, or add the condition. |
 | *…not authorized to perform sts:AssumeRole…* | Check that the stack was deployed into the right account with this connection's External ID. On a self-host, also check Tamtree's own permission (see [the last section](#for-whoever-runs-tamtree)). |
 | *this role is in Tamtree's own AWS account…* | Hosted Tamtree does not assume roles in its own account. Create the role in your account. |
 
-If you started from the model form, saving takes you back to it, with the
-connection chosen.
+If you started from the model form, saving the role ARN takes you back to it,
+with the connection chosen. Test the model there.
 
 ## What shows in CloudTrail
 
@@ -209,8 +228,8 @@ your account shows an `AssumeRole` every so often, not one per call:
 Delete the stack, or just the role. Use the stack name from your command:
 
 ```sh
-aws cloudformation delete-stack --profile <your-profile> --region <your-region> \
-  --stack-name tamtree-functions-1a2b3c4d
+aws cloudformation delete-stack --stack-name tamtree-functions-1a2b3c4d \
+  --region <region> --profile <profile>
 ```
 
 Every step and model using the connection stops working. No keys exist to

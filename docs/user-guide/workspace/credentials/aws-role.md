@@ -43,10 +43,15 @@ Start from any of these places:
 - **From a Cloud Function step.** Click **Create new** next to the step's
   **Connection** list.
 
-Give the connection a name and click **Save & continue setup**. That is all the
-form asks for: the role's trust policy needs the connection's External ID, and
-the External ID only exists once the connection is saved. The form lists the
-three steps that follow, and saving opens the first of them.
+Give the connection a name. Under **Region**, set **Default region** to the
+region your functions run in, or the region your Bedrock model is called in,
+for example `ap-southeast-2` or `us-east-1`. The setup commands use it too, so
+set it now if you know it. It is optional, and you can change it later.
+
+Then click **Save & continue setup**. That is all the form asks for. The Role
+ARN has to wait: the role's trust policy needs the connection's External ID,
+and the External ID only exists once the connection is saved. The form lists
+the three steps that follow, and saving opens the first of them.
 
 Until the role ARN is saved, **Credentials** lists the connection as *setup not
 finished*. Its **Finish setting up** action, or a credential picker's **Finish
@@ -77,12 +82,12 @@ account that should pay for Bedrock, check the stack's parameters and create
 it.
 
 With the **CLI command**, download the template, then run the command from the
-folder you saved it in. The command ends with `--region <region> --profile
-<profile>`, and the page highlights both: write your own values in place of
-each, angle brackets included, e.g. `--region ap-southeast-2 --profile my-aws`.
-Once the connection has a **Default region** (the page's step 2), the command
-uses it.
-Drop `--profile` to use your default AWS credentials. IAM roles are global, so
+folder you saved it in. The command ends with `--region` and `--profile`. The
+region is the connection's **Default region**; if you left it empty, the command
+says `<region>`. The profile is always `<profile>`. The page highlights each
+`<…>` left in the command: write your own value in place of it, angle brackets
+included, e.g. `--profile my-aws`. Drop `--profile` to use your default AWS
+credentials. IAM roles are global, so
 the region only decides where the stack lives.
 
 === "Lambda functions"
@@ -186,12 +191,11 @@ to find the Role ARN*:
   role. Its ARN is at the top of the summary. The role must trust Tamtree's
   principal with this connection's External ID, from the page's step 1.
 
-Paste it into **Role ARN**. Set **Default region** to the region your functions
-run in, or the region your Bedrock model is called in, for example
-`ap-southeast-2` or `us-east-1`. Then click **Save changes**. The page stays
-where it is, and step 2 is marked *Done*. From then on the step shows what is
-saved: the region as itself, and the Role ARN masked, as dots and its last four
-characters. Type over either to replace it.
+Paste it into **Role ARN** and click **Save changes**. The page stays where it
+is, and step 2 is marked *Done*. From then on the page shows what is saved: the
+region as itself, and the Role ARN masked, as dots and its last four
+characters. Type over either to replace it. Saving sends only what you changed,
+so changing the region keeps the Role ARN.
 
 In **3 · Test the connection**, click **Test connection**. A passing test names
 the role session it reached:

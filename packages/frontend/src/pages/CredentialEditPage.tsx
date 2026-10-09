@@ -17,14 +17,14 @@
  * **Below Identity are the type's setup steps** (§7 credential setup, ADR
  * 0008), in order — the same steps the new form started, so an AWS role's
  * handshake and an OAuth sign-in render here through one component, with no
- * branch on the type. Two kinds of step save two ways:
+ * branch on the type.
  *
- * - A **create** step's fields are the secret, and replacing it is
- *   all-or-nothing, because the API is: `PUT` replaces the whole blob and then
- *   requires every required field, so a half-filled section is a 422 rather
- *   than a partial update. Leave it untouched and only the name is sent.
- * - A **setup** step's fields merge (`PATCH …/data`), so saving an AWS role's
- *   ARN does not wipe what an earlier step stored.
+ * **Every field change merges** (`PATCH …/data`): only what was changed is
+ * sent, and everything else stored stays as it is — replacing an API key no
+ * longer means retyping its header name, and changing an AWS role's region
+ * cannot wipe its ARN. `PUT` is left for the rename. A plain field shows its
+ * stored value; a secret or masked one shows as dots, and stays unless typed
+ * over.
  *
  * One primary saves all of it. A credential with setup steps stays on this
  * page after a save, because its next step — usually Test — is here.
@@ -82,8 +82,6 @@ import { SetupStepSection, TestAction, stepAnchor, stepStatus } from './Credenti
 
 const EMPTY_DATA: Record<string, string> = {};
 
-const touched = (values: Record<string, string>) =>
-  Object.values(values).some((value) => (value ?? '').trim() !== '');
 
 export function CredentialEditPage() {
   const { id = '' } = useParams();
@@ -120,10 +118,6 @@ export function CredentialEditPage() {
     [credential?.type, types.data?.items],
   );
   const steps: CredentialSetupStep[] = useMemo(() => (spec ? setupSteps(spec) : []), [spec]);
-  const createFields = useMemo(
-    () => steps.filter((step) => step.stage === 'create').flatMap((step) => step.fields),
-    [steps],
-  );
   const hasSetupSteps = steps.some((step) => step.stage === 'setup');
   /** The stored value of a field the page shows as itself, else undefined. */
   const storedValue = (name: string): string | undefined => {
@@ -131,18 +125,28 @@ export function CredentialEditPage() {
     const saved = stored[name];
     return field && showsStoredValue(field) && saved?.stored ? (saved.preview ?? '') : undefined;
   };
+  const required = (field: string) =>
+    spec?.fields.find((entry) => entry.name === field)?.required ?? false;
 
   const [name, setName] = useState<string | null>(null);
-  // The create steps' fields (the secret, replaced whole) and the setup
-  // steps' fields (merged) are kept apart because they save differently.
-  const [data, setData] = useState(EMPTY_DATA);
-  const [setupData, setSetupData] = useState(EMPTY_DATA);
+  // What has been typed into any step's fields; saved as a merge.
+  const [edits, setEdits] = useState(EMPTY_DATA);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const [probe, setProbe] = useState<TestConnectionResult | undefined>(undefined);
 
   // The stored name is the starting value, but only once — typing must not be
   // overwritten by a refetch of the list this page reads from.
   const nameValue = name ?? credential?.name ?? '';
+  /** What to send: every field typed into that now differs from what is
+   *  stored. An empty value is sent only to clear a stored, optional field
+   *  shown as itself (a region); an empty secret means "keep it". */
+  const changes: Record<string, string> = Object.fromEntries(
+    Object.entries(edits).filter(([field, value]) => {
+      if (value === storedValue(field)) return false;
+      if (value.trim() !== '') return true;
+      return storedValue(field) !== undefined && !required(field);
+    }),
+  );
 
   /** A step's choice: what was picked here, else the link's preset when it is
    *  one of the options, else the step's default. */
@@ -164,37 +168,17 @@ export function CredentialEditPage() {
     mutationFn: async () => {
       let saved: Credential | undefined;
       const renamedNow = nameValue.trim() !== credential?.name;
-      if (renamedNow || touched(data)) {
-        // A replaced secret is sent whole: the create steps' plain fields
-        // the person left as shown go with it, or `PUT` would drop them.
-        const kept = Object.fromEntries(
-          createFields.flatMap((name) => {
-            const value = storedValue(name);
-            return value !== undefined && data[name] === undefined ? [[name, value]] : [];
-          }),
-        );
-        saved = await updateCredential(id, {
-          ...(renamedNow ? { name: nameValue.trim() } : {}),
-          ...(touched(data) ? { data: { ...kept, ...data } } : {}),
-        });
-      }
-      // Only what changed: a field still showing its stored value is not sent.
-      const merged = Object.fromEntries(
-        Object.entries(setupData).filter(
-          ([name, value]) => (value ?? '').trim() !== '' && value !== storedValue(name),
-        ),
-      );
-      if (Object.keys(merged).length > 0) saved = await patchCredentialData(id, merged);
+      if (renamedNow) saved = await updateCredential(id, { name: nameValue.trim() });
+      if (Object.keys(changes).length > 0) saved = await patchCredentialData(id, changes);
       return saved;
     },
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: ['credentials'] });
       void queryClient.invalidateQueries({ queryKey: ['credential-setup', id] });
       void queryClient.invalidateQueries({ queryKey: ['credential-fields', id] });
-      const rotated = touched(data);
+      const rotated = Object.keys(changes).length > 0;
       setName(null);
-      setData(EMPTY_DATA);
-      setSetupData(EMPTY_DATA);
+      setEdits(EMPTY_DATA);
       const savedId = updated?.id ?? id;
       if (returnTo) {
         toast(
@@ -222,22 +206,13 @@ export function CredentialEditPage() {
   });
 
   const renamed = credential !== undefined && nameValue.trim() !== credential.name;
-  const secretTouched = touched(data);
-  const setupTouched = Object.entries(setupData).some(
-    ([name, value]) => (value ?? '').trim() !== '' && value !== storedValue(name),
+  const dirty = !save.isSuccess && (renamed || Object.keys(changes).length > 0);
+  /* A required field typed empty would be refused (a merge may not blank
+     one), so Save holds and the field says why. */
+  const blanked = Object.keys(edits).filter(
+    (field) => required(field) && edits[field].trim() === '' && storedValue(field) !== undefined,
   );
-  const required = (field: string) =>
-    spec?.fields.find((entry) => entry.name === field)?.required ?? false;
-  /* A part-filled secret is a 422 waiting to happen — the API replaces the blob
-     and then demands every required field — so Save stays disabled until the
-     create steps are either complete or untouched. */
-  const secretComplete =
-    !secretTouched ||
-    createFields.every(
-      (field) => !required(field) || (data[field] ?? storedValue(field) ?? '').trim() !== '',
-    );
-  const dirty = !save.isSuccess && (renamed || secretTouched || setupTouched);
-  const canSave = dirty && nameValue.trim() !== '' && secretComplete;
+  const canSave = dirty && nameValue.trim() !== '' && blanked.length === 0;
 
   useEffect(() => {
     if (!dirty) return;
@@ -431,29 +406,13 @@ export function CredentialEditPage() {
             </Section>
 
             {spec ? (
-              steps.map((step) =>
-                step.stage === 'create' ? (
-                  <SetupStepSection
-                    key={step.id}
-                    spec={spec}
-                    step={step}
-                    steps={steps}
-                    credentialId={credential.id}
-                    idPrefix="rotate"
-                    description="The stored secret is never shown again, so replacing it means typing the whole thing. Leave this section empty and it stays as it is."
-                    footnote="A replaced secret is a rotation, not a re-link: every MCP server and workflow already using this credential keeps working, with nothing to reconnect."
-                    values={data}
-                    onChange={(field, value) => setData((prev) => ({ ...prev, [field]: value }))}
-                    errorFor={(field) =>
-                      secretTouched &&
-                      required(field) &&
-                      (data[field] ?? storedValue(field) ?? '').trim() === ''
-                        ? 'Required to replace the secret.'
-                        : undefined
-                    }
-                    stored={stored}
-                  />
-                ) : (
+              steps.map((step) => {
+                // A step holding a secret says how a secret is replaced; any
+                // other step keeps its own description.
+                const holdsSecret = spec.fields.some(
+                  (field) => step.fields.includes(field.name) && field.secret,
+                );
+                return (
                   <SetupStepSection
                     key={step.id}
                     spec={spec}
@@ -461,18 +420,29 @@ export function CredentialEditPage() {
                     steps={steps}
                     status={stepStatus(steps, step, credential.setup_pending)}
                     credentialId={credential.id}
-                    idPrefix={`setup-${step.id}`}
+                    idPrefix={`edit-${step.id}`}
+                    description={
+                      holdsSecret
+                        ? 'A saved secret is never shown again — it shows as dots. Type a new value to replace it; anything you leave as it is keeps its saved value.'
+                        : undefined
+                    }
+                    footnote={
+                      holdsSecret
+                        ? 'A replaced secret is a rotation, not a re-link: every MCP server and workflow already using this credential keeps working, with nothing to reconnect.'
+                        : undefined
+                    }
                     choice={choiceFor(step)}
                     onChoice={(value) => setChoices((prev) => ({ ...prev, [step.id]: value }))}
-                    values={setupData}
-                    onChange={(field, value) =>
-                      setSetupData((prev) => ({ ...prev, [field]: value }))
+                    values={edits}
+                    onChange={(field, value) => setEdits((prev) => ({ ...prev, [field]: value }))}
+                    errorFor={(field) =>
+                      blanked.includes(field) ? 'Required — it can be replaced, not cleared.' : undefined
                     }
                     stored={stored}
                     action={stepAction(step)}
                   />
-                ),
-              )
+                );
+              })
             ) : (
               <Notice tone="warn" title="This credential's type is no longer registered">
                 Its fields can’t be shown, so the secret can’t be replaced here. The extension
@@ -492,7 +462,7 @@ export function CredentialEditPage() {
         left={
           <span>
             You have unsaved changes.
-            {!secretComplete && ' Fill in every secret field, or clear them to keep the stored one.'}
+            {blanked.length > 0 && ' A required field is empty — type a value, or discard.'}
           </span>
         }
         actions={
@@ -500,8 +470,7 @@ export function CredentialEditPage() {
             variant="ghost"
             onClick={() => {
               setName(null);
-              setData(EMPTY_DATA);
-              setSetupData(EMPTY_DATA);
+              setEdits(EMPTY_DATA);
             }}
           >
             Discard

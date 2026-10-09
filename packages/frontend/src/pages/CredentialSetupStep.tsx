@@ -14,7 +14,14 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Compass, Lock, Plug, ShieldCheck, type LucideIcon } from 'lucide-react';
+import {
+  Compass,
+  Lock,
+  Plug,
+  ShieldCheck,
+  SlidersHorizontal,
+  type LucideIcon,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Badge, Button, Notice, RadioGroup, Section, Skeleton } from '../components/ui';
@@ -48,19 +55,23 @@ export function stepStatus(
   return 'todo';
 }
 
-/** `1 · Create the role in AWS` when a type has more than one step; a plain
- *  type's single "Secret" stays unnumbered. */
+/** `1 · Create the role in AWS`: the steps after the save are numbered, when
+ *  there is more than one of them — they are the sequence someone follows.
+ *  What the new form asks (an API key's "Secret", an AWS role's "Region")
+ *  stays unnumbered. */
 export function stepTitle(steps: CredentialSetupStep[], step: CredentialSetupStep): string {
-  if (steps.length < 2) return step.title;
-  return `${steps.findIndex((entry) => entry.id === step.id) + 1} · ${step.title}`;
+  const sequence = steps.filter((entry) => entry.stage === 'setup');
+  if (step.stage !== 'setup' || sequence.length < 2) return step.title;
+  return `${sequence.findIndex((entry) => entry.id === step.id) + 1} · ${step.title}`;
 }
 
 export const stepAnchor = (id: string) => `setup-${id}`;
 
-function stepIcon(step: CredentialSetupStep): LucideIcon {
+function stepIcon(spec: CredentialTypeSpec, step: CredentialSetupStep): LucideIcon {
   if (step.action === 'authorize') return Plug;
   if (step.action === 'test') return ShieldCheck;
-  return step.fields.length > 0 ? Lock : Compass;
+  if (spec.fields.some((field) => step.fields.includes(field.name) && field.secret)) return Lock;
+  return step.fields.length > 0 ? SlidersHorizontal : Compass;
 }
 
 const STATUS_BADGE: Record<StepStatus, ReactNode> = {
@@ -119,7 +130,7 @@ export function SetupStepSection({
   return (
     <Section
       density="page"
-      icon={stepIcon(step)}
+      icon={stepIcon(spec, step)}
       title={stepTitle(steps, step)}
       count={status ? STATUS_BADGE[status] : undefined}
       description={description ?? step.description ?? undefined}

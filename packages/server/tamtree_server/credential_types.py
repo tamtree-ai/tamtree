@@ -369,10 +369,22 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 placeholder="us-east-1",
             ),
         ],
-        # The save is the boundary: nothing is asked on the new form beyond a
-        # name, because nothing else can be answered before the External ID
-        # exists. The rest is the handshake, in the order it happens.
+        # The save is the boundary. The region is known before anything exists
+        # in AWS, so the new form asks for it, and the commands the next steps
+        # hand out already carry it; the Role ARN cannot exist until the role
+        # does, so it waits for `connect`.
         setup=[
+            CredentialSetupStep(
+                id="region",
+                title="Region",
+                description=(
+                    "Where your Lambda functions run, or where your Bedrock models are "
+                    "called. The setup commands use it too. You can leave it empty and "
+                    "choose later."
+                ),
+                stage="create",
+                fields=["region"],
+            ),
             CredentialSetupStep(
                 id="create-role",
                 title="Create the role in AWS",
@@ -387,11 +399,8 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             CredentialSetupStep(
                 id="connect",
                 title="Connect the role",
-                description=(
-                    "Paste the ARN of the role you created, and the region Tamtree should "
-                    "call when a step or model does not name one."
-                ),
-                fields=["role_arn", "region"],
+                description="Paste the ARN of the role you created.",
+                fields=["role_arn"],
                 provider="aws_role",
             ),
             CredentialSetupStep(

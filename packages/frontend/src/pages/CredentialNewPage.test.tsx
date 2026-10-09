@@ -45,8 +45,10 @@ const types: CredentialTypeSpec[] = [
     fields: [
       { name: 'role_arn', label: 'Role ARN', secret: false, required: true },
       { name: 'external_id', label: 'External ID', secret: false, required: true, generated: true },
+      { name: 'region', label: 'Default region', secret: false, required: false },
     ],
     setup: [
+      { id: 'region', title: 'Region', stage: 'create', fields: ['region'], blocks: [] },
       {
         id: 'create-role',
         title: 'Create the role in AWS',
@@ -147,13 +149,17 @@ describe('CredentialNewPage', () => {
   });
 
   /* §7 credential setup: an AWS role's setup only begins at the save, which
-     generates the External ID its trust policy needs. So the form asks for a
-     name, says what comes next, and the save lands on the first step. */
-  it('asks a type whose setup follows the save for a name only', async () => {
+     generates the External ID its trust policy needs. So the form asks only
+     what can be answered now — a name, and the region — says what comes
+     next, and the save lands on the first step. */
+  it('asks a type whose setup follows the save only what it can answer now', async () => {
     stubApi();
     mount('/credentials/new?type=aws_role');
     const save = await screen.findByRole('button', { name: 'Save & continue setup' });
     expect(screen.queryByLabelText('Role ARN')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Default region')).toBeInTheDocument();
+    // What the form asks is not numbered; the steps after the save are.
+    expect(screen.getByText('Region')).toBeInTheDocument();
     expect(screen.getByText('What happens next')).toBeInTheDocument();
     expect(screen.getByText('1 · Create the role in AWS')).toBeInTheDocument();
     expect(screen.getByText('3 · Test the connection')).toBeInTheDocument();

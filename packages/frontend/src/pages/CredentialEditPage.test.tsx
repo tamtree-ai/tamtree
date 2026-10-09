@@ -30,6 +30,7 @@ const types: CredentialTypeSpec[] = [
       { name: 'region', label: 'Default region', secret: false, required: false },
     ],
     setup: [
+      { id: 'region', title: 'Region', stage: 'create', fields: ['region'], blocks: [] },
       {
         id: 'create-role',
         title: 'Create the role in AWS',
@@ -51,7 +52,7 @@ const types: CredentialTypeSpec[] = [
         id: 'connect',
         title: 'Connect the role',
         stage: 'setup',
-        fields: ['role_arn', 'region'],
+        fields: ['role_arn'],
         blocks: [],
         provider: 'aws_role',
         done_when: 'fields',
@@ -97,6 +98,7 @@ function stubApi(items: Credential[] = [stored], probeMessage = 'connected') {
     }
     if (url.endsWith('/test')) return json({ ok: true, message: probeMessage, latency_ms: 42 });
     if (init?.method === 'PUT') return json({ ...stored, name: 'Stripe live' });
+    if (init?.method === 'PATCH') return json(stored);
     return json({ items });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -222,36 +224,44 @@ describe('CredentialEditPage', () => {
     expect(await screen.findByText('the listing')).toBeTruthy();
   });
 
-  it('rotates the secret in place, sending the whole payload', async () => {
+  /* Every field change merges: a new key goes alone, and the stored header
+     name stays — nothing has to be retyped to replace one value. */
+  it('replaces the secret in place, sending only what changed', async () => {
     const fetchMock = stubApi();
     mount();
     fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'sk-new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => {
-      const put = fetchMock.mock.calls.find(
-        ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'PATCH',
       );
-      expect(put).toBeDefined();
-      // The header name was left as shown, so it goes with the new key —
-      // `PUT` replaces the whole blob and would otherwise drop it.
-      expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
-        data: { header_name: 'X-Key', api_key: 'sk-new' },
+      expect(patch).toBeDefined();
+      expect(String(patch![0])).toContain('/api/credentials/cred-1/data');
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toEqual({
+        data: { api_key: 'sk-new' },
       });
     });
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT'),
+    ).toBe(false);
   });
 
-  /* A half-filled secret is a 422 the moment it leaves — the API validates the
-     replacement blob in full — so Save holds until the required rows are in. */
-  it('blocks Save while a replacement is missing a required field', async () => {
-    stubApi();
+  it('changes one plain field without touching the secret', async () => {
+    const fetchMock = stubApi();
     mount();
-    fireEvent.change(await screen.findByLabelText('Header name'), {
-      target: { value: 'X-Api-Key' },
+    const header = await screen.findByLabelText('Header name');
+    await waitFor(() => expect(header).toHaveValue('X-Key'));
+    fireEvent.change(header, { target: { value: 'X-Api-Key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'PATCH',
+      );
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toEqual({
+        data: { header_name: 'X-Api-Key' },
+      });
     });
-
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-    expect(screen.getByText('Required to replace the secret.')).toBeInTheDocument();
   });
 
   it('shows the unsaved-changes bar with a Discard that resets the form', async () => {

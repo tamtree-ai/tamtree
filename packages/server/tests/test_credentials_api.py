@@ -342,8 +342,13 @@ async def test_every_type_lists_its_effective_setup(api: tuple[httpx.AsyncClient
         ("secret", None),
         ("connect", "authorize"),
     ]
-    assert [s["id"] for s in items["aws_role"]["setup"]] == ["create-role", "connect", "test"]
-    assert all(s["stage"] == "setup" for s in items["aws_role"]["setup"])
+    # The region is asked on the new form; the rest waits for the save.
+    assert [(s["id"], s["stage"]) for s in items["aws_role"]["setup"]] == [
+        ("region", "create"),
+        ("create-role", "setup"),
+        ("connect", "setup"),
+        ("test", "setup"),
+    ]
 
 
 async def test_an_aws_role_is_listed_as_pending_until_connected(

@@ -2,9 +2,9 @@
  * credential-setup-steps (ADR 0008) — a credential's setup as numbered steps,
  * driven in the browser.
  *
- * - **AWS role:** the new form asks for a name only and lists what follows;
- *   the save lands on step 1; the CLI command's `<region>`/`<profile>` are
- *   highlighted; step 2 says where the Role ARN is; saving it marks the step
+ * - **AWS role:** the new form asks for a name and region and lists what follows;
+ *   the save lands on step 1; the CLI command carries the region the form
+ *   asked for and highlights `<profile>`; step 2 says where the Role ARN is; saving it marks the step
  *   done, keeps the page, and the command picks up the saved region; the
  *   listing says "setup not finished" until then.
  * - **API key:** unchanged — one "Secret" section, "Save credential".
@@ -56,7 +56,8 @@ test.describe('credential setup steps', () => {
     const name = `E2E steps role ${stamp}`;
     await signIn(page);
 
-    // (1) The new form asks for a name only, and says what comes next.
+    // (1) The new form asks what can be answered now — a name and the
+    // region — and says what comes next.
     await page.goto('/credentials/new?type=aws_role');
     const save = page.getByRole('button', { name: 'Save & continue setup' });
     await expect(save).toBeDisabled();
@@ -70,6 +71,7 @@ test.describe('credential setup steps', () => {
       await expect(page.getByText(title)).toBeVisible();
     }
     await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+    await page.getByLabel('Default region').fill('eu-west-1');
     await shot(page, '1-new-aws-role');
     await save.click();
 
@@ -88,17 +90,18 @@ test.describe('credential setup steps', () => {
       await expect(button).toBeDisabled();
     }
 
-    // (3) Step 1: the External ID, and a command whose placeholders stand out.
+    // (3) Step 1: the External ID, and a command that already carries the
+    // region from the new form; only the profile is left to replace.
     await expect(page.getByText('External ID', { exact: true })).toBeVisible();
     const cli = page.getByText(/aws cloudformation deploy/);
-    await expect(cli).toContainText('--region <region> --profile <profile>');
-    await expect(page.locator('mark', { hasText: '<region>' }).first()).toBeVisible();
+    await expect(cli).toContainText('--region eu-west-1 --profile <profile>');
     await expect(page.locator('mark', { hasText: '<profile>' }).first()).toBeVisible();
+    await expect(page.locator('mark', { hasText: '<region>' })).toHaveCount(0);
     await expect(
       page.getByText(/^Replace/).filter({ hasText: 'before running it' }).first(),
       // Without an AWS identity of its own, this instance also asks for
       // `<Tamtree principal ARN>`, listed first.
-    ).toContainText('<region> and <profile> before running it.');
+    ).toContainText('<profile> before running it.');
     await shot(page, '2-step-1-functions');
     await page.getByRole('radio', { name: /Bedrock models/ }).click();
     await expect(cli).toContainText("'BedrockModels=*'");
@@ -114,10 +117,12 @@ test.describe('credential setup steps', () => {
     await expect(page.getByText(/setup not finished/i).first()).toBeVisible();
     await shot(page, '4-listing-unfinished');
 
-    // (5) Saving the ARN and region keeps the page and finishes step 2.
+    // (5) Saving the ARN keeps the page and finishes step 2; the region,
+    // saved by the new form, is shown as it was.
     await page.goto(editUrl);
+    await expect(page.getByLabel('Default region')).toHaveValue('eu-west-1');
+    await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     await page.getByLabel('Role ARN').fill(ROLE_ARN);
-    await page.getByLabel('Default region').fill('eu-west-1');
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Done', { exact: true })).toBeVisible();
     // What was saved is shown: the region as itself, the ARN masked.

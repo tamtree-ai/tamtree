@@ -91,6 +91,29 @@ class CredentialDataPatch(BaseModel):
     data: dict[str, str] = Field(min_length=1)
 
 
+class StoredField(BaseModel):
+    """What the edit page may show of one stored field. `preview` is the value
+    for a plain field, `••••` plus the last four characters for a `masked`
+    one, and absent for a `secret` one — whose value never leaves the server."""
+
+    name: str
+    stored: bool
+    preview: str | None = None
+
+
+_MASK = "••••••••"
+
+
+def _preview(field: Any, value: str) -> str | None:
+    if not value:
+        return None
+    if field.secret:
+        return None
+    if field.masked:
+        return _MASK + value[-4:] if len(value) > 8 else _MASK
+    return value
+
+
 class CredentialOut(BaseModel):
     id: str
     name: str
@@ -446,6 +469,35 @@ async def patch_credential_data(
         await provider.put(ctx.workspace_id, credential_id, merged)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
     return await _out(provider, ctx.workspace_id, row, deps.registry)
+
+
+@credentials_router.get("/{credential_id}/fields")
+async def credential_stored_fields(
+    credential_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> list[StoredField]:
+    """Which of the type's fields are stored, and what of each may be shown.
+
+    The edit page fills a plain field with its value and shows a saved
+    secret or masked one as dots, so nobody has to wonder whether the ARN
+    they pasted last week is still there — without a secret ever leaving.
+    """
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    spec = merged_credential_types(deps.registry).get(str(row.type))
+    if spec is None:
+        return []
+    try:
+        data = await provider.get(ctx.workspace_id, credential_id)
+    except KeyError:
+        data = {}
+    out: list[StoredField] = []
+    for field in spec.fields:
+        if field.generated:
+            continue
+        value = str(data.get(field.name, "")).strip()
+        out.append(StoredField(name=field.name, stored=bool(value), preview=_preview(field, value)))
+    return out
 
 
 @credentials_router.get("/{credential_id}/setup/{step_id}")

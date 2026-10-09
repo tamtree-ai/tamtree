@@ -14,7 +14,22 @@ export interface CredentialFieldSpec {
   /** Set by Tamtree when the credential is created (an AWS ExternalId) and
    *  never editable, so the form neither asks for it nor requires it. */
   generated?: boolean;
+  /** Not a secret, but shown masked once saved (an AWS Role ARN). */
+  masked?: boolean;
 }
+
+/** What the edit page may show of one stored field: the value of a plain
+ *  field, `••••` and the last four characters of a masked one, nothing of a
+ *  secret one. */
+export interface StoredField {
+  name: string;
+  stored: boolean;
+  preview?: string | null;
+}
+
+/** A field's stored value is shown as itself; a secret or masked one only
+ *  as dots. */
+export const showsStoredValue = (field: CredentialFieldSpec) => !field.secret && !field.masked;
 
 /**
  * §7 credential setup (ADR 0008): what a step shows. A closed vocabulary — the
@@ -152,6 +167,10 @@ export const deleteCredential = (id: string, force = false) =>
 /** Merge fields into the stored data — a setup step saves only its own. */
 export const patchCredentialData = (id: string, data: Record<string, string>) =>
   api<Credential>(`/api/credentials/${id}/data`, { method: 'PATCH', body: { data } });
+
+/** Which fields are stored, and what of each may be shown. Never a secret. */
+export const getStoredFields = (id: string) =>
+  api<StoredField[]>(`/api/credentials/${encodeURIComponent(id)}/fields`);
 
 /** What one setup step shows for this credential, given the step's choice. */
 export const getSetupStep = (id: string, step: string, choice?: string) =>

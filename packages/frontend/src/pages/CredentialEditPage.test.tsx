@@ -25,7 +25,7 @@ const types: CredentialTypeSpec[] = [
     description: 'A role in your AWS account',
     auth_kind: 'api_key',
     fields: [
-      { name: 'role_arn', label: 'Role ARN', secret: false, required: true },
+      { name: 'role_arn', label: 'Role ARN', secret: false, masked: true, required: true },
       { name: 'external_id', label: 'External ID', secret: false, required: true, generated: true },
       { name: 'region', label: 'Default region', secret: false, required: false },
     ],
@@ -89,6 +89,12 @@ function stubApi(items: Credential[] = [stored], probeMessage = 'connected') {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/types')) return json({ items: types });
+    if (url.endsWith('/fields')) {
+      return json([
+        { name: 'api_key', stored: true, preview: null },
+        { name: 'header_name', stored: true, preview: 'X-Key' },
+      ]);
+    }
     if (url.endsWith('/test')) return json({ ok: true, message: probeMessage, latency_ms: 42 });
     if (init?.method === 'PUT') return json({ ...stored, name: 'Stripe live' });
     return json({ items });
@@ -131,7 +137,7 @@ const role: Credential = {
 };
 
 /** An AWS role half set up: guidance per step, and a merge-save that finishes it. */
-function stubRoleApi() {
+function stubRoleApi(storedArn = false) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/types')) return json({ items: types });
@@ -146,6 +152,12 @@ function stubRoleApi() {
       ]);
     }
     if (url.includes('/setup/')) return json([]);
+    if (url.endsWith('/fields')) {
+      return json([
+        { name: 'role_arn', stored: storedArn, preview: storedArn ? '••••••••ions' : null },
+        { name: 'region', stored: storedArn, preview: storedArn ? 'us-east-1' : null },
+      ]);
+    }
     if (init?.method === 'PATCH') return json({ ...role, setup_pending: null });
     return json({ items: [role] });
   });
@@ -165,11 +177,15 @@ describe('CredentialEditPage', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
-  it('never shows the stored secret — the field starts empty', async () => {
+  it('never shows the stored secret — the field starts empty, shown saved as dots', async () => {
     stubApi();
     mount();
-    expect(await screen.findByLabelText('API key')).toHaveValue('');
-    expect(screen.getByText('Saved')).toBeInTheDocument();
+    const key = await screen.findByLabelText('API key');
+    expect(key).toHaveValue('');
+    await waitFor(() => expect(key).toHaveAttribute('placeholder', '••••••••••••'));
+    expect(screen.getByText('Saved — shown masked. Type a new value to replace it.')).toBeInTheDocument();
+    // A plain field shows what is stored.
+    expect(screen.getByLabelText('Header name')).toHaveValue('X-Key');
   });
 
   /* Renaming alone must not touch the secret: `PUT` replaces the whole blob,
@@ -217,8 +233,10 @@ describe('CredentialEditPage', () => {
         ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
       );
       expect(put).toBeDefined();
+      // The header name was left as shown, so it goes with the new key —
+      // `PUT` replaces the whole blob and would otherwise drop it.
       expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
-        data: { api_key: 'sk-new' },
+        data: { header_name: 'X-Key', api_key: 'sk-new' },
       });
     });
   });
@@ -336,5 +354,36 @@ describe('CredentialEditPage', () => {
     for (const button of screen.getAllByRole('button', { name: 'Test connection' })) {
       expect(button).toBeDisabled();
     }
+  });
+
+  /* What a done step saved is shown, not just claimed: the region as itself,
+     the Role ARN masked — password-style, with its last four characters. */
+  it('shows a done step’s saved region, and its Role ARN masked', async () => {
+    const fetchMock = stubRoleApi(true);
+    mount('cred-role');
+    await waitFor(() => expect(screen.getByLabelText('Default region')).toHaveValue('us-east-1'));
+    const arn = screen.getByLabelText('Role ARN');
+    expect(arn).toHaveValue('');
+    expect(arn).toHaveAttribute('placeholder', '••••••••ions');
+
+    // Changing only the region sends only the region.
+    fireEvent.change(screen.getByLabelText('Default region'), { target: { value: 'eu-west-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'PATCH',
+      );
+      expect(patch).toBeDefined();
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toEqual({
+        data: { region: 'eu-west-1' },
+      });
+    });
+  });
+
+  it('is not dirty while every field still shows what is stored', async () => {
+    stubRoleApi(true);
+    mount('cred-role');
+    await waitFor(() => expect(screen.getByLabelText('Default region')).toHaveValue('us-east-1'));
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 });

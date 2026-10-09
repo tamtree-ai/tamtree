@@ -2507,6 +2507,11 @@ export interface components {
             generated: boolean;
             /** Label */
             label: string;
+            /**
+             * Masked
+             * @default false
+             */
+            masked: boolean;
             /** Name */
             name: string;
             /** Placeholder */
@@ -7127,6 +7132,20 @@ export interface components {
             items: components["schemas"]["StepOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * StoredField
+         * @description What the edit page may show of one stored field. `preview` is the value
+         *     for a plain field, `••••` plus the last four characters for a `masked`
+         *     one, and absent for a `secret` one — whose value never leaves the server.
+         */
+        StoredField: {
+            /** Name */
+            name: string;
+            /** Preview */
+            preview?: string | null;
+            /** Stored */
+            stored: boolean;
         };
         /** StreamTicketIn */
         StreamTicketIn: {

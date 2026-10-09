@@ -427,3 +427,25 @@ async def test_a_plain_credentials_setup_shows_no_secret(
     response = await client.get(f"/api/credentials/{created['id']}/setup/secret")
     assert response.status_code == 200
     assert "sk-test-secret-value" not in response.text
+
+
+async def test_stored_fields_show_plain_values_and_mask_the_rest(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    role = await _create(
+        client, "AWS shown", type="aws_role", data={"role_arn": _ROLE, "region": "eu-west-1"}
+    )
+    fields = {
+        f["name"]: f for f in (await client.get(f"/api/credentials/{role['id']}/fields")).json()
+    }
+    assert "external_id" not in fields
+    assert fields["region"] == {"name": "region", "stored": True, "preview": "eu-west-1"}
+    assert fields["role_arn"]["stored"] is True
+    assert fields["role_arn"]["preview"] == "••••••••" + _ROLE[-4:]
+
+    key = await _create(client, "Stripe shown")
+    response = await client.get(f"/api/credentials/{key['id']}/fields")
+    assert "sk-test-secret-value" not in response.text
+    by_name = {f["name"]: f for f in response.json()}
+    assert by_name["api_key"] == {"name": "api_key", "stored": True, "preview": None}

@@ -15,9 +15,11 @@ import { Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui'
 import { oauthStatusLabel } from '../lib/credential-card';
 import {
   probeDetail,
+  showsStoredValue,
   type Credential,
   type CredentialFieldSpec,
   type CredentialTypeSpec,
+  type StoredField,
   type TestConnectionResult,
 } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
@@ -39,37 +41,56 @@ export function CredentialSecretFields({
    *  is disabled until the same rows are filled. */
   errorFor,
   hintFor,
+  stored,
 }: {
   spec: CredentialTypeSpec;
   idPrefix: string;
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
   errorFor?: (field: CredentialFieldSpec) => string | undefined;
-  /** Per-row hint — a setup step says a stored value is already there. */
+  /** Per-row hint. */
   hintFor?: (field: CredentialFieldSpec) => string | undefined;
+  /** What is already stored, on the edit page. A plain field starts filled
+   *  with its value; a secret or masked one shows as dots, password-style,
+   *  so it is plain that something is saved without showing it. */
+  stored?: Record<string, StoredField>;
 }) {
   return (
     <>
-      {spec.fields.filter((field) => !field.generated).map((field) => (
-        <Field
-          key={field.name}
-          htmlFor={`${idPrefix}-${field.name}`}
-          label={field.label}
-          hint={hintFor?.(field)}
-          error={errorFor?.(field)}
-        >
-          {(control) => (
-            <Input
-              {...control}
-              type={field.secret ? 'password' : 'text'}
-              autoComplete="off"
-              placeholder={field.placeholder ?? undefined}
-              value={values[field.name] ?? ''}
-              onChange={(event) => onChange(field.name, event.target.value)}
-            />
-          )}
-        </Field>
-      ))}
+      {spec.fields.filter((field) => !field.generated).map((field) => {
+        const saved = stored?.[field.name];
+        const hidden = saved?.stored && !showsStoredValue(field);
+        return (
+          <Field
+            key={field.name}
+            htmlFor={`${idPrefix}-${field.name}`}
+            label={field.label}
+            hint={
+              hidden
+                ? 'Saved — shown masked. Type a new value to replace it.'
+                : hintFor?.(field)
+            }
+            error={errorFor?.(field)}
+          >
+            {(control) => (
+              <Input
+                {...control}
+                type={field.secret ? 'password' : 'text'}
+                autoComplete="off"
+                className={hidden ? 'placeholder:text-ink-2 placeholder:tracking-wider' : undefined}
+                placeholder={
+                  hidden ? (saved?.preview ?? '••••••••••••') : (field.placeholder ?? undefined)
+                }
+                value={
+                  values[field.name] ??
+                  (saved?.stored && showsStoredValue(field) ? (saved.preview ?? '') : '')
+                }
+                onChange={(event) => onChange(field.name, event.target.value)}
+              />
+            )}
+          </Field>
+        );
+      })}
     </>
   );
 }

@@ -4473,6 +4473,11 @@
             "title": "Label",
             "type": "string"
           },
+          "masked": {
+            "default": false,
+            "title": "Masked",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -15975,6 +15980,36 @@
           "next_cursor"
         ],
         "title": "StepPage",
+        "type": "object"
+      },
+      "StoredField": {
+        "description": "What the edit page may show of one stored field. `preview` is the value\nfor a plain field, `\u2022\u2022\u2022\u2022` plus the last four characters for a `masked`\none, and absent for a `secret` one \u2014 whose value never leaves the server.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "stored"
+        ],
+        "title": "StoredField",
         "type": "object"
       },
       "StreamTicketIn": {

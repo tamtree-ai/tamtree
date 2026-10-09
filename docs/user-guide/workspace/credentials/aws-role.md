@@ -189,7 +189,9 @@ to find the Role ARN*:
 Paste it into **Role ARN**. Set **Default region** to the region your functions
 run in, or the region your Bedrock model is called in, for example
 `ap-southeast-2` or `us-east-1`. Then click **Save changes**. The page stays
-where it is, and step 2 is marked *Done*.
+where it is, and step 2 is marked *Done*. From then on the step shows what is
+saved: the region as itself, and the Role ARN masked, as dots and its last four
+characters. Type over either to replace it.
 
 In **3 · Test the connection**, click **Test connection**. A passing test names
 the role session it reached:

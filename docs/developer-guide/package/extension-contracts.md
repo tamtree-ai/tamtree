@@ -212,6 +212,10 @@ that declares none gets a single **create** step with all of its fields, plus a
   does not list the step's type, stops the boot.
 - **`action`**: `authorize` (an OAuth sign-in) or `test` (the credential's
   Test). `done_when` follows from the step unless you set it.
+- **What a saved field shows.** On the edit page a plain field is filled with
+  its stored value, a `secret` one shows only as dots, and one marked
+  `masked=True` (not a secret, but not for display either, like an AWS Role
+  ARN) shows as dots plus its last four characters.
 
 ## Two mistakes that pass boot and fail at use
 

@@ -23,6 +23,7 @@ import {
   probeDetail,
   type CredentialSetupStep,
   type CredentialTypeSpec,
+  type StoredField,
   type TestConnectionResult,
 } from '../lib/credentials';
 import { CredentialSecretFields } from './CredentialFields';
@@ -82,6 +83,7 @@ export function SetupStepSection({
   onChange,
   errorFor,
   hintFor,
+  stored,
   idPrefix,
   action,
 }: {
@@ -100,6 +102,8 @@ export function SetupStepSection({
   onChange: (field: string, value: string) => void;
   errorFor?: (field: string) => string | undefined;
   hintFor?: (field: string) => string | undefined;
+  /** What is already stored — see `CredentialSecretFields`. */
+  stored?: Record<string, StoredField>;
   idPrefix: string;
   /** The step's action, rendered by the page that owns the mutation. */
   action?: ReactNode;
@@ -160,6 +164,7 @@ export function SetupStepSection({
             onChange={onChange}
             errorFor={errorFor ? (field) => errorFor(field.name) : undefined}
             hintFor={hintFor ? (field) => hintFor(field.name) : undefined}
+            stored={stored}
           />
         )}
 

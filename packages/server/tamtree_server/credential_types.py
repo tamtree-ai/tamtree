@@ -351,6 +351,7 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 name="role_arn",
                 label="Role ARN",
                 secret=False,
+                masked=True,
                 required=True,
                 placeholder="arn:aws:iam::123456789012:role/tamtree-functions",
             ),

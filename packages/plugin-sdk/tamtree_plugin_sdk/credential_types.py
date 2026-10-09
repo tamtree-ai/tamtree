@@ -60,6 +60,11 @@ class CredentialFieldSpec(BaseModel):
     #: else. A value sent on create is refused, an update keeps the stored one,
     #: and the form shows it read-only rather than asking for it.
     generated: bool = False
+    #: Not a secret, but shown masked once saved: an AWS Role ARN carries an
+    #: account id. It is typed in the clear, setup providers see it, and the
+    #: edit page shows `••••` plus its last four characters rather than the
+    #: value. A `secret` field is always masked, and shows no characters.
+    masked: bool = False
 
 
 class CredentialTypeSpec(BaseModel):

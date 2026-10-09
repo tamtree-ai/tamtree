@@ -120,6 +120,10 @@ test.describe('credential setup steps', () => {
     await page.getByLabel('Default region').fill('eu-west-1');
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Done', { exact: true })).toBeVisible();
+    // What was saved is shown: the region as itself, the ARN masked.
+    await expect(page.getByLabel('Default region')).toHaveValue('eu-west-1');
+    await expect(page.getByLabel('Role ARN')).toHaveValue('');
+    await expect(page.getByLabel('Role ARN')).toHaveAttribute('placeholder', `••••••••${ROLE_ARN.slice(-4)}`);
     expect(new URL(page.url()).pathname).toBe(new URL(editUrl).pathname);
     await expect(page.getByText(/aws cloudformation deploy/)).toContainText(
       '--region eu-west-1 --profile <profile>',

@@ -59,18 +59,21 @@ import {
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
 import {
+  getStoredFields,
   listCredentialTypes,
   listCredentials,
   oauthAuthorizeUrl,
   patchCredentialData,
   safeReturnTo,
   setupSteps,
+  showsStoredValue,
   testCredential,
   updateCredential,
   withConnection,
   type Credential,
   type CredentialSetupStep,
   type CredentialTypeSpec,
+  type StoredField,
   type TestConnectionResult,
 } from '../lib/credentials';
 import { oauthStatusLabel } from '../lib/credential-card';
@@ -98,6 +101,16 @@ export function CredentialEditPage() {
 
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
+  // What is already saved, so a plain field (a region) shows its value and a
+  // secret or masked one (an API key, a Role ARN) shows as dots.
+  const storedFields = useQuery({
+    queryKey: ['credential-fields', id],
+    queryFn: () => getStoredFields(id),
+  });
+  const stored: Record<string, StoredField> = useMemo(
+    () => Object.fromEntries((storedFields.data ?? []).map((field) => [field.name, field])),
+    [storedFields.data],
+  );
 
   const credential: Credential | undefined = credentials.data?.items.find(
     (entry) => entry.id === id,
@@ -112,6 +125,12 @@ export function CredentialEditPage() {
     [steps],
   );
   const hasSetupSteps = steps.some((step) => step.stage === 'setup');
+  /** The stored value of a field the page shows as itself, else undefined. */
+  const storedValue = (name: string): string | undefined => {
+    const field = spec?.fields.find((entry) => entry.name === name);
+    const saved = stored[name];
+    return field && showsStoredValue(field) && saved?.stored ? (saved.preview ?? '') : undefined;
+  };
 
   const [name, setName] = useState<string | null>(null);
   // The create steps' fields (the secret, replaced whole) and the setup
@@ -146,13 +165,24 @@ export function CredentialEditPage() {
       let saved: Credential | undefined;
       const renamedNow = nameValue.trim() !== credential?.name;
       if (renamedNow || touched(data)) {
+        // A replaced secret is sent whole: the create steps' plain fields
+        // the person left as shown go with it, or `PUT` would drop them.
+        const kept = Object.fromEntries(
+          createFields.flatMap((name) => {
+            const value = storedValue(name);
+            return value !== undefined && data[name] === undefined ? [[name, value]] : [];
+          }),
+        );
         saved = await updateCredential(id, {
           ...(renamedNow ? { name: nameValue.trim() } : {}),
-          ...(touched(data) ? { data } : {}),
+          ...(touched(data) ? { data: { ...kept, ...data } } : {}),
         });
       }
+      // Only what changed: a field still showing its stored value is not sent.
       const merged = Object.fromEntries(
-        Object.entries(setupData).filter(([, value]) => (value ?? '').trim() !== ''),
+        Object.entries(setupData).filter(
+          ([name, value]) => (value ?? '').trim() !== '' && value !== storedValue(name),
+        ),
       );
       if (Object.keys(merged).length > 0) saved = await patchCredentialData(id, merged);
       return saved;
@@ -160,6 +190,7 @@ export function CredentialEditPage() {
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: ['credentials'] });
       void queryClient.invalidateQueries({ queryKey: ['credential-setup', id] });
+      void queryClient.invalidateQueries({ queryKey: ['credential-fields', id] });
       const rotated = touched(data);
       setName(null);
       setData(EMPTY_DATA);
@@ -192,7 +223,9 @@ export function CredentialEditPage() {
 
   const renamed = credential !== undefined && nameValue.trim() !== credential.name;
   const secretTouched = touched(data);
-  const setupTouched = touched(setupData);
+  const setupTouched = Object.entries(setupData).some(
+    ([name, value]) => (value ?? '').trim() !== '' && value !== storedValue(name),
+  );
   const required = (field: string) =>
     spec?.fields.find((entry) => entry.name === field)?.required ?? false;
   /* A part-filled secret is a 422 waiting to happen — the API replaces the blob
@@ -200,7 +233,9 @@ export function CredentialEditPage() {
      create steps are either complete or untouched. */
   const secretComplete =
     !secretTouched ||
-    createFields.every((field) => !required(field) || (data[field] ?? '').trim() !== '');
+    createFields.every(
+      (field) => !required(field) || (data[field] ?? storedValue(field) ?? '').trim() !== '',
+    );
   const dirty = !save.isSuccess && (renamed || secretTouched || setupTouched);
   const canSave = dirty && nameValue.trim() !== '' && secretComplete;
 
@@ -410,10 +445,13 @@ export function CredentialEditPage() {
                     values={data}
                     onChange={(field, value) => setData((prev) => ({ ...prev, [field]: value }))}
                     errorFor={(field) =>
-                      secretTouched && required(field) && (data[field] ?? '').trim() === ''
+                      secretTouched &&
+                      required(field) &&
+                      (data[field] ?? storedValue(field) ?? '').trim() === ''
                         ? 'Required to replace the secret.'
                         : undefined
                     }
+                    stored={stored}
                   />
                 ) : (
                   <SetupStepSection
@@ -430,11 +468,7 @@ export function CredentialEditPage() {
                     onChange={(field, value) =>
                       setSetupData((prev) => ({ ...prev, [field]: value }))
                     }
-                    hintFor={() =>
-                      stepStatus(steps, step, credential.setup_pending) === 'done'
-                        ? 'Saved. Type a new value to replace it.'
-                        : undefined
-                    }
+                    stored={stored}
                     action={stepAction(step)}
                   />
                 ),

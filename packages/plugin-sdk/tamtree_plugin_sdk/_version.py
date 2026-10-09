@@ -629,6 +629,8 @@ from typing import Final
 # (`CredentialSetupProvider`, `SetupContext`; `CredentialSetupProviderContract`
 # and `FakeSetupContext` in `testing`), computes a step's guidance. On `/v1`,
 # `CredentialOut` gains an optional `setup_pending`, and two routes are added:
-# `GET /credentials/{id}/setup/{step}` and `PATCH /credentials/{id}/data`. No
+# `GET /credentials/{id}/setup/{step}`, `PATCH /credentials/{id}/data` and
+# `GET /credentials/{id}/fields` (what is stored, never a secret). And
+# `CredentialFieldSpec.masked`: a non-secret field shown masked once saved. No
 # path or field changed meaning, so `^2.0` pins load unchanged.
 CONTRACTS_VERSION: Final = "2.3.0"

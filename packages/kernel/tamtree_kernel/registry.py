@@ -16,6 +16,7 @@ from typing import Literal, cast
 
 from tamtree_plugin_sdk._version import CONTRACTS_VERSION
 from tamtree_plugin_sdk.context import Node
+from tamtree_plugin_sdk.credential_setup import CredentialSetupProvider
 from tamtree_plugin_sdk.credential_types import CredentialTypeSpec
 from tamtree_plugin_sdk.curated import CuratedBackend
 from tamtree_plugin_sdk.embeddings import EmbeddingProvider
@@ -33,6 +34,7 @@ from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
@@ -84,6 +86,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
     GROUP_CURATED_BACKENDS: CuratedBackend,
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
+    GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
@@ -634,6 +637,15 @@ class PluginRegistry:
         Not `_FAMILY_PROTOCOLS`-checked, because there is no Protocol to satisfy:
         the merge with the server's built-in set is what consumes these."""
         return cast(dict[str, CredentialTypeSpec], dict(self._families[GROUP_CREDENTIAL_TYPES]))
+
+    def credential_setup_providers(self) -> dict[str, CredentialSetupProvider]:
+        """Contributed setup providers (§7 credential setup), by `name`. The host
+        merges its built-ins with these and refuses a name clash, the way it
+        merges credential types — a provider is what a user follows into their
+        own cloud account, so a silent shadow is not an option."""
+        return cast(
+            dict[str, CredentialSetupProvider], dict(self._families[GROUP_CREDENTIAL_SETUP])
+        )
 
     def credential_type_plugins(self) -> dict[str, str]:
         """Map contributed credential type name → owning plugin manifest name."""

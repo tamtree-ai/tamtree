@@ -327,3 +327,102 @@ async def test_hosted_refuses_a_role_in_its_own_account_at_save(
     assert moved.status_code == 422
     # Saved before the role exists is still fine.
     await _create(client, "AWS later", type="aws_role", data={})
+
+
+# -- §7 credential setup (ADR 0008) ---------------------------------------------------
+
+
+async def test_every_type_lists_its_effective_setup(api: tuple[httpx.AsyncClient, str]) -> None:
+    client, _ = api
+    items = {
+        item["type"]: item for item in (await client.get("/api/credentials/types")).json()["items"]
+    }
+    assert [(s["id"], s["stage"]) for s in items["api_key"]["setup"]] == [("secret", "create")]
+    assert [(s["id"], s["action"]) for s in items["oauth2"]["setup"]] == [
+        ("secret", None),
+        ("connect", "authorize"),
+    ]
+    assert [s["id"] for s in items["aws_role"]["setup"]] == ["create-role", "connect", "test"]
+    assert all(s["stage"] == "setup" for s in items["aws_role"]["setup"])
+
+
+async def test_an_aws_role_is_listed_as_pending_until_connected(
+    api: tuple[httpx.AsyncClient, str], app_engine: AsyncEngine, crypto: EnvelopeCrypto
+) -> None:
+    client, workspace_id = api
+    created = await _create(client, "AWS later", type="aws_role", data={"region": "eu-west-1"})
+    assert created["setup_pending"] == "connect"
+    (listed,) = [
+        c
+        for c in (await client.get("/api/credentials")).json()["items"]
+        if c["id"] == created["id"]
+    ]
+    assert listed["setup_pending"] == "connect"
+
+    before = await _stored(app_engine, crypto, workspace_id, created["id"])
+    patched = await client.patch(
+        f"/api/credentials/{created['id']}/data", json={"data": {"role_arn": _ROLE}}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["setup_pending"] is None
+    # A merge, not a replace: the region and the generated External ID survive.
+    after = await _stored(app_engine, crypto, workspace_id, created["id"])
+    assert after == {**before, "role_arn": _ROLE}
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"external_id": "tamtree-mine"}, "set by Tamtree"),
+        ({"nope": "x"}, "unknown credential field"),
+        ({"role_arn": "  "}, "is required"),
+    ],
+)
+async def test_a_setup_write_refuses_what_put_refuses(
+    api: tuple[httpx.AsyncClient, str], data: dict[str, str], message: str
+) -> None:
+    client, _ = api
+    created = await _create(client, "AWS", type="aws_role", data={})
+    response = await client.patch(
+        f"/api/credentials/{created['id']}/data", json={"data": data}, headers=CSRF
+    )
+    assert response.status_code == 422
+    assert message in response.text
+
+
+async def test_a_setup_step_renders_from_the_stored_fields(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree")
+    monkeypatch.delenv("TAMTREE_AWS_TEMPLATE_URL", raising=False)
+    client, _ = api
+    created = await _create(client, "AWS", type="aws_role", data={"region": "eu-west-1"})
+    base = f"/api/credentials/{created['id']}/setup"
+
+    role = await client.get(f"{base}/create-role", params={"choice": "bedrock"})
+    assert role.status_code == 200, role.text
+    (command,) = [b for b in role.json() if b["kind"] == "command"]
+    assert "--region eu-west-1 --profile <profile>" in command["value"]
+    assert "'BedrockModels=*'" in command["value"]
+    # An unknown choice falls back to the step's default, the Lambda role.
+    fallback = await client.get(f"{base}/create-role", params={"choice": "everything"})
+    assert "BedrockModels" not in str(fallback.json())
+
+    connect = await client.get(f"{base}/connect")
+    (howto,) = connect.json()
+    assert howto["kind"] == "howto"
+    assert "describe-stacks" in str(howto)
+
+    assert (await client.get(f"{base}/nope")).status_code == 404
+    assert (await client.get(f"{base}/test")).json() == []
+
+
+async def test_a_plain_credentials_setup_shows_no_secret(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    created = await _create(client, "Stripe")
+    assert created["setup_pending"] is None
+    response = await client.get(f"/api/credentials/{created['id']}/setup/secret")
+    assert response.status_code == 200
+    assert "sk-test-secret-value" not in response.text

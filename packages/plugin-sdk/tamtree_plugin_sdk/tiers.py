@@ -45,6 +45,7 @@ from typing import Final, Literal
 
 from tamtree_plugin_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
@@ -108,6 +109,12 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # promise a YAML runtime that `tamtree new extension --declarative` would
     # then have to refuse.
     GROUP_FUNCTION_PROVIDERS: frozenset({"code"}),
+    # Code-only, and only the computed half (ADR: credential setup steps). A
+    # credential type's setup steps and their static guidance are data on
+    # `CredentialTypeSpec.setup`, so the declarative tier already has them
+    # through `GROUP_CREDENTIAL_TYPES`. What is left here — a quick-create link,
+    # a command naming this connection's role — needs code to compute.
+    GROUP_CREDENTIAL_SETUP: frozenset({"code"}),
     # GROUP_MODEL_PROVIDERS stays RESERVED (D9) — no tier. Chat is served by a
     # `ModelProfile` over LiteLLM, and no in-process case exists. Absent from this
     # table on purpose; `RESERVED_ENTRY_POINT_GROUPS` is what covers it.

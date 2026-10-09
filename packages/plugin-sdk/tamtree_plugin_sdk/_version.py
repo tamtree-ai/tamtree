@@ -621,4 +621,14 @@ from typing import Final
 # `ModelProfileOut` an optional `credential` (`ModelCredentialRef`: id, name,
 # type — never its contents). No `/v1` path changed; the schemas reach the
 # OpenAPI document and the generated clients as components.
-CONTRACTS_VERSION: Final = "2.2.0"
+#
+# 2.3.0 (credential-setup-steps A): additive. A credential type may declare its
+# setup as steps — `CredentialTypeSpec.setup` (`CredentialSetupStep`, the
+# `SetupBlock` vocabulary, `SetupChoice`) and `effective_setup()`, which derives
+# the steps of a type that declares none. A new family, `tamtree.credential_setup`
+# (`CredentialSetupProvider`, `SetupContext`; `CredentialSetupProviderContract`
+# and `FakeSetupContext` in `testing`), computes a step's guidance. On `/v1`,
+# `CredentialOut` gains an optional `setup_pending`, and two routes are added:
+# `GET /credentials/{id}/setup/{step}` and `PATCH /credentials/{id}/data`. No
+# path or field changed meaning, so `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.3.0"

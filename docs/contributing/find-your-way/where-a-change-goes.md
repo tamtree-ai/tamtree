@@ -33,6 +33,7 @@ This table shows where each family's built-in implementation lives in this repos
 | `tamtree.credential_types` | Data only: there is no Protocol, and it is read through `registry.credential_types()` |
 | `tamtree.telemetry_exporters` | Core ships `console` and `otlp`. The family exists for exporters OTLP cannot express, so vendor setups stay documentation. |
 | `tamtree.function_providers` | `packages/nodes` ships `https` and `aws_lambda` (§17.13); Cloud Run and Azure are first-party plugins under `plugins/`. Code only: "call my endpoint" is already an `https_function` connection. |
+| `tamtree.credential_setup` | `packages/server`: `credential_setup_aws.py:AwsRoleSetupProvider`, merged with contributions in `credential_setup.py`. Code only: a type's steps and static guidance are data on its `CredentialTypeSpec.setup`. |
 
 Two more entry-point groups exist, and neither is a family:
 

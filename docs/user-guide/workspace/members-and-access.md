@@ -64,4 +64,4 @@ A change takes effect at once. Tamtree signs the person out everywhere, and thei
 ## Next
 
 - [Settings](settings.md) covers the rest of the workspace's settings.
-- [Credentials](credentials.md) covers the accounts and keys your workflows sign in with.
+- [Credentials](credentials/index.md) covers the accounts and keys your workflows sign in with.

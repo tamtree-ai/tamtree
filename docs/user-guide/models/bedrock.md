@@ -62,8 +62,23 @@ permissions.
 
 ## 3. Choose how Tamtree signs in
 
-- [Bedrock with an AWS role](bedrock-role.md): the recommended way.
-- [Bedrock with access keys](bedrock-access-keys.md).
+<div class="grid cards" markdown>
+
+- **AWS role** (recommended)
+
+    No key stored. One [credential](../workspace/credentials/index.md) serves every model, and Cloud Function steps too.
+
+    Set it up: [Connecting to AWS with an AWS role](../workspace/credentials/aws-role.md)
+
+    Add the model: [Bedrock with an AWS role](bedrock-role.md)
+
+- **Access keys**
+
+    An IAM user's key, saved on the model profile. Quick to try; each model stores its own copy.
+
+    [Bedrock with access keys](bedrock-access-keys.md)
+
+</div>
 
 ## Why Tamtree never calls Bedrock as itself
 

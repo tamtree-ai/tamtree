@@ -3,11 +3,11 @@
 Save the logins and API keys your workflows and agents use to reach other services, test them, and replace them safely.
 
 !!! info "Before you start"
-    For people who build workflows. Adding credentials needs the editor [role](../../get-started/key-ideas.md#member-and-role). You need the key, token or login from the other service. Takes about 5 minutes.
+    For people who build workflows. Adding credentials needs the editor [role](../../../get-started/key-ideas.md#member-and-role). You need the key, token or login from the other service. Takes about 5 minutes.
 
 ## What it is
 
-A [credential](../../get-started/key-ideas.md#credential) is a saved login or key for another service, such as Slack, GitHub or a database. Workflow steps, [MCP servers](../agents-and-ai/tools-and-mcp.md), skills imported from a private Git repository, and [Cloud Function](../your-code/index.md) steps that call your own code all use credentials to sign in.
+A [credential](../../../get-started/key-ideas.md#credential) is a saved login or key for another service, such as Slack, GitHub or a database. Workflow steps, [MCP servers](../../agents-and-ai/tools-and-mcp.md), skills imported from a private Git repository, and [Cloud Function](../../your-code/index.md) steps that call your own code all use credentials to sign in.
 
 Tamtree stores the secret part encrypted, and never shows it again after you save it. The credential's page says *At rest: Encrypted* and *Readable: Write-only*. To change a secret, you replace it.
 
@@ -29,17 +29,43 @@ The app lists credentials on the **Credentials** page.
 | Bearer token | *Token*, and an optional *Test URL* |
 | Basic auth | *Username* and *Password*, and an optional *Test URL* |
 | OAuth2 | *Client ID*, *Client secret*, *Authorize URL*, *Token URL*, *Scopes* (such as `read write`) and an optional *Userinfo URL* |
-| Webhook signing secret | *Signing secret*, used to [check who is calling a webhook](../starting/triggers.md#check-who-is-calling-a-webhook) |
-| AWS access keys | *AWS access key ID*, *AWS secret access key*, and optionally *AWS session token* and *AWS region*; see [Connecting with AWS access keys](../your-code/aws-access-keys.md) |
-| AWS role | *Role ARN* and a *Default region*. Tamtree generates the *External ID*. Used by Cloud Function steps and Bedrock models. See [Connecting with an AWS role](../your-code/aws-role.md) and [Bedrock with an AWS role](../models/bedrock-role.md). |
+| Webhook signing secret | *Signing secret*, used to [check who is calling a webhook](../../starting/triggers.md#check-who-is-calling-a-webhook) |
+| AWS access keys | *AWS access key ID*, *AWS secret access key*, and optionally *AWS session token* and *AWS region*; see [Connecting with AWS access keys](../../your-code/aws-access-keys.md) |
+| AWS role | *Role ARN* and a *Default region*. Tamtree generates the *External ID*. Used by Cloud Function steps and Bedrock models. See [Connecting to AWS with an AWS role](aws-role.md). |
 | HTTPS function | *Endpoint URL*, *Signing secret*, an optional *Bearer token*, and whether to *Require signed callbacks*, for Cloud Function steps that call an HTTPS endpoint |
 | Service types | Ready-made types for *Slack API*, *GitHub API*, *Telegram bot*, *Notion integration*, *Google API*, *AWS S3 (and S3-compatible)* and *Postgres*. Pick the one for your service, such as *Slack API* for Slack; the fields it needs appear once you pick it. |
 
 Plugins can add more types. A credential's type cannot change; to sign in a different way, add a new credential.
 
+## How Tamtree signs in to AWS
+
+Cloud Function steps and Bedrock models reach your AWS account in one of three ways. Pick one and follow its setup page.
+
+<div class="grid cards" markdown>
+
+- **AWS role** (recommended)
+
+    A credential with a role ARN and nothing secret. One connection serves Cloud Function steps and Bedrock models.
+
+    [Connecting to AWS with an AWS role](aws-role.md)
+
+- **AWS access keys**
+
+    A credential with an IAM user's key and secret. Used by Cloud Function steps only.
+
+    [Calling an AWS Lambda function with AWS access keys](../../your-code/aws-access-keys.md)
+
+- **Access keys on a Bedrock model**
+
+    An IAM user's key, saved on one model profile instead of on this page. Used by that model only.
+
+    [Bedrock with access keys](../../models/bedrock-access-keys.md)
+
+</div>
+
 ## The Credentials page
 
-The tabs are *All*, *Needs attention*, *Connected* and *API keys* (your saved credentials of the *API key* type, not Tamtree's own API keys, which are in [Settings](settings.md#api-keys)). Filter by *Type* or *Status*:
+The tabs are *All*, *Needs attention*, *Connected* and *API keys* (your saved credentials of the *API key* type, not Tamtree's own API keys, which are in [Settings](../settings.md#api-keys)). Filter by *Type* or *Status*:
 
 | Status | Meaning |
 |---|---|
@@ -64,5 +90,5 @@ If MCP servers or skills still use the credential, Tamtree says *Can't delete "X
 
 ## Next
 
-- [Tools and MCP servers](../agents-and-ai/tools-and-mcp.md) shows how a server uses a credential.
-- [Members and access](members-and-access.md) covers who can see and change credentials.
+- [Tools and MCP servers](../../agents-and-ai/tools-and-mcp.md) shows how a server uses a credential.
+- [Members and access](../members-and-access.md) covers who can see and change credentials.

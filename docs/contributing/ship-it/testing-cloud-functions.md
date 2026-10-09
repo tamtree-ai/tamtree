@@ -96,8 +96,8 @@ make dev            # and, in another terminal:
 make kill-workers && make worker
 ```
 
-Then follow [Calling an AWS Lambda function with an AWS
-role](../../user-guide/your-code/aws-role.md), deploying the stack into account B with
+Then follow [Connecting to AWS with an AWS
+role](../../user-guide/workspace/credentials/aws-role.md), deploying the stack into account B with
 `--profile fnb`.
 
 1. **Test** the connection before pasting the role ARN: it must say there is no

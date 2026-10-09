@@ -8,13 +8,31 @@ inbox, and the node's output says where to finish.
 Platforms land one at a time (planning: `changes/2026-09-27-tamshoot-social-share`):
 
 * **YouTube** — `youtube.upload_video` with the `youtube_oauth` credential.
+* **Facebook** — `facebook.upload_reel` with the `meta_system_user` credential.
+* **Instagram** — `instagram.upload_reel` then `instagram.publish_reel`, same
+  credential, split so an approval step can sit between them.
 """
 
-from tamtree_social_publish.credentials import YOUTUBE_CREDENTIAL_TYPE
+from tamtree_social_publish.credentials import META_CREDENTIAL_TYPE, YOUTUBE_CREDENTIAL_TYPE
+from tamtree_social_publish.facebook import FacebookUploadReelNode
+from tamtree_social_publish.instagram import InstagramPublishReelNode, InstagramUploadReelNode
 from tamtree_social_publish.youtube import YouTubeUploadVideoNode
 
 __version__ = "0.1.0"
 
-NODES: list[object] = [YouTubeUploadVideoNode()]
+NODES: list[object] = [
+    YouTubeUploadVideoNode(),
+    FacebookUploadReelNode(),
+    InstagramUploadReelNode(),
+    InstagramPublishReelNode(),
+]
 
-__all__ = ["NODES", "YOUTUBE_CREDENTIAL_TYPE", "YouTubeUploadVideoNode"]
+__all__ = [
+    "META_CREDENTIAL_TYPE",
+    "NODES",
+    "YOUTUBE_CREDENTIAL_TYPE",
+    "FacebookUploadReelNode",
+    "InstagramPublishReelNode",
+    "InstagramUploadReelNode",
+    "YouTubeUploadVideoNode",
+]

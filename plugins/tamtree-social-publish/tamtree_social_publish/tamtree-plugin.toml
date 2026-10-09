@@ -17,6 +17,8 @@ egress_allowlist = [
     "www.googleapis.com",
     "youtube.googleapis.com",
     "oauth2.googleapis.com",
+    "graph.facebook.com",
+    "rupload.facebook.com",
 ]
 
 [contracts]

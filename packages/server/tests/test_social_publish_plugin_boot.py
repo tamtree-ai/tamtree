@@ -25,6 +25,11 @@ ENTRY_POINTS = (
         value="tamtree_social_publish:YOUTUBE_CREDENTIAL_TYPE",
         group=GROUP_CREDENTIAL_TYPES,
     ),
+    EntryPoint(
+        name="meta_system_user",
+        value="tamtree_social_publish:META_CREDENTIAL_TYPE",
+        group=GROUP_CREDENTIAL_TYPES,
+    ),
 )
 
 
@@ -46,9 +51,14 @@ def test_the_plugin_loads_without_being_refused(registry: PluginRegistry) -> Non
     assert plugin.manifest.contracts.sdk == "^2.0"
 
 
-def test_the_node_registers_under_the_name_flows_reference(registry: PluginRegistry) -> None:
+def test_the_nodes_register_under_the_names_flows_reference(registry: PluginRegistry) -> None:
     nodes = registry.nodes()
-    assert "youtube.upload_video" in nodes
+    assert {
+        "youtube.upload_video",
+        "facebook.upload_reel",
+        "instagram.upload_reel",
+        "instagram.publish_reel",
+    } <= set(nodes)
     for node_type, implementation in nodes.items():
         assert implementation.manifest.name == node_type
         assert registry.node_plugins()[node_type] == PLUGIN_NAME
@@ -66,7 +76,19 @@ def test_the_youtube_credential_is_oauth_with_a_secret_client_secret(
     assert {"client_id", "authorize_url", "token_url", "scopes"} <= set(fields)
 
 
-def test_the_node_declares_the_credential_the_plugin_contributes(
+def test_the_meta_credential_is_a_bearer_token_the_test_button_can_send(
+    registry: PluginRegistry,
+) -> None:
+    """`bearer` with the token under `token` is the shape `credential_auth_headers`
+    sends, so the credential's Test button works with no Meta-specific code."""
+    spec = registry.credential_types()["meta_system_user"]
+    fields = {field.name: field for field in spec.fields}
+    assert spec.auth_kind == "bearer"
+    assert fields["token"].secret is True
+    assert spec.test_url_field == "test_url"
+
+
+def test_the_nodes_declare_the_credentials_the_plugin_contributes(
     registry: PluginRegistry,
 ) -> None:
     declared = {
@@ -74,10 +96,10 @@ def test_the_node_declares_the_credential_the_plugin_contributes(
         for node in registry.nodes().values()
         for credential in node.manifest.credentials
     }
-    assert declared == {"youtube_oauth"}
+    assert declared == {"youtube_oauth", "meta_system_user"}
     assert declared <= set(registry.credential_types())
 
 
-def test_the_node_lands_in_the_connectors_category(registry: PluginRegistry) -> None:
+def test_the_nodes_land_in_the_connectors_category(registry: PluginRegistry) -> None:
     for node in registry.nodes().values():
         assert node.manifest.category == "Connectors"

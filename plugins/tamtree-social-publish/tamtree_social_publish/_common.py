@@ -18,11 +18,17 @@ __all__ = [
     "UPLOAD_TIMEOUT",
     "UploadStatus",
     "bearer_headers",
+    "flag",
     "output_item",
     "read_video",
+    "text",
 ]
 
-UploadStatus = Literal["private", "unlisted", "public", "draft", "inbox", "published", "scheduled"]
+#: `ready` is uploaded and processed but not yet live — an Instagram container
+#: waiting for its publish step.
+UploadStatus = Literal[
+    "private", "unlisted", "public", "draft", "inbox", "ready", "published", "scheduled"
+]
 
 #: Per request, passed as the `timeout` request extension. `SafeHttpClient`
 #: builds each request itself, so a client-level timeout never reaches it and
@@ -45,9 +51,25 @@ OUTPUT_SCHEMA: Final[dict[str, Any]] = {
         "finish_url": {"type": "string"},
         "finish_hint": {"type": "string"},
         "title": {"type": "string"},
+        "caption": {"type": "string"},
         "size_bytes": {"type": "integer"},
     },
 }
+
+
+def text(value: object) -> str:
+    """A param as stripped text; `None` and blanks become `""`."""
+    return "" if value is None else str(value).strip()
+
+
+def flag(value: object, *, default: bool = False) -> bool:
+    """A boolean param that may arrive as a bool or, from an expression, a string."""
+    if isinstance(value, bool):
+        return value
+    raw = text(value).lower()
+    if not raw:
+        return default
+    return raw in ("true", "1", "yes", "on")
 
 
 def _pick_attachment(item: Item, binary_property: str) -> tuple[str, BinaryRef]:

@@ -21,6 +21,7 @@ social_publish = "tamtree_social_publish:NODES"
 # entry-point name differs from the spec's `type`.
 [project.entry-points."tamtree.credential_types"]
 youtube_oauth = "tamtree_social_publish:YOUTUBE_CREDENTIAL_TYPE"
+meta_system_user = "tamtree_social_publish:META_CREDENTIAL_TYPE"
 
 [build-system]
 requires = ["hatchling"]

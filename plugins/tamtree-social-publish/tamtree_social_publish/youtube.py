@@ -52,8 +52,10 @@ from tamtree_social_publish._common import (
     UPLOAD_TIMEOUT,
     UploadStatus,
     bearer_headers,
+    flag,
     output_item,
     read_video,
+    text,
 )
 
 __all__ = ["YouTubeUploadVideoNode"]
@@ -102,22 +104,8 @@ _CATEGORIES: Final = [
 ]
 
 
-def _text(value: object) -> str:
-    return "" if value is None else str(value).strip()
-
-
-def _flag(value: object, *, default: bool = False) -> bool:
-    """A boolean param that may arrive as a bool or, from an expression, a string."""
-    if isinstance(value, bool):
-        return value
-    text = _text(value).lower()
-    if not text:
-        return default
-    return text in ("true", "1", "yes", "on")
-
-
 def _title(value: object) -> str:
-    title = _text(value)
+    title = text(value)
     if not title:
         raise NodeConfigurationError("'title' must resolve to a non-empty string.")
     if len(title) > _TITLE_MAX:
@@ -130,7 +118,7 @@ def _title(value: object) -> str:
 
 
 def _description(value: object) -> str:
-    description = _text(value)
+    description = text(value)
     if len(description.encode()) > _DESCRIPTION_MAX_BYTES:
         raise NodeConfigurationError(
             f"'description' is over YouTube's {_DESCRIPTION_MAX_BYTES}-byte limit."
@@ -148,8 +136,8 @@ def _tags(value: object) -> list[str]:
     YouTube's 500-character budget counts the commas between tags and the
     quotes it adds around a tag containing a space, so that is what is summed.
     """
-    raw = value if isinstance(value, list) else _text(value).split(",")
-    tags = [_text(tag).lstrip("#").strip() for tag in raw]
+    raw = value if isinstance(value, list) else text(value).split(",")
+    tags = [text(tag).lstrip("#").strip() for tag in raw]
     tags = [tag for tag in tags if tag]
     used = sum(len(tag) + (2 if " " in tag else 0) for tag in tags) + max(len(tags) - 1, 0)
     if used > _TAGS_MAX:
@@ -166,8 +154,8 @@ def _publish_at(value: object, privacy: str) -> str | None:
     in the author's own zone and published hours early is the failure a
     guess here would produce.
     """
-    text = _text(value)
-    if not text:
+    raw = text(value)
+    if not raw:
         return None
     if privacy != "private":
         raise NodeConfigurationError(
@@ -175,14 +163,14 @@ def _publish_at(value: object, privacy: str) -> str | None:
             "video public at that time."
         )
     try:
-        when = datetime.fromisoformat(text)
+        when = datetime.fromisoformat(raw)
     except ValueError:
         raise NodeConfigurationError(
-            f"'publish_at' {text!r} is not an ISO 8601 time, e.g. 2026-10-10T09:00:00+05:30."
+            f"'publish_at' {raw!r} is not an ISO 8601 time, e.g. 2026-10-10T09:00:00+05:30."
         ) from None
     if when.tzinfo is None:
         raise NodeConfigurationError(
-            f"'publish_at' {text!r} has no time zone; add one, e.g. 'Z' or '+05:30'."
+            f"'publish_at' {raw!r} has no time zone; add one, e.g. 'Z' or '+05:30'."
         )
     return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -481,14 +469,14 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
             title = _title(ctx.param("title", item=item))
             description = _description(ctx.param("description", item=item))
             tags = _tags(ctx.param("tags", item=item))
-            category_id = _text(ctx.param("category_id", item=item)) or "22"
-            privacy = _text(ctx.param("privacy_status", item=item)) or "private"
+            category_id = text(ctx.param("category_id", item=item)) or "22"
+            privacy = text(ctx.param("privacy_status", item=item)) or "private"
             if privacy not in ("private", "unlisted", "public"):
                 raise NodeConfigurationError(
                     f"'privacy_status' must be private, unlisted or public, not {privacy!r}."
                 )
             publish_at = _publish_at(ctx.param("publish_at", item=item), privacy)
-            ref, data = await read_video(ctx, item, _text(ctx.param("binary_property", item=item)))
+            ref, data = await read_video(ctx, item, text(ctx.param("binary_property", item=item)))
             mime = (ref.mime_type or "video/mp4").lower()
 
             snippet: dict[str, Any] = {"title": title, "categoryId": category_id}
@@ -498,8 +486,8 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
                 snippet["tags"] = tags
             status: dict[str, Any] = {
                 "privacyStatus": privacy,
-                "selfDeclaredMadeForKids": _flag(ctx.param("made_for_kids", item=item)),
-                "containsSyntheticMedia": _flag(ctx.param("contains_synthetic_media", item=item)),
+                "selfDeclaredMadeForKids": flag(ctx.param("made_for_kids", item=item)),
+                "containsSyntheticMedia": flag(ctx.param("contains_synthetic_media", item=item)),
             }
             if publish_at:
                 status["publishAt"] = publish_at
@@ -510,7 +498,7 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
                 {"snippet": snippet, "status": status},
                 size=len(data),
                 mime=mime,
-                notify_subscribers=_flag(ctx.param("notify_subscribers", item=item)),
+                notify_subscribers=flag(ctx.param("notify_subscribers", item=item)),
             )
             video = await _send_bytes(http, session_url, data, mime)
 
@@ -520,7 +508,7 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
                     "YouTube accepted the upload but returned no video id. Check YouTube "
                     "Studio → Content before running again."
                 )
-            remote_status = _text((video.get("status") or {}).get("privacyStatus")) or privacy
+            remote_status = text((video.get("status") or {}).get("privacyStatus")) or privacy
             result_status: UploadStatus = (
                 "scheduled" if publish_at else _VISIBILITY.get(remote_status, "private")
             )

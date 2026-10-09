@@ -14,9 +14,12 @@ pip install tamtree-server[social]
 | Platform | Node | Credential | Lands as |
 |---|---|---|---|
 | YouTube (Shorts) | `youtube.upload_video` | `youtube_oauth` | private (unverified project), finish in YouTube Studio |
+| Facebook Reels | `facebook.upload_reel` | `meta_system_user` | draft by default, publish in Meta Business Suite |
+| Instagram Reels | `instagram.upload_reel` → `instagram.publish_reel` | `meta_system_user` | live once published — put an approval step between the two |
+| TikTok | `tiktok.upload_to_inbox` | `tiktok_oauth` | the creator's TikTok inbox, posted from the app |
 
-Facebook/Instagram Reels and TikTok follow; see the planning folder
-`changes/2026-09-27-tamshoot-social-share` in the planning repo.
+Step-by-step app and token setup for each platform lives in the planning repo:
+`changes/2026-09-27-tamshoot-social-share/02-platform-setup-guide.md`.
 
 ## YouTube
 
@@ -43,3 +46,43 @@ Facebook/Instagram Reels and TikTok follow; see the planning folder
   Pacific time.
 - **Large files:** the whole video is held in memory, and a step's default
   timeout is 120 s — raise the step timeout in Settings for long uploads.
+
+## Facebook and Instagram (one Meta credential)
+
+1. Create a Business app, put it in **Live** mode, and generate a **System User
+   token** (expiry: Never) with `pages_show_list`, `pages_read_engagement`,
+   `pages_manage_posts`, `instagram_basic`, `instagram_content_publish`,
+   `business_management`.
+2. In Tamtree: **Credentials → New → Meta (Facebook Page & Instagram)** — the
+   token and your Page ID. The Instagram Professional account linked to the
+   Page is found automatically.
+
+**Behaviour worth knowing**
+
+- Each step swaps the System User token for the Page token with one lookup;
+  the Page token is never stored.
+- **Facebook** lands a *draft* Reel by default and waits while Meta processes
+  it. Reels must be 3–90 s, 9:16.
+- **Instagram has no drafts.** `Instagram — Upload reel` uploads and waits for
+  processing (nothing is visible); `Instagram — Publish reel` makes it live and
+  is never retried. Publish within about 24 hours — containers expire.
+- The finish/publish calls never repeat; a failure after any video in a step
+  went live is non-retryable.
+
+## TikTok
+
+1. In the TikTok developer portal: an app with **Login Kit** (HTTPS redirect URI)
+   and the **Content Posting API**, scopes `user.info.basic,video.upload`, and a
+   **Sandbox** with your account as a target user — no review needed.
+2. In Tamtree: **Credentials → New → TikTok**, the client key and secret,
+   **Connect**.
+3. `TikTok — Upload to inbox` sends the video to the creator's inbox; they add
+   the caption and post it in the TikTok app.
+
+**Behaviour worth knowing**
+
+- At most **5 videos may wait** in a creator's inbox per 24 hours.
+- TikTok rotates its refresh token on every refresh; the core serializes
+  refreshes per credential (SDK 2.3.0), so parallel steps cannot lose it.
+- Up to 64 MB uploads as one chunk; larger files go in 10 MB chunks, and a
+  failed chunk is re-sent.

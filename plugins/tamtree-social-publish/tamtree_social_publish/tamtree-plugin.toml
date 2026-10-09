@@ -19,6 +19,8 @@ egress_allowlist = [
     "oauth2.googleapis.com",
     "graph.facebook.com",
     "rupload.facebook.com",
+    "open.tiktokapis.com",
+    "open-upload.tiktokapis.com",
 ]
 
 [contracts]

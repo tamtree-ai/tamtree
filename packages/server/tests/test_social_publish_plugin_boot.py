@@ -30,6 +30,11 @@ ENTRY_POINTS = (
         value="tamtree_social_publish:META_CREDENTIAL_TYPE",
         group=GROUP_CREDENTIAL_TYPES,
     ),
+    EntryPoint(
+        name="tiktok_oauth",
+        value="tamtree_social_publish:TIKTOK_CREDENTIAL_TYPE",
+        group=GROUP_CREDENTIAL_TYPES,
+    ),
 )
 
 
@@ -58,6 +63,7 @@ def test_the_nodes_register_under_the_names_flows_reference(registry: PluginRegi
         "facebook.upload_reel",
         "instagram.upload_reel",
         "instagram.publish_reel",
+        "tiktok.upload_to_inbox",
     } <= set(nodes)
     for node_type, implementation in nodes.items():
         assert implementation.manifest.name == node_type
@@ -88,6 +94,13 @@ def test_the_meta_credential_is_a_bearer_token_the_test_button_can_send(
     assert spec.test_url_field == "test_url"
 
 
+def test_the_tiktok_credential_sends_client_key(registry: PluginRegistry) -> None:
+    """The one vendor quirk the core now carries as data (SDK 2.3.0), not code."""
+    spec = registry.credential_types()["tiktok_oauth"]
+    assert spec.auth_kind == "oauth2"
+    assert spec.client_id_param == "client_key"
+
+
 def test_the_nodes_declare_the_credentials_the_plugin_contributes(
     registry: PluginRegistry,
 ) -> None:
@@ -96,7 +109,7 @@ def test_the_nodes_declare_the_credentials_the_plugin_contributes(
         for node in registry.nodes().values()
         for credential in node.manifest.credentials
     }
-    assert declared == {"youtube_oauth", "meta_system_user"}
+    assert declared == {"youtube_oauth", "meta_system_user", "tiktok_oauth"}
     assert declared <= set(registry.credential_types())
 
 

@@ -28,6 +28,7 @@ from tamtree_plugin_sdk import CredentialFieldSpec, CredentialTypeSpec
 __all__ = [
     "GRAPH_VERSION",
     "META_CREDENTIAL_TYPE",
+    "TIKTOK_CREDENTIAL_TYPE",
     "YOUTUBE_CREDENTIAL_TYPE",
     "YOUTUBE_SCOPES",
 ]
@@ -128,6 +129,55 @@ META_CREDENTIAL_TYPE: Final = CredentialTypeSpec(
             secret=False,
             required=False,
             default=f"https://graph.facebook.com/{GRAPH_VERSION}/me?fields=id,name",
+        ),
+    ],
+    test_url_field="test_url",
+)
+
+
+TIKTOK_CREDENTIAL_TYPE: Final = CredentialTypeSpec(
+    type="tiktok_oauth",
+    display_name="TikTok",
+    description=(
+        "Your own TikTok developer app (Login Kit + Content Posting API), connected "
+        "to the creator account. A Sandbox app with your account as a target user "
+        "needs no review. Videos arrive in the creator's TikTok inbox to finish there."
+    ),
+    auth_kind="oauth2",
+    # TikTok names the client id `client_key` in the authorize query and both
+    # token forms (SDK 2.3.0). The stored field is still `client_id`.
+    client_id_param="client_key",
+    fields=[
+        CredentialFieldSpec(name="client_id", label="Client key", secret=False),
+        CredentialFieldSpec(name="client_secret", label="Client secret", secret=True),
+        CredentialFieldSpec(
+            name="authorize_url",
+            label="Authorize URL",
+            secret=False,
+            required=False,
+            default="https://www.tiktok.com/v2/auth/authorize/",
+        ),
+        CredentialFieldSpec(
+            name="token_url",
+            label="Token URL",
+            secret=False,
+            required=False,
+            default="https://open.tiktokapis.com/v2/oauth/token/",
+        ),
+        # Comma-separated: TikTok's separator. The core sends scopes verbatim.
+        CredentialFieldSpec(
+            name="scopes",
+            label="Scopes",
+            secret=False,
+            required=False,
+            default="user.info.basic,video.upload",
+        ),
+        CredentialFieldSpec(
+            name="test_url",
+            label="Account check URL",
+            secret=False,
+            required=False,
+            default="https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name",
         ),
     ],
     test_url_field="test_url",

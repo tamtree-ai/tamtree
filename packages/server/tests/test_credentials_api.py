@@ -406,7 +406,8 @@ async def test_a_setup_step_renders_from_the_stored_fields(
     assert "'BedrockModels=*'" in command["value"]
     # An unknown choice falls back to the step's default, the Lambda role.
     fallback = await client.get(f"{base}/create-role", params={"choice": "everything"})
-    assert "BedrockModels" not in str(fallback.json())
+    (default,) = [b for b in fallback.json() if b["kind"] == "command"]
+    assert "BedrockModels" not in default["value"]
 
     connect = await client.get(f"{base}/connect")
     (howto,) = connect.json()

@@ -23,6 +23,7 @@ class CredentialOut:
         updated_at (datetime.datetime):
         auth_kind (Union[None, Unset, str]):
         oauth_status (Union[None, Unset, str]):
+        setup_pending (Union[None, Unset, str]):
     """
 
     created_at: datetime.datetime
@@ -33,6 +34,7 @@ class CredentialOut:
     updated_at: datetime.datetime
     auth_kind: Union[None, Unset, str] = UNSET
     oauth_status: Union[None, Unset, str] = UNSET
+    setup_pending: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +62,12 @@ class CredentialOut:
         else:
             oauth_status = self.oauth_status
 
+        setup_pending: Union[None, Unset, str]
+        if isinstance(self.setup_pending, Unset):
+            setup_pending = UNSET
+        else:
+            setup_pending = self.setup_pending
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -76,6 +84,8 @@ class CredentialOut:
             field_dict["auth_kind"] = auth_kind
         if oauth_status is not UNSET:
             field_dict["oauth_status"] = oauth_status
+        if setup_pending is not UNSET:
+            field_dict["setup_pending"] = setup_pending
 
         return field_dict
 
@@ -112,6 +122,15 @@ class CredentialOut:
 
         oauth_status = _parse_oauth_status(d.pop("oauth_status", UNSET))
 
+        def _parse_setup_pending(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        setup_pending = _parse_setup_pending(d.pop("setup_pending", UNSET))
+
         credential_out = cls(
             created_at=created_at,
             has_secret=has_secret,
@@ -121,6 +140,7 @@ class CredentialOut:
             updated_at=updated_at,
             auth_kind=auth_kind,
             oauth_status=oauth_status,
+            setup_pending=setup_pending,
         )
 
         credential_out.additional_properties = d

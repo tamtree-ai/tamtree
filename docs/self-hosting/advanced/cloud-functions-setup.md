@@ -3,7 +3,7 @@
 Give your Tamtree instance the AWS identity it needs before users can connect Cloud Function steps or Bedrock models to their own AWS accounts with a role.
 
 !!! info "Before you start"
-    For operators who run a Tamtree instance, self-hosted or hosted for others. If you use hosted Tamtree, skip this page: its operator has done it. You need an AWS account for Tamtree and the AWS command-line tool. Users then follow [Connecting with an AWS role](../../user-guide/your-code/aws-role.md). Takes about 20 minutes.
+    For operators who run a Tamtree instance, self-hosted or hosted for others. If you use hosted Tamtree, skip this page: its operator has done it. You need an AWS account for Tamtree and the AWS command-line tool. Users then follow [Connecting to AWS with an AWS role](../../user-guide/workspace/credentials/aws-role.md). Takes about 20 minutes.
 
 ## What it is
 
@@ -447,7 +447,7 @@ task or service role, and no customer changes anything.
 Without a broker, moving from a key to a role changes the ARN, and every role
 connection fails until its customer updates the trust. To update it, the
 customer reruns the `aws cloudformation deploy` command from step 2 of
-[Connecting with an AWS role](../../user-guide/your-code/aws-role.md#2-create-the-role-in-your-aws-account)
+[Connecting to AWS with an AWS role](../../user-guide/workspace/credentials/aws-role.md#2-create-the-role-in-your-aws-account)
 with the new `TamtreePrincipalArn`.
 
 ## One-click Launch in AWS
@@ -479,5 +479,5 @@ condition.
 
 ## Next
 
-- [Connecting with an AWS role](../../user-guide/your-code/aws-role.md) is what your users do next.
+- [Connecting to AWS with an AWS role](../../user-guide/workspace/credentials/aws-role.md) is what your users do next.
 - [Environment variables](../../reference/env-vars.md) lists `TAMTREE_AWS_PRINCIPAL_ARN` and the related settings.

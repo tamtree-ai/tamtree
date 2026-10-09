@@ -26,3 +26,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0005](0005-step-suspension.md) | A step waits for an outside event by suspending in the workflow, not in an activity | Accepted | 2026-10-03 |
 | [0006](0006-bedrock-aws-role.md) | A Bedrock model may reach the customer's AWS through a role Tamtree assumes; Tamtree never signs the call itself | Accepted | 2026-10-05 |
 | [0007](0007-digest-workflow-per-key.md) | A digest batches items across runs with one Temporal workflow per key | Accepted | 2026-10-09 |
+| [0008](0008-credential-setup-steps.md) | A credential type declares its setup as steps; computed guidance comes from a setup provider | Accepted | 2026-10-10 |

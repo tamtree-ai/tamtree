@@ -90,7 +90,14 @@ export function CredentialNewPage() {
   const create = useMutation({
     mutationFn: () => createCredential({ name: name.trim(), type, data }),
     onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: ['credentials'] });
+      // Reset, not invalidate: the edit page we are about to open reads this
+      // credential out of the list, and the page that sent us here (a model's
+      // "Create new") may have left a list request in flight from *before*
+      // the save. Invalidation skips a query that has never resolved, so the
+      // edit page would join that request and say the credential "no longer
+      // exists"; a reset cancels it, and the edit page fetches afresh. Found
+      // by the bedrock-role e2e.
+      void queryClient.resetQueries({ queryKey: ['credentials'] });
       if (laterSteps[0]?.action === 'authorize') {
         window.location.assign(oauthAuthorizeUrl(created.id));
         return;

@@ -529,7 +529,13 @@ export function CredentialsPage() {
                     </TdTitle>
                     <Td>{typeLabel(row.type)}</Td>
                     <Td>{row.has_secret ? 'Saved' : 'Missing'}</Td>
-                    <Td>{isOAuth(row) ? oauthStatusLabel(row.oauth_status) : '—'}</Td>
+                    <Td>
+                      {isOAuth(row)
+                        ? oauthStatusLabel(row.oauth_status)
+                        : row.setup_pending
+                          ? 'Setup not finished'
+                          : '—'}
+                    </Td>
                     <Td>{probe ? (probe.ok ? (probeDetail(probe) ?? 'Working') : probe.message) : '—'}</Td>
                     <Td>{formatTimestamp(row.created_at)}</Td>
                     {/* Four actions is the widest cell in the app, and the

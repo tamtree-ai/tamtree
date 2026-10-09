@@ -231,3 +231,25 @@ async def test_connect_says_where_the_role_arn_is() -> None:
     assert "describe-stacks" in cli.command and "OutputKey=='RoleArn'" in cli.command
     assert "--region <region> --profile <profile>" in cli.command
     assert any("Outputs" in item.body for item in howto.items)
+
+
+async def test_without_an_aws_identity_every_step_still_renders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No principal: the deploy command asks for one; the ARN lookup, which
+    names none, must not — found by /verify, where it was a 500."""
+    from tamtree_nodes.functions import aws_identity
+
+    async def no_identity() -> None:
+        return None
+
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "")
+    monkeypatch.delenv("TAMTREE_AWS_TEMPLATE_URL", raising=False)
+    monkeypatch.setattr(aws_identity, "caller_principal_arn", no_identity)
+    provider = AwsRoleSetupProvider()
+    command = _command(await provider.render(_ctx(external_id=_EXTERNAL_ID), "create-role", None))
+    assert command.placeholders == ["<Tamtree principal ARN>", "<region>", "<profile>"]
+    (howto,) = await provider.render(_ctx(external_id=_EXTERNAL_ID), "connect", None)
+    assert isinstance(howto, HowtoBlock)
+    cli = next(item for item in howto.items if item.command)
+    assert cli.placeholders == ["<region>", "<profile>"]

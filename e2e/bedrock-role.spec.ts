@@ -6,7 +6,7 @@
  *   picking a connection is enough to add the model, and its page then names
  *   the shared connection in the hero and the rail.
  * - **"Create new" comes back.** The model form sends you to a new AWS role
- *   connection with the purpose preset; its setup hands out the Bedrock (and
+ *   connection with the purpose (its setup step's choice) preset; its setup hands out the Bedrock (and
  *   "Both") commands; saving the role ARN returns to the model form with what
  *   you had typed and the new connection chosen.
  *
@@ -141,10 +141,10 @@ test('Create new comes back to the model with the new connection chosen', async 
     const connectionName = page.getByRole('textbox', { name: 'Name', exact: true });
     await connectionName.fill(`E2E new role ${stamp}`);
     await expect(connectionName).toHaveValue(`E2E new role ${stamp}`);
-    await page.getByRole('button', { name: 'Save credential' }).click();
+    await page.getByRole('button', { name: 'Save & continue setup' }).click();
 
     // The setup opens on Bedrock, naming a Bedrock role with Lambda off.
-    await page.waitForURL(/\/credentials\/[0-9a-f-]{36}\/edit\?purpose=bedrock&return_to=/);
+    await page.waitForURL(/\/credentials\/[0-9a-f-]{36}\/edit\?step=create-role&choice=bedrock&return_to=/);
     credentials.push(new URL(page.url()).pathname.split('/')[2]);
     await expect(page.getByRole('radio', { name: /Bedrock models/ })).toHaveAttribute(
       'aria-checked',

@@ -245,7 +245,11 @@ export function CredentialEditPage() {
     );
   }
 
-  if (credentials.isLoading || types.isLoading) return <CredentialEditSkeleton />;
+  // A list still refetching may simply predate this credential (one made a
+  // moment ago); "no longer exists" waits for the fresh one.
+  if (credentials.isLoading || types.isLoading || (!credential && credentials.isFetching)) {
+    return <CredentialEditSkeleton />;
+  }
 
   if (!credential) {
     return (

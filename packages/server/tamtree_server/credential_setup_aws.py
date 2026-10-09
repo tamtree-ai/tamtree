@@ -116,7 +116,10 @@ class AwsRoleSetup:
     stack_name: str
     cli_command: str
     role_arn_command: str
+    #: What the user must replace in `cli_command` — and in
+    #: `role_arn_command`, which names no principal, `target_placeholders`.
     placeholders: tuple[str, ...]
+    target_placeholders: tuple[str, ...]
 
 
 def _cli_target(region: str) -> tuple[str, tuple[str, ...]]:
@@ -153,9 +156,10 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
         ) + "".join(f"&param_{key}={quote(value, safe='')}" for key, value in extra.items())
     # Quoted, so a shell does not glob `BedrockModels=*`.
     overrides = "".join(f" '{key}={value}'" for key, value in extra.items())
-    target, placeholders = _cli_target(fields.get("region", ""))
+    target, target_placeholders = _cli_target(fields.get("region", ""))
+    placeholders = target_placeholders
     if principal is None:
-        placeholders = ("<Tamtree principal ARN>", *placeholders)
+        placeholders = ("<Tamtree principal ARN>", *target_placeholders)
     return AwsRoleSetup(
         external_id=external_id,
         principal_arn=principal,
@@ -174,6 +178,7 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
             f"--output text {target}"
         ),
         placeholders=placeholders,
+        target_placeholders=target_placeholders,
     )
 
 
@@ -271,7 +276,7 @@ class AwsRoleSetupProvider:
                         title="Deployed with the CLI",
                         body="This prints the ARN once the stack is created:",
                         command=setup.role_arn_command,
-                        placeholders=list(setup.placeholders),
+                        placeholders=list(setup.target_placeholders),
                     ),
                     HowtoItem(
                         title="Using a role you made yourself",

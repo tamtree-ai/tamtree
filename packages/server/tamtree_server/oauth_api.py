@@ -80,6 +80,7 @@ async def start_oauth_authorize(
         redirect_uri=redirect_uri,
         state=state.state,
         scopes=data.get("scopes", ""),
+        client_id_param=spec.client_id_param,
     )
     return RedirectResponse(authorize, status_code=302)
 
@@ -189,7 +190,8 @@ async def _exchange_and_store(
     settings: Settings,
 ) -> None:
     """Trade the code for tokens against `redirect_uri` and clear the state."""
-    if oauth_type_spec(str(row.type), deps.registry) is None:
+    spec = oauth_type_spec(str(row.type), deps.registry)
+    if spec is None:
         raise ApiError(422, "validation_error", "credential type does not support OAuth")
     credential_id = str(row.id)
     provider = _provider(deps)
@@ -205,6 +207,7 @@ async def _exchange_and_store(
             code=code,
             redirect_uri=redirect_uri,
             block_private=settings.egress_block_private_effective(),
+            client_id_param=spec.client_id_param,
         )
     except Exception as error:
         raise ApiError(502, "internal", f"token exchange failed: {error}") from error

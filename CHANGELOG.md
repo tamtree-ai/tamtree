@@ -40,6 +40,19 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Social video upload (`tamtree-server[social]`).** A first-party plugin that
+  uploads a workflow's rendered video straight to YouTube (Shorts), Facebook
+  Reels, Instagram Reels and TikTok, with your own platform apps and tokens.
+  Unreviewed apps land the video private, as a draft or in the creator's inbox,
+  and each step's output links to where you finish the post.
+- **OAuth credential types can rename the client id, and refreshes are
+  serialized.** `CredentialTypeSpec.client_id_param` (default `client_id`) is
+  the name sent in the authorize query and token form — TikTok's `client_key`.
+  An OAuth token refresh now runs under a per-credential lock and re-reads the
+  credential first, so two steps reading an expiring credential make one vendor
+  call; vendors that rotate refresh tokens no longer lose the race.
+  `CONTRACTS_VERSION` is 2.3.0.
+
 - **Bedrock models can sign in through an AWS role.** A Bedrock model can choose
   a shared *AWS role* connection instead of storing an access key. Tamtree
   assumes the role with the connection's External ID and fetches fresh keys on

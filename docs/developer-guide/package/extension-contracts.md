@@ -176,6 +176,13 @@ async def poll(self, conn: FunctionConnection, handle: PollHandle) -> PollStatus
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])
 ```
 
+An OAuth2 type whose vendor names the client id something other than
+`client_id` sets `client_id_param` (2.3.0) — TikTok's `client_key`, for one. The
+stored field is still `client_id`; only the name sent in the authorize query and
+the token-endpoint form changes. A field with a `default` should be
+`required=False`: the server fills blanks with the default on create, and the
+studio form will not save while a required field is empty.
+
 ## Two mistakes that pass boot and fail at use
 
 **`fetch` is a coroutine that returns an async iterator.** The obvious

@@ -621,4 +621,10 @@ from typing import Final
 # `ModelProfileOut` an optional `credential` (`ModelCredentialRef`: id, name,
 # type — never its contents). No `/v1` path changed; the schemas reach the
 # OpenAPI document and the generated clients as components.
-CONTRACTS_VERSION: Final = "2.2.0"
+#
+# 2.3.0 (social-publish, TikTok part A): additive — `CredentialTypeSpec` gains
+# `client_id_param` (default `"client_id"`), the wire name of the OAuth2 client
+# id in the authorize query and token-endpoint form. Every existing type keeps
+# the default and sends exactly what it sent before; the schema reaches the
+# OpenAPI document and the generated clients as an optional property.
+CONTRACTS_VERSION: Final = "2.3.0"

@@ -60,3 +60,9 @@ class CredentialTypeSpec(BaseModel):
     auth_kind: str  # api_key | basic | bearer | oauth2
     fields: list[CredentialFieldSpec] = Field(default_factory=list)
     test_url_field: str | None = None  # optional field holding a probe URL
+    #: The name an OAuth2 vendor gives the client identifier in the authorize
+    #: query and the token-endpoint form — `client_id` everywhere the standard
+    #: is followed. TikTok says `client_key`. Read only when `auth_kind` is
+    #: `oauth2`; the stored field is still `client_id` either way, so only the
+    #: wire name changes and no credential is migrated.
+    client_id_param: str = Field(default="client_id", min_length=1)

@@ -182,13 +182,26 @@
     gap: 0;
     color: var(--tt-ink-2);
   }
-  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link,
+  /* A section with an overview page: its name opens the page, as on AWS, and
+     the whole gutter to its left (not just the triangle) folds it, so the
+     fold target is the row's full height and 1.3rem wide. */
+  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link {
+    order: -1;
+    flex: none;
+    align-self: stretch;
+    width: 1.3rem;
+    margin: 0 0 0 -1.3rem;
+    padding-left: 0.4rem;
+    cursor: pointer;
+  }
+  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link > .md-nav__icon { margin: 0; }
+  .md-nav--primary .md-nav__container > label.md-nav__link:hover > .md-nav__icon { color: var(--tt-ink); }
+  /* A section without one (Contributing > Specs): the whole row folds. */
   [dir=ltr] .md-nav--primary label.md-nav__link > .md-nav__icon {
     order: -1;
     flex: none;
     margin: 0 0.4rem 0 -0.9rem;
   }
-  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link > .md-nav__icon { margin: 0; }
   .md-nav--primary .md-nav__item--nested .md-nav__icon {
     width: 0.5rem;
     height: 0.8rem;

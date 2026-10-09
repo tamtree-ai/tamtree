@@ -60,6 +60,8 @@ If you type `{{` without a closing `}}`, Tamtree leaves the text exactly as you 
 | `$now`, `$today` | the moment the run reached this step |
 | `$workflow` | the workflow's `.id` and `.name` |
 
+`$vars` lasts for one run only. To keep data from one run for a later one, see [Collect items and act on them once](digest.md).
+
 [Expressions in depth](../../developer-guide/build-in-code/expressions.md) lists the rest, and [Expression scope](../../reference/expression-scope.md) lists every function you can call.
 
 ## Examples

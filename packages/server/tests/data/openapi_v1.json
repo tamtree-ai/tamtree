@@ -1918,6 +1918,145 @@
         "title": "ApprovalPage",
         "type": "object"
       },
+      "AssetFacetsOut": {
+        "description": "File counts per filter value, for the library's chips. Each dimension is\ncounted under every other filter but not its own; `tags` is the top tags\nunder all filters (they combine by AND).",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sources",
+            "type": "object"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kinds",
+          "sources",
+          "tags"
+        ],
+        "title": "AssetFacetsOut",
+        "type": "object"
+      },
+      "AssetGroupOut": {
+        "description": "One output in the library \u2014 every asset a run saved, or one upload.\n`key` is the run id, else the lone asset's id; `cover` is the asset that\npictures the output (an image, else a video), if any.",
+        "properties": {
+          "cover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Id"
+          },
+          "flow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Name"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "title",
+          "created_at",
+          "size_bytes",
+          "cover",
+          "items"
+        ],
+        "title": "AssetGroupOut",
+        "type": "object"
+      },
+      "AssetGroupPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetGroupOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "AssetGroupPage",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -4567,6 +4706,149 @@
         "title": "DailyPoint",
         "type": "object"
       },
+      "DigestKeyOut": {
+        "description": "One key waiting in a digest. `key` is shown as given (R3: it can be\npersonal data, and it is deleted with the rows); `key_hash` is what\n*Release now* names.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_at": {
+            "format": "date-time",
+            "title": "First At",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "key_hash": {
+            "title": "Key Hash",
+            "type": "string"
+          },
+          "last_at": {
+            "format": "date-time",
+            "title": "Last At",
+            "type": "string"
+          },
+          "release_at": {
+            "format": "date-time",
+            "title": "Release At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "key_hash",
+          "count",
+          "first_at",
+          "last_at",
+          "release_at"
+        ],
+        "title": "DigestKeyOut",
+        "type": "object"
+      },
+      "DigestOptionOut": {
+        "properties": {
+          "digest_name": {
+            "title": "Digest Name",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest_name",
+          "flow_id",
+          "flow_name"
+        ],
+        "title": "DigestOptionOut",
+        "type": "object"
+      },
+      "DigestOptionPage": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DigestOptionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "DigestOptionPage",
+        "type": "object"
+      },
+      "DigestReleaseIn": {
+        "description": "*Release now*: one key, or every waiting key when `key_hash` is None.",
+        "properties": {
+          "key_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Hash"
+          }
+        },
+        "title": "DigestReleaseIn",
+        "type": "object"
+      },
+      "DigestReleaseOut": {
+        "description": "How many keys were told to release.",
+        "properties": {
+          "keys": {
+            "title": "Keys",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "DigestReleaseOut",
+        "type": "object"
+      },
+      "DigestWaitingOut": {
+        "description": "A Digest Trigger's panel (A11): what is waiting and when it goes.",
+        "properties": {
+          "digest_name": {
+            "title": "Digest Name",
+            "type": "string"
+          },
+          "keys": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DigestKeyOut"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          },
+          "waiting_items": {
+            "title": "Waiting Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trigger_id",
+          "digest_name",
+          "waiting_items"
+        ],
+        "title": "DigestWaitingOut",
+        "type": "object"
+      },
       "DispositionIn": {
         "description": "A12: what to do about one collision `inspect` reported (`07 \u00a72.4`).",
         "properties": {
@@ -5815,6 +6097,24 @@
           "items"
         ],
         "title": "ExtensionPage",
+        "type": "object"
+      },
+      "FacetCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "FacetCount",
         "type": "object"
       },
       "FeedbackCreate": {

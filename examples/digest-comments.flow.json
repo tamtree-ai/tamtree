@@ -1,0 +1,35 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "digest",
+      "type": "tamtree.digest_trigger",
+      "position": [0.0, 0.0],
+      "params": {
+        "digest_name": "comments",
+        "quiet_seconds": 900,
+        "max_wait_seconds": 3600,
+        "max_items": 100,
+        "fire_mode": "batch"
+      }
+    },
+    {
+      "id": "email",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {
+        "keep_only_set": true,
+        "fields": {
+          "to": "owner@example.com",
+          "subject": "{{ $json['count'] }} new comments on {{ $json['key'] }}",
+          "comments": "{{ $json['items'] }}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {"from_node": "digest", "to_node": "email"}
+  ],
+  "nodes_in_order": ["digest", "email"]
+}

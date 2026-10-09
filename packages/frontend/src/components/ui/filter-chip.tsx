@@ -42,6 +42,10 @@ export interface FilterChipProps {
   label: string;
   /** Plain toggle chip: whether it's the active member of its group. */
   active?: boolean;
+  /** Plain toggle chip: how many records picking it would show (a facet
+   *  count). Rendered after the label at a lower weight, so "Video 12" reads
+   *  as a name and a figure rather than one word. */
+  count?: number;
   onClick?: () => void;
   /** Dropdown chip: choices shown in a `Menu`. */
   options?: FilterChipOption[];
@@ -67,6 +71,7 @@ export interface FilterChipProps {
 export function FilterChip({
   label,
   active = false,
+  count,
   onClick,
   options,
   selected,
@@ -104,13 +109,18 @@ export function FilterChip({
       className={cn(CHIP_BASE, size, chipTone(active), className)}
     >
       {label}
+      {/* The space is for the accessible name ("Video 27"); flex drops it visually. */}
+      {count !== undefined && ' '}
+      {count !== undefined && (
+        <span className={cn('tabular-nums', active ? 'text-brand-ink' : 'text-ink-3')}>{count}</span>
+      )}
     </button>
   );
 }
 
 export interface FilterChipGroupProps<T extends string> {
   'aria-label': string;
-  items: { value: T; label: string }[];
+  items: { value: T; label: string; count?: number }[];
   value: T;
   onChange: (value: T) => void;
   className?: string;
@@ -129,6 +139,7 @@ export function FilterChipGroup<T extends string>({
         <FilterChip
           key={item.value}
           label={item.label}
+          count={item.count}
           active={value === item.value}
           onClick={() => onChange(item.value)}
         />

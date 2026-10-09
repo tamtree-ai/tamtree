@@ -221,6 +221,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # workspace-wide "needs attention" (triggers in error) — same sanitized
     # trigger_state health as the per-flow route, so the same viewer default
     ("GET", "/api/triggers/attention"): _VIEWER,
+    # Digest (A11): the waiting keys of a digest trigger, and *Release now*.
+    ("GET", "/api/triggers/{trigger_id}/digest"): _VIEWER,
+    ("POST", "/api/triggers/{trigger_id}/digest/release"): _EDITOR,
+    # The Add to Digest picker: the workspace's active digests.
+    ("GET", "/api/digests"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,
@@ -371,6 +376,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,
+    ("GET", "/api/assets/groups"): _VIEWER,
+    ("GET", "/api/assets/facets"): _VIEWER,
     ("GET", "/api/assets/{asset_id}"): _VIEWER,
     ("GET", "/api/assets/{asset_id}/content"): _VIEWER,
     ("PATCH", "/api/assets/{asset_id}"): _EDITOR,

@@ -26,6 +26,22 @@ describe('FilterChipGroup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Needs approval' }));
     expect(onChange).toHaveBeenCalledWith('approval');
   });
+
+  it('shows a facet count after the label', () => {
+    render(
+      <FilterChipGroup
+        aria-label="Kind"
+        items={[
+          { value: '', label: 'All', count: 97 },
+          { value: 'video', label: 'Video', count: 27 },
+        ]}
+        value=""
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Video 27' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'All 97' })).toHaveAttribute('aria-pressed', 'true');
+  });
 });
 
 describe('FilterChip', () => {

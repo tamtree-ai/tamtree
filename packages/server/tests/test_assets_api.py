@@ -4,17 +4,20 @@ content hash, delete (row + object), and RLS cross-tenant isolation."""
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import cast
 
 import httpx
 import pytest
 from fastapi import FastAPI, UploadFile
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_server import assets_api
 from tamtree_server.app import create_app
 from tamtree_server.assets_api import _content_disposition, _read_capped
+from tamtree_server.assets_service import AssetGroup, AssetRecord
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import ApiError, V1Deps
 
@@ -395,3 +398,223 @@ async def test_cross_workspace_isolation(ws_app: FastAPI) -> None:
     finally:
         await a.aclose()
         await b.aclose()
+
+
+# -- grouped listing: the library as outputs (one per run) --------------------
+
+
+async def _seed_flow_run(admin_engine: AsyncEngine, workspace_id: str, flow_name: str) -> str:
+    flow_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": flow_id, "ws": workspace_id, "name": flow_name},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, status, trigger_type)"
+                " VALUES (:id, :ws, :flow, 'succeeded', 'api')"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+    return run_id
+
+
+async def _generated(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    run_id: str,
+    filename: str,
+    content_type: str,
+    *,
+    minutes_ago: int = 0,
+) -> str:
+    """Upload a file, then make it look saved by `run_id` — what `Save Asset`
+    writes — at a known time so the group order is deterministic."""
+    uploaded = await _upload(
+        api, filename=filename, content=uuid.uuid4().bytes, content_type=content_type
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    asset_id = str(uploaded.json()["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE assets SET created_by_run_id = :run,"
+                " created_at = now() - make_interval(mins => :mins) WHERE id = :id"
+            ),
+            {"run": run_id, "mins": minutes_ago, "id": asset_id},
+        )
+    return asset_id
+
+
+async def _workspace_of(api: httpx.AsyncClient) -> str:
+    return str((await api.get("/api/auth/me", headers=CSRF)).json()["workspace_id"])
+
+
+async def test_groups_bundle_a_runs_files_newest_first(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    older = await _seed_flow_run(admin_engine, ws, "Reader skits")
+    newer = await _seed_flow_run(admin_engine, ws, "Stick skits")
+    for name, mime in [
+        ("The Plant.mp4", "video/mp4"),
+        ("The Plant.srt", "application/x-subrip"),
+        ("The Plant.thumbnail.png", "image/png"),
+        ("The Plant.cover.png", "image/png"),
+    ]:
+        await _generated(api, admin_engine, newer, name, mime, minutes_ago=5)
+    await _generated(api, admin_engine, older, "The Reader.mp4", "video/mp4", minutes_ago=60)
+    await _generated(api, admin_engine, older, "The Reader.txt", "text/plain", minutes_ago=60)
+    upload = await _upload(api, filename="brand.png")  # now — the newest group
+    assert upload.status_code == 201
+
+    body = (await api.get("/api/assets/groups")).json()
+    assert body["total"] == 3
+    upload_group, plant, reader = body["items"]
+
+    assert upload_group["key"] == upload.json()["id"]
+    assert upload_group["run_id"] is None and upload_group["flow_name"] is None
+    assert upload_group["title"] == "brand.png"
+    assert [a["name"] for a in upload_group["items"]] == ["brand.png"]
+
+    assert plant["key"] == plant["run_id"] == newer
+    assert plant["flow_name"] == "Stick skits"
+    assert plant["title"] == "The Plant"
+    assert plant["cover"]["name"] == "The Plant.cover.png"
+    assert [a["name"] for a in plant["items"]] == [
+        "The Plant.cover.png",
+        "The Plant.mp4",
+        "The Plant.srt",
+        "The Plant.thumbnail.png",
+    ]
+    assert plant["size_bytes"] == sum(a["size_bytes"] for a in plant["items"])
+
+    assert reader["run_id"] == older
+    assert reader["cover"]["name"] == "The Reader.mp4"  # no image: the video pictures it
+
+
+async def test_groups_page_by_group_never_splitting_a_run(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    runs = [await _seed_flow_run(admin_engine, ws, f"flow {i}") for i in range(3)]
+    for i, run in enumerate(runs):
+        for ext, mime in [("mp4", "video/mp4"), ("txt", "text/plain"), ("png", "image/png")]:
+            await _generated(api, admin_engine, run, f"out{i}.{ext}", mime, minutes_ago=i)
+
+    first = (await api.get("/api/assets/groups", params={"limit": 2})).json()
+    second = (await api.get("/api/assets/groups", params={"limit": 2, "offset": 2})).json()
+    assert first["total"] == second["total"] == 3
+    assert [g["run_id"] for g in first["items"]] == runs[:2]
+    assert [g["run_id"] for g in second["items"]] == runs[2:]
+    assert all(len(g["items"]) == 3 for g in first["items"] + second["items"])
+
+
+async def test_groups_filter_files_before_grouping(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Skits")
+    await _generated(api, admin_engine, run, "Skit.mp4", "video/mp4")
+    await _generated(api, admin_engine, run, "Skit.txt", "text/plain")
+    await _upload(api, filename="notes.txt", content=b"n", content_type="text/plain")
+
+    videos = (await api.get("/api/assets/groups", params={"kind": "video"})).json()
+    assert videos["total"] == 1
+    assert [a["name"] for a in videos["items"][0]["items"]] == ["Skit.mp4"]
+
+    generated = (await api.get("/api/assets/groups", params={"source": "generated"})).json()
+    assert [g["run_id"] for g in generated["items"]] == [run]
+
+    assert (await api.get("/api/assets/groups", params={"kind": "nope"})).status_code == 422
+
+
+async def test_list_filters_by_run_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Skits")
+    mine = await _generated(api, admin_engine, run, "Skit.mp4", "video/mp4")
+    await _upload(api, filename="other.png")
+
+    body = (await api.get("/api/assets", params={"run_id": run})).json()
+    assert [a["id"] for a in body["items"]] == [mine]
+    assert (await api.get("/api/assets", params={"run_id": "not-a-uuid"})).status_code == 422
+
+
+async def test_facets_count_each_dimension_under_the_other_filters(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Skits")
+    await _generated(api, admin_engine, run, "Skit.mp4", "video/mp4")
+    await _generated(api, admin_engine, run, "Skit.png", "image/png")
+    await _upload(api, filename="a.png", content=b"a", data={"tags": "brand,logo"})
+    await _upload(api, filename="b.png", content=b"b", data={"tags": "brand"})
+
+    body = (await api.get("/api/assets/facets")).json()
+    assert body["kinds"] == [{"value": "image", "count": 3}, {"value": "video", "count": 1}]
+    assert body["sources"] == {"uploaded": 2, "generated": 2}
+    assert body["tags"] == [{"value": "brand", "count": 2}, {"value": "logo", "count": 1}]
+
+    # Picking a kind leaves every kind counted, but narrows sources and tags.
+    videos = (await api.get("/api/assets/facets", params={"kind": "video"})).json()
+    assert [k["value"] for k in videos["kinds"]] == ["image", "video"]
+    assert videos["sources"] == {"uploaded": 0, "generated": 1}
+    assert videos["tags"] == []
+
+    # Picking a source narrows the kinds but not the sources.
+    uploaded = (await api.get("/api/assets/facets", params={"source": "uploaded"})).json()
+    assert uploaded["kinds"] == [{"value": "image", "count": 2}]
+    assert uploaded["sources"] == {"uploaded": 2, "generated": 2}
+
+    # Tags combine by AND, so the tag counts are what co-occurs with the pick.
+    logo = (await api.get("/api/assets/facets", params={"tag": "logo"})).json()
+    assert logo["tags"] == [{"value": "brand", "count": 1}, {"value": "logo", "count": 1}]
+
+    assert (await api.get("/api/assets/facets", params={"kind": "nope"})).status_code == 422
+
+
+def _record(name: str, kind: str) -> AssetRecord:
+    now = datetime.now(UTC)
+    return AssetRecord(
+        id=str(uuid.uuid4()),
+        workspace_id="ws",
+        name=name,
+        kind=kind,
+        mime_type="application/octet-stream",
+        size_bytes=1,
+        storage_key="k",
+        metadata={},
+        collection_id=None,
+        created_by_run_id="run",
+        content_hash=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _group(*items: AssetRecord, flow_name: str | None = "My flow") -> AssetGroup:
+    return AssetGroup(
+        key="run",
+        run_id="run",
+        flow_id="flow",
+        flow_name=flow_name,
+        created_at=items[0].created_at,
+        items=list(items),
+    )
+
+
+def test_group_title_falls_back_to_the_flow_when_names_share_nothing() -> None:
+    group = _group(_record("a.mp4", "video"), _record("b.txt", "other"))
+    assert group.title == "My flow"
+    assert _group(_record("a.mp4", "video"), _record("b.txt", "other"), flow_name=None).title == (
+        "a.mp4"
+    )
+
+
+def test_group_cover_prefers_cover_then_thumbnail_then_any_image() -> None:
+    thumb = _record("x.thumbnail.png", "image")
+    still = _record("x.still.png", "image")
+    assert _group(still, thumb).cover is thumb
+    assert _group(still, _record("x.mp4", "video")).cover is still
+    assert _group(_record("x.txt", "other")).cover is None

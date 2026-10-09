@@ -17,6 +17,7 @@ from tamtree_engine import (
     AppBuildSweepInput,
     AppImageGcInput,
     BinaryGcInput,
+    DigestSweepInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
     OnlineEvalTickInput,
@@ -29,6 +30,7 @@ from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
     BinaryGcWorkflow,
+    DigestSweepWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
@@ -53,6 +55,7 @@ __all__ = [
     "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
+    "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
@@ -63,6 +66,7 @@ __all__ = [
     "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
     "ensure_binary_gc_schedule",
+    "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
     "ensure_online_eval_schedule",
@@ -96,6 +100,13 @@ RESUME_TOKEN_SWEEP_SCHEDULE_ID = "tamtree-resume-token-sweep"
 # token an hour after it was minted — a slower tick would leave an orphaned
 # resume URL live for up to a tick longer than that.
 _RESUME_SWEEP_INTERVAL_MINUTES = 60
+
+DIGEST_SWEEP_SCHEDULE_ID = "tamtree-digest-sweep"
+
+# Digest D6: hourly, like the resume-token sweep. A stranded key is found once
+# its oldest item is `max_wait + 10 min` old, so an hour's tick is the most a
+# lost signal can add to that.
+_DIGEST_SWEEP_INTERVAL_MINUTES = 60
 
 GUARDRAIL_DRIFT_SCHEDULE_ID = "tamtree-guardrail-drift"
 
@@ -179,6 +190,32 @@ async def ensure_resume_token_sweep_schedule(client: Client) -> None:
                     intervals=[
                         ScheduleIntervalSpec(
                             every=timedelta(minutes=_RESUME_SWEEP_INTERVAL_MINUTES)
+                        )
+                    ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+async def ensure_digest_sweep_schedule(client: Client) -> None:
+    """Create the hourly digest sweep Schedule if it does not exist yet: it
+    re-signals keys whose signal was lost (D6) and deletes released items past
+    retention. Overlap SKIP so a long sweep is never doubled."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            DIGEST_SWEEP_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    DigestSweepWorkflow.run,
+                    DigestSweepInput(),
+                    id="digest-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(
+                            every=timedelta(minutes=_DIGEST_SWEEP_INTERVAL_MINUTES)
                         )
                     ]
                 ),

@@ -4,8 +4,13 @@
  * workflow-generated assets (everything `Save Asset` persists). One table, one
  * API, one page — provenance is derived, not a second system.
  *
- * Library grid (image thumbs, audio/video players, icon fallback) with a table
- * toggle, and filters by kind / source / tag / name / date. Viewer role is
+ * The library's unit is the *output*: everything one run saved, grouped by the
+ * server (`GET /api/assets/groups`) so a run's files never straddle two pages.
+ * A run of six files used to be six unrelated cards — a video, its subtitles,
+ * transcript, manifest, cover and thumbnail — and a library of 27 runs read as
+ * 97 tiles, most of them a grey file glyph. `Group by: Files` is the old flat
+ * list, for when the file *is* what you are looking for. Filters (kind /
+ * source / tag / name / date) narrow the files before grouping. Viewer role is
  * read-only — the UI never offers an action the authz matrix (§P9.3) would
  * reject.
  *
@@ -17,23 +22,28 @@
  * and `/assets/:id`.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, EmptyState, FilterButton, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Table, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
-import { formatTimestamp } from '../lib/format';
+import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
+import { formatTimestamp, relativeTime } from '../lib/format';
+import { clampPage, pageCountOf } from '../lib/pagination';
 import { useListView } from '../lib/list-view';
 import { useSession } from '../lib/session';
 import {
   assetKindLabel,
   assetSourceLabel,
   formatBytes,
+  getAssetFacets,
+  listAssetGroups,
   listAssets,
-  ASSET_KINDS,
   type Asset,
+  type AssetFacets,
+  type AssetGroup,
   type AssetFilters,
   type AssetSource,
 } from '../lib/assets';
@@ -51,11 +61,42 @@ interface FilterState {
 
 const EMPTY_FILTERS: FilterState = { kind: '', source: '', tags: '', q: '', after: '', before: '' };
 
-function toQuery(filters: FilterState, offset: number): AssetFilters {
-  const tag = filters.tags
+type GroupBy = 'output' | 'file';
+
+const GROUP_BY_OPTIONS = [
+  { value: 'output', label: 'Outputs' },
+  { value: 'file', label: 'Files' },
+];
+
+const GROUP_BY_KEY = 'tamtree.assets.groupBy';
+
+/** Guarded both ways, like `useListView`: a blocked `localStorage` throws, and
+ *  a remembered preference is worth less than a page that renders. */
+function readGroupBy(): GroupBy {
+  try {
+    return localStorage.getItem(GROUP_BY_KEY) === 'file' ? 'file' : 'output';
+  } catch {
+    return 'output';
+  }
+}
+
+function writeGroupBy(value: GroupBy): void {
+  try {
+    localStorage.setItem(GROUP_BY_KEY, value);
+  } catch {
+    // storage unavailable: the choice still applies for this page view
+  }
+}
+
+function tagList(tags: string): string[] {
+  return tags
     .split(',')
     .map((t) => t.trim())
     .filter(Boolean);
+}
+
+function toQuery(filters: FilterState, offset: number): AssetFilters {
+  const tag = tagList(filters.tags);
   return {
     kind: filters.kind || undefined,
     source: filters.source || undefined,
@@ -77,25 +118,60 @@ export function AssetsPage() {
   const [offset, setOffset] = useState(0);
   const [view, setView] = useListView('assets');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [groupBy, setGroupByState] = useState<GroupBy>(readGroupBy);
+  const grouped = groupBy === 'output';
 
   const query = useMemo(() => toQuery(filters, offset), [filters, offset]);
+  // The grid holds the last page while a filter or page change loads, rather
+  // than flashing a skeleton under every chip press.
   const assets = useQuery({
     queryKey: ['assets', query],
     queryFn: () => listAssets(query),
+    enabled: !grouped,
+    placeholderData: keepPreviousData,
+  });
+  const groups = useQuery({
+    queryKey: ['asset-groups', query],
+    queryFn: () => listAssetGroups(query),
+    enabled: grouped,
+    placeholderData: keepPreviousData,
+  });
+  const active = grouped ? groups : assets;
+  // Paging never changes a count, so the facets are keyed off page one.
+  const facetQuery = useMemo(() => toQuery(filters, 0), [filters]);
+  const facets = useQuery({
+    queryKey: ['asset-facets', facetQuery],
+    queryFn: () => getAssetFacets(facetQuery),
+    // The chips are the control being pressed: they must not vanish while the
+    // counts for the new filter load.
+    placeholderData: keepPreviousData,
   });
 
-  // Reset paging whenever a filter changes; keep the selection only if it's
-  // still in the current page.
+  // Every narrowing control resets paging.
   const patchFilter = (patch: Partial<FilterState>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
     setOffset(0);
   };
 
-  const items = assets.data?.items ?? [];
+  const setGroupBy = (value: GroupBy) => {
+    writeGroupBy(value);
+    setGroupByState(value);
+    setOffset(0);
+  };
 
-  /** Only what the revealed row holds — the search box is on the toolbar. */
-  const activeFilters = [filters.kind, filters.source, filters.tags, filters.after, filters.before]
-    .filter(Boolean).length;
+  const items = assets.data?.items ?? [];
+  const groupItems = groups.data?.items ?? [];
+  const total = groups.data?.total ?? 0;
+  const pageCount = pageCountOf(total, PAGE_SIZE);
+  const page = clampPage(Math.floor(offset / PAGE_SIZE) + 1, pageCount);
+  const shown = grouped ? groupItems.length : items.length;
+
+  /** Only what the revealed row holds — the search box is on the toolbar and
+   *  the kind chips are on screen beneath it. */
+  const activeFilters = [filters.source, filters.tags, filters.after, filters.before].filter(
+    Boolean,
+  ).length;
+  const narrowed = activeFilters > 0 || Boolean(filters.q) || Boolean(filters.kind);
 
   return (
     /* Plain `LIST_PAGE_FRAME` again. The page used to be a flex row with its own
@@ -107,7 +183,7 @@ export function AssetsPage() {
         sticky
         title="Assets"
         lede="Your workspace’s library of images, audio, video, and brand files."
-        docs="user-guide/agents-and-ai/agents"
+        docs="user-guide/runs/assets"
         actions={
           canWrite && (
             <Button
@@ -132,21 +208,36 @@ export function AssetsPage() {
           setFilters(EMPTY_FILTERS);
           setOffset(0);
         }}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
+        showSource={
+          Boolean(filters.source) || facets.isError || (facets.data?.sources.uploaded ?? 0) > 0
+        }
       />
 
-      {assets.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
-      {assets.isError && (
+      {facets.data && (
+        <FacetChips
+          facets={facets.data}
+          kind={filters.kind}
+          tags={tagList(filters.tags)}
+          onKind={(kind) => patchFilter({ kind })}
+          onTags={(tags) => patchFilter({ tags: tags.join(', ') })}
+        />
+      )}
+
+      {active.isLoading && <TableSkeleton className="mt-6" rows={4} columns={4} />}
+      {active.isError && (
         <p className="mt-6 text-sm text-danger-ink">
           Couldn’t load your assets — refresh to try again.
         </p>
       )}
 
-      {assets.data &&
-        items.length === 0 &&
+      {active.data &&
+        shown === 0 &&
         /* The page had one empty state for both cases, so "your search matched
            nothing" and "you have no assets" offered the same advice — upload
            your first file — which is wrong advice for the first. */
-        (activeFilters > 0 || filters.q ? (
+        (narrowed ? (
           <EmptyState
             className="mt-6"
             variant="results"
@@ -188,18 +279,51 @@ export function AssetsPage() {
           />
         ))}
 
-      {items.length > 0 &&
-        (view === 'cards' ? (
-          <div className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
-            {items.map((asset) => (
-              <AssetCard key={asset.id} asset={asset} />
-            ))}
+      {grouped && groupItems.length > 0 && (
+        <>
+          {view === 'cards' ? (
+            sectionByDate(groupItems, (group) => group.created_at).map((section) => (
+              <section key={section.label} aria-label={section.label}>
+                <SectionHeading label={section.label} />
+                <CardGrid className="mt-3" minWidth="16rem">
+                  {section.items.map((group) => (
+                    <OutputCard key={group.key} group={group} />
+                  ))}
+                </CardGrid>
+              </section>
+            ))
+          ) : (
+            <OutputTable groups={groupItems} />
+          )}
+          <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
+            <Pagination
+              page={page}
+              pageCount={pageCount}
+              onPageChange={(next) => setOffset((next - 1) * PAGE_SIZE)}
+              total={total}
+              pageSize={PAGE_SIZE}
+            />
           </div>
+        </>
+      )}
+
+      {!grouped && items.length > 0 &&
+        (view === 'cards' ? (
+          sectionByDate(items, (asset) => asset.created_at).map((section) => (
+            <section key={section.label} aria-label={section.label}>
+              <SectionHeading label={section.label} />
+              <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
+                {section.items.map((asset) => (
+                  <AssetCard key={asset.id} asset={asset} />
+                ))}
+              </div>
+            </section>
+          ))
         ) : (
           <AssetTable items={items} />
         ))}
 
-      {items.length > 0 && (
+      {!grouped && items.length > 0 && (
         <div className="mt-6 flex items-center justify-between">
           <span className="text-xs text-ink-3">
             Showing {offset + 1}–{offset + items.length}
@@ -243,6 +367,9 @@ function FilterBar({
   onToggleOpen,
   activeCount,
   onClear,
+  groupBy,
+  onGroupBy,
+  showSource,
 }: {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
@@ -252,6 +379,11 @@ function FilterBar({
   onToggleOpen: () => void;
   activeCount: number;
   onClear: () => void;
+  groupBy: GroupBy;
+  onGroupBy: (value: GroupBy) => void;
+  /** Source is noise in a library that is all workflow output: it appears once
+   *  something has been uploaded, or while it is the active filter. */
+  showSource: boolean;
 }) {
   return (
     <>
@@ -278,27 +410,21 @@ function FilterBar({
               withLabels
               aria-label="Assets view"
             />
+            {/* Where Sort sits on other listings: an ordering choice, never a
+                filter, so it can never cause an empty result. */}
+            <FilterChip
+              label={`Group by: ${groupBy === 'output' ? 'Outputs' : 'Files'}`}
+              options={GROUP_BY_OPTIONS}
+              selected={groupBy}
+              defaultValue="output"
+              onSelect={(value) => onGroupBy(value === 'file' ? 'file' : 'output')}
+            />
           </>
         }
       />
 
       <FilterRow id="asset-filters" open={open} onClear={activeCount > 0 ? onClear : undefined}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="asset-kind">Kind</Label>
-        <select
-          id="asset-kind"
-          className={fieldClass}
-          value={filters.kind}
-          onChange={(event) => onChange({ kind: event.target.value })}
-        >
-          <option value="">All kinds</option>
-          {ASSET_KINDS.map((kind) => (
-            <option key={kind} value={kind}>
-              {assetKindLabel(kind)}
-            </option>
-          ))}
-        </select>
-      </div>
+      {showSource && (
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="asset-source">Source</Label>
         <select
@@ -312,6 +438,7 @@ function FilterBar({
           <option value="generated">Generated</option>
         </select>
       </div>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="asset-tags">Tags</Label>
         <Input
@@ -345,6 +472,81 @@ function FilterBar({
   );
 }
 
+/**
+ * Kind and tag chips, always in view under the toolbar, each with how many
+ * files picking it would show. Kind replaced the `Kind` select that sat behind
+ * `Filters`: the one filter most people reach for was the one you had to open
+ * a disclosure to find, and it listed every kind whether or not the library
+ * held any. Kinds with no files are left out; the picked one stays even at
+ * zero, so it can be put back. Tags toggle, and combine — a file must carry
+ * every tag picked.
+ */
+function FacetChips({
+  facets,
+  kind,
+  tags,
+  onKind,
+  onTags,
+}: {
+  facets: AssetFacets;
+  kind: string;
+  tags: string[];
+  onKind: (kind: string) => void;
+  onTags: (tags: string[]) => void;
+}) {
+  const kinds = facets.kinds.filter((entry) => entry.count > 0);
+  if (kind && !kinds.some((entry) => entry.value === kind)) kinds.push({ value: kind, count: 0 });
+  const total = facets.kinds.reduce((sum, entry) => sum + entry.count, 0);
+  const tagChips = [...facets.tags];
+  for (const tag of tags) {
+    if (!tagChips.some((entry) => entry.value === tag)) tagChips.push({ value: tag, count: 0 });
+  }
+  if (kinds.length === 0 && tagChips.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <FilterChipGroup
+        aria-label="Kind"
+        items={[
+          { value: '', label: 'All', count: total },
+          ...kinds.map((entry) => ({
+            value: entry.value,
+            label: assetKindLabel(entry.value),
+            count: entry.count,
+          })),
+        ]}
+        value={kind}
+        onChange={onKind}
+      />
+      {tagChips.length > 0 && (
+        <>
+          <span aria-hidden className="h-4 w-px bg-line-2" />
+          <div aria-label="Tags" className="flex flex-wrap items-center gap-1.5">
+            {tagChips.map((entry) => {
+              const on = tags.includes(entry.value);
+              return (
+                <FilterChip
+                  key={entry.value}
+                  label={`#${entry.value}`}
+                  count={entry.count}
+                  active={on}
+                  onClick={() =>
+                    onTags(on ? tags.filter((t) => t !== entry.value) : [...tags, entry.value])
+                  }
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A date heading over a run of cards or rows (Today, Yesterday, …, August). */
+function SectionHeading({ label }: { label: string }) {
+  return <h2 className="mt-6 text-sm font-semibold text-ink">{label}</h2>;
+}
+
 /** A card is a link now, not a button that reveals a panel: the asset it opens
  *  has a URL, so middle-click and "open in new tab" work the way they do on
  *  every other listing in the product. */
@@ -355,7 +557,7 @@ function AssetCard({ asset }: { asset: Asset }) {
       className="flex flex-col overflow-hidden rounded border border-line bg-surface text-left transition hover:border-line-2"
     >
       <div className="flex h-28 items-center justify-center overflow-hidden bg-surface-2">
-        <AssetPreview asset={asset} compact />
+        <AssetPreview asset={asset} variant="card" />
       </div>
       <div className="flex flex-col gap-0.5 p-3">
         <span className="truncate text-sm font-medium text-ink" title={asset.name}>
@@ -382,7 +584,9 @@ function AssetTable({ items }: { items: Asset[] }) {
         </Tr>
       </thead>
       <tbody>
-        {items.map((asset) => (
+        {sectionByDate(items, (asset) => asset.created_at).flatMap((section) => [
+          <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+          ...section.items.map((asset) => (
           <Tr key={asset.id}>
             <TdTitle className="max-w-[18rem] truncate pr-3" title={asset.name}>
               <Link to={`/assets/${asset.id}`} className="hover:underline">
@@ -394,8 +598,123 @@ function AssetTable({ items }: { items: Asset[] }) {
             <Td className="pr-3 text-ink-2">{formatBytes(asset.size_bytes)}</Td>
             <Td className="text-ink-2">{formatTimestamp(asset.created_at)}</Td>
           </Tr>
-        ))}
+          )),
+        ])}
       </tbody>
     </Table>
+  );
+}
+
+/** Where an output came from, in words: its workflow, or that someone uploaded it. */
+function provenance(group: AssetGroup): string {
+  if (group.flow_name) return group.flow_name;
+  return group.run_id ? 'Workflow output' : 'Uploaded';
+}
+
+/**
+ * One output. A run's files open the output page; a lone file (an upload, or a
+ * run that saved one thing) opens the asset itself — there is nothing to
+ * group, so a stop in between would only be a click.
+ */
+function OutputCard({ group }: { group: AssetGroup }) {
+  const single = group.items.length === 1 ? group.items[0] : null;
+  const to = single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`;
+  // No cover: show the file the output is about, which for a run that saved
+  // only text is the first lines of that text rather than an empty tile.
+  const visual = group.cover ?? single ?? primaryAsset(group.items) ?? null;
+  return (
+    <EntityCard
+      to={to}
+      cover={
+        <div className="flex h-36 items-center justify-center overflow-hidden bg-surface-2">
+          {visual && <AssetPreview asset={visual} variant="card" />}
+        </div>
+      }
+      title={<span title={group.title}>{group.title}</span>}
+      description={provenance(group)}
+      chips={
+        single ? undefined : (
+          <>
+            {contentsSummary(group.items).map((entry) => (
+              <CountChip key={entry.role} count={entry.count} label={entry.label} />
+            ))}
+          </>
+        )
+      }
+      footer={
+        <>
+          <span className="tabular-nums">
+            {single
+              ? `${assetKindLabel(single.kind)} · ${formatBytes(single.size_bytes)}`
+              : `${group.items.length} files · ${formatBytes(group.size_bytes)}`}
+          </span>
+          <span className="ml-auto shrink-0" title={formatTimestamp(group.created_at)}>
+            {relativeTime(group.created_at)}
+          </span>
+        </>
+      }
+    />
+  );
+}
+
+function OutputTable({ groups }: { groups: AssetGroup[] }) {
+  return (
+    <TableFrame className="mt-6" label="Outputs">
+      <Table>
+        <thead>
+          <Tr>
+            <Th>Name</Th>
+            <Th>From</Th>
+            <Th>Contents</Th>
+            <Th numeric>Size</Th>
+            <Th>Added</Th>
+          </Tr>
+        </thead>
+        <tbody>
+          {sectionByDate(groups, (group) => group.created_at).flatMap((section) => [
+            <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+            ...section.items.map((group) => {
+            const single = group.items.length === 1 ? group.items[0] : null;
+            return (
+              <Tr key={group.key}>
+                <TdTitle className="max-w-[18rem] truncate" title={group.title}>
+                  <Link
+                    to={single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`}
+                    className="hover:underline"
+                  >
+                    {group.title}
+                  </Link>
+                </TdTitle>
+                <Td className="text-ink-2">{provenance(group)}</Td>
+                <Td className="text-ink-2">
+                  {single
+                    ? assetKindLabel(single.kind)
+                    : contentsSummary(group.items)
+                        .map((entry) => `${entry.count} ${entry.label}`)
+                        .join(', ')}
+                </Td>
+                <Td numeric className="text-ink-2">{formatBytes(group.size_bytes)}</Td>
+                <Td className="text-ink-2" title={formatTimestamp(group.created_at)}>
+                  {relativeTime(group.created_at)}
+                </Td>
+              </Tr>
+            );
+            }),
+          ])}
+        </tbody>
+      </Table>
+    </TableFrame>
+  );
+}
+
+/** The table's date heading: a full-width row, so the columns stay aligned
+ *  with their headers above it. */
+function SectionRow({ label, columns }: { label: string; columns: number }) {
+  return (
+    <Tr>
+      <Td colSpan={columns} className="bg-nested font-semibold text-ink">
+        {label}
+      </Td>
+    </Tr>
   );
 }

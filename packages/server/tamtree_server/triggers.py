@@ -35,6 +35,14 @@ from tamtree_engine import (
     ScheduleFireInput,
     ScheduleFireWorkflow,
 )
+from tamtree_engine.digest import (
+    DEFAULT_MAX_ITEMS,
+    DEFAULT_MAX_WAIT_SECONDS,
+    DEFAULT_QUIET_SECONDS,
+    DIGEST_NAME_PATTERN,
+    MAX_DIGEST_ITEMS,
+    MAX_DIGEST_TRIGGERS_PER_WORKSPACE,
+)
 from tamtree_kernel import FlowDefinition, NodeInstance
 from tamtree_kernel.declarative_node_spec import DeclarativeTriggerSpec
 from tamtree_kernel.ids import uuid7
@@ -63,6 +71,9 @@ TRIGGER_NODE_KINDS: dict[str, str] = {
     "tamtree.webhook_trigger": "webhook",
     "tamtree.schedule_trigger": "schedule",
     "tamtree.poll_trigger": "polling",
+    # Digest (D1/D8): no Schedule and no path — a release starts the run. The
+    # row is how `add_to_digest` finds the active settings for a digest name.
+    "tamtree.digest_trigger": "digest",
 }
 
 # WS5 crew topology (§17.10): a crew has no triggers — it runs its lead agent
@@ -137,12 +148,19 @@ async def register_flow_triggers(
             await _require_poll(
                 conn, workspace_id=workspace_id, node=node, settings=settings, spec=spec
             )
+        elif kind == "digest":
+            # Same discipline: unique name and the D5 caps checked before the
+            # INSERT, so the counts see only already-registered digests.
+            await _require_digest(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
         # Persist the node's credential *references* (type -> credential_id, never
         # secrets — I7) so the worker resolves auth from `triggers.config` without
         # reloading the flow definition. Only kinds that bind credentials (polling)
         # carry the key.
         config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
+        if kind == "digest":
+            # Looked up by `config->>'digest_name'`, so store it trimmed.
+            config_payload["digest_name"] = str(node.params["digest_name"]).strip()
         if node.credentials:
             config_payload["credentials"] = node.credentials
         if spec is not None:
@@ -409,6 +427,83 @@ async def _require_poll(
             "validation_error",
             "this workspace already has the maximum "
             f"{settings.max_polling_triggers_per_workspace} polling triggers",
+        )
+
+
+async def _require_digest(conn: AsyncConnection, *, workspace_id: str, node: NodeInstance) -> None:
+    """Digest activation validation: a well-formed name that no other active
+    Digest Trigger in the workspace holds (D8 — the name is how Add to Digest
+    finds it, so two would be ambiguous), the release rule within the D5
+    limits, and the workspace under its 50-digest cap (R1).
+
+    Runs before the trigger INSERT; `deregister_flow_triggers` has already
+    removed this flow's own rows, so a republish never conflicts with itself."""
+    name = node.params.get("digest_name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not DIGEST_NAME_PATTERN.match(name):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"digest trigger {node.id!r} needs a name — letters, digits, '-' and '_', "
+            "up to 64 characters",
+        )
+    quiet = _number_param(node, "quiet_seconds", kind="digest", default=DEFAULT_QUIET_SECONDS)
+    max_wait = _number_param(
+        node, "max_wait_seconds", kind="digest", default=DEFAULT_MAX_WAIT_SECONDS
+    )
+    max_items = _number_param(node, "max_items", kind="digest", default=DEFAULT_MAX_ITEMS)
+    if quiet < 1:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"digest trigger {node.id!r} quiet period must be at least 1 second",
+        )
+    if max_wait < quiet:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"digest trigger {node.id!r} 'Wait at most' must be at least the quiet period",
+        )
+    if not 1 <= max_items <= MAX_DIGEST_ITEMS or max_items != int(max_items):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"digest trigger {node.id!r} 'Release after' must be a whole number "
+            f"from 1 to {MAX_DIGEST_ITEMS}",
+        )
+    # Serialize this workspace's activations for the rest of the transaction:
+    # the uniqueness and cap counts below must not race another activation.
+    await conn.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended('digest-cap:' || :ws, 0))"),
+        {"ws": workspace_id},
+    )
+    taken = (
+        await conn.execute(
+            text(
+                "SELECT count(*) FROM triggers WHERE workspace_id = :ws AND type = 'digest'"
+                " AND config->>'digest_name' = :name"
+            ),
+            {"ws": workspace_id, "name": name},
+        )
+    ).scalar_one()
+    if int(taken):
+        raise ApiError(
+            409,
+            "conflict",
+            f"another active workflow already has a digest named {name!r} — "
+            "choose a different name",
+        )
+    count = (
+        await conn.execute(
+            text("SELECT count(*) FROM triggers WHERE workspace_id = :ws AND type = 'digest'"),
+            {"ws": workspace_id},
+        )
+    ).scalar_one()
+    if int(count) >= MAX_DIGEST_TRIGGERS_PER_WORKSPACE:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"this workspace already has the maximum {MAX_DIGEST_TRIGGERS_PER_WORKSPACE} digests",
         )
 
 

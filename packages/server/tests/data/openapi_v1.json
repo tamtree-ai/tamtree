@@ -4582,6 +4582,12 @@
             "title": "Auth Kind",
             "type": "string"
           },
+          "client_id_param": {
+            "default": "client_id",
+            "minLength": 1,
+            "title": "Client Id Param",
+            "type": "string"
+          },
           "description": {
             "title": "Description",
             "type": "string"

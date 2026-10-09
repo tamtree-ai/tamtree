@@ -24,6 +24,7 @@ class CredentialTypeSpec:
             description (str):
             display_name (str):
             type_ (str):
+            client_id_param (Union[Unset, str]):  Default: 'client_id'.
             fields (Union[Unset, list['CredentialFieldSpec']]):
             icon (Union[None, Unset, str]):
             test_url_field (Union[None, Unset, str]):
@@ -33,6 +34,7 @@ class CredentialTypeSpec:
     description: str
     display_name: str
     type_: str
+    client_id_param: Union[Unset, str] = "client_id"
     fields: Union[Unset, list["CredentialFieldSpec"]] = UNSET
     icon: Union[None, Unset, str] = UNSET
     test_url_field: Union[None, Unset, str] = UNSET
@@ -45,6 +47,8 @@ class CredentialTypeSpec:
         display_name = self.display_name
 
         type_ = self.type_
+
+        client_id_param = self.client_id_param
 
         fields: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.fields, Unset):
@@ -75,6 +79,8 @@ class CredentialTypeSpec:
                 "type": type_,
             }
         )
+        if client_id_param is not UNSET:
+            field_dict["client_id_param"] = client_id_param
         if fields is not UNSET:
             field_dict["fields"] = fields
         if icon is not UNSET:
@@ -96,6 +102,8 @@ class CredentialTypeSpec:
         display_name = d.pop("display_name")
 
         type_ = d.pop("type")
+
+        client_id_param = d.pop("client_id_param", UNSET)
 
         fields = []
         _fields = d.pop("fields", UNSET)
@@ -127,6 +135,7 @@ class CredentialTypeSpec:
             description=description,
             display_name=display_name,
             type_=type_,
+            client_id_param=client_id_param,
             fields=fields,
             icon=icon,
             test_url_field=test_url_field,

@@ -182,7 +182,10 @@ def crypto() -> EnvelopeCrypto:
 
 
 @pytest.fixture
-def registry() -> PluginRegistry:
+def registry(app_engine: AsyncEngine, crypto: EnvelopeCrypto) -> PluginRegistry:
+    # Configure before discovering: discovery registers the envelope provider,
+    # which captures the engine and crypto it is configured with at that moment.
+    configure_credentials(engine=app_engine, crypto=crypto)
     registry = PluginRegistry()
     registry.discover()
     registry.register(GROUP_CREDENTIAL_TYPES, KEYED_TYPE.type, KEYED_TYPE, plugin="keyed-test")
@@ -196,7 +199,6 @@ def app(
     registry: PluginRegistry,
     monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
-    configure_credentials(engine=app_engine, crypto=crypto)
     monkeypatch.setenv("TAMTREE_PUBLIC_URL", PUBLIC_URL)
     return create_app(
         V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4()), crypto=crypto),

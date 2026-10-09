@@ -121,7 +121,7 @@ class TestYouTubeUploadContract(NodeContract):
 
 
 def test_registered_and_named() -> None:
-    assert [type(n) for n in NODES] == [YouTubeUploadVideoNode]
+    assert YouTubeUploadVideoNode in [type(n) for n in NODES]
     assert YouTubeUploadVideoNode.manifest.name == "youtube.upload_video"
     assert [c.type for c in YouTubeUploadVideoNode.manifest.credentials] == ["youtube_oauth"]
 

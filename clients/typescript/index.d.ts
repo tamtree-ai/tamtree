@@ -2553,6 +2553,11 @@ export interface components {
         CredentialTypeSpec: {
             /** Auth Kind */
             auth_kind: string;
+            /**
+             * Client Id Param
+             * @default client_id
+             */
+            client_id_param: string;
             /** Description */
             description: string;
             /** Display Name */

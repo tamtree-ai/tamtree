@@ -10,7 +10,10 @@ rather than contracts.
 from collections.abc import Iterable
 
 from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.credential_setup import CredentialSetupStep
 from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+
+from tamtree_server.credential_setup_aws import AWS_PURPOSE_CHOICE
 
 __all__ = [
     "AWS_SIGV4_RUNTIME_KEYS",
@@ -340,14 +343,16 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
         ),
         auth_kind="api_key",
         fields=[
-            # Optional so the connection can be saved first: the role's trust
-            # policy needs the External ID, which only exists once it is saved.
-            # A connection without one is refused by its Test and by any call.
+            # Required to finish setup, not to save: it is collected by the
+            # `connect` step, after the save that generates the External ID the
+            # role's trust policy needs. Until then the connection is listed as
+            # "Finish setup", and its Test and any call refuse it.
             CredentialFieldSpec(
                 name="role_arn",
                 label="Role ARN",
                 secret=False,
-                required=False,
+                masked=True,
+                required=True,
                 placeholder="arn:aws:iam::123456789012:role/tamtree-functions",
             ),
             CredentialFieldSpec(
@@ -362,6 +367,50 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="us-east-1",
+            ),
+        ],
+        # The save is the boundary. The region is known before anything exists
+        # in AWS, so the new form asks for it, and the commands the next steps
+        # hand out already carry it; the Role ARN cannot exist until the role
+        # does, so it waits for `connect`.
+        setup=[
+            CredentialSetupStep(
+                id="region",
+                title="Region",
+                description=(
+                    "Where your Lambda functions run, or where your Bedrock models are "
+                    "called. The setup commands use it too. You can leave it empty and "
+                    "choose later."
+                ),
+                stage="create",
+                fields=["region"],
+            ),
+            CredentialSetupStep(
+                id="create-role",
+                title="Create the role in AWS",
+                description=(
+                    "Tamtree calls your Lambda functions or Bedrock models through a role "
+                    "in your account. The role trusts Tamtree only together with this "
+                    "connection's External ID."
+                ),
+                provider="aws_role",
+                choice=AWS_PURPOSE_CHOICE,
+            ),
+            CredentialSetupStep(
+                id="connect",
+                title="Connect the role",
+                description="Paste the ARN of the role you created.",
+                fields=["role_arn"],
+                provider="aws_role",
+            ),
+            CredentialSetupStep(
+                id="test",
+                title="Test the connection",
+                description=(
+                    "Tamtree assumes the role, and checks that the role refuses Tamtree "
+                    "without this connection's External ID."
+                ),
+                action="test",
             ),
         ],
     ),

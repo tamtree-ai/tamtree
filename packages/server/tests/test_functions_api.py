@@ -22,7 +22,7 @@ from tamtree_plugin_sdk import (
     ProviderLimits,
 )
 from tamtree_plugin_sdk.groups import GROUP_FUNCTION_PROVIDERS
-from tamtree_server import functions_api
+from tamtree_server import credential_setup_aws, functions_api
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
@@ -290,7 +290,7 @@ async def test_setup_is_only_for_aws_role_connections(client: httpx.AsyncClient)
 
 
 def _template() -> dict[str, Any]:
-    return yaml.safe_load(functions_api.role_template())  # type: ignore[no-any-return]
+    return yaml.safe_load(credential_setup_aws.role_template())  # type: ignore[no-any-return]
 
 
 def _conditional_policies(role: dict[str, Any]) -> dict[str, dict[str, Any]]:

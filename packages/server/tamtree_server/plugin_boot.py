@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.host import ObjectStoreHandle
 
+from tamtree_server.credential_setup import refuse_setup_misconfiguration
 from tamtree_server.credential_types import refuse_credential_type_clashes
 from tamtree_server.host_services import ServerHostServices
 from tamtree_server.settings import Settings
@@ -125,4 +126,8 @@ def build_registry(
     # D-G6: a contributed credential type that shadows a built-in stops the boot
     # rather than winning — a shadowed type stores a secret in the wrong shape.
     refuse_credential_type_clashes(registry)
+    # §7 credential setup: a step naming a provider that is missing, clashes
+    # with a built-in, or does not serve its type would only surface when a
+    # user opened that step — so it stops the boot instead.
+    refuse_setup_misconfiguration(registry)
     return registry

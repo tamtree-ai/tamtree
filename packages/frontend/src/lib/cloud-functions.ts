@@ -19,15 +19,6 @@ export interface CloudFunctionPage {
   error: string | null;
 }
 
-export interface AwsSetup {
-  external_id: string;
-  principal_arn: string | null;
-  template_url: string | null;
-  quick_create_url: string | null;
-  template_body: string;
-  cli_command: string;
-}
-
 /** Which connection types each provider accepts, in the order the step
  *  prefers them. Mirrors each provider's `credential_types`; the panel uses it
  *  to show only the connection slots the chosen provider can use. */
@@ -58,18 +49,3 @@ export function listCloudFunctions(params: {
   if (params.cursor) query.set('cursor', params.cursor);
   return api<CloudFunctionPage>(`/api/functions/list?${query.toString()}`);
 }
-
-/** What the role is for. It picks the role's name and which of the template's
- *  permissions it switches on; a connection holds one role, so one used for
- *  both needs `both`. */
-export type AwsPurpose = 'functions' | 'bedrock' | 'both';
-
-export const AWS_PURPOSES: AwsPurpose[] = ['functions', 'bedrock', 'both'];
-
-export const isAwsPurpose = (value: string | null): value is AwsPurpose =>
-  AWS_PURPOSES.includes(value as AwsPurpose);
-
-export const getAwsSetup = (credentialId: string, purpose: AwsPurpose = 'functions') =>
-  api<AwsSetup>(
-    `/api/credentials/${encodeURIComponent(credentialId)}/aws-setup?purpose=${purpose}`,
-  );

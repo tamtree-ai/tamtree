@@ -13,9 +13,14 @@ from typing import TYPE_CHECKING, Literal
 
 import httpx
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from tamtree_plugin_sdk.context import ExecutionContext, Node
+from tamtree_plugin_sdk.credential_setup import (
+    CredentialSetupProvider,
+    SetupBlock,
+    SetupContext,
+)
 from tamtree_plugin_sdk.curated import CuratedBackend, CuratedCompileError
 from tamtree_plugin_sdk.embeddings import EmbeddingProvider
 from tamtree_plugin_sdk.extensions import (
@@ -908,3 +913,59 @@ class NodeContract:
         assert isinstance(ctx.variables(), dict)
         ctx.set_variable("_contract_probe", 1)
         assert "_contract_probe" not in ctx.variables()
+
+
+class CredentialSetupProviderContract:
+    """Conformance for `tamtree.credential_setup` (§7 credential setup).
+
+    Override `make_provider()` and `make_context()`; `steps()` lists the
+    `(step_id, choice)` pairs your provider serves, and every one is rendered.
+    A `FakeSetupContext` is the usual context. `secret_values()` names values
+    that must never come back — by default none, because a provider is never
+    handed a secret; override it if your context double carries one on purpose.
+    """
+
+    def make_provider(self) -> CredentialSetupProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_context(self) -> SetupContext:
+        raise NotImplementedError("override make_context()")
+
+    def steps(self) -> list[tuple[str, str | None]]:
+        raise NotImplementedError("override steps() with the (step_id, choice) pairs you serve")
+
+    def secret_values(self) -> list[str]:
+        return []
+
+    def test_declares_name_and_credential_types(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, CredentialSetupProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert provider.credential_types, "a provider serves at least one credential type"
+        assert all(isinstance(name, str) and name for name in provider.credential_types)
+
+    async def test_every_step_renders_valid_blocks(self) -> None:
+        provider = self.make_provider()
+        adapter: TypeAdapter[list[SetupBlock]] = TypeAdapter(list[SetupBlock])
+        for step_id, choice in self.steps():
+            blocks = await provider.render(self.make_context(), step_id, choice)
+            # Round-trip through JSON, which is the only way blocks leave the host.
+            assert adapter.validate_json(adapter.dump_json(blocks)) == blocks, step_id
+
+    async def test_never_returns_a_secret(self) -> None:
+        provider = self.make_provider()
+        adapter: TypeAdapter[list[SetupBlock]] = TypeAdapter(list[SetupBlock])
+        for step_id, choice in self.steps():
+            dumped = adapter.dump_json(await provider.render(self.make_context(), step_id, choice))
+            for secret in self.secret_values():
+                assert secret.encode() not in dumped, f"{step_id}: a secret value was rendered"
+
+    async def test_an_unknown_step_renders_nothing(self) -> None:
+        provider = self.make_provider()
+        assert await provider.render(self.make_context(), "no-such-step", None) == []
+
+    async def test_rendering_is_repeatable(self) -> None:
+        provider = self.make_provider()
+        for step_id, choice in self.steps():
+            first = await provider.render(self.make_context(), step_id, choice)
+            assert await provider.render(self.make_context(), step_id, choice) == first, step_id

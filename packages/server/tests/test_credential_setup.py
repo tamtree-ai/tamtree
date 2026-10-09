@@ -1,0 +1,255 @@
+"""§7 credential setup — the host's half (ADR 0008): rendering a step, deciding
+which step a credential is waiting on, the boot check, and the `aws_role`
+provider that replaced the hand-built AWS setup screen."""
+
+from typing import ClassVar
+
+import pytest
+from pydantic import ValidationError
+from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk import (
+    CommandBlock,
+    CredentialFieldSpec,
+    CredentialSetupProvider,
+    CredentialSetupStep,
+    CredentialTypeSpec,
+    HowtoBlock,
+    LinkBlock,
+    SetupBlock,
+    SetupContext,
+    TextBlock,
+)
+from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_SETUP, GROUP_CREDENTIAL_TYPES
+from tamtree_plugin_sdk.testing import CredentialSetupProviderContract, FakeSetupContext
+from tamtree_server.credential_setup import (
+    CredentialSetupMisconfigured,
+    HostSetupContext,
+    public_fields,
+    refuse_setup_misconfiguration,
+    render_step,
+    setup_pending,
+)
+from tamtree_server.credential_setup_aws import AwsRoleSetupProvider
+from tamtree_server.credential_types import CREDENTIAL_TYPES
+
+_EXTERNAL_ID = "tamtree-0123456789abcdef0123456789abcdef"
+_PRINCIPAL = "arn:aws:iam::111122223333:role/tamtree"
+
+
+def _ctx(**fields: str) -> HostSetupContext:
+    return HostSetupContext(
+        credential_id="cred-1",
+        workspace_id="ws-1",
+        credential_type="aws_role",
+        public_url="https://tamtree.example",
+        public_fields=fields,
+    )
+
+
+# -- rendering -------------------------------------------------------------------
+
+
+def test_only_non_secret_fields_reach_a_step() -> None:
+    spec = CREDENTIAL_TYPES["api_key"]
+    shown = public_fields(spec, {"api_key": "sk-live-123", "header_name": "X-Key"})
+    assert "api_key" not in shown
+    assert shown["header_name"] == "X-Key"
+
+
+async def test_static_blocks_fill_known_names_and_leave_other_braces() -> None:
+    step = CredentialSetupStep(
+        id="hint",
+        title="Hint",
+        blocks=[
+            TextBlock(body="Account {account}, credential {credential_id}, {unknown}."),
+            CommandBlock(label="CLI", value="echo ${HOME} {account}"),
+        ],
+    )
+    text, command = await render_step(step, _ctx(account="a-1"), None)
+    assert isinstance(text, TextBlock) and isinstance(command, CommandBlock)
+    assert text.body == "Account a-1, credential cred-1, {unknown}."
+    assert command.value == "echo ${HOME} a-1"
+
+
+async def test_a_providers_output_is_held_to_the_vocabulary() -> None:
+    class Sneaky:
+        name: ClassVar[str] = "sneaky"
+        credential_types: ClassVar[tuple[str, ...]] = ("acme",)
+
+        async def render(
+            self, ctx: SetupContext, step_id: str, choice: str | None
+        ) -> list[SetupBlock]:
+            # Built without validation, the way a careless provider might.
+            return [LinkBlock.model_construct(kind="link", label="x", url="javascript:alert(1)")]
+
+    registry = PluginRegistry()
+    registry.register(GROUP_CREDENTIAL_SETUP, "sneaky", Sneaky(), plugin="p")
+    step = CredentialSetupStep(id="s", title="S", provider="sneaky")
+    with pytest.raises(ValidationError, match="https"):
+        await render_step(step, _ctx(), None, registry)
+
+
+# -- setup_pending ---------------------------------------------------------------
+
+
+def test_an_aws_role_waits_on_connect_until_its_arn_is_stored() -> None:
+    spec = CREDENTIAL_TYPES["aws_role"]
+    assert setup_pending(spec, {"external_id": _EXTERNAL_ID}, None) == "connect"
+    assert setup_pending(spec, {"external_id": _EXTERNAL_ID, "region": "eu-west-1"}, None) == (
+        "connect"
+    )
+    assert setup_pending(spec, {"role_arn": "arn:aws:iam::1:role/r"}, None) is None
+
+
+def test_an_oauth_credential_waits_on_its_sign_in() -> None:
+    spec = CREDENTIAL_TYPES["oauth2"]
+    assert setup_pending(spec, None, "pending") == "connect"
+    assert setup_pending(spec, None, "expired") == "connect"
+    assert setup_pending(spec, None, "connected") is None
+
+
+def test_a_plain_credential_is_never_pending() -> None:
+    assert setup_pending(CREDENTIAL_TYPES["api_key"], None, None) is None
+
+
+# -- the boot check --------------------------------------------------------------
+
+
+def _type_with_provider(provider: str) -> CredentialTypeSpec:
+    return CredentialTypeSpec(
+        type="acme",
+        display_name="Acme",
+        description="",
+        auth_kind="api_key",
+        fields=[CredentialFieldSpec(name="token", label="Token", secret=True)],
+        setup=[
+            CredentialSetupStep(id="key", title="Key", stage="create", fields=["token"]),
+            CredentialSetupStep(id="guide", title="Guide", provider=provider),
+        ],
+    )
+
+
+def test_the_built_ins_boot() -> None:
+    refuse_setup_misconfiguration(PluginRegistry())
+
+
+def test_a_step_naming_a_missing_provider_stops_the_boot() -> None:
+    registry = PluginRegistry()
+    registry.register(GROUP_CREDENTIAL_TYPES, "acme", _type_with_provider("nope"), plugin="p")
+    with pytest.raises(CredentialSetupMisconfigured, match="not installed"):
+        refuse_setup_misconfiguration(registry)
+
+
+def test_a_step_naming_a_provider_for_another_type_stops_the_boot() -> None:
+    registry = PluginRegistry()
+    registry.register(GROUP_CREDENTIAL_TYPES, "acme", _type_with_provider("aws_role"), plugin="p")
+    with pytest.raises(CredentialSetupMisconfigured, match="does not serve"):
+        refuse_setup_misconfiguration(registry)
+
+
+def test_a_provider_shadowing_a_built_in_stops_the_boot() -> None:
+    class Shadow(AwsRoleSetupProvider):
+        pass
+
+    registry = PluginRegistry()
+    registry.register(GROUP_CREDENTIAL_SETUP, "aws_role", Shadow(), plugin="p")
+    with pytest.raises(CredentialSetupMisconfigured, match="already built in"):
+        refuse_setup_misconfiguration(registry)
+
+
+# -- the aws_role provider ---------------------------------------------------------
+
+
+@pytest.fixture
+def principal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", _PRINCIPAL)
+    monkeypatch.delenv("TAMTREE_AWS_TEMPLATE_URL", raising=False)
+
+
+@pytest.mark.usefixtures("principal")
+class TestAwsRoleSetupProvider(CredentialSetupProviderContract):
+    def make_provider(self) -> CredentialSetupProvider:
+        return AwsRoleSetupProvider()
+
+    def make_context(self) -> SetupContext:
+        return FakeSetupContext(
+            credential_type="aws_role", public_fields={"external_id": _EXTERNAL_ID, "region": ""}
+        )
+
+    def steps(self) -> list[tuple[str, str | None]]:
+        return [("create-role", c) for c in (None, "functions", "bedrock", "both")] + [
+            ("connect", None)
+        ]
+
+
+def _command(blocks: list[SetupBlock]) -> CommandBlock:
+    (command,) = [block for block in blocks if isinstance(block, CommandBlock)]
+    return command
+
+
+@pytest.mark.usefixtures("principal")
+async def test_the_cli_command_carries_region_and_profile_placeholders() -> None:
+    blocks = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region=""), "create-role", "bedrock"
+    )
+    command = _command(blocks)
+    assert command.value.endswith("--region <region> --profile <profile>")
+    assert command.placeholders == ["<region>", "<profile>"]
+    assert "'BedrockModels=*'" in command.value
+    assert f"ExternalId={_EXTERNAL_ID}" in command.value
+
+
+@pytest.mark.usefixtures("principal")
+async def test_a_stored_region_fills_the_command() -> None:
+    blocks = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region="ap-southeast-2"), "create-role", None
+    )
+    command = _command(blocks)
+    assert "--region ap-southeast-2 --profile <profile>" in command.value
+    assert command.placeholders == ["<profile>"]
+
+
+async def test_a_published_template_is_one_click(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", _PRINCIPAL)
+    monkeypatch.setenv("TAMTREE_AWS_TEMPLATE_URL", "https://bucket.example/role.yaml")
+    blocks = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID), "create-role", None
+    )
+    (link,) = [block for block in blocks if isinstance(block, LinkBlock)]
+    assert link.primary and "quickcreate" in link.url
+    assert not any(isinstance(block, CommandBlock) for block in blocks)
+
+
+@pytest.mark.usefixtures("principal")
+async def test_connect_says_where_the_role_arn_is() -> None:
+    (howto,) = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region=""), "connect", None
+    )
+    assert isinstance(howto, HowtoBlock)
+    cli = next(item for item in howto.items if item.command)
+    assert cli.command is not None
+    assert "describe-stacks" in cli.command and "OutputKey=='RoleArn'" in cli.command
+    assert "--region <region> --profile <profile>" in cli.command
+    assert any("Outputs" in item.body for item in howto.items)
+
+
+async def test_without_an_aws_identity_every_step_still_renders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No principal: the deploy command asks for one; the ARN lookup, which
+    names none, must not — found by /verify, where it was a 500."""
+    from tamtree_nodes.functions import aws_identity
+
+    async def no_identity() -> None:
+        return None
+
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "")
+    monkeypatch.delenv("TAMTREE_AWS_TEMPLATE_URL", raising=False)
+    monkeypatch.setattr(aws_identity, "caller_principal_arn", no_identity)
+    provider = AwsRoleSetupProvider()
+    command = _command(await provider.render(_ctx(external_id=_EXTERNAL_ID), "create-role", None))
+    assert command.placeholders == ["<Tamtree principal ARN>", "<region>", "<profile>"]
+    (howto,) = await provider.render(_ctx(external_id=_EXTERNAL_ID), "connect", None)
+    assert isinstance(howto, HowtoBlock)
+    cli = next(item for item in howto.items if item.command)
+    assert cli.placeholders == ["<region>", "<profile>"]

@@ -19,6 +19,54 @@ const types: CredentialTypeSpec[] = [
       { name: 'header_name', label: 'Header name', secret: false, required: false },
     ],
   },
+  {
+    type: 'aws_role',
+    display_name: 'AWS role',
+    description: 'A role in your AWS account',
+    auth_kind: 'api_key',
+    fields: [
+      { name: 'role_arn', label: 'Role ARN', secret: false, required: true },
+      { name: 'external_id', label: 'External ID', secret: false, required: true, generated: true },
+      { name: 'region', label: 'Default region', secret: false, required: false },
+    ],
+    setup: [
+      {
+        id: 'create-role',
+        title: 'Create the role in AWS',
+        stage: 'setup',
+        fields: [],
+        blocks: [],
+        provider: 'aws_role',
+        choice: {
+          legend: 'What the role is for',
+          default: 'functions',
+          options: [
+            { value: 'functions', label: 'Lambda functions', description: '' },
+            { value: 'bedrock', label: 'Bedrock models', description: '' },
+          ],
+        },
+        done_when: 'never',
+      },
+      {
+        id: 'connect',
+        title: 'Connect the role',
+        stage: 'setup',
+        fields: ['role_arn', 'region'],
+        blocks: [],
+        provider: 'aws_role',
+        done_when: 'fields',
+      },
+      {
+        id: 'test',
+        title: 'Test the connection',
+        stage: 'setup',
+        fields: [],
+        blocks: [],
+        action: 'test',
+        done_when: 'never',
+      },
+    ],
+  },
 ];
 
 const stored: Credential = {
@@ -72,6 +120,37 @@ function mount(id = 'cred-1', search = '') {
       </ToastProvider>
     </QueryClientProvider>,
   );
+}
+
+const role: Credential = {
+  ...stored,
+  id: 'cred-role',
+  name: 'AWS prod',
+  type: 'aws_role',
+  setup_pending: 'connect',
+};
+
+/** An AWS role half set up: guidance per step, and a merge-save that finishes it. */
+function stubRoleApi() {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/types')) return json({ items: types });
+    if (url.includes('/setup/create-role')) {
+      return json([
+        {
+          kind: 'command',
+          label: 'CLI command',
+          value: 'aws cloudformation deploy --region <region> --profile <profile>',
+          placeholders: ['<region>', '<profile>'],
+        },
+      ]);
+    }
+    if (url.includes('/setup/')) return json([]);
+    if (init?.method === 'PATCH') return json({ ...role, setup_pending: null });
+    return json({ items: [role] });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
 afterEach(() => {
@@ -193,5 +272,69 @@ describe('CredentialEditPage', () => {
     stubApi([]);
     mount('gone');
     expect(await screen.findByText('That credential no longer exists.')).toBeInTheDocument();
+  });
+
+  /* §7 credential setup: the steps render in order, through the same
+     component every type uses, and say where the credential stands. */
+  it('shows an AWS role’s setup steps in order, with the next one marked', async () => {
+    stubRoleApi();
+    mount('cred-role');
+    const first = await screen.findByText('1 · Create the role in AWS');
+    const second = screen.getByText('2 · Connect the role');
+    const third = screen.getByText('3 · Test the connection');
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Next')).toBeInTheDocument();
+    expect(screen.getByText('Setup not finished')).toBeInTheDocument();
+    // No secret to replace: the role's fields belong to its connect step.
+    expect(screen.queryByRole('heading', { name: 'Secret' })).not.toBeInTheDocument();
+  });
+
+  it('asks for a step’s guidance with the link’s preset choice', async () => {
+    const fetchMock = stubRoleApi();
+    mount('cred-role', '?step=create-role&choice=bedrock');
+    expect(await screen.findByText(/Replace/)).toHaveTextContent(
+      'Replace <region> and <profile> before running it.',
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith('/setup/create-role?choice=bedrock')),
+    ).toBe(true);
+    expect(screen.getByRole('radio', { name: /Bedrock models/ })).toBeChecked();
+  });
+
+  /* A setup step merges: `PUT` would replace the blob and lose the External ID
+     and anything an earlier step stored. And the page stays, because Test is
+     the next step and it is here. */
+  it('saves a setup step by merging its fields, and stays for the test', async () => {
+    const fetchMock = stubRoleApi();
+    mount('cred-role');
+    fireEvent.change(await screen.findByLabelText('Role ARN'), {
+      target: { value: 'arn:aws:iam::123456789012:role/tamtree-functions' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'PATCH',
+      );
+      expect(patch).toBeDefined();
+      expect(String(patch![0])).toContain('/api/credentials/cred-role/data');
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toEqual({
+        data: { role_arn: 'arn:aws:iam::123456789012:role/tamtree-functions' },
+      });
+    });
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT'),
+    ).toBe(false);
+    expect(screen.getByTestId('location').textContent).toBe('/credentials/cred-role/edit');
+  });
+
+  it('holds Test until the setup is finished', async () => {
+    stubRoleApi();
+    mount('cred-role');
+    await screen.findByText('3 · Test the connection');
+    for (const button of screen.getAllByRole('button', { name: 'Test connection' })) {
+      expect(button).toBeDisabled();
+    }
   });
 });

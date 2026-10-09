@@ -16,6 +16,52 @@ export interface CredentialFieldSpec {
   generated?: boolean;
 }
 
+/**
+ * §7 credential setup (ADR 0008): what a step shows. A closed vocabulary — the
+ * page renders these and nothing else, so it never needs to know which
+ * credential type it is looking at, and a contributed provider cannot put
+ * markup on it.
+ */
+export type SetupBlock =
+  | { kind: 'text'; body: string }
+  | { kind: 'value'; label: string; value: string; copyable: boolean }
+  | { kind: 'command'; label: string; value: string; placeholders: string[]; note?: string | null }
+  | { kind: 'link'; label: string; url: string; primary: boolean }
+  | { kind: 'download'; label: string; filename: string; body: string; media_type: string }
+  | { kind: 'notice'; tone: 'info' | 'warn' | 'error'; title: string; body: string }
+  | {
+      kind: 'howto';
+      title: string;
+      items: { title: string; body: string; command?: string | null; placeholders: string[] }[];
+    };
+
+export interface SetupChoice {
+  legend: string;
+  options: { value: string; label: string; description: string }[];
+  default: string;
+}
+
+/**
+ * One step of a credential's setup. `/api/credentials/types` always sends the
+ * *effective* steps — declared, or derived for a plain type (one create step
+ * with every field, plus a sign-in step for OAuth) — so every type renders
+ * through the same code.
+ */
+export interface CredentialSetupStep {
+  id: string;
+  title: string;
+  description?: string | null;
+  /** `create` renders on the new form, before the credential exists; `setup`
+   *  after the save. */
+  stage: 'create' | 'setup';
+  fields: string[];
+  blocks: SetupBlock[];
+  provider?: string | null;
+  choice?: SetupChoice | null;
+  action?: 'authorize' | 'test' | null;
+  done_when?: 'fields' | 'authorized' | 'never' | null;
+}
+
 export interface CredentialTypeSpec {
   type: string;
   display_name: string;
@@ -24,6 +70,22 @@ export interface CredentialTypeSpec {
   auth_kind: string;
   fields: CredentialFieldSpec[];
   test_url_field?: string | null;
+  setup?: CredentialSetupStep[] | null;
+}
+
+/** The type's steps; a spec from an older server has none, and reads as one
+ *  create step with every field, which is what it would have derived. */
+export function setupSteps(spec: CredentialTypeSpec): CredentialSetupStep[] {
+  if (spec.setup && spec.setup.length > 0) return spec.setup;
+  return [
+    {
+      id: 'secret',
+      title: 'Secret',
+      stage: 'create',
+      fields: spec.fields.filter((field) => !field.generated).map((field) => field.name),
+      blocks: [],
+    },
+  ];
 }
 
 export interface Credential {
@@ -38,6 +100,9 @@ export interface Credential {
   auth_kind?: string | null;
   has_secret: boolean;
   oauth_status?: string | null;
+  /** The first setup step this credential has not done, or null when it is
+   *  ready to use. The listing shows "Finish setup" from it. */
+  setup_pending?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -83,6 +148,17 @@ export const updateCredential = (id: string, body: CredentialUpdate) =>
  */
 export const deleteCredential = (id: string, force = false) =>
   api<void>(`/api/credentials/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' });
+
+/** Merge fields into the stored data — a setup step saves only its own. */
+export const patchCredentialData = (id: string, data: Record<string, string>) =>
+  api<Credential>(`/api/credentials/${id}/data`, { method: 'PATCH', body: { data } });
+
+/** What one setup step shows for this credential, given the step's choice. */
+export const getSetupStep = (id: string, step: string, choice?: string) =>
+  api<SetupBlock[]>(
+    `/api/credentials/${encodeURIComponent(id)}/setup/${encodeURIComponent(step)}` +
+      (choice ? `?choice=${encodeURIComponent(choice)}` : ''),
+  );
 
 export const testCredential = (id: string) =>
   api<TestConnectionResult>(`/api/credentials/${id}/test`, { method: 'POST' });

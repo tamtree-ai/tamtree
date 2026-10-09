@@ -25,7 +25,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plug, Plus, SquarePen, Trash2, Zap } from 'lucide-react';
+import { ListChecks, MoreVertical, Pin, Plug, Plus, SquarePen, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -37,6 +37,7 @@ import {
   credentialTone,
   isOAuth,
   needsOAuth,
+  needsSetup,
   oauthStatusLabel,
 } from '../lib/credential-card';
 import {
@@ -263,12 +264,14 @@ export function CredentialsPage() {
     credentialActions({
       row,
       testing: test.isPending && test.variables === row.id,
-      testDisabled: test.isPending || needsOAuth(row),
+      testDisabled: test.isPending || needsSetup(row),
       removing: remove.isPending && remove.variables?.id === row.id,
       removeDisabled: remove.isPending,
       onConnect: () => window.location.assign(oauthAuthorizeUrl(row.id)),
       onTest: () => test.mutate(row.id),
       onEdit: () => navigate(`/credentials/${row.id}/edit`),
+      onFinishSetup: () =>
+        navigate(`/credentials/${row.id}/edit?step=${encodeURIComponent(row.setup_pending ?? '')}`),
       onRemove: () => setConfirming(row),
     });
 
@@ -623,6 +626,7 @@ function credentialActions({
   onConnect,
   onTest,
   onEdit,
+  onFinishSetup,
   onRemove,
 }: {
   row: Credential;
@@ -633,15 +637,25 @@ function credentialActions({
   onConnect: () => void;
   onTest: () => void;
   onEdit: () => void;
+  onFinishSetup: () => void;
   onRemove: () => void;
 }): CredentialAction[] {
   const actions: CredentialAction[] = [];
+  // OAuth's unfinished step is a sign-in, which one click can start from here;
+  // any other unfinished setup opens the step it is waiting on.
   if (needsOAuth(row)) {
     actions.push({
       key: 'connect',
       label: row.oauth_status === 'expired' ? `Reconnect ${row.name}` : `Connect ${row.name}`,
       icon: <Plug size={15} aria-hidden />,
       onSelect: onConnect,
+    });
+  } else if (row.setup_pending) {
+    actions.push({
+      key: 'finish-setup',
+      label: `Finish setting up ${row.name}`,
+      icon: <ListChecks size={15} aria-hidden />,
+      onSelect: onFinishSetup,
     });
   }
   actions.push({

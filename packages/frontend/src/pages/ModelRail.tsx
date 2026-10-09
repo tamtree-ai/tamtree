@@ -74,7 +74,7 @@ export function ModelRail({
   const role = profile.credential?.type === 'aws_role' ? profile.credential : null;
   const roleLink = role && (
     <Link
-      to={`/credentials/${role.id}/edit?purpose=bedrock`}
+      to={`/credentials/${role.id}/edit?step=create-role&choice=bedrock`}
       className="font-semibold text-brand hover:underline"
     >
       {role.name}

@@ -8,6 +8,12 @@
  * unrecoverable once saved, and an OAuth type leaves the app entirely on Save.
  * None of that belongs behind a panel that a stray click dismisses.
  *
+ * **What the form asks is the type's create steps** (§7 credential setup,
+ * ADR 0008). A plain type has one, "Secret", with every field. A type whose
+ * setup only begins at the save (an AWS role needs the External ID the save
+ * generates) has none, and asks for a name alone — its later steps are listed
+ * under "What happens next", and the save lands on the first of them.
+ *
  * **Save & connect leaves the page on purpose.** An OAuth type redirects the
  * whole window to `/api/credentials/:id/authorize`; the callback brings it back
  * to `/credentials?oauth=connected` (`oauth_api.py:_connected_redirect`). The
@@ -17,7 +23,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Lock } from 'lucide-react';
+import { KeyRound, ListChecks } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -42,15 +48,16 @@ import {
   useToast,
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
-import { isAwsPurpose } from '../lib/cloud-functions';
 import {
   createCredential,
   listCredentialTypes,
   oauthAuthorizeUrl,
   safeReturnTo,
+  setupSteps,
   type CredentialTypeSpec,
 } from '../lib/credentials';
-import { CredentialRailEmpty, CredentialSecretFields } from './CredentialFields';
+import { CredentialRailEmpty } from './CredentialFields';
+import { SetupStepSection, stepTitle } from './CredentialSetupStep';
 
 const DEFAULT_TYPE = 'api_key';
 
@@ -75,27 +82,33 @@ export function CredentialNewPage() {
     if (types.data && !spec) setType(DEFAULT_TYPE);
   }, [types.data, spec]);
 
+  const steps = spec ? setupSteps(spec) : [];
+  const createSteps = steps.filter((step) => step.stage === 'create');
+  const laterSteps = steps.filter((step) => step.stage === 'setup');
+  const asked = new Set(createSteps.flatMap((step) => step.fields));
+
   const create = useMutation({
     mutationFn: () => createCredential({ name: name.trim(), type, data }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['credentials'] });
-      if (created.auth_kind === 'oauth2') {
+      if (laterSteps[0]?.action === 'authorize') {
         window.location.assign(oauthAuthorizeUrl(created.id));
         return;
       }
       toast(`Saved “${created.name}”.`, 'success');
-      // §17.13: an AWS role connection is only half made on save — the role's
-      // trust policy needs the External ID it was just given, and the setup
-      // that hands it out is on the edit page. Go there, not to the listing,
-      // carrying what the role is for and where to return once it is set up.
-      if (created.type === 'aws_role') {
-        const onward = new URLSearchParams();
-        const purpose = searchParams.get('purpose');
-        if (isAwsPurpose(purpose)) onward.set('purpose', purpose);
+      // A credential with setup steps after the save is only half made: go
+      // to the first of them — not to `setup_pending`, which skips a
+      // guidance-only step like "Create the role in AWS" — carrying the step's
+      // choice (a model's "Create new" presets Bedrock) and where to return
+      // once it is set up.
+      const next = laterSteps[0]?.id;
+      if (next) {
+        const onward = new URLSearchParams({ step: next });
+        const choice = searchParams.get('choice') ?? searchParams.get('purpose');
+        if (choice) onward.set('choice', choice);
         const returnTo = safeReturnTo(searchParams.get('return_to'));
         if (returnTo) onward.set('return_to', returnTo);
-        const query = onward.toString();
-        navigate(`/credentials/${created.id}/edit${query ? `?${query}` : ''}`, { replace: true });
+        navigate(`/credentials/${created.id}/edit?${onward.toString()}`, { replace: true });
         return;
       }
       // `replace`, so Back from the listing does not return to a create form
@@ -109,7 +122,7 @@ export function CredentialNewPage() {
     name.trim() !== '' &&
     spec !== undefined &&
     spec.fields
-      .filter((field) => field.required && !field.generated)
+      .filter((field) => field.required && asked.has(field.name))
       .every((field) => (data[field.name] ?? '').trim() !== '');
 
   /* Typed-but-unsaved work is still work — and a half-typed API key is work
@@ -137,7 +150,7 @@ export function CredentialNewPage() {
 
   useLeaveGuard(guardLeave);
 
-  const isOAuth = spec?.auth_kind === 'oauth2';
+  const connectsNext = laterSteps[0]?.action === 'authorize';
 
   return (
     <div className={DETAIL_PAGE_FRAME}>
@@ -154,9 +167,11 @@ export function CredentialNewPage() {
             <Button disabled={!canSave || create.isPending} onClick={() => create.mutate()}>
               {create.isPending
                 ? 'Saving…'
-                : isOAuth
+                : connectsNext
                   ? 'Save & connect'
-                  : 'Save credential'}
+                  : laterSteps.length > 0
+                    ? 'Save & continue setup'
+                    : 'Save credential'}
             </Button>
           }
         />
@@ -227,31 +242,45 @@ export function CredentialNewPage() {
               </div>
             </Section>
 
-            <Section
-              density="page"
-              icon={Lock}
-              title="Secret"
-              description="The part that proves it's you. It's encrypted on the way in and never shown again — to change it later you replace it."
-              footnote={
-                isOAuth
-                  ? 'Saving sends you to sign in, then brings you back to your credentials.'
-                  : undefined
-              }
-            >
-              <div className="flex flex-col gap-4 p-5">
-                {types.isLoading && <Skeleton className="h-24 rounded" />}
-                {spec && (
-                  <CredentialSecretFields
-                    spec={spec}
-                    idPrefix="cred"
-                    values={data}
-                    onChange={(field, value) =>
-                      setData((prev) => ({ ...prev, [field]: value }))
-                    }
-                  />
-                )}
-              </div>
-            </Section>
+            {types.isLoading && <Skeleton className="h-24 rounded" />}
+            {spec &&
+              createSteps.map((step) => (
+                <SetupStepSection
+                  key={step.id}
+                  spec={spec}
+                  step={step}
+                  steps={steps}
+                  idPrefix="cred"
+                  values={data}
+                  onChange={(field, value) => setData((prev) => ({ ...prev, [field]: value }))}
+                />
+              ))}
+
+            {spec && laterSteps.length > 0 && (
+              <Section
+                density="page"
+                icon={ListChecks}
+                title="What happens next"
+                description={
+                  connectsNext
+                    ? 'Saving sends you to sign in, then brings you back to your credentials.'
+                    : 'Some of this credential can only be set up once it exists. Saving takes you to these steps, in order.'
+                }
+              >
+                <ol className="flex flex-col gap-3 p-5">
+                  {laterSteps.map((step) => (
+                    <li key={step.id} className="flex flex-col gap-0.5">
+                      <span className="text-sm font-semibold text-ink">
+                        {stepTitle(steps, step)}
+                      </span>
+                      {step.description && (
+                        <span className="text-sm text-ink-2">{step.description}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </Section>
+            )}
           </div>
 
           <div className={DETAIL_RAIL_SCROLLING}>

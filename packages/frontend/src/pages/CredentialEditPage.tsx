@@ -1,5 +1,6 @@
 /**
- * /credentials/:id/edit — renaming a credential and replacing its secret.
+ * /credentials/:id/edit — renaming a credential, replacing its secret, and
+ * finishing its setup.
  *
  * This replaces `CredentialsPage`'s second `SlidePanel`, "Rotate key", which
  * could do exactly one of the two things this page does. Rotating on a page is
@@ -13,14 +14,24 @@
  * (deleted in another tab, a stale bookmark) and gets its own empty state
  * rather than a spinner that never resolves.
  *
- * **The secret is all-or-nothing**, because the API is: `PUT` replaces the
- * whole blob and then requires every required field, so a half-filled section
- * is a 422 rather than a partial update. Leave it untouched and only the name
- * is sent.
+ * **Below Identity are the type's setup steps** (§7 credential setup, ADR
+ * 0008), in order — the same steps the new form started, so an AWS role's
+ * handshake and an OAuth sign-in render here through one component, with no
+ * branch on the type. Two kinds of step save two ways:
+ *
+ * - A **create** step's fields are the secret, and replacing it is
+ *   all-or-nothing, because the API is: `PUT` replaces the whole blob and then
+ *   requires every required field, so a half-filled section is a 422 rather
+ *   than a partial update. Leave it untouched and only the name is sent.
+ * - A **setup** step's fields merge (`PATCH …/data`), so saving an AWS role's
+ *   ARN does not wipe what an earlier step stored.
+ *
+ * One primary saves all of it. A credential with setup steps stays on this
+ * page after a save, because its next step — usually Test — is here.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Lock, Plug } from 'lucide-react';
+import { KeyRound, Plug } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 
@@ -47,35 +58,42 @@ import {
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { relativeTime } from '../lib/format';
-import { isAwsPurpose } from '../lib/cloud-functions';
 import {
   listCredentialTypes,
   listCredentials,
   oauthAuthorizeUrl,
+  patchCredentialData,
   safeReturnTo,
+  setupSteps,
   testCredential,
   updateCredential,
   withConnection,
   type Credential,
+  type CredentialSetupStep,
   type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
 import { oauthStatusLabel } from '../lib/credential-card';
-import { AwsRoleSetup } from './AwsRoleSetup';
-import { CredentialRail, CredentialSecretFields } from './CredentialFields';
+import { CredentialRail } from './CredentialFields';
+import { SetupStepSection, TestAction, stepAnchor, stepStatus } from './CredentialSetupStep';
 
 const EMPTY_DATA: Record<string, string> = {};
+
+const touched = (values: Record<string, string>) =>
+  Object.values(values).some((value) => (value ?? '').trim() !== '');
 
 export function CredentialEditPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  // Set when a model's "Create new" sent someone here: the setup opens on that
-  // purpose, and saving goes back to the model with this connection chosen.
+  // Set when another page sent someone here to finish a connection — a
+  // model's "Create new" — or by the new form's save: which step to open, the
+  // step's preset choice, and where to go back to with this credential chosen.
+  // `purpose` is the pre-steps name for `choice`, still read for old links.
   const [searchParams] = useSearchParams();
-  const purposeParam = searchParams.get('purpose');
-  const initialPurpose = isAwsPurpose(purposeParam) ? purposeParam : undefined;
+  const stepParam = searchParams.get('step');
+  const choiceParam = searchParams.get('choice') ?? searchParams.get('purpose');
   const returnTo = safeReturnTo(searchParams.get('return_to'));
 
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
@@ -88,38 +106,80 @@ export function CredentialEditPage() {
     () => types.data?.items.find((entry) => entry.type === credential?.type),
     [credential?.type, types.data?.items],
   );
+  const steps: CredentialSetupStep[] = useMemo(() => (spec ? setupSteps(spec) : []), [spec]);
+  const createFields = useMemo(
+    () => steps.filter((step) => step.stage === 'create').flatMap((step) => step.fields),
+    [steps],
+  );
+  const hasSetupSteps = steps.some((step) => step.stage === 'setup');
 
   const [name, setName] = useState<string | null>(null);
+  // The create steps' fields (the secret, replaced whole) and the setup
+  // steps' fields (merged) are kept apart because they save differently.
   const [data, setData] = useState(EMPTY_DATA);
+  const [setupData, setSetupData] = useState(EMPTY_DATA);
+  const [choices, setChoices] = useState<Record<string, string>>({});
   const [probe, setProbe] = useState<TestConnectionResult | undefined>(undefined);
 
   // The stored name is the starting value, but only once — typing must not be
   // overwritten by a refetch of the list this page reads from.
   const nameValue = name ?? credential?.name ?? '';
 
+  /** A step's choice: what was picked here, else the link's preset when it is
+   *  one of the options, else the step's default. */
+  const choiceFor = (step: CredentialSetupStep): string | undefined => {
+    if (!step.choice) return undefined;
+    const picked = choices[step.id];
+    if (picked) return picked;
+    const preset = step.choice.options.find((option) => option.value === choiceParam);
+    return preset?.value ?? step.choice.default;
+  };
+
+  // Open the step the link names, once the page has something to scroll to.
+  useEffect(() => {
+    if (!stepParam || !credential || !spec) return;
+    document.getElementById(stepAnchor(stepParam))?.scrollIntoView?.({ block: 'start' });
+  }, [stepParam, credential, spec]);
+
   const save = useMutation({
-    mutationFn: () => {
-      const secret = Object.values(data).some((value) => (value ?? '').trim() !== '');
-      return updateCredential(id, {
-        ...(nameValue.trim() !== credential?.name ? { name: nameValue.trim() } : {}),
-        ...(secret ? { data } : {}),
-      });
+    mutationFn: async () => {
+      let saved: Credential | undefined;
+      const renamedNow = nameValue.trim() !== credential?.name;
+      if (renamedNow || touched(data)) {
+        saved = await updateCredential(id, {
+          ...(renamedNow ? { name: nameValue.trim() } : {}),
+          ...(touched(data) ? { data } : {}),
+        });
+      }
+      const merged = Object.fromEntries(
+        Object.entries(setupData).filter(([, value]) => (value ?? '').trim() !== ''),
+      );
+      if (Object.keys(merged).length > 0) saved = await patchCredentialData(id, merged);
+      return saved;
     },
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: ['credentials'] });
+      void queryClient.invalidateQueries({ queryKey: ['credential-setup', id] });
+      const rotated = touched(data);
       setName(null);
       setData(EMPTY_DATA);
-      toast(
-        returnTo
-          ? `Saved. Back to where you were, with “${updated.name}” chosen.`
-          : Object.keys(data).length > 0
-            ? 'Saved — every linked server keeps its connection.'
-            : 'Saved.',
-        'success',
-      );
-      navigate(returnTo ? withConnection(returnTo, updated.id) : `/credentials?id=${updated.id}`, {
-        replace: true,
-      });
+      setSetupData(EMPTY_DATA);
+      const savedId = updated?.id ?? id;
+      if (returnTo) {
+        toast(
+          `Saved. Back to where you were, with “${updated?.name ?? nameValue}” chosen.`,
+          'success',
+        );
+        navigate(withConnection(returnTo, savedId), { replace: true });
+        return;
+      }
+      if (hasSetupSteps) {
+        // Its next step — usually Test — is on this page, so stay.
+        toast(updated?.setup_pending ? 'Saved.' : 'Saved — now test it.', 'success');
+        return;
+      }
+      toast(rotated ? 'Saved — every linked server keeps its connection.' : 'Saved.', 'success');
+      navigate(`/credentials?id=${savedId}`, { replace: true });
     },
     onError: () => toast('Couldn’t save that credential. Try again.', 'error'),
   });
@@ -131,17 +191,17 @@ export function CredentialEditPage() {
   });
 
   const renamed = credential !== undefined && nameValue.trim() !== credential.name;
-  const secretTouched = Object.values(data).some((value) => (value ?? '').trim() !== '');
+  const secretTouched = touched(data);
+  const setupTouched = touched(setupData);
+  const required = (field: string) =>
+    spec?.fields.find((entry) => entry.name === field)?.required ?? false;
   /* A part-filled secret is a 422 waiting to happen — the API replaces the blob
      and then demands every required field — so Save stays disabled until the
-     section is either complete or untouched. */
+     create steps are either complete or untouched. */
   const secretComplete =
     !secretTouched ||
-    (spec?.fields
-      .filter((field) => field.required && !field.generated)
-      .every((field) => (data[field.name] ?? '').trim() !== '') ??
-      false);
-  const dirty = !save.isSuccess && (renamed || secretTouched);
+    createFields.every((field) => !required(field) || (data[field] ?? '').trim() !== '');
+  const dirty = !save.isSuccess && (renamed || secretTouched || setupTouched);
   const canSave = dirty && nameValue.trim() !== '' && secretComplete;
 
   useEffect(() => {
@@ -205,9 +265,39 @@ export function CredentialEditPage() {
     );
   }
 
-  const isOAuth = (spec?.auth_kind ?? credential.auth_kind) === 'oauth2';
-  const needsOAuth =
-    isOAuth && (credential.oauth_status === 'pending' || credential.oauth_status === 'expired');
+  // Until its setup is finished the credential cannot work, so a test would
+  // only report what the steps already say.
+  const unfinished = Boolean(credential.setup_pending);
+
+  const stepAction = (step: CredentialSetupStep) => {
+    if (step.action === 'test') {
+      return (
+        <TestAction
+          onTest={() => test.mutate()}
+          testing={test.isPending}
+          disabled={unfinished || dirty}
+          probe={probe}
+        />
+      );
+    }
+    if (step.action === 'authorize') {
+      const reconnect =
+        credential.oauth_status === 'connected' || credential.oauth_status === 'expired';
+      return (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant={credential.oauth_status === 'connected' ? 'secondary' : 'primary'}
+            icon={<Plug className="h-4 w-4" aria-hidden />}
+            onClick={() => window.location.assign(oauthAuthorizeUrl(credential.id))}
+          >
+            {reconnect ? 'Reconnect' : 'Connect'}
+          </Button>
+          <span className="text-sm text-ink-2">{oauthStatusLabel(credential.oauth_status)}</span>
+        </div>
+      );
+    }
+    return undefined;
+  };
 
   return (
     <div className={DETAIL_PAGE_FRAME_STICKY}>
@@ -219,12 +309,18 @@ export function CredentialEditPage() {
             <MetaBar
               items={[
                 <StatusDot
-                  key="secret"
-                  tone={credential.has_secret ? 'good' : 'warn'}
-                  label={credential.has_secret ? 'Secret saved' : 'No secret'}
+                  key="state"
+                  tone={unfinished || !credential.has_secret ? 'warn' : 'good'}
+                  label={
+                    unfinished
+                      ? 'Setup not finished'
+                      : credential.has_secret
+                        ? 'Secret saved'
+                        : 'No secret'
+                  }
                 />,
                 spec?.display_name ?? credential.type,
-                ...(isOAuth ? [oauthStatusLabel(credential.oauth_status)] : []),
+                ...(credential.oauth_status ? [oauthStatusLabel(credential.oauth_status)] : []),
                 <Identifier key="id">{credential.id}</Identifier>,
                 `updated ${relativeTime(credential.updated_at)}`,
               ]}
@@ -236,22 +332,17 @@ export function CredentialEditPage() {
               {credential.name}
             </span>
           }
-          lede="Rename it, or replace the secret it signs in with."
+          lede={
+            hasSetupSteps
+              ? 'Rename it, or work through its setup below.'
+              : 'Rename it, or replace the secret it signs in with.'
+          }
           actions={
             <>
-              {needsOAuth && (
-                <Button
-                  variant="secondary"
-                  icon={<Plug className="h-4 w-4" aria-hidden />}
-                  onClick={() => window.location.assign(oauthAuthorizeUrl(credential.id))}
-                >
-                  {credential.oauth_status === 'expired' ? 'Reconnect' : 'Connect'}
-                </Button>
-              )}
               <Button
                 variant="secondary"
                 onClick={() => test.mutate()}
-                disabled={test.isPending || needsOAuth}
+                disabled={test.isPending || unfinished}
               >
                 {test.isPending ? 'Testing…' : 'Test connection'}
               </Button>
@@ -300,38 +391,56 @@ export function CredentialEditPage() {
               </div>
             </Section>
 
-            {credential.type === 'aws_role' && (
-              <AwsRoleSetup credentialId={credential.id} initialPurpose={initialPurpose} />
-            )}
-
-            <Section
-              density="page"
-              icon={Lock}
-              title="Secret"
-              description="The stored secret is never shown again, so replacing it means typing the whole thing. Leave this section empty and it stays as it is."
-              footnote="A replaced secret is a rotation, not a re-link: every MCP server and workflow already using this credential keeps working, with nothing to reconnect."
-            >
-              <div className="flex flex-col gap-4 p-5">
-                {spec ? (
-                  <CredentialSecretFields
+            {spec ? (
+              steps.map((step) =>
+                step.stage === 'create' ? (
+                  <SetupStepSection
+                    key={step.id}
                     spec={spec}
+                    step={step}
+                    steps={steps}
+                    credentialId={credential.id}
                     idPrefix="rotate"
+                    description="The stored secret is never shown again, so replacing it means typing the whole thing. Leave this section empty and it stays as it is."
+                    footnote="A replaced secret is a rotation, not a re-link: every MCP server and workflow already using this credential keeps working, with nothing to reconnect."
                     values={data}
                     onChange={(field, value) => setData((prev) => ({ ...prev, [field]: value }))}
                     errorFor={(field) =>
-                      secretTouched && field.required && (data[field.name] ?? '').trim() === ''
+                      secretTouched && required(field) && (data[field] ?? '').trim() === ''
                         ? 'Required to replace the secret.'
                         : undefined
                     }
                   />
                 ) : (
-                  <Notice tone="warn" title="This credential's type is no longer registered">
-                    Its fields can’t be shown, so the secret can’t be replaced here. The extension
-                    that contributed the type may have been removed.
-                  </Notice>
-                )}
-              </div>
-            </Section>
+                  <SetupStepSection
+                    key={step.id}
+                    spec={spec}
+                    step={step}
+                    steps={steps}
+                    status={stepStatus(steps, step, credential.setup_pending)}
+                    credentialId={credential.id}
+                    idPrefix={`setup-${step.id}`}
+                    choice={choiceFor(step)}
+                    onChoice={(value) => setChoices((prev) => ({ ...prev, [step.id]: value }))}
+                    values={setupData}
+                    onChange={(field, value) =>
+                      setSetupData((prev) => ({ ...prev, [field]: value }))
+                    }
+                    hintFor={() =>
+                      stepStatus(steps, step, credential.setup_pending) === 'done'
+                        ? 'Saved. Type a new value to replace it.'
+                        : undefined
+                    }
+                    action={stepAction(step)}
+                  />
+                ),
+              )
+            ) : (
+              <Notice tone="warn" title="This credential's type is no longer registered">
+                Its fields can’t be shown, so the secret can’t be replaced here. The extension
+                that contributed the type may have been removed.
+              </Notice>
+            )}
           </div>
 
           <div className={DETAIL_RAIL_SCROLLING}>
@@ -354,6 +463,7 @@ export function CredentialEditPage() {
             onClick={() => {
               setName(null);
               setData(EMPTY_DATA);
+              setSetupData(EMPTY_DATA);
             }}
           >
             Discard

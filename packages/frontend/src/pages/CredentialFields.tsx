@@ -38,12 +38,15 @@ export function CredentialSecretFields({
    *  replacement has left blank. Create has nothing to say until Save, which
    *  is disabled until the same rows are filled. */
   errorFor,
+  hintFor,
 }: {
   spec: CredentialTypeSpec;
   idPrefix: string;
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
   errorFor?: (field: CredentialFieldSpec) => string | undefined;
+  /** Per-row hint — a setup step says a stored value is already there. */
+  hintFor?: (field: CredentialFieldSpec) => string | undefined;
 }) {
   return (
     <>
@@ -52,6 +55,7 @@ export function CredentialSecretFields({
           key={field.name}
           htmlFor={`${idPrefix}-${field.name}`}
           label={field.label}
+          hint={hintFor?.(field)}
           error={errorFor?.(field)}
         >
           {(control) => (

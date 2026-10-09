@@ -25,6 +25,40 @@ const types: CredentialTypeSpec[] = [
       { name: 'client_id', label: 'Client ID', secret: false, required: true },
       { name: 'client_secret', label: 'Client secret', secret: true, required: true },
     ],
+    setup: [
+      {
+        id: 'secret',
+        title: 'Secret',
+        stage: 'create',
+        fields: ['client_id', 'client_secret'],
+        blocks: [],
+      },
+      { id: 'connect', title: 'Connect your account', stage: 'setup', fields: [], blocks: [], action: 'authorize' },
+    ],
+  },
+  /* A type whose setup only begins at the save: nothing to ask beyond a name. */
+  {
+    type: 'aws_role',
+    display_name: 'AWS role',
+    description: 'A role in your AWS account',
+    auth_kind: 'api_key',
+    fields: [
+      { name: 'role_arn', label: 'Role ARN', secret: false, required: true },
+      { name: 'external_id', label: 'External ID', secret: false, required: true, generated: true },
+    ],
+    setup: [
+      {
+        id: 'create-role',
+        title: 'Create the role in AWS',
+        description: 'A role in your account that trusts Tamtree.',
+        stage: 'setup',
+        fields: [],
+        blocks: [],
+        provider: 'aws_role',
+      },
+      { id: 'connect', title: 'Connect the role', stage: 'setup', fields: ['role_arn'], blocks: [] },
+      { id: 'test', title: 'Test the connection', stage: 'setup', fields: [], blocks: [], action: 'test' },
+    ],
   },
 ];
 
@@ -112,42 +146,54 @@ describe('CredentialNewPage', () => {
     expect(save).toBeEnabled();
   });
 
-  /* §17.13: an AWS role connection is half made on save — its External ID only
-     exists now, and the role setup that hands it out is on the edit page. The
-     branch reads the saved credential's type, so the reply is what is stubbed. */
-  it('lands an AWS role connection on its edit page, where the role setup is', async () => {
-    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
-    mount();
-    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
-    await waitFor(() =>
-      expect(screen.getByTestId('location')).toHaveTextContent('/credentials/cred-role/edit'),
-    );
+  /* §7 credential setup: an AWS role's setup only begins at the save, which
+     generates the External ID its trust policy needs. So the form asks for a
+     name, says what comes next, and the save lands on the first step. */
+  it('asks a type whose setup follows the save for a name only', async () => {
+    stubApi();
+    mount('/credentials/new?type=aws_role');
+    const save = await screen.findByRole('button', { name: 'Save & continue setup' });
+    expect(screen.queryByLabelText('Role ARN')).not.toBeInTheDocument();
+    expect(screen.getByText('What happens next')).toBeInTheDocument();
+    expect(screen.getByText('1 · Create the role in AWS')).toBeInTheDocument();
+    expect(screen.getByText('3 · Test the connection')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'AWS' } });
+    expect(save).toBeEnabled();
   });
 
-  it('carries what the role is for and where to return on to the setup', async () => {
-    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
-    mount('/credentials/new?type=api_key&purpose=bedrock&return_to=%2Fmodels%2Fnew');
+  it('lands on the first setup step, carrying the choice and where to return', async () => {
+    stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role', setup_pending: 'connect' }, 201));
+    mount('/credentials/new?type=aws_role&choice=bedrock&return_to=%2Fmodels%2Fnew');
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & continue setup' }));
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent(
-        '/credentials/cred-role/edit?purpose=bedrock&return_to=%2Fmodels%2Fnew',
+        '/credentials/cred-role/edit?step=create-role&choice=bedrock&return_to=%2Fmodels%2Fnew',
       ),
     );
   });
 
-  it('drops a return_to that leaves the app, and an unknown purpose', async () => {
+  it('reads an old link’s purpose as the choice, and drops a return_to that leaves the app', async () => {
     stubApi(() => json({ ...created, id: 'cred-role', type: 'aws_role' }, 201));
-    mount('/credentials/new?type=api_key&purpose=s3&return_to=%2F%2Fevil.example');
+    mount('/credentials/new?type=aws_role&purpose=bedrock&return_to=%2F%2Fevil.example');
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'AWS' } });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save & continue setup' }));
     await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toBe('/credentials/cred-role/edit'),
+      expect(screen.getByTestId('location').textContent).toBe(
+        '/credentials/cred-role/edit?step=create-role&choice=bedrock',
+      ),
     );
+  });
+
+  it('names the save after a sign-in when that is the next step', async () => {
+    stubApi();
+    mount('/credentials/new?type=oauth2');
+    expect(await screen.findByRole('button', { name: 'Save & connect' })).toBeDisabled();
+    expect(screen.getByLabelText('Client ID')).toBeInTheDocument();
+    expect(
+      screen.getByText('Saving sends you to sign in, then brings you back to your credentials.'),
+    ).toBeInTheDocument();
   });
 
   it('posts the credential and lands back on the listing, highlighting the new row', async () => {

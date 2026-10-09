@@ -146,17 +146,63 @@
   .md-header .md-search__icon { color: var(--tt-ink-3); }
 }
 
-/* Sidebar: ink hover (not orange), brand for the page you're on, and section
-   headings as the Meridian micro-label. */
+/* Sidebar: ink hover (not orange), brand for the page you're on. */
 .md-nav__link[href]:is(:hover, :focus) { color: var(--tt-ink); }
 .md-nav__link--active,
 .md-nav__link--active:is(:hover, :focus) { color: var(--tt-brand-ink); font-weight: 600; }
-.md-nav--primary .md-nav__item--section > .md-nav__link {
-  font-size: 0.55rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--tt-ink-3);
+
+/* Desktop sidebar as one collapsible tree, the way AWS docs lay theirs out:
+   the tab's name as a title over a hairline, then a tree that is closed
+   except along the path to this page, with a triangle hanging to the left
+   of each section so every label in a level starts on the same line.
+   Without navigation.sections in mkdocs.yml, only the tab itself renders as
+   a section. Phones keep Material's drawer. The [dir=ltr] prefixes are there
+   to outrank Material's own [dir=ltr] offsets; the site is LTR only. */
+@media screen and (min-width: 76.25em) {
+  .md-sidebar--primary .md-sidebar__scrollwrap { border-right: 1px solid var(--tt-line); }
+
+  .md-nav--primary .md-nav__item--section > .md-nav__link {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--tt-ink);
+    padding-bottom: 0.6rem;
+    margin-bottom: 0.3rem;
+    border-bottom: 1px solid var(--tt-line);
+  }
+  .md-nav--primary .md-nav__item--section > .md-nav__link[for] { color: var(--tt-ink); }  /* a tab with no index page */
+  .md-nav--primary .md-nav__item--section > .md-nav__link a { color: inherit; }
+
+  /* Every level's labels sit 0.9rem in from the level above; a section's
+     triangle (0.5rem wide) hangs in that gutter, so the first level's
+     triangles line up under the title. The first level adds back the
+     -0.6rem Material pulls the lifted tab's tree left by. */
+  [dir=ltr] .md-nav--primary .md-nav__item--section .md-nav__list { padding-left: 0.9rem; }
+  [dir=ltr] .md-nav--primary .md-nav__item--section > .md-nav > .md-nav__list { padding-left: 1.5rem; }
+  .md-nav--primary .md-nav__item--nested:not(.md-nav__item--section) > .md-nav__link {
+    gap: 0;
+    color: var(--tt-ink-2);
+  }
+  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link,
+  [dir=ltr] .md-nav--primary label.md-nav__link > .md-nav__icon {
+    order: -1;
+    flex: none;
+    margin: 0 0.4rem 0 -0.9rem;
+  }
+  [dir=ltr] .md-nav--primary .md-nav__container > label.md-nav__link > .md-nav__icon { margin: 0; }
+  .md-nav--primary .md-nav__item--nested .md-nav__icon {
+    width: 0.5rem;
+    height: 0.8rem;
+    margin-top: 0.1rem;
+    border-radius: 0;
+    color: var(--tt-ink-3);
+  }
+  .md-nav--primary .md-nav__item--nested .md-nav__icon:hover { background-color: transparent; color: var(--tt-ink); }
+  .md-nav--primary .md-nav__item--nested .md-nav__icon::after {
+    -webkit-mask-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 16"><path d="M2 3v10l7-5z"/></svg>');
+    mask-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 16"><path d="M2 3v10l7-5z"/></svg>');
+    border-radius: 0;
+    vertical-align: top;
+  }
 }
 
 .md-footer,

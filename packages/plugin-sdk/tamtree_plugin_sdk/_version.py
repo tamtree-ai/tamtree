@@ -631,6 +631,8 @@ from typing import Final
 # `CredentialOut` gains an optional `setup_pending`, and two routes are added:
 # `GET /credentials/{id}/setup/{step}`, `PATCH /credentials/{id}/data` and
 # `GET /credentials/{id}/fields` (what is stored, never a secret). And
-# `CredentialFieldSpec.masked`: a non-secret field shown masked once saved. No
+# `CredentialFieldSpec.masked`: a non-secret field shown masked once saved. And
+# `SetupChoice.field`: the credential field a step's choice is stored in, so
+# the step opens on what was last chosen; unset, a choice is not stored. No
 # path or field changed meaning, so `^2.0` pins load unchanged.
 CONTRACTS_VERSION: Final = "2.3.0"

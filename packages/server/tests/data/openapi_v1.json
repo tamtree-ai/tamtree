@@ -15166,11 +15166,22 @@
       },
       "SetupChoice": {
         "additionalProperties": false,
-        "description": "A question a step asks before its guidance can be computed \u2014 an AWS role's\npurpose. The chosen value goes to the provider; it is not stored.",
+        "description": "A question a step asks before its guidance can be computed \u2014 an AWS role's\npurpose. The chosen value goes to the provider.\n\nWith `field`, the choice is also stored in that credential field, and the\nstep opens on what was last chosen. The field is one of the spec's own: not\nsecret, generated or required, and in no step's `fields` \u2014 the choice is\nhow it is collected. Without `field`, a choice lasts as long as the page.",
         "properties": {
           "default": {
             "title": "Default",
             "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
           },
           "legend": {
             "title": "Legend",

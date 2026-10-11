@@ -8,11 +8,13 @@ the External ID and principal to trust, a one-click CloudFormation link when a
 template is published, otherwise the template and a CLI command — and, for the
 step that asks for the ARN, the ways to find it.
 
-One template serves Lambda functions, Bedrock models or both; the step's
-`choice` (the role's purpose) picks which permissions the stack switches on and
-what the role is called. A connection holds one role ARN, so a connection used
-for both needs "Both" — not the two single-purpose stacks, whose second role
-could never be pasted in.
+The step's `choice` (the role's purpose) picks the template, the stack and the
+role's name. Lambda functions, Bedrock models and both each have a template of
+their own, holding that purpose's permissions and nothing else: whoever reviews
+a Bedrock role before creating it should not read past Lambda statements that
+are switched off. A connection holds one role ARN, so a connection used for
+both needs "Both" — not the two single-purpose stacks, whose second role could
+never be pasted in.
 
 `/api/credentials/{id}/aws-setup` and `/api/functions/aws/setup` predate setup
 steps and stay, answering from the same `aws_role_setup` facts.
@@ -21,7 +23,7 @@ steps and stay, answering from the same `aws_role_setup` facts.
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import ClassVar, Literal, get_args
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from tamtree_plugin_sdk.credential_setup import (
     CommandBlock,
@@ -51,22 +53,39 @@ __all__ = [
 
 AwsPurpose = Literal["functions", "bedrock", "both"]
 
-# The template parameters each purpose switches away from their defaults. The
-# defaults are the Cloud Functions role, so `functions` needs none.
+# Each purpose's template, as shipped in `assets/aws` and as an operator
+# publishes it for quick-create.
+_PURPOSE_TEMPLATE: dict[str, str] = {
+    "functions": "tamtree-lambda-role.yaml",
+    "bedrock": "tamtree-bedrock-role.yaml",
+    "both": "tamtree-lambda-bedrock-role.yaml",
+}
+# The parameters a purpose's command names beyond the three every role has.
+# `BedrockModels` is spelled out although `*` is its default: it is the one a
+# user narrows, and `aws cloudformation deploy` keeps a stack's previous value
+# for anything the command leaves unsaid.
 _PURPOSE_PARAMS: dict[str, dict[str, str]] = {
     "functions": {},
-    "bedrock": {"BedrockModels": "*", "LambdaFunctions": "false"},
+    "bedrock": {"BedrockModels": "*"},
     "both": {"BedrockModels": "*"},
 }
-# A connection holds one role ARN, so `both` is one role. It keeps the Cloud
-# Functions name: a connection that already has that stack updates it in place
-# (`aws cloudformation deploy` on the same stack name) instead of gaining a
-# second role it cannot use.
-_PURPOSE_ROLE_NAME = {"functions": "functions", "bedrock": "bedrock", "both": "functions"}
+# A connection holds one role ARN, so `both` is one role, with a name of its
+# own that says what it is for. The name still starts `tamtree-functions-`, so
+# an operator's AssumeRole policy written for the Lambda role's prefix matches
+# it. It is a different stack from a connection's Lambda one: that role is not
+# changed, and the new role's ARN replaces it on the connection.
+_PURPOSE_ROLE_NAME = {
+    "functions": "functions",
+    "bedrock": "bedrock",
+    "both": "functions-bedrock",
+}
 
 AWS_PURPOSE_CHOICE = SetupChoice(
     legend="What the role is for",
     default="functions",
+    # Stored, so the connection's page keeps naming the template and the stack
+    # of the role that was actually made.
+    field="purpose",
     options=[
         SetupChoiceOption(
             value="functions",
@@ -85,8 +104,8 @@ AWS_PURPOSE_CHOICE = SetupChoice(
             value="both",
             label="Both",
             description=(
-                "One role for both. If this connection already has its Lambda stack, "
-                "deploying this updates it."
+                "One role for both. It is a new role with its own stack: paste its ARN "
+                "in step 2, in place of any role this connection had."
             ),
         ),
     ],
@@ -97,18 +116,34 @@ AWS_PURPOSE_CHOICE = SetupChoice(
 # the user's machine's business, so it is always a placeholder.
 _REGION = "<region>"
 _PROFILE = "<profile>"
-_TEMPLATE_FILE = "tamtree-lambda-role.yaml"
 
 
-def role_template() -> str:
-    """The CloudFormation template for an `aws_role` connection, as shipped."""
-    return (files("tamtree_server") / "assets" / "aws" / _TEMPLATE_FILE).read_text()
+def role_template(purpose: AwsPurpose = "functions") -> str:
+    """The CloudFormation template for an `aws_role` connection's purpose, as
+    shipped."""
+    return (files("tamtree_server") / "assets" / "aws" / _PURPOSE_TEMPLATE[purpose]).read_text()
+
+
+def _published_template(url: str, purpose: AwsPurpose) -> str:
+    """Where a purpose's template is published. `TAMTREE_AWS_TEMPLATE_URL` is
+    the Lambda functions template's URL, used as given; the other two are
+    published beside it under their own file names."""
+    if purpose == "functions":
+        return url
+    parts = urlsplit(url)
+    folder = parts.path.rpartition("/")[0]
+    return urlunsplit(
+        (parts.scheme, parts.netloc, f"{folder}/{_PURPOSE_TEMPLATE[purpose]}", "", "")
+    )
 
 
 @dataclass(frozen=True)
 class AwsRoleSetup:
     """Everything the AWS half of a role connection needs, for one purpose."""
 
+    purpose: AwsPurpose
+    #: The name the purpose's template is downloaded and deployed under.
+    template_file: str
     external_id: str
     principal_arn: str | None
     template_url: str | None
@@ -138,6 +173,9 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
 
         principal = await caller_principal_arn()
     template_url = settings.aws_template_url.strip() or None
+    if template_url:
+        template_url = _published_template(template_url, purpose)
+    template_file = _PURPOSE_TEMPLATE[purpose]
     # One role and one stack per connection and purpose, named rather than
     # stack-derived: an operator's AssumeRole policy is usually scoped to a
     # `tamtree-*` name prefix, and each connection's role trusts a different
@@ -161,6 +199,8 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
     if principal is None:
         placeholders = ("<Tamtree principal ARN>", *target_placeholders)
     return AwsRoleSetup(
+        purpose=purpose,
+        template_file=template_file,
         external_id=external_id,
         principal_arn=principal,
         template_url=template_url,
@@ -168,7 +208,7 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
         stack_name=name,
         cli_command=(
             f"aws cloudformation deploy --stack-name {name} "
-            f"--template-file {_TEMPLATE_FILE} --capabilities CAPABILITY_NAMED_IAM "
+            f"--template-file {template_file} --capabilities CAPABILITY_NAMED_IAM "
             f"--parameter-overrides TamtreePrincipalArn={principal or '<Tamtree principal ARN>'} "
             f"ExternalId={external_id} RoleName={name}{overrides} {target}"
         ),
@@ -182,8 +222,12 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
     )
 
 
-def _purpose(choice: str | None) -> AwsPurpose:
-    return choice if choice in get_args(AwsPurpose) else AWS_PURPOSE_CHOICE.default  # type: ignore[return-value]
+def _purpose(choice: str | None, stored: str | None = None) -> AwsPurpose:
+    """The purpose asked for, else the connection's stored one, else the default."""
+    for value in (choice, stored):
+        if value in get_args(AwsPurpose):
+            return value  # type: ignore[return-value]
+    return AWS_PURPOSE_CHOICE.default  # type: ignore[return-value]
 
 
 class AwsRoleSetupProvider:
@@ -197,7 +241,10 @@ class AwsRoleSetupProvider:
     async def render(self, ctx: SetupContext, step_id: str, choice: str | None) -> list[SetupBlock]:
         if step_id not in ("create-role", "connect"):
             return []
-        setup = await aws_role_setup(dict(ctx.public_fields), _purpose(choice))
+        fields = dict(ctx.public_fields)
+        # `connect` asks nothing itself: without a choice handed to it, it
+        # follows what `create-role` stored.
+        setup = await aws_role_setup(fields, _purpose(choice, fields.get("purpose")))
         if step_id == "create-role":
             return self._create_role(setup)
         return self._connect(setup)
@@ -237,13 +284,13 @@ class AwsRoleSetupProvider:
                 body=(
                     "Deploy the template with the AWS CLI, or upload it in the "
                     "CloudFormation console. Run the command from the folder you saved "
-                    f"`{_TEMPLATE_FILE}` to."
+                    f"`{setup.template_file}` to."
                 )
             ),
             DownloadBlock(
                 label="Download template",
-                filename=_TEMPLATE_FILE,
-                body=role_template(),
+                filename=setup.template_file,
+                body=role_template(setup.purpose),
                 media_type="application/x-yaml",
             ),
             CommandBlock(

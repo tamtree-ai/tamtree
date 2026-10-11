@@ -104,6 +104,23 @@ class CredentialTypeSpec(BaseModel):
         collectable = {field.name for field in self.fields if not field.generated}
         generated = {field.name for field in self.fields if field.generated}
         placed: list[str] = [name for step in self.setup for name in step.fields]
+        # A field that stores a step's choice is collected by that choice.
+        by_name = {field.name: field for field in self.fields}
+        for step in self.setup:
+            if step.choice is None or step.choice.field is None:
+                continue
+            chosen = by_name.get(step.choice.field)
+            if chosen is None:
+                raise ValueError(
+                    f"{self.type}: step {step.id!r} stores its choice in unknown field "
+                    f"{step.choice.field!r}"
+                )
+            if chosen.secret or chosen.generated or chosen.required:
+                raise ValueError(
+                    f"{self.type}: field {chosen.name!r} stores a setup choice, so it is "
+                    "not secret, generated or required"
+                )
+            placed.append(chosen.name)
         for name in placed:
             if name in generated:
                 raise ValueError(f"{self.type}: field {name!r} is generated; no step collects it")

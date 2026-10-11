@@ -212,9 +212,11 @@ class Settings(BaseSettings):
     # path. Pin it for a role with an IAM path (STS's answer drops the path) and
     # on hosted Tamtree, so the published value never drifts.
     aws_principal_arn: str = Field(default="", validation_alias="TAMTREE_AWS_PRINCIPAL_ARN")
-    # Where the role template is published for CloudFormation quick-create,
-    # which only accepts an S3 URL. Blank: the setup screen hands out the
-    # template body and a CLI command instead of a one-click link.
+    # Where the Lambda functions role template (`tamtree-lambda-role.yaml`) is
+    # published for CloudFormation quick-create, which only accepts an S3 URL.
+    # The Bedrock and the combined templates are read from the same folder,
+    # under their own names. Blank: the setup screen hands out the template
+    # body and a CLI command instead of a one-click link.
     aws_template_url: str = Field(default="", validation_alias="TAMTREE_AWS_TEMPLATE_URL")
     # CP-PR1 finding 1: which git hosts may receive a *stored* credential on a
     # private-skill import. The repository URL is editor-supplied and `git clone`

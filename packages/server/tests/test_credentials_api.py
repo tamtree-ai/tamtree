@@ -409,6 +409,7 @@ async def test_a_setup_step_renders_from_the_stored_fields(
     (command,) = [b for b in role.json() if b["kind"] == "command"]
     assert "--region eu-west-1 --profile <profile>" in command["value"]
     assert "'BedrockModels=*'" in command["value"]
+    assert "--stack-name tamtree-bedrock-" in command["value"]
     # An unknown choice falls back to the step's default, the Lambda role.
     fallback = await client.get(f"{base}/create-role", params={"choice": "everything"})
     (default,) = [b for b in fallback.json() if b["kind"] == "command"]
@@ -417,10 +418,65 @@ async def test_a_setup_step_renders_from_the_stored_fields(
     connect = await client.get(f"{base}/connect")
     (howto,) = connect.json()
     assert howto["kind"] == "howto"
-    assert "describe-stacks" in str(howto)
+    assert "describe-stacks --stack-name tamtree-functions-" in str(howto)
+    # `connect` has no choice of its own; it is sent the one `create-role` made.
+    connect = await client.get(f"{base}/connect", params={"choice": "bedrock"})
+    assert "describe-stacks --stack-name tamtree-bedrock-" in str(connect.json())
 
     assert (await client.get(f"{base}/nope")).status_code == 404
     assert (await client.get(f"{base}/test")).json() == []
+
+
+async def test_a_roles_purpose_is_stored_and_the_steps_open_on_it(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The choice is the connection's, not the page's: someone who made a
+    Bedrock role and comes back is not shown the Lambda template."""
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree")
+    monkeypatch.delenv("TAMTREE_AWS_TEMPLATE_URL", raising=False)
+    client, _ = api
+    created = await _create(client, "AWS", type="aws_role", data={"region": "eu-west-1"})
+    base = f"/api/credentials/{created['id']}"
+
+    async def purpose() -> dict[str, object]:
+        fields = (await client.get(f"{base}/fields")).json()
+        return next(field for field in fields if field["name"] == "purpose")
+
+    assert await purpose() == {"name": "purpose", "stored": False, "preview": None}
+    refused = await client.patch(
+        f"{base}/data", json={"data": {"purpose": "everything"}}, headers=CSRF
+    )
+    assert refused.status_code == 422 and "must be one of" in refused.text
+
+    saved = await client.patch(f"{base}/data", json={"data": {"purpose": "bedrock"}}, headers=CSRF)
+    assert saved.status_code == 200, saved.text
+    # Stored beside the region, which it did not replace — and it finishes nothing.
+    assert await purpose() == {"name": "purpose", "stored": True, "preview": "bedrock"}
+    assert saved.json()["setup_pending"] == "connect"
+
+    # With no choice sent, both steps follow what is stored.
+    role = (await client.get(f"{base}/setup/create-role")).json()
+    (command,) = [b for b in role if b["kind"] == "command"]
+    assert "--stack-name tamtree-bedrock-" in command["value"]
+    assert "--template-file tamtree-bedrock-role.yaml " in command["value"]
+    assert "--region eu-west-1 " in command["value"]
+    connect = (await client.get(f"{base}/setup/connect")).json()
+    assert "describe-stacks --stack-name tamtree-bedrock-" in str(connect)
+    # A choice that is sent still wins: the page is ahead of the save.
+    both = (await client.get(f"{base}/setup/create-role", params={"choice": "both"})).json()
+    assert "--stack-name tamtree-functions-bedrock-" in str(both)
+
+
+async def test_a_purpose_tamtree_does_not_offer_is_refused_on_create(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    response = await client.post(
+        "/api/credentials",
+        json={"name": "AWS", "type": "aws_role", "data": {"purpose": "everything"}},
+        headers=CSRF,
+    )
+    assert response.status_code == 422 and "must be one of" in response.text
 
 
 async def test_a_plain_credentials_setup_shows_no_secret(

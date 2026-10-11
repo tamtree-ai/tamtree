@@ -92,7 +92,7 @@ export function CredentialEditPage() {
   // model's "Create new" — or by the new form's save: which step to open, the
   // step's preset choice, and where to go back to with this credential chosen.
   // `purpose` is the pre-steps name for `choice`, still read for old links.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const stepParam = searchParams.get('step');
   const choiceParam = searchParams.get('choice') ?? searchParams.get('purpose');
   const returnTo = safeReturnTo(searchParams.get('return_to'));
@@ -148,14 +148,67 @@ export function CredentialEditPage() {
     }),
   );
 
-  /** A step's choice: what was picked here, else the link's preset when it is
-   *  one of the options, else the step's default. */
+  /** A step's choice: what was picked here, else the link's preset, else what
+   *  the credential has stored, else the step's default — each only when it is
+   *  one of the options. A provider step that asks nothing itself follows the
+   *  nearest earlier step of the same provider that does, so an AWS role's
+   *  "where to find the ARN" names the stack that the purpose picked in step 1
+   *  creates. */
   const choiceFor = (step: CredentialSetupStep): string | undefined => {
-    if (!step.choice) return undefined;
-    const picked = choices[step.id];
-    if (picked) return picked;
-    const preset = step.choice.options.find((option) => option.value === choiceParam);
-    return preset?.value ?? step.choice.default;
+    const asking = step.choice
+      ? step
+      : steps
+          .slice(0, steps.indexOf(step))
+          .reverse()
+          .find((earlier) => earlier.choice && step.provider && earlier.provider === step.provider);
+    if (!asking?.choice) return undefined;
+    const { options, field } = asking.choice;
+    const offered = (value?: string | null) =>
+      options.find((option) => option.value === value)?.value;
+    return (
+      offered(choices[asking.id]) ??
+      offered(choiceParam) ??
+      offered(field ? stored[field]?.preview : undefined) ??
+      asking.choice.default
+    );
+  };
+  /** The choices somebody made — picked here, or preset by the link that led
+   *  here — that are stored in a field and not stored yet. They ride along
+   *  with a save: following a model's "Create new" and pasting the ARN records
+   *  Bedrock without the radio ever being touched. A step still on its default
+   *  records nothing; nobody chose it. */
+  const unsavedChoices = (): Record<string, string> =>
+    Object.fromEntries(
+      steps.flatMap((step) => {
+        const field = step.choice?.field;
+        const made = step.choice?.options.find(
+          (option) => option.value === (choices[step.id] ?? choiceParam),
+        )?.value;
+        return field && made && made !== stored[field]?.preview ? [[field, made]] : [];
+      }),
+    );
+
+  /* Picking is saving, for a choice with a field: nothing else on the step is
+     typed, so there is no Save to wait for. One write at a time (`scope`), so
+     two quick picks land in the order they were made. The link's preset has
+     had its say once something is picked, and leaves the URL so a reload shows
+     the pick. */
+  const storeChoice = useMutation({
+    scope: { id: `credential-choice-${id}` },
+    mutationFn: (change: Record<string, string>) => patchCredentialData(id, change),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['credential-fields', id] }),
+    onError: () => toast('Couldn’t save that choice. It is saved with your next change.', 'error'),
+  });
+  const pickChoice = (step: CredentialSetupStep, value: string) => {
+    setChoices((prev) => ({ ...prev, [step.id]: value }));
+    if (searchParams.has('choice') || searchParams.has('purpose')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('choice');
+      next.delete('purpose');
+      setSearchParams(next, { replace: true });
+    }
+    const field = step.choice?.field;
+    if (field) storeChoice.mutate({ [field]: value });
   };
 
   // Open the step the link names, once the page has something to scroll to.
@@ -169,7 +222,9 @@ export function CredentialEditPage() {
       let saved: Credential | undefined;
       const renamedNow = nameValue.trim() !== credential?.name;
       if (renamedNow) saved = await updateCredential(id, { name: nameValue.trim() });
-      if (Object.keys(changes).length > 0) saved = await patchCredentialData(id, changes);
+      if (Object.keys(changes).length > 0) {
+        saved = await patchCredentialData(id, { ...unsavedChoices(), ...changes });
+      }
       return saved;
     },
     onSuccess: (updated) => {
@@ -432,7 +487,7 @@ export function CredentialEditPage() {
                         : undefined
                     }
                     choice={choiceFor(step)}
-                    onChoice={(value) => setChoices((prev) => ({ ...prev, [step.id]: value }))}
+                    onChoice={(value) => pickChoice(step, value)}
                     values={edits}
                     onChange={(field, value) => setEdits((prev) => ({ ...prev, [field]: value }))}
                     errorFor={(field) =>

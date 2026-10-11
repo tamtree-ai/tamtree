@@ -105,11 +105,14 @@ test.describe('credential setup steps', () => {
     await shot(page, '2-step-1-functions');
     await page.getByRole('radio', { name: /Bedrock models/ }).click();
     await expect(cli).toContainText("'BedrockModels=*'");
+    await expect(cli).toContainText('--template-file tamtree-bedrock-role.yaml ');
     await shot(page, '3-step-1-bedrock');
 
-    // (4) Step 2 says where the Role ARN is.
+    // (4) Step 2 says where the Role ARN is: in the stack step 1's choice made.
     await expect(page.getByText('Where to find the Role ARN')).toBeVisible();
-    await expect(page.getByText(/aws cloudformation describe-stacks/)).toBeVisible();
+    await expect(page.getByText(/aws cloudformation describe-stacks/)).toContainText(
+      /--stack-name tamtree-bedrock-[0-9a-f]{8} /,
+    );
 
     // (6, before) The listing says the setup is not finished.
     const editUrl = page.url();

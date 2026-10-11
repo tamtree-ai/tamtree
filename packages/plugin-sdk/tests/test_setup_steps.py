@@ -170,6 +170,52 @@ def test_an_incoherent_setup_is_refused(steps: list[CredentialSetupStep], match:
         _spec(*steps)
 
 
+def _asks(field: str | None) -> CredentialSetupStep:
+    choice = SetupChoice(
+        legend="Which",
+        options=[SetupChoiceOption(value="a", label="A"), SetupChoiceOption(value="b", label="B")],
+        default="a",
+        field=field,
+    )
+    return CredentialSetupStep(id="ask", title="Ask", provider="acme", choice=choice)
+
+
+def test_a_choice_may_be_stored_in_a_field_no_step_types() -> None:
+    """The choice is how that field is collected, so it needs no step of its own."""
+    spec = _spec(CredentialSetupStep(id="key", title="Key", fields=["token"]), _asks("account"))
+    assert spec.effective_setup()[1].choice.field == "account"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("steps", "match"),
+    [
+        (
+            [CredentialSetupStep(id="a", title="A", fields=["token", "account"]), _asks("nope")],
+            "unknown field 'nope'",
+        ),
+        # A secret never reaches a provider; a generated one is Tamtree's to write.
+        (
+            [CredentialSetupStep(id="a", title="A", fields=["account"]), _asks("token")],
+            "not secret, generated or required",
+        ),
+        (
+            [CredentialSetupStep(id="a", title="A", fields=["token", "account"]), _asks("nonce")],
+            "not secret, generated or required",
+        ),
+        # Radios and a text box for one field would disagree.
+        (
+            [CredentialSetupStep(id="a", title="A", fields=["token", "account"]), _asks("account")],
+            "more than one",
+        ),
+    ],
+)
+def test_a_choice_stored_in_the_wrong_field_is_refused(
+    steps: list[CredentialSetupStep], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
+        _spec(*steps)
+
+
 def test_a_plain_type_gets_one_create_step_with_every_typed_field() -> None:
     spec = CredentialTypeSpec(
         type="acme", display_name="Acme", description="", auth_kind="api_key", fields=_FIELDS

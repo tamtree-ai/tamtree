@@ -6829,11 +6829,18 @@ export interface components {
         /**
          * SetupChoice
          * @description A question a step asks before its guidance can be computed — an AWS role's
-         *     purpose. The chosen value goes to the provider; it is not stored.
+         *     purpose. The chosen value goes to the provider.
+         *
+         *     With `field`, the choice is also stored in that credential field, and the
+         *     step opens on what was last chosen. The field is one of the spec's own: not
+         *     secret, generated or required, and in no step's `fields` — the choice is
+         *     how it is collected. Without `field`, a choice lasts as long as the page.
          */
         SetupChoice: {
             /** Default */
             default: string;
+            /** Field */
+            field?: string | null;
             /** Legend */
             legend: string;
             /** Options */

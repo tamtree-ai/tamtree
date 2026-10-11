@@ -209,7 +209,13 @@ that declares none gets a single **create** step with all of its fields, plus a
 - **`provider`** and **`choice`**: guidance that must be computed comes from a
   `tamtree.credential_setup` provider, asked with the user's current `choice`
   (a radio the step shows). A step naming a provider that is missing, or that
-  does not list the step's type, stops the boot.
+  does not list the step's type, stops the boot. A later step of the same
+  provider that has no choice of its own is asked with the earlier step's.
+- **`choice.field`**: set it to one of the spec's fields to store the choice
+  on the credential, so the step opens on what was last chosen. The field
+  must not be `secret`, `generated` or `required`, and no step lists it in
+  `fields`. Your provider also reads it from `ctx.public_fields`. Leave it
+  unset and the choice lasts only as long as the page.
 - **`action`**: `authorize` (an OAuth sign-in) or `test` (the credential's
   Test). `done_when` follows from the step unless you set it.
 - **What a saved field shows.** On the edit page a plain field is filled with

@@ -22,6 +22,7 @@ from tamtree_plugin_sdk.credential_setup import SetupBlock
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.credential_setup import (
     HostSetupContext,
+    invalid_choice,
     needs_fields,
     public_fields,
     render_step,
@@ -246,6 +247,8 @@ def _validate_payload(
             continue
         if field.required and not str(data.get(field.name, "")).strip():
             raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
+    if reason := invalid_choice(spec, data):
+        raise ApiError(422, "validation_error", reason)
 
 
 def _with_field_defaults(deps: V1Deps, type_: str, data: dict[str, str]) -> dict[str, str]:
@@ -460,6 +463,8 @@ async def patch_credential_data(
                 )
             if field.required and not value.strip():
                 raise ApiError(422, "validation_error", f"credential field {name!r} is required")
+        if reason := invalid_choice(spec, body.data):
+            raise ApiError(422, "validation_error", reason)
         try:
             stored = await provider.get(ctx.workspace_id, credential_id)
         except KeyError:
@@ -510,7 +515,8 @@ async def credential_setup_step(
 ) -> list[SetupBlock]:
     """What one setup step shows for this credential: its static guidance with
     the credential's non-secret fields filled in, then its provider's.
-    An unknown `choice` falls back to the step's default."""
+    An unknown `choice` falls back to the one the step stored, then to the
+    step's default."""
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch(conn, ctx.workspace_id, credential_id)

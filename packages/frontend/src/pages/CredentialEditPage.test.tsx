@@ -28,6 +28,7 @@ const types: CredentialTypeSpec[] = [
       { name: 'role_arn', label: 'Role ARN', secret: false, masked: true, required: true },
       { name: 'external_id', label: 'External ID', secret: false, required: true, generated: true },
       { name: 'region', label: 'Default region', secret: false, required: false },
+      { name: 'purpose', label: 'What the role is for', secret: false, required: false },
     ],
     setup: [
       { id: 'region', title: 'Region', stage: 'create', fields: ['region'], blocks: [] },
@@ -41,6 +42,7 @@ const types: CredentialTypeSpec[] = [
         choice: {
           legend: 'What the role is for',
           default: 'functions',
+          field: 'purpose',
           options: [
             { value: 'functions', label: 'Lambda functions', description: '' },
             { value: 'bedrock', label: 'Bedrock models', description: '' },
@@ -139,7 +141,7 @@ const role: Credential = {
 };
 
 /** An AWS role half set up: guidance per step, and a merge-save that finishes it. */
-function stubRoleApi(storedArn = false) {
+function stubRoleApi(storedArn = false, purpose: string | null = null) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/types')) return json({ items: types });
@@ -158,6 +160,7 @@ function stubRoleApi(storedArn = false) {
       return json([
         { name: 'role_arn', stored: storedArn, preview: storedArn ? '••••••••ions' : null },
         { name: 'region', stored: storedArn, preview: storedArn ? 'us-east-1' : null },
+        { name: 'purpose', stored: purpose !== null, preview: purpose },
       ]);
     }
     if (init?.method === 'PATCH') return json({ ...role, setup_pending: null });
@@ -328,6 +331,70 @@ describe('CredentialEditPage', () => {
       fetchMock.mock.calls.some(([url]) => String(url).endsWith('/setup/create-role?choice=bedrock')),
     ).toBe(true);
     expect(screen.getByRole('radio', { name: /Bedrock models/ })).toBeChecked();
+  });
+
+  /* Step 2's "where to find the ARN" names a stack, and the stack's name
+     follows the purpose picked in step 1. */
+  it('asks for a later step’s guidance with the choice an earlier step made', async () => {
+    const fetchMock = stubRoleApi();
+    mount('cred-role');
+    const asked = (suffix: string) =>
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith(suffix));
+    await waitFor(() => expect(asked('/setup/connect?choice=functions')).toBe(true));
+    fireEvent.click(await screen.findByRole('radio', { name: /Bedrock models/ }));
+    await waitFor(() => expect(asked('/setup/connect?choice=bedrock')).toBe(true));
+  });
+
+  /* The purpose is the connection's, not the page's: a reload must not send
+     someone who made a Bedrock role back to the Lambda template. */
+  describe('a choice stored in a field', () => {
+    const patches = (fetchMock: ReturnType<typeof stubRoleApi>) =>
+      fetchMock.mock.calls
+        .filter(([, init]) => (init as RequestInit | undefined)?.method === 'PATCH')
+        .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as unknown);
+
+    it('opens on what the credential has stored, in both steps', async () => {
+      const fetchMock = stubRoleApi(false, 'bedrock');
+      mount('cred-role');
+      await waitFor(() =>
+        expect(screen.getByRole('radio', { name: /Bedrock models/ })).toBeChecked(),
+      );
+      const asked = (suffix: string) =>
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith(suffix));
+      await waitFor(() => expect(asked('/setup/create-role?choice=bedrock')).toBe(true));
+      expect(asked('/setup/connect?choice=bedrock')).toBe(true);
+      expect(patches(fetchMock)).toEqual([]);
+    });
+
+    it('saves a pick at once, and drops the link’s preset', async () => {
+      const fetchMock = stubRoleApi(false, 'bedrock');
+      mount('cred-role', '?step=create-role&choice=bedrock');
+      fireEvent.click(await screen.findByRole('radio', { name: /Lambda functions/ }));
+      await waitFor(() => expect(patches(fetchMock)).toEqual([{ data: { purpose: 'functions' } }]));
+      expect(screen.getByRole('radio', { name: /Lambda functions/ })).toBeChecked();
+      expect(screen.getByTestId('location').textContent).toBe(
+        '/credentials/cred-role/edit?step=create-role',
+      );
+    });
+
+    it('records the link’s preset with the next save, and never a default', async () => {
+      const fetchMock = stubRoleApi();
+      mount('cred-role', '?step=create-role&choice=bedrock');
+      fireEvent.change(await screen.findByLabelText('Role ARN'), {
+        target: { value: 'arn:aws:iam::123456789012:role/tamtree-bedrock' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() =>
+        expect(patches(fetchMock)).toEqual([
+          {
+            data: {
+              purpose: 'bedrock',
+              role_arn: 'arn:aws:iam::123456789012:role/tamtree-bedrock',
+            },
+          },
+        ]),
+      );
+    });
   });
 
   /* A setup step merges: `PUT` would replace the blob and lose the External ID

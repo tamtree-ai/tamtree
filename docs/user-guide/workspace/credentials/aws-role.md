@@ -66,9 +66,11 @@ The connection's page shows its setup as three numbered steps. In the first,
 |---|---|
 | *Lambda functions* | Call the Lambda functions a Cloud Function step may call |
 | *Bedrock models* | Call Bedrock models, and nothing else |
-| *Both* | Both of the above. If this connection already has its Lambda stack, deploying this updates it in place. |
+| *Both* | Both of the above, as one new role with its own stack. |
 
-Coming from the model form, *Bedrock models* is already chosen. The step then
+Coming from the model form, *Bedrock models* is already chosen. Tamtree saves
+the choice with the connection as soon as you pick one, so the page shows the
+same template, command and stack name when you come back to it. The step then
 shows:
 
 - the connection's **External ID**;
@@ -82,7 +84,17 @@ account that should pay for Bedrock, check the stack's parameters and create
 it.
 
 With the **CLI command**, download the template, then run the command from the
-folder you saved it in. The command ends with `--region` and `--profile`. The
+folder you saved it in. Each choice has its own template, which holds that
+choice's permissions and nothing else, so download it again if you change the
+choice:
+
+| Choice | Template |
+|---|---|
+| *Lambda functions* | `tamtree-lambda-role.yaml` |
+| *Bedrock models* | `tamtree-bedrock-role.yaml` |
+| *Both* | `tamtree-lambda-bedrock-role.yaml` |
+
+The command ends with `--region` and `--profile`. The
 region is the connection's **Default region**; if you left it empty, the command
 says `<region>`. The profile is always `<profile>`. The page highlights each
 `<…>` left in the command: write your own value in place of it, angle brackets
@@ -104,20 +116,20 @@ the region only decides where the stack lives.
 
     ```sh
     aws cloudformation deploy --stack-name tamtree-bedrock-1a2b3c4d \
-      --template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM \
+      --template-file tamtree-bedrock-role.yaml --capabilities CAPABILITY_NAMED_IAM \
       --parameter-overrides TamtreePrincipalArn=<shown on the page> \
         ExternalId=<shown on the page> RoleName=tamtree-bedrock-1a2b3c4d \
-        'BedrockModels=*' 'LambdaFunctions=false' \
+        'BedrockModels=*' \
       --region <region> --profile <profile>
     ```
 
 === "Both"
 
     ```sh
-    aws cloudformation deploy --stack-name tamtree-functions-1a2b3c4d \
-      --template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM \
+    aws cloudformation deploy --stack-name tamtree-functions-bedrock-1a2b3c4d \
+      --template-file tamtree-lambda-bedrock-role.yaml --capabilities CAPABILITY_NAMED_IAM \
       --parameter-overrides TamtreePrincipalArn=<shown on the page> \
-        ExternalId=<shown on the page> RoleName=tamtree-functions-1a2b3c4d \
+        ExternalId=<shown on the page> RoleName=tamtree-functions-bedrock-1a2b3c4d \
         'BedrockModels=*' \
       --region <region> --profile <profile>
     ```
@@ -132,10 +144,22 @@ Keep the quotes around `'BedrockModels=*'`, so your shell does not treat the
     enabled. `aws sts get-caller-identity --profile <profile>` shows the
     account before you deploy.
 
-The stack and the role share one name: `tamtree-functions-` for *Lambda
-functions* and *Both*, `tamtree-bedrock-` for *Bedrock models*, plus the first
-eight characters of the External ID. Each connection gets its own, because
-each role trusts a different External ID.
+The stack and the role share one name, which ends with the first eight
+characters of the External ID:
+
+| Choice | Stack and role |
+|---|---|
+| *Lambda functions* | `tamtree-functions-1a2b3c4d` |
+| *Bedrock models* | `tamtree-bedrock-1a2b3c4d` |
+| *Both* | `tamtree-functions-bedrock-1a2b3c4d` |
+
+Each connection gets its own, because each role trusts a different External
+ID.
+
+Each choice creates its own stack. If the connection already has a role and you
+deploy another choice, the first role stays as it was. Paste the new role's ARN
+in step 2, then delete the old stack in the CloudFormation console once nothing
+uses it.
 
 ### What the role can do
 
@@ -179,7 +203,9 @@ to find the Role ARN*:
 - **Launched with the button:** in the CloudFormation console, open the stack,
   then its **Outputs** tab, and copy the value of `RoleArn`.
 - **Deployed with the CLI:** the step shows a command that prints it, with the
-  same stack name and the same `<region>` and `<profile>` placeholders:
+  same `<region>` and `<profile>` placeholders. It names the stack of the
+  choice selected in step 1, so with *Bedrock models* selected it says
+  `tamtree-bedrock-…`:
 
     ```sh
     aws cloudformation describe-stacks --stack-name tamtree-functions-1a2b3c4d \

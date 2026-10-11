@@ -13,6 +13,7 @@ from tamtree_plugin_sdk import (
     CredentialSetupProvider,
     CredentialSetupStep,
     CredentialTypeSpec,
+    DownloadBlock,
     HowtoBlock,
     LinkBlock,
     SetupBlock,
@@ -177,9 +178,8 @@ class TestAwsRoleSetupProvider(CredentialSetupProviderContract):
         )
 
     def steps(self) -> list[tuple[str, str | None]]:
-        return [("create-role", c) for c in (None, "functions", "bedrock", "both")] + [
-            ("connect", None)
-        ]
+        choices = (None, "functions", "bedrock", "both")
+        return [(step, choice) for step in ("create-role", "connect") for choice in choices]
 
 
 def _command(blocks: list[SetupBlock]) -> CommandBlock:
@@ -197,6 +197,31 @@ async def test_the_cli_command_carries_region_and_profile_placeholders() -> None
     assert command.placeholders == ["<region>", "<profile>"]
     assert "'BedrockModels=*'" in command.value
     assert f"ExternalId={_EXTERNAL_ID}" in command.value
+
+
+@pytest.mark.usefixtures("principal")
+@pytest.mark.parametrize(
+    ("choice", "filename", "has", "lacks"),
+    [
+        ("functions", "tamtree-lambda-role.yaml", "lambda:InvokeFunction", "bedrock"),
+        ("bedrock", "tamtree-bedrock-role.yaml", "bedrock:InvokeModel", "ambda"),
+        ("both", "tamtree-lambda-bedrock-role.yaml", "bedrock:InvokeModel", "LambdaFunctions"),
+    ],
+)
+async def test_the_download_and_the_command_are_the_chosen_purposes_template(
+    choice: str, filename: str, has: str, lacks: str
+) -> None:
+    blocks = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region=""), "create-role", choice
+    )
+    (download,) = [block for block in blocks if isinstance(block, DownloadBlock)]
+    assert download.filename == filename
+    assert has in download.body and lacks not in download.body
+    command = _command(blocks)
+    # The command deploys the file the button saves, under the name it saves it as.
+    assert f"--template-file {filename} " in command.value
+    assert lacks not in command.value
+    assert any(isinstance(block, TextBlock) and f"`{filename}`" in block.body for block in blocks)
 
 
 @pytest.mark.usefixtures("principal")
@@ -221,6 +246,39 @@ async def test_a_published_template_is_one_click(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.usefixtures("principal")
+@pytest.mark.parametrize(
+    ("asked", "stored", "stack"),
+    [
+        (None, "bedrock", "bedrock"),  # nothing asked: what the connection stored
+        ("everything", "bedrock", "bedrock"),  # not an option: the same
+        ("functions", "bedrock", "functions"),  # asked: the page is ahead of the save
+        (None, "", "functions"),  # nothing stored: the default
+        (None, "everything", "functions"),
+    ],
+)
+async def test_a_step_opens_on_the_stored_purpose(
+    asked: str | None, stored: str, stack: str
+) -> None:
+    """Through the host, as a page view goes: `create-role` resolves its choice
+    in `render_step`, and `connect`, which has none, in the provider."""
+    spec = CREDENTIAL_TYPES["aws_role"]
+    create_role, connect = (
+        next(step for step in spec.effective_setup() if step.id == step_id)
+        for step_id in ("create-role", "connect")
+    )
+    assert create_role.choice is not None and create_role.choice.field == "purpose"
+    ctx = _ctx(external_id=_EXTERNAL_ID, region="", purpose=stored)
+    name = f"tamtree-{stack}-{_EXTERNAL_ID.removeprefix('tamtree-')[:8]}"
+    assert (
+        f"deploy --stack-name {name} " in _command(await render_step(create_role, ctx, asked)).value
+    )
+    (howto,) = await render_step(connect, ctx, asked)
+    assert isinstance(howto, HowtoBlock)
+    cli = next(item for item in howto.items if item.command)
+    assert cli.command is not None and f"describe-stacks --stack-name {name} " in cli.command
+
+
+@pytest.mark.usefixtures("principal")
 async def test_connect_says_where_the_role_arn_is() -> None:
     (howto,) = await AwsRoleSetupProvider().render(
         _ctx(external_id=_EXTERNAL_ID, region=""), "connect", None
@@ -231,6 +289,34 @@ async def test_connect_says_where_the_role_arn_is() -> None:
     assert "describe-stacks" in cli.command and "OutputKey=='RoleArn'" in cli.command
     assert "--region <region> --profile <profile>" in cli.command
     assert any("Outputs" in item.body for item in howto.items)
+
+
+@pytest.mark.usefixtures("principal")
+@pytest.mark.parametrize(
+    ("choice", "stack"),
+    [
+        (None, "functions"),
+        ("functions", "functions"),
+        ("bedrock", "bedrock"),
+        ("both", "functions-bedrock"),
+    ],
+)
+async def test_connect_looks_in_the_stack_the_chosen_purpose_made(
+    choice: str | None, stack: str
+) -> None:
+    """`connect` asks nothing itself: it is handed what `create-role` asked."""
+    create = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region=""), "create-role", choice
+    )
+    (howto,) = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID, region=""), "connect", choice
+    )
+    assert isinstance(howto, HowtoBlock)
+    name = f"tamtree-{stack}-{_EXTERNAL_ID.removeprefix('tamtree-')[:8]}"
+    cli = next(item for item in howto.items if item.command)
+    assert cli.command is not None and f"describe-stacks --stack-name {name} " in cli.command
+    assert f"deploy --stack-name {name} " in _command(create).value
+    assert any(f"`{name}`" in item.body for item in howto.items)
 
 
 async def test_without_an_aws_identity_every_step_still_renders(

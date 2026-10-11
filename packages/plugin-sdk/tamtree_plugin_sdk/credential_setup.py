@@ -181,13 +181,20 @@ class SetupChoiceOption(BaseModel):
 
 class SetupChoice(BaseModel):
     """A question a step asks before its guidance can be computed — an AWS role's
-    purpose. The chosen value goes to the provider; it is not stored."""
+    purpose. The chosen value goes to the provider.
+
+    With `field`, the choice is also stored in that credential field, and the
+    step opens on what was last chosen. The field is one of the spec's own: not
+    secret, generated or required, and in no step's `fields` — the choice is
+    how it is collected. Without `field`, a choice lasts as long as the page.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     legend: str
     options: list[SetupChoiceOption] = Field(min_length=2)
     default: str
+    field: str | None = None
 
     @model_validator(mode="after")
     def _default_is_an_option(self) -> "SetupChoice":
@@ -267,7 +274,9 @@ class CredentialSetupProvider(Protocol):
 
     A step names its provider (`CredentialSetupStep.provider`); the provider is
     asked for that step's blocks every time the step is shown, with the user's
-    current `choice` when the step has one. Contract (enforced by
+    current `choice` when the step has one. A step without a choice is handed
+    the choice of the nearest earlier step that names the same provider, so a
+    later step can follow what an earlier one asked. Contract (enforced by
     `CredentialSetupProviderContract`):
 
     - `render` is side-effect free and cheap: it runs on every page view.

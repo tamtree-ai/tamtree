@@ -54,6 +54,9 @@ export interface SetupChoice {
   legend: string;
   options: { value: string; label: string; description: string }[];
   default: string;
+  /** The credential field the choice is stored in. Unset, it lasts as long as
+   *  the page. */
+  field?: string | null;
 }
 
 /**

@@ -33,7 +33,8 @@ The rules:
   `arn:aws:iam::*:role/tamtree-functions-*` and
   `arn:aws:iam::*:role/tamtree-bedrock-*`, or on the accounts you expect. The
   role names are fixed for this reason, so the policy can match them by prefix.
-  A role made for Lambda functions, or for both, is named `tamtree-functions-…`.
+  A role made for Lambda functions is named `tamtree-functions-…`, and one made
+  for both `tamtree-functions-bedrock-…`, which the first pattern also matches.
   A role made only for Bedrock models is named `tamtree-bedrock-…`.
 - **Both the api and the worker use it.** The api runs **Test** and shows the
   principal on the setup screen; the worker makes the calls.
@@ -454,8 +455,21 @@ with the new `TamtreePrincipalArn`.
 
 **`TAMTREE_AWS_TEMPLATE_URL`** turns the CLI command on the setup screen into a
 one-click **Launch in AWS** button. CloudFormation quick-create needs the
-template in S3: publish `tamtree-lambda-role.yaml` there and set this to its
-URL. On Docker Compose, set it in `deploy/docker/.env`, as you would
+template in S3, and each purpose on the setup screen has its own template:
+
+| The role is for | Template |
+|---|---|
+| Lambda functions | `tamtree-lambda-role.yaml` |
+| Bedrock models | `tamtree-bedrock-role.yaml` |
+| Both | `tamtree-lambda-bedrock-role.yaml` |
+
+Publish all three in one S3 folder, under these names, and set
+`TAMTREE_AWS_TEMPLATE_URL` to the URL of `tamtree-lambda-role.yaml`. Tamtree
+reads the other two from the same folder. If one is missing, its **Launch in
+AWS** button opens a CloudFormation page that cannot load the template. The
+files ship in the server package, under `tamtree_server/assets/aws/`, and the
+setup screen's **Download template** button hands out the same ones. On Docker
+Compose, set the variable in `deploy/docker/.env`, as you would
 `TAMTREE_AWS_PRINCIPAL_ARN`.
 
 ## Roles in Tamtree's own account

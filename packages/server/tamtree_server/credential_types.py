@@ -368,6 +368,15 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 required=False,
                 placeholder="us-east-1",
             ),
+            # What `create-role` was last set to (`AWS_PURPOSE_CHOICE.field`):
+            # which template and stack the connection's page names. It records
+            # what was chosen, and grants nothing — the role's own policy does.
+            CredentialFieldSpec(
+                name="purpose",
+                label="What the role is for",
+                secret=False,
+                required=False,
+            ),
         ],
         # The save is the boundary. The region is known before anything exists
         # in AWS, so the new form asks for it, and the commands the next steps

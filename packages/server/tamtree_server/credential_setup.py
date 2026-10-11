@@ -37,6 +37,7 @@ __all__ = [
     "BUILTIN_SETUP_PROVIDERS",
     "CredentialSetupMisconfigured",
     "HostSetupContext",
+    "invalid_choice",
     "merged_setup_providers",
     "needs_fields",
     "public_fields",
@@ -97,6 +98,20 @@ def public_fields(spec: CredentialTypeSpec, data: Mapping[str, str]) -> dict[str
     return {f.name: str(data.get(f.name, "")) for f in spec.fields if not f.secret}
 
 
+def invalid_choice(spec: CredentialTypeSpec, data: Mapping[str, str]) -> str | None:
+    """Why `data` cannot be stored, when a field that holds a step's choice
+    (`SetupChoice.field`) is given a value the step does not offer. Empty is
+    allowed: nothing chosen yet."""
+    for step in spec.effective_setup():
+        if step.choice is None or step.choice.field is None:
+            continue
+        value = str(data.get(step.choice.field, "")).strip()
+        offered = [option.value for option in step.choice.options]
+        if value and value not in offered:
+            return f"credential field {step.choice.field!r} must be one of {offered}"
+    return None
+
+
 @dataclass
 class HostSetupContext:
     """`SetupContext` for one stored credential."""
@@ -130,8 +145,13 @@ async def render_step(
     blocks = _BLOCKS.validate_python(_fill(_BLOCKS.dump_python(step.blocks), values))
     if step.provider is not None:
         provider = merged_setup_providers(registry)[step.provider]
-        if step.choice is not None and choice not in {o.value for o in step.choice.options}:
-            choice = step.choice.default
+        if step.choice is not None:
+            offered = {option.value for option in step.choice.options}
+            if choice not in offered:
+                # Nothing asked for, or nothing the step offers: what was last
+                # chosen, when the choice is stored, else the default.
+                stored = ctx.public_fields.get(step.choice.field or "")
+                choice = stored if stored in offered else step.choice.default
         # Re-validated: a contributed provider's output goes to the browser, and
         # this is where its vocabulary (https links, bounded downloads) is held.
         blocks += _BLOCKS.validate_python(

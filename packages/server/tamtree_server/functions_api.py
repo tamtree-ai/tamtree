@@ -11,7 +11,8 @@
   connection's setup screen shows: the connection's External ID, the principal
   the role must trust, and either a one-click CloudFormation link or the
   template and a CLI command. `purpose` (`functions`, `bedrock` or `both`)
-  picks the role's name and which of the template's permissions it switches on.
+  picks the role's name and its template, which holds that purpose's
+  permissions only.
   `GET /api/functions/aws/setup` is the same thing for `purpose=functions`,
   kept for the Cloud Functions screen.
 
@@ -222,7 +223,7 @@ async def _aws_setup(
         principal_arn=setup.principal_arn,
         template_url=setup.template_url,
         quick_create_url=setup.quick_create_url,
-        template_body=role_template(),
+        template_body=role_template(purpose),
         cli_command=setup.cli_command,
     )
 

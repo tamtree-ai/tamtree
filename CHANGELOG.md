@@ -14,6 +14,30 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **Each AWS role purpose has its own CloudFormation template.** *Lambda
+  functions* hands out `tamtree-lambda-role.yaml`, *Bedrock models*
+  `tamtree-bedrock-role.yaml` and *Both* `tamtree-lambda-bedrock-role.yaml`.
+  Each holds that purpose's permissions only, and the download, the CLI command
+  and the **Launch in AWS** link name the same file. A Bedrock role's command no
+  longer carries `LambdaFunctions=false`. A stack redeployed from its new
+  template updates in place: the role keeps its name and its logical ID.
+  *Both* now has a stack and a role of its own, `tamtree-functions-bedrock-…`,
+  where it used to take the Lambda stack's name. Deploying it no longer
+  changes a connection's Lambda role; paste the new role's ARN. The name stays
+  under `tamtree-functions-*`, so `sts:AssumeRole` policies need no change.
+  `CONTRACTS_VERSION` is unchanged.
+  **Operators:** publish the two new templates beside `tamtree-lambda-role.yaml`
+  and republish that one. `TAMTREE_AWS_TEMPLATE_URL` stays as it is.
+
+- **An AWS role connection remembers what its role is for.** The *What the role
+  is for* choice is saved with the connection when you pick it, and step 2's
+  command for finding the Role ARN follows it. Before, a reload put the page
+  back on *Lambda functions*. A connection made earlier has nothing saved and
+  opens on *Lambda functions* until you choose. For extension authors,
+  `SetupChoice.field` names the credential field a step's choice is stored in
+  (additive, part of `CONTRACTS_VERSION` 2.3.0). No migration: the value lives
+  with the connection's other fields.
+
 - **Credentials that take more than one form now guide you through their setup.**
   A credential type can declare its setup as numbered steps: what the new form
   asks, what to do outside Tamtree once it is saved, what to bring back, and a

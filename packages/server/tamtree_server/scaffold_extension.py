@@ -41,6 +41,7 @@ from dataclasses import dataclass, field, replace
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
@@ -784,6 +785,68 @@ class __CLASS__:
         return ConsoleSpanExporter()
 '''
 
+_CREDENTIAL_SETUP_BODY = '''\
+class __CLASS__:
+    """A credential setup provider: what a credential type's setup step shows
+    when it has to be computed (§7 credential setup).
+
+    The steps themselves are data on your `CredentialTypeSpec.setup`; a step
+    names this provider with `provider="__NAME__"`. You are handed the
+    credential's non-secret fields only — everything you return is shown in a
+    browser — and you return blocks, never HTML.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+    # The credential types whose steps may name this provider. A step of any
+    # other type naming it is refused at boot.
+    credential_types: ClassVar[tuple[str, ...]] = ("__NAME__",)
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with what the setup guides the user through.",
+    )
+
+    async def render(
+        self, ctx: SetupContext, step_id: str, choice: str | None
+    ) -> list[SetupBlock]:
+        # Runs on every view of the step: keep it cheap and side-effect free.
+        # A step you do not know renders as nothing, never an error.
+        if step_id != "connect":
+            return []
+        return [
+            TextBlock(body="Create an API key in the vendor's console, then paste it below."),
+            LinkBlock(label="Open the console", url="https://vendor.example/keys"),
+            ValueBlock(label="This credential's id", value=ctx.credential_id),
+        ]
+'''
+
+_CREDENTIAL_SETUP_TEST = '''\
+"""Conformance for __NAME__.
+
+`CredentialSetupProviderContract` is the SDK's contract suite for this family.
+Besides the factory it asks for a context — the credential's non-secret fields,
+as the host would hand them over — and the `(step_id, choice)` pairs you serve;
+every pair is rendered and checked. `tamtree plugin test .` runs exactly this.
+"""
+
+from tamtree_plugin_sdk import CredentialSetupProvider, SetupContext
+from tamtree_plugin_sdk.testing import CredentialSetupProviderContract, FakeSetupContext
+
+from __PKG__ import __CLASS__
+
+
+class Test__CLASS__(CredentialSetupProviderContract):
+    def make_provider(self) -> CredentialSetupProvider:
+        return __CLASS__()
+
+    def make_context(self) -> SetupContext:
+        return FakeSetupContext(credential_type="__NAME__")
+
+    def steps(self) -> list[tuple[str, str | None]]:
+        return [("connect", None)]
+'''
+
 _CURATED_BACKEND_BODY = '''\
 class __CLASS__:
     """A curated tool backend: one binary, a fixed vocabulary of operations.
@@ -963,6 +1026,21 @@ _TABLE: dict[str, _Family] = {
             "ProviderLimits",
         ),
         contract_test=_FUNCTION_PROVIDER_TEST,
+    ),
+    GROUP_CREDENTIAL_SETUP: _Family(
+        protocol="CredentialSetupProvider",
+        contract="CredentialSetupProviderContract",
+        factory="make_provider",
+        body=_CREDENTIAL_SETUP_BODY,
+        imports=(
+            "ExtensionManifest",
+            "LinkBlock",
+            "SetupBlock",
+            "SetupContext",
+            "TextBlock",
+            "ValueBlock",
+        ),
+        contract_test=_CREDENTIAL_SETUP_TEST,
     ),
     GROUP_MEMORY_STORES: _Family(
         protocol="MemoryStore",

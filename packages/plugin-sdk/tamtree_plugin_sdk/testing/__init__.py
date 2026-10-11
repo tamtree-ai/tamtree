@@ -8,6 +8,7 @@ these suites. Requires the `testing` extra
 
 from tamtree_plugin_sdk.testing.contracts import (
     CredentialProviderContract,
+    CredentialSetupProviderContract,
     CuratedBackendContract,
     EmbeddingProviderContract,
     EvalJudgeContract,
@@ -29,6 +30,7 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeIndexer,
     FakeIngestContext,
     FakeRetriever,
+    FakeSetupContext,
 )
 from tamtree_plugin_sdk.testing.node_test_kit import (
     Cassette,
@@ -41,6 +43,7 @@ from tamtree_plugin_sdk.testing.registrar import RecordingRegistrar, Registratio
 __all__ = [
     "Cassette",
     "CredentialProviderContract",
+    "CredentialSetupProviderContract",
     "CuratedBackendContract",
     "EmbeddingProviderContract",
     "EvalJudgeContract",
@@ -50,6 +53,7 @@ __all__ = [
     "FakeIndexer",
     "FakeIngestContext",
     "FakeRetriever",
+    "FakeSetupContext",
     "FunctionProviderContract",
     "FunctionScenario",
     "GuardrailDetectorContract",

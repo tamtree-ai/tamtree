@@ -101,6 +101,7 @@ const READERS: Record<string, Reader> = {
   // Data ---------------------------------------------------------------
   'tamtree.aggregate': (p) => [plain(p.mode), plain(p.group_field)],
   'tamtree.split_out': (p) => [plain(p.field)],
+  'tamtree.digest_add': (p) => [plain(p.digest)],
 
   // AI / knowledge ------------------------------------------------------
   'tamtree.agent_step': (p) => {
@@ -123,7 +124,20 @@ const READERS: Record<string, Reader> = {
 
   // Triggers -------------------------------------------------------------
   'tamtree.schedule_trigger': (p) => [plain(p.cron), plain(p.timezone)],
+  // The digest's name is what Add to Digest steps pick, so it leads; then the
+  // quiet period, which is the number an author tunes.
+  'tamtree.digest_trigger': (p) => {
+    const quiet = num(p.quiet_seconds);
+    return [plain(p.digest_name), quiet ? `quiet ${duration(quiet)}` : null];
+  },
 };
+
+/** Seconds as the short unit an author would say: 900 → "15m", 3600 → "1h". */
+function duration(seconds: number): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
 
 /**
  * Every tag this node has earned, uncapped and in priority order. Callers

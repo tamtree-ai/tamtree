@@ -217,7 +217,7 @@ export const withReturnedConnection = (
  * other models and Cloud Function steps may use the same role, so the hint
  * says so and links to the connection, where its setup lives.
  *
- * "Create new" goes to the credential form with the type and purpose preset
+ * "Create new" goes to the credential form with the type and the role's purpose (its setup step's choice) preset
  * and comes back here afterwards (`returnTo`). Without a page to return to —
  * the create drawer — it opens in a new tab instead, and the list refreshes
  * when the person comes back to this one.
@@ -236,7 +236,7 @@ function AwsRoleConnectionField({
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const roles = (credentials.data?.items ?? []).filter((item) => item.type === 'aws_role');
   const chosen = roles.find((item) => item.id === form.connectionId);
-  const create = new URLSearchParams({ type: 'aws_role', purpose: 'bedrock' });
+  const create = new URLSearchParams({ type: 'aws_role', choice: 'bedrock' });
   if (returnTo) create.set('return_to', returnTo);
 
   return (
@@ -250,7 +250,7 @@ function AwsRoleConnectionField({
             <>
               Shared: everything using{' '}
               <Link
-                to={`/credentials/${chosen.id}/edit?purpose=bedrock`}
+                to={`/credentials/${chosen.id}/edit?step=create-role&choice=bedrock`}
                 className="font-semibold text-brand hover:underline"
               >
                 {chosen.name}

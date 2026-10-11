@@ -268,6 +268,18 @@ async def erase_end_user(
                 ).all()
             ]
 
+        # Digest (R3): a digest key is often the subject's address. Delete the
+        # items keyed by any of the subject's identities, and the items the
+        # subject's runs released. Before the identities go, which name them.
+        await conn.execute(
+            text(
+                "DELETE FROM digest_items WHERE key IN ("
+                " SELECT external_id FROM end_user_identities WHERE end_user_id = :eu)"
+                " OR released_run_id = ANY(CAST(:rids AS uuid[]))"
+            ),
+            {"eu": end_user_id, "rids": run_ids},
+        )
+
         kb_documents_deleted = await _erase_kb_documents(
             deps, conn, ctx.workspace_id, body.kb_document_ids
         )

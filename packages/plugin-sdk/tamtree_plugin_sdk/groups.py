@@ -42,6 +42,12 @@ GROUP_FUNCTION_PROVIDERS: Final = "tamtree.function_providers"
 # `registry.credential_types()`. A reader expecting a Protocol here is the
 # mistake this comment exists to prevent (D-G6).
 GROUP_CREDENTIAL_TYPES: Final = "tamtree.credential_types"
+# §7 credential setup (ADR: credential setup steps): what a credential type's
+# setup step shows when it must be computed — a CloudFormation quick-create
+# link, a CLI command naming this connection's role. The steps themselves are
+# data on `CredentialTypeSpec.setup`; this group is only the code that fills a
+# step in, and it is handed non-secret fields alone.
+GROUP_CREDENTIAL_SETUP: Final = "tamtree.credential_setup"
 GROUP_MODEL_PROVIDERS: Final = "tamtree.model_providers"  # RESERVED — not implemented in v1 (D9)
 GROUP_PLUGINS: Final = "tamtree.plugins"  # ee/ hook implementations (§17.7)
 
@@ -59,6 +65,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_RERANKERS,
         GROUP_CREDENTIAL_PROVIDERS,
         GROUP_CREDENTIAL_TYPES,
+        GROUP_CREDENTIAL_SETUP,
         GROUP_CURATED_BACKENDS,
         GROUP_TELEMETRY_EXPORTERS,
         GROUP_FUNCTION_PROVIDERS,

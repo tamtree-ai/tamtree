@@ -70,7 +70,8 @@ One kind per group:
 | `tamtree.memory_stores` | `memory_store` | `tamtree.credential_types` | `credential_type` |
 | `tamtree.skill_sources` | `skill_source` | `tamtree.telemetry_exporters` | `telemetry_exporter` |
 | `tamtree.knowledge_sources` | `knowledge_source` | `tamtree.function_providers` | `function_provider` |
-| `tamtree.curated_backends` | `curated_backend` | `tamtree.plugins` | `plugin` |
+| `tamtree.curated_backends` | `curated_backend` | `tamtree.credential_setup` | `credential_setup` |
+| `tamtree.plugins` | `plugin` | | |
 
 Two kinds is normal. The shipped Qdrant adapter declares `["vector_store",
 "plugin"]` — `vector_store` because that is what it is, and `plugin` because its

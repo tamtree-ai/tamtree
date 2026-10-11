@@ -95,6 +95,7 @@ import {
   publishFlow,
   startTestRun,
   updateFlow,
+  waitingDigestItems,
   type StudioFlow,
 } from '../lib/flows';
 import { getJudgeProfile, judgeUnusable } from '../lib/guardrails';
@@ -281,6 +282,12 @@ export function FlowEditorPage() {
       (policy) => policy.enforcement === 'mandatory' && policy.enabled,
     ) && judgeUnusable(judgeQuery.data?.profile_name, modelsQuery.data?.items ?? []);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  /* Digest (A12): turning off a flow whose digests hold items keeps them —
+     they go out on the next activation — and that is worth saying first. */
+  const [confirmDeactivate, setConfirmDeactivate] = useState<{
+    items: number;
+    digests: string[];
+  } | null>(null);
 
   const manifests = useMemo(
     () => new Map((manifestsQuery.data?.items ?? []).map((m) => [m.name, m])),
@@ -663,6 +670,19 @@ export function FlowEditorPage() {
     onSuccess: onFlowChanged,
   });
 
+  /** Turning off asks first only when a digest is holding items; a failed
+   *  look-up never blocks the switch, it just skips the question. */
+  const onToggleActive = async (next: boolean) => {
+    if (!next) {
+      const waiting = await waitingDigestItems(id).catch(() => null);
+      if (waiting && waiting.items > 0) {
+        setConfirmDeactivate(waiting);
+        return;
+      }
+    }
+    toggleActive.mutate(next);
+  };
+
   const renameFlow = useMutation({
     mutationFn: (name: string) => updateFlow(id, { name }),
     onSuccess: onFlowChanged,
@@ -1021,7 +1041,7 @@ export function FlowEditorPage() {
           onPublish={() =>
             mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
           }
-          onToggleActive={(next) => toggleActive.mutate(next)}
+          onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
         />
         {/* T4.2: the run control is a split button, and the test payload is its
@@ -1386,6 +1406,33 @@ export function FlowEditorPage() {
               }}
             >
               Override and save
+            </Button>
+          </>
+        }
+      />
+      <Modal
+        isOpen={confirmDeactivate !== null}
+        onClose={() => setConfirmDeactivate(null)}
+        title="Turn off this workflow?"
+        description={
+          confirmDeactivate
+            ? `${confirmDeactivate.items} item${confirmDeactivate.items === 1 ? ' is' : 's are'} waiting in digest ${confirmDeactivate.digests.join(', ')}. They will be released when you turn this workflow back on.`
+            : undefined
+        }
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDeactivate(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirmDeactivate(null);
+                toggleActive.mutate(false);
+              }}
+            >
+              Turn off
             </Button>
           </>
         }

@@ -78,6 +78,7 @@ from tamtree_engine.assets import (
     live_asset_keys,
     sweep_asset_trash,
 )
+from tamtree_engine.digest import DigestHandle, DigestSignaller
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
@@ -838,8 +839,14 @@ class _StepUsage:
 class PipelineActivities:
     """Class-based activities receiving the boot-time RuntimeContext (§6.5)."""
 
-    def __init__(self, ctx: RuntimeContext) -> None:
+    def __init__(
+        self, ctx: RuntimeContext, *, digest_signaller: DigestSignaller | None = None
+    ) -> None:
         self._ctx = ctx
+        # Digest: what `ctx.digests` signals a key's workflow through. None on a
+        # worker that cannot reach Temporal (the CLI local runner): the item is
+        # still stored, and the sweep is what would signal it.
+        self._digest_signaller = digest_signaller
 
     # -- seams ------------------------------------------------------------
 
@@ -1012,6 +1019,18 @@ class PipelineActivities:
 
     def _output_key(self, run: RunInput, node_id: str) -> str:
         return step_output_key(run.workspace_id, run.run_id, self._step_id(run, node_id))
+
+    def _digest_handle(self, run: RunInput, node_id: str) -> DigestHandle | None:
+        if self._ctx.digests is None:
+            return None
+        return DigestHandle(
+            store=self._ctx.digests,
+            signal=self._digest_signaller,
+            workspace_id=run.workspace_id,
+            # One ref per (run, step, item): a loop pass or nested call has its
+            # own `step_prefix`, so its adds are distinct from the parent's.
+            source_prefix=f"{run.run_id}:{self._step_id(run, node_id)}:",
+        )
 
     def _credential_provider(self) -> CredentialProvider | None:
         providers = self._ctx.registry.credential_providers()
@@ -2000,6 +2019,9 @@ class PipelineActivities:
             # it caps a wait at.
             resume_tokens=self._ctx.resume_tokens,
             max_suspend_s=self._ctx.settings.max_suspend_s,
+            # Digest: `ctx.digests` for the Add to Digest step, bound to this
+            # step so a retried attempt re-adds nothing (`source_ref`).
+            digests=self._digest_handle(inp.run, node.id),
             # §17.13: what `ctx.state()` answers in `resume`/`poll`.
             state=resume_state,
             resume_urls=resume_urls,
@@ -3596,6 +3618,7 @@ class _NodeExecutionContext:
         function_providers: "Mapping[str, FunctionProvider] | None" = None,
         resume_tokens: "ResumeTokenStore | None" = None,
         max_suspend_s: float = 7 * 24 * 3600,
+        digests: DigestHandle | None = None,
         state: dict[str, Any] | None = None,
         resume_urls: Mapping[str, str] | None = None,
     ) -> None:
@@ -3639,6 +3662,7 @@ class _NodeExecutionContext:
         # node's `resume`/`poll`.
         self._resume_tokens = resume_tokens
         self._max_suspend_s = max_suspend_s
+        self._digests = digests
         self._state = dict(state or {})
         self._resume_urls = dict(resume_urls or {})
         self.prepared_tokens: list[str] = []
@@ -3755,6 +3779,16 @@ class _NodeExecutionContext:
         if self._assets is None:
             raise RuntimeError("asset store is not configured on this worker")
         return self._assets
+
+    @property
+    def digests(self) -> DigestHandle:
+        """Digest: the Add to Digest step's way in. First-party only — not on
+        the plugin-SDK Protocol (DG0 §2). Unavailable on a worker booted
+        without a digest store, and raising is right: an add that silently
+        stored nothing would lose the item."""
+        if self._digests is None:
+            raise worker_misconfigured("a digest store")
+        return self._digests
 
     def knowledge(self) -> Retriever:
         """§17.5 knowledge-retrieval seam (P2.1). Unavailable on a worker booted

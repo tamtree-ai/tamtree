@@ -22,7 +22,7 @@ from tamtree_plugin_sdk import (
     ProviderLimits,
 )
 from tamtree_plugin_sdk.groups import GROUP_FUNCTION_PROVIDERS
-from tamtree_server import functions_api
+from tamtree_server import credential_setup_aws, functions_api
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
@@ -202,6 +202,7 @@ async def test_without_a_published_template_setup_offers_the_body_instead(
     setup = (await client.get("/api/functions/aws/setup", params={"credential_id": cid})).json()
     assert setup["quick_create_url"] is None
     assert "AWS::IAM::Role" in setup["template_body"]
+    assert "--template-file tamtree-lambda-role.yaml " in setup["cli_command"]
 
 
 async def test_a_role_connection_saves_before_the_role_exists(client: httpx.AsyncClient) -> None:
@@ -212,7 +213,7 @@ async def test_a_role_connection_saves_before_the_role_exists(client: httpx.Asyn
     assert setup["external_id"].startswith("tamtree-")
 
 
-async def test_bedrock_setup_names_its_own_role_and_switches_lambda_off(
+async def test_bedrock_setup_names_its_own_role_and_its_own_template(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::999999999999:role/tamtree")
@@ -227,11 +228,21 @@ async def test_bedrock_setup_names_its_own_role_and_switches_lambda_off(
     assert f"stackName={name}" in setup["quick_create_url"]
     assert f"param_RoleName={name}" in setup["quick_create_url"]
     assert "param_BedrockModels=%2A" in setup["quick_create_url"]
-    assert "param_LambdaFunctions=false" in setup["quick_create_url"]
     assert f"RoleName={name}" in setup["cli_command"]
     # Quoted, or a shell globs the `*`.
     assert "'BedrockModels=*'" in setup["cli_command"]
-    assert "'LambdaFunctions=false'" in setup["cli_command"]
+    # The Bedrock template, published beside the Lambda one — and nothing of
+    # Lambda in the link, the command or the template.
+    assert setup["template_url"] == "https://s3.amazonaws.com/b/tamtree-bedrock-role.yaml"
+    assert (
+        "templateURL=https%3A%2F%2Fs3.amazonaws.com%2Fb%2Ftamtree-bedrock-role.yaml&"
+        in (setup["quick_create_url"])
+    )
+    assert "--template-file tamtree-bedrock-role.yaml " in setup["cli_command"]
+    for handed_out in (setup["quick_create_url"], setup["cli_command"]):
+        assert "lambda" not in handed_out.lower()
+    assert "lambda" not in setup["template_body"].lower()
+    assert "bedrock:InvokeModel" in setup["template_body"]
 
 
 async def test_functions_setup_under_the_credential_matches_the_old_route(
@@ -244,16 +255,19 @@ async def test_functions_setup_under_the_credential_matches_the_old_route(
     old = await client.get("/api/functions/aws/setup", params={"credential_id": cid})
     assert new.status_code == old.status_code == 200
     assert new.json() == old.json()
-    # The template's defaults are the Cloud Functions role: nothing to override.
-    assert "BedrockModels" not in new.json()["cli_command"]
-    assert "BedrockModels" not in new.json()["quick_create_url"]
+    # The Lambda template is published at the configured URL, as given, and
+    # says nothing of Bedrock.
+    assert new.json()["template_url"] == "https://s3.amazonaws.com/b/role.yaml"
+    for handed_out in ("cli_command", "quick_create_url", "template_body"):
+        assert "bedrock" not in new.json()[handed_out].lower()
 
 
-async def test_both_is_the_cloud_functions_stack_with_bedrock_added(
+async def test_both_is_one_role_under_a_name_of_its_own(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One connection holds one role ARN, so a connection used for both is one
-    role — under the Cloud Functions stack's name, so deploying updates it."""
+    role. It is named for both, and still under the Lambda role's prefix, which
+    is what an operator's AssumeRole policy lists."""
     monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::999999999999:role/tamtree")
     monkeypatch.setenv("TAMTREE_AWS_TEMPLATE_URL", "https://s3.amazonaws.com/b/role.yaml")
     cid = await _credential(client, "aws_role", {"role_arn": ROLE})
@@ -263,12 +277,20 @@ async def test_both_is_the_cloud_functions_stack_with_bedrock_added(
     functions = (
         await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "functions"})
     ).json()
-    name = f"tamtree-functions-{both['external_id'].removeprefix('tamtree-')[:8]}"
+    short = both["external_id"].removeprefix("tamtree-")[:8]
+    name = f"tamtree-functions-bedrock-{short}"
     assert f"--stack-name {name} " in both["cli_command"]
-    assert f"--stack-name {name} " in functions["cli_command"]
+    assert f" RoleName={name} " in both["cli_command"]
+    assert f"stackName={name}&" in both["quick_create_url"]
+    assert f"param_RoleName={name}&" in both["quick_create_url"]
+    # Not the Lambda role's stack: deploying "Both" leaves that one alone.
+    assert f"--stack-name tamtree-functions-{short} " in functions["cli_command"]
     assert "'BedrockModels=*'" in both["cli_command"]
-    assert "LambdaFunctions" not in both["cli_command"]  # left at its default, on
     assert "param_BedrockModels=%2A" in both["quick_create_url"]
+    assert "--template-file tamtree-lambda-bedrock-role.yaml " in both["cli_command"]
+    assert both["template_url"] == "https://s3.amazonaws.com/b/tamtree-lambda-bedrock-role.yaml"
+    assert "lambda:InvokeFunction" in both["template_body"]
+    assert "bedrock:InvokeModel" in both["template_body"]
 
 
 @pytest.mark.parametrize("params", [{}, {"purpose": "s3"}])
@@ -289,30 +311,42 @@ async def test_setup_is_only_for_aws_role_connections(client: httpx.AsyncClient)
 # -- the template and the connection test --------------------------------------
 
 
-def _template() -> dict[str, Any]:
-    return yaml.safe_load(functions_api.role_template())  # type: ignore[no-any-return]
+_PURPOSES: tuple[credential_setup_aws.AwsPurpose, ...] = ("functions", "bedrock", "both")
+_LAMBDA_ACTIONS = {
+    "lambda:ListFunctions",
+    "lambda:InvokeFunction",
+    "lambda:GetFunctionConfiguration",
+    "lambda:GetFunctionEventInvokeConfig",
+}
+_BEDROCK_ACTIONS = {
+    "bedrock:InvokeModel",
+    "bedrock:InvokeModelWithResponseStream",
+    "bedrock:Rerank",
+}
 
 
-def _conditional_policies(role: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Each inline policy is `Fn::If: [condition, policy, AWS::NoValue]`."""
-    policies = {}
-    for entry in role["Policies"]:
-        condition, policy, absent = entry["Fn::If"]
-        assert absent == {"Ref": "AWS::NoValue"}
-        policies[condition] = policy
-    return policies
+def _template(purpose: credential_setup_aws.AwsPurpose = "functions") -> dict[str, Any]:
+    return yaml.safe_load(credential_setup_aws.role_template(purpose))  # type: ignore[no-any-return]
 
 
-def _actions(policy: dict[str, Any]) -> set[str]:
+def _role(purpose: credential_setup_aws.AwsPurpose) -> dict[str, Any]:
+    return _template(purpose)["Resources"]["TamtreeFunctionsRole"]["Properties"]  # type: ignore[no-any-return]
+
+
+def _actions(role: dict[str, Any]) -> set[str]:
     return {
         action
+        for policy in role["Policies"]
         for stmt in policy["PolicyDocument"]["Statement"]
         for action in ([stmt["Action"]] if isinstance(stmt["Action"], str) else stmt["Action"])
     }
 
 
-def test_the_template_trusts_only_the_principal_with_the_external_id() -> None:
-    role = _template()["Resources"]["TamtreeFunctionsRole"]["Properties"]
+@pytest.mark.parametrize("purpose", _PURPOSES)
+def test_every_template_trusts_only_the_principal_with_the_external_id(
+    purpose: credential_setup_aws.AwsPurpose,
+) -> None:
+    role = _role(purpose)
     (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
     assert statement["Principal"] == {"AWS": {"Ref": "TamtreePrincipalArn"}}
     assert statement["Condition"] == {"StringEquals": {"sts:ExternalId": {"Ref": "ExternalId"}}}
@@ -320,63 +354,99 @@ def test_the_template_trusts_only_the_principal_with_the_external_id() -> None:
     assert role["RoleName"] == {"Ref": "RoleName"}
 
 
-def test_the_template_grants_only_calls_and_lists() -> None:
-    role = _template()["Resources"]["TamtreeFunctionsRole"]["Properties"]
-    policies = _conditional_policies(role)
-    assert set(policies) == {"AllowLambda", "AllowBedrock"}
+@pytest.mark.parametrize(
+    ("purpose", "actions"),
+    [
+        ("functions", _LAMBDA_ACTIONS),
+        ("bedrock", _BEDROCK_ACTIONS),
+        ("both", _LAMBDA_ACTIONS | _BEDROCK_ACTIONS),
+    ],
+)
+def test_a_template_grants_only_its_purposes_calls_and_lists(
+    purpose: credential_setup_aws.AwsPurpose, actions: set[str]
+) -> None:
     # Call and list — nothing that writes, no iam:*, no aws-marketplace:*.
-    assert _actions(policies["AllowLambda"]) == {
-        "lambda:ListFunctions",
-        "lambda:InvokeFunction",
-        "lambda:GetFunctionConfiguration",
-        "lambda:GetFunctionEventInvokeConfig",
-    }
-    assert _actions(policies["AllowBedrock"]) == {
-        "bedrock:InvokeModel",
-        "bedrock:InvokeModelWithResponseStream",
-        "bedrock:Rerank",
-    }
+    assert _actions(_role(purpose)) == actions
+
+
+@pytest.mark.parametrize(
+    ("purpose", "absent"),
+    [("functions", ("bedrock",)), ("bedrock", ("lambda", "FunctionNamePrefix"))],
+)
+def test_a_single_purpose_template_says_nothing_of_the_other(
+    purpose: credential_setup_aws.AwsPurpose, absent: tuple[str, ...]
+) -> None:
+    """Not a parameter, a condition or a statement: a Bedrock role's template is
+    read by someone who asked for a Bedrock role."""
+    body = credential_setup_aws.role_template(purpose).lower()
+    for word in absent:
+        assert word.lower() not in body
+
+
+@pytest.mark.parametrize("purpose", ["bedrock", "both"])
+def test_the_bedrock_statement_names_the_models_parameter(
+    purpose: credential_setup_aws.AwsPurpose,
+) -> None:
     (invoke,) = [
         stmt
-        for stmt in policies["AllowBedrock"]["PolicyDocument"]["Statement"]
-        if stmt["Sid"] == "InvokeModels"
+        for policy in _role(purpose)["Policies"]
+        for stmt in policy["PolicyDocument"]["Statement"]
+        if stmt.get("Sid") == "InvokeModels"
     ]
     assert {"Fn::Sub": "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModels}"} in (
         invoke["Resource"]
     )
+    assert _template(purpose)["Parameters"]["BedrockModels"]["Default"] == "*"
 
 
-def test_the_template_defaults_are_the_cloud_functions_role() -> None:
-    """Updating an existing Cloud Functions stack without new values must not
-    change its role: Lambda stays on and Bedrock stays off."""
-    template = _template()
-    params = template["Parameters"]
-    assert params["LambdaFunctions"]["Default"] == "true"
-    assert params["BedrockModels"]["Default"] == ""
-    lambda_policy = _conditional_policies(
-        template["Resources"]["TamtreeFunctionsRole"]["Properties"]
-    )["AllowLambda"]
-    assert lambda_policy["PolicyName"] == "tamtree-cloud-functions"
-    description = template["Resources"]["TamtreeFunctionsRole"]["Properties"]["Description"]
-    assert description["Fn::If"][0] == "AllowBedrock"
-    assert description["Fn::If"][2] == (
+def test_the_templates_differ_only_in_what_the_role_may_do() -> None:
+    """One trust policy, one logical ID and one output in all three: a stack
+    made from an earlier template updates in place, which a renamed resource
+    would turn into a second role of the same name."""
+    functions, bedrock, both = (_template(purpose) for purpose in _PURPOSES)
+    for template in (functions, bedrock, both):
+        assert list(template["Resources"]) == ["TamtreeFunctionsRole"]
+        assert template["Outputs"] == functions["Outputs"]
+        for name in ("TamtreePrincipalArn", "ExternalId"):
+            assert template["Parameters"][name] == functions["Parameters"][name]
+    trust = _role("functions")["AssumeRolePolicyDocument"]
+    assert _role("bedrock")["AssumeRolePolicyDocument"] == trust
+    assert _role("both")["AssumeRolePolicyDocument"] == trust
+    # "Both" is the two single-purpose roles' policies, unchanged.
+    assert (
+        _role("both")["Policies"] == _role("functions")["Policies"] + _role("bedrock")["Policies"]
+    )
+
+
+def test_the_lambda_template_leaves_an_existing_cloud_functions_role_as_it_was() -> None:
+    template = _template("functions")
+    assert template["Parameters"]["RoleName"]["Default"] == "tamtree-functions"
+    assert template["Parameters"]["FunctionNamePrefix"]["Default"] == "tamtree-"
+    role = _role("functions")
+    (policy,) = role["Policies"]
+    assert policy["PolicyName"] == "tamtree-cloud-functions"
+    assert role["Description"] == (
         "Assumed by Tamtree to call Lambda functions for Cloud Function steps."
     )
 
 
+@pytest.mark.parametrize("purpose", ["bedrock", "both"])
 @pytest.mark.parametrize(
     ("value", "allowed"),
     [
-        ("", True),
         ("*", True),
         ("anthropic.*", True),
         ("amazon.titan-embed-text-v2:0", True),
+        # A Bedrock role that names no model is a role for nothing.
+        ("", False),
         ("anthropic.*.v2", False),
         ("anthropic claude", False),
     ],
 )
-def test_bedrock_models_takes_all_a_prefix_or_none(value: str, allowed: bool) -> None:
-    pattern = _template()["Parameters"]["BedrockModels"]["AllowedPattern"]
+def test_bedrock_models_takes_all_or_a_prefix(
+    purpose: credential_setup_aws.AwsPurpose, value: str, allowed: bool
+) -> None:
+    pattern = _template(purpose)["Parameters"]["BedrockModels"]["AllowedPattern"]
     assert (re.fullmatch(pattern, value) is not None) is allowed
 
 

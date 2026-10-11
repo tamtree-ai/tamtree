@@ -2234,6 +2234,27 @@ export interface components {
             /** Suggested Name */
             suggested_name: string;
         };
+        /**
+         * CommandBlock
+         * @description A command to run, copyable. `placeholders` name the parts the user must
+         *     replace (`<region>`, `<profile>`); the UI highlights them and says so, so a
+         *     command is never copied with a placeholder still in it unnoticed.
+         */
+        CommandBlock: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "command";
+            /** Label */
+            label: string;
+            /** Note */
+            note?: string | null;
+            /** Placeholders */
+            placeholders?: string[];
+            /** Value */
+            value: string;
+        };
         /** ComponentStateOut */
         ComponentStateOut: {
             /** Booted At */
@@ -2540,6 +2561,16 @@ export interface components {
             /** Type */
             type: string;
         };
+        /**
+         * CredentialDataPatch
+         * @description Fields to merge into the stored data — a setup step saves only its own.
+         */
+        CredentialDataPatch: {
+            /** Data */
+            data: {
+                [key: string]: string;
+            };
+        };
         /** CredentialFieldSpec */
         CredentialFieldSpec: {
             /** Default */
@@ -2551,6 +2582,11 @@ export interface components {
             generated: boolean;
             /** Label */
             label: string;
+            /**
+             * Masked
+             * @default false
+             */
+            masked: boolean;
             /** Name */
             name: string;
             /** Placeholder */
@@ -2583,6 +2619,8 @@ export interface components {
             name: string;
             /** Oauth Status */
             oauth_status?: string | null;
+            /** Setup Pending */
+            setup_pending?: string | null;
             /** Type */
             type: string;
             /**
@@ -2605,6 +2643,40 @@ export interface components {
             required: boolean;
             /** Type */
             type: string;
+        };
+        /**
+         * CredentialSetupStep
+         * @description One step of a credential's setup.
+         *
+         *     `done_when` decides what `setup_pending` reports. Left unset it follows from
+         *     the step: `authorized` for an `authorize` action, `fields` when the step
+         *     collects any, otherwise `never` — guidance and test steps never hold setup
+         *     open.
+         */
+        CredentialSetupStep: {
+            /** Action */
+            action?: ("authorize" | "test") | null;
+            /** Blocks */
+            blocks?: (components["schemas"]["TextBlock"] | components["schemas"]["ValueBlock"] | components["schemas"]["CommandBlock"] | components["schemas"]["LinkBlock"] | components["schemas"]["DownloadBlock"] | components["schemas"]["NoticeBlock"] | components["schemas"]["HowtoBlock"])[];
+            choice?: components["schemas"]["SetupChoice"] | null;
+            /** Description */
+            description?: string | null;
+            /** Done When */
+            done_when?: ("fields" | "authorized" | "never") | null;
+            /** Fields */
+            fields?: string[];
+            /** Id */
+            id: string;
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Stage
+             * @default setup
+             * @enum {string}
+             */
+            stage: "create" | "setup";
+            /** Title */
+            title: string;
         };
         /** CredentialSlotOut */
         CredentialSlotOut: {
@@ -2636,6 +2708,8 @@ export interface components {
             fields?: components["schemas"]["CredentialFieldSpec"][];
             /** Icon */
             icon?: string | null;
+            /** Setup */
+            setup?: components["schemas"]["CredentialSetupStep"][] | null;
             /** Test Url Field */
             test_url_field?: string | null;
             /** Type */
@@ -2662,6 +2736,85 @@ export interface components {
             failed: number;
             /** Runs */
             runs: number;
+        };
+        /**
+         * DigestKeyOut
+         * @description One key waiting in a digest. `key` is shown as given (R3: it can be
+         *     personal data, and it is deleted with the rows); `key_hash` is what
+         *     *Release now* names.
+         */
+        DigestKeyOut: {
+            /** Count */
+            count: number;
+            /**
+             * First At
+             * Format: date-time
+             */
+            first_at: string;
+            /** Key */
+            key: string;
+            /** Key Hash */
+            key_hash: string;
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
+            /**
+             * Release At
+             * Format: date-time
+             */
+            release_at: string;
+        };
+        /** DigestOptionOut */
+        DigestOptionOut: {
+            /** Digest Name */
+            digest_name: string;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+        };
+        /** DigestOptionPage */
+        DigestOptionPage: {
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["DigestOptionOut"][];
+        };
+        /**
+         * DigestReleaseIn
+         * @description *Release now*: one key, or every waiting key when `key_hash` is None.
+         */
+        DigestReleaseIn: {
+            /** Key Hash */
+            key_hash?: string | null;
+        };
+        /**
+         * DigestReleaseOut
+         * @description How many keys were told to release.
+         */
+        DigestReleaseOut: {
+            /** Keys */
+            keys: number;
+        };
+        /**
+         * DigestWaitingOut
+         * @description A Digest Trigger's panel (A11): what is waiting and when it goes.
+         */
+        DigestWaitingOut: {
+            /** Digest Name */
+            digest_name: string;
+            /**
+             * Keys
+             * @default []
+             */
+            keys: components["schemas"]["DigestKeyOut"][];
+            /** Trigger Id */
+            trigger_id: string;
+            /** Waiting Items */
+            waiting_items: number;
         };
         /**
          * DispositionIn
@@ -2815,6 +2968,28 @@ export interface components {
             format: string;
             /** Record Count Estimate */
             record_count_estimate: number;
+        };
+        /**
+         * DownloadBlock
+         * @description A file the browser saves — a CloudFormation template, a config file.
+         */
+        DownloadBlock: {
+            /** Body */
+            body: string;
+            /** Filename */
+            filename: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "download";
+            /** Label */
+            label: string;
+            /**
+             * Media Type
+             * @default text/plain
+             */
+            media_type: string;
         };
         /** EgressPolicyBody */
         EgressPolicyBody: {
@@ -3908,6 +4083,35 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * HowtoBlock
+         * @description "Where to find …" — the ways to get a value the step asks for.
+         */
+        HowtoBlock: {
+            /** Items */
+            items: components["schemas"]["HowtoItem"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "howto";
+            /** Title */
+            title: string;
+        };
+        /**
+         * HowtoItem
+         * @description One way to find a value: where to click, or a command that prints it.
+         */
+        HowtoItem: {
+            /** Body */
+            body: string;
+            /** Command */
+            command?: string | null;
+            /** Placeholders */
+            placeholders?: string[];
+            /** Title */
+            title: string;
+        };
+        /**
          * HttpAuthSpec
          * @description Where a credential field is injected into the request (§17.3).
          */
@@ -4694,6 +4898,27 @@ export interface components {
             workspaces_remaining: number;
         };
         /**
+         * LinkBlock
+         * @description A button that opens `url` in a new tab. `https:` only: a `javascript:` or
+         *     `data:` URL from a contributed provider would be script on Tamtree's page.
+         */
+        LinkBlock: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "link";
+            /** Label */
+            label: string;
+            /**
+             * Primary
+             * @default false
+             */
+            primary: boolean;
+            /** Url */
+            url: string;
+        };
+        /**
          * LoadOptionsSpec
          * @description A dropdown populated by calling the vendor's own API (D-H4).
          *
@@ -5373,6 +5598,27 @@ export interface components {
             api_version: string;
             /** Items */
             items: components["schemas"]["NodeTypeOut"][];
+        };
+        /** NoticeBlock */
+        NoticeBlock: {
+            /**
+             * Body
+             * @default
+             */
+            body: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "notice";
+            /** Title */
+            title: string;
+            /**
+             * Tone
+             * @default info
+             * @enum {string}
+             */
+            tone: "info" | "warn" | "error";
         };
         /**
          * ObservabilityConfig
@@ -6681,6 +6927,38 @@ export interface components {
             /** Visitor Id */
             visitor_id: string;
         };
+        /**
+         * SetupChoice
+         * @description A question a step asks before its guidance can be computed — an AWS role's
+         *     purpose. The chosen value goes to the provider.
+         *
+         *     With `field`, the choice is also stored in that credential field, and the
+         *     step opens on what was last chosen. The field is one of the spec's own: not
+         *     secret, generated or required, and in no step's `fields` — the choice is
+         *     how it is collected. Without `field`, a choice lasts as long as the page.
+         */
+        SetupChoice: {
+            /** Default */
+            default: string;
+            /** Field */
+            field?: string | null;
+            /** Legend */
+            legend: string;
+            /** Options */
+            options: components["schemas"]["SetupChoiceOption"][];
+        };
+        /** SetupChoiceOption */
+        SetupChoiceOption: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
         /** ShapeNodeOut */
         ShapeNodeOut: {
             /** G */
@@ -6962,6 +7240,20 @@ export interface components {
             items: components["schemas"]["StepOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * StoredField
+         * @description What the edit page may show of one stored field. `preview` is the value
+         *     for a plain field, `••••` plus the last four characters for a `masked`
+         *     one, and absent for a `secret` one — whose value never leaves the server.
+         */
+        StoredField: {
+            /** Name */
+            name: string;
+            /** Preview */
+            preview?: string | null;
+            /** Stored */
+            stored: boolean;
         };
         /** StreamTicketIn */
         StreamTicketIn: {
@@ -7478,6 +7770,19 @@ export interface components {
             /** Sent */
             sent: boolean;
         };
+        /**
+         * TextBlock
+         * @description A paragraph. Plain text; a `` `span` `` renders as inline code.
+         */
+        TextBlock: {
+            /** Body */
+            body: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+        };
         /** ToolAttachOptions */
         ToolAttachOptions: {
             /**
@@ -7919,6 +8224,26 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * ValueBlock
+         * @description A labelled value the user carries elsewhere — an External ID, a principal.
+         */
+        ValueBlock: {
+            /**
+             * Copyable
+             * @default true
+             */
+            copyable: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "value";
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
         };
         /**
          * VariableSpec

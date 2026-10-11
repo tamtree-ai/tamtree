@@ -3,8 +3,9 @@
  * zero-suppression and the search predicate are unit-testable without mounting
  * anything (the listing benchmark's `lib/{kind}-card.ts` rule).
  *
- * The one judgement encoded here is what counts as **needing attention**: an
- * OAuth credential that has not finished its round-trip, or any credential
+ * The one judgement encoded here is what counts as **needing attention**: a
+ * credential whose setup is not finished (`setup_pending` — an OAuth
+ * round-trip not completed, an AWS role with no ARN yet), or any credential
  * whose secret never made it to the store. Both are states where the record
  * exists and cannot be used, which is exactly the case a listing has to
  * surface — an unfinished connection is otherwise indistinguishable from a
@@ -41,10 +42,18 @@ export function needsOAuth(credential: Pick<Credential, 'auth_kind' | 'oauth_sta
  * round-trip, or a missing secret. A plain API key that has simply never been
  * tested is not a problem; it is a credential nobody has had reason to probe.
  */
+/** Setup not finished — any type's, from the server's `setup_pending`. An OAuth
+ *  credential is also checked by status, for a server that predates steps. */
+export function needsSetup(
+  credential: Pick<Credential, 'auth_kind' | 'oauth_status' | 'setup_pending'>,
+): boolean {
+  return Boolean(credential.setup_pending) || needsOAuth(credential);
+}
+
 export function credentialTone(
-  credential: Pick<Credential, 'auth_kind' | 'oauth_status' | 'has_secret'>,
+  credential: Pick<Credential, 'auth_kind' | 'oauth_status' | 'has_secret' | 'setup_pending'>,
 ): CredentialTone {
-  if (needsOAuth(credential) || !credential.has_secret) return 'warn';
+  if (needsSetup(credential) || !credential.has_secret) return 'warn';
   if (isOAuth(credential) && credential.oauth_status === 'connected') return 'good';
   return 'neutral';
 }
@@ -72,7 +81,7 @@ export interface CountChipSpec {
  * colour reinforces the reason, it never replaces it.
  */
 export function credentialChips(
-  credential: Pick<Credential, 'auth_kind' | 'oauth_status' | 'has_secret'>,
+  credential: Pick<Credential, 'auth_kind' | 'oauth_status' | 'has_secret' | 'setup_pending'>,
 ): CountChipSpec[] {
   const chips: CountChipSpec[] = [];
   if (!credential.has_secret) {
@@ -83,6 +92,8 @@ export function credentialChips(
       label: credential.oauth_status === 'expired' ? 'reconnect required' : 'not connected',
       tone: 'warn',
     });
+  } else if (credential.setup_pending) {
+    chips.push({ count: '!', label: 'setup not finished', tone: 'warn' });
   } else if (isOAuth(credential) && credential.oauth_status === 'connected') {
     chips.push({ count: '✓', label: 'connected' });
   }

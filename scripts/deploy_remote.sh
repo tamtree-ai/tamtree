@@ -18,7 +18,7 @@
 #   --skip-backup  no pre-deploy pg_dump
 #
 # Environment:
-#   DEPLOY_HOST         ssh target                      (default ubuntu@lightsail)
+#   DEPLOY_HOST         ssh target                      (default tamtree-app)
 #   DEPLOY_REMOTE_DIR   compose directory on the host   (default /opt/tamtree/deploy/docker)
 #   DEPLOY_KEEP_IMAGES  app images kept for rollback    (default 3)
 #   DEPLOY_DOCS_DIR     docs folder on the host         (default /opt/tamtree/docs-site)
@@ -57,7 +57,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-DEPLOY_HOST="${DEPLOY_HOST:-ubuntu@lightsail}"
+DEPLOY_HOST="${DEPLOY_HOST:-tamtree-app}"
 REMOTE_DIR="${DEPLOY_REMOTE_DIR:-/opt/tamtree/deploy/docker}"
 KEEP_IMAGES="${DEPLOY_KEEP_IMAGES:-3}"
 DOCS_DIR="${DEPLOY_DOCS_DIR:-/opt/tamtree/docs-site}"

@@ -3,7 +3,7 @@
 Install a ready-made workflow, with the agents, skills and settings it needs, and connect it to your own accounts and models.
 
 !!! info "Before you start"
-    For people who build workflows. Installing needs the editor [role](../../get-started/key-ideas.md#member-and-role). Have the [credentials](credentials.md) and [model profiles](../models/add-a-model.md) the template needs ready, or add them first; adding a model profile needs an admin. To build a template for others, see [Template packages](../../developer-guide/package/templates.md). Takes about 10 minutes.
+    For people who build workflows. Installing needs the editor [role](../../get-started/key-ideas.md#member-and-role). Have the [credentials](credentials/index.md) and [model profiles](../models/add-a-model.md) the template needs ready, or add them first; adding a model profile needs an admin. To build a template for others, see [Template packages](../../developer-guide/package/templates.md). Takes about 10 minutes.
 
 ## What it is
 

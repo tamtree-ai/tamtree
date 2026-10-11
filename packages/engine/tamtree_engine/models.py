@@ -35,6 +35,17 @@ __all__ = [
     "CrewSegmentInput",
     "CrewSpec",
     "DeliveryRequest",
+    "DigestAdded",
+    "DigestEntry",
+    "DigestKey",
+    "DigestRelease",
+    "DigestReleaseInput",
+    "DigestSettings",
+    "DigestSignal",
+    "DigestStatus",
+    "DigestSweepInput",
+    "DigestSweepResult",
+    "DigestWorkflowInput",
     "EmitOutputInput",
     "ErrorReport",
     "ErrorRunInput",
@@ -203,6 +214,107 @@ class TriggeredRun(BaseModel):
     run_id: str
     flow_version: int
     task_queue: str
+
+
+class DigestSettings(BaseModel):
+    """A Digest Trigger's release rule, read from the *active* trigger row each
+    time the workflow loops (R4: a republish changes it for the next item)."""
+
+    flow_id: str
+    trigger_id: str
+    quiet_seconds: float
+    max_wait_seconds: float
+    max_items: int
+    fire_mode: Literal["batch", "per_key_item"] = "batch"
+
+
+class DigestKey(BaseModel):
+    """What one `DigestWorkflow` collects for: a digest name and a key in a
+    workspace. Keyed by the digest's *name*, never the trigger id, because
+    republishing recreates trigger rows (D8)."""
+
+    workspace_id: str
+    digest_name: str
+    key_hash: str
+
+
+class DigestSignal(BaseModel):
+    """`item_added`: only when, never what. The item itself is already a
+    `digest_items` row (D2), so history stays small whatever the payload."""
+
+    added_at: datetime
+
+
+class DigestWorkflowInput(BaseModel):
+    """`DigestWorkflow` argument. A release's idempotency key is
+    `digest:{workflow_id}:{run_id}:{seq}:{index}`; `release_seq` is carried
+    across Continue-As-New so the count reads on in history."""
+
+    key: DigestKey
+    release_seq: int = 0
+
+
+class DigestStatus(BaseModel):
+    """The workflow's view of its key, read from the database at the top of
+    every loop. `settings` is None when no active Digest Trigger has this
+    name — the workflow then ends and the rows wait for reactivation (D7)."""
+
+    settings: DigestSettings | None
+    count: int = 0
+    first_at: datetime | None = None
+    last_at: datetime | None = None
+
+
+class DigestReleaseInput(BaseModel):
+    key: DigestKey
+    release_seq: int
+
+
+class DigestRelease(BaseModel):
+    """What one `release_digest` did. `runs` empty with `retry_after_s` set means
+    admission refused the run (budget, quota, inactive flow) and nothing was
+    claimed; empty with neither means there was nothing to release.
+    `more_waiting` means the release hit `max_items` (D5) — the next one starts
+    straight away, without waiting out the quiet period again."""
+
+    runs: list[TriggeredRun] = Field(default_factory=list)
+    flow_id: str | None = None
+    retry_after_s: float | None = None
+    more_waiting: bool = False
+
+
+class DigestEntry(BaseModel):
+    """One waiting `digest_items` row, as the release reads it."""
+
+    id: str
+    key: str
+    payload: Any
+    added_at: datetime
+
+
+class DigestAdded(BaseModel):
+    """`DigestStore.add`'s answer: where the item landed and the rule that will
+    release it, so the step can report `releaseAt` without a second read."""
+
+    position: int
+    first_at: datetime
+    settings: DigestSettings
+
+
+class DigestSweepInput(BaseModel):
+    """`DigestSweepWorkflow` argument (tamtree-system, hourly). A key whose
+    oldest waiting item is older than its `max_wait + grace_s` lost its signal
+    (D6) and is re-signalled; released rows older than `retention_days` are
+    deleted."""
+
+    grace_s: int = 600
+    retention_days: int = 7
+    max_per_workspace: int = 10_000
+
+
+class DigestSweepResult(BaseModel):
+    resignalled: int = 0
+    deleted: int = 0
 
 
 class RunInput(BaseModel):

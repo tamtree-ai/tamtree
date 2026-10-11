@@ -24,6 +24,7 @@ import { cn } from '../lib/utils';
 import { type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
+import { DigestActivity } from './DigestActivity';
 import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './CodeRunSection';
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
@@ -1467,6 +1468,7 @@ function TriggerActivity({ health }: { health: TriggerHealth }) {
           </>
         )}
       </dl>
+      {health.kind === 'digest' && <DigestActivity triggerId={health.trigger_id} />}
     </section>
   );
 }

@@ -20,7 +20,7 @@ trash, so the engine can never remove a live library row.
 from alembic import op
 
 revision = "1791000000"
-down_revision = "1790570000"
+down_revision = "1790900000"
 branch_labels = None
 depends_on = None
 

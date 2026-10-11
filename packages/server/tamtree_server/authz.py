@@ -154,6 +154,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/credentials/types"): _VIEWER,
     ("DELETE", "/api/credentials/{credential_id}"): _EDITOR,
     ("PUT", "/api/credentials/{credential_id}"): _EDITOR,
+    # §7 credential setup: a step's guidance is computed from the stored
+    # (non-secret) fields, and the merge-write is a credential write.
+    ("PATCH", "/api/credentials/{credential_id}/data"): _EDITOR,
+    ("GET", "/api/credentials/{credential_id}/setup/{step_id}"): _EDITOR,
+    # Decrypts to say which fields are stored; never returns a secret.
+    ("GET", "/api/credentials/{credential_id}/fields"): _EDITOR,
     ("GET", "/api/credentials/{credential_id}/authorize"): _EDITOR,
     ("POST", "/api/credentials/{credential_id}/test"): _EDITOR,
     # The OAuth callback is a browser redirect riding the same session cookie
@@ -221,6 +227,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # workspace-wide "needs attention" (triggers in error) — same sanitized
     # trigger_state health as the per-flow route, so the same viewer default
     ("GET", "/api/triggers/attention"): _VIEWER,
+    # Digest (A11): the waiting keys of a digest trigger, and *Release now*.
+    ("GET", "/api/triggers/{trigger_id}/digest"): _VIEWER,
+    ("POST", "/api/triggers/{trigger_id}/digest/release"): _EDITOR,
+    # The Add to Digest picker: the workspace's active digests.
+    ("GET", "/api/digests"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
     # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,

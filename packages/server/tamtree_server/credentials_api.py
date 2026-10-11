@@ -12,13 +12,22 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.credential_setup import SetupBlock
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.credential_setup import (
+    HostSetupContext,
+    invalid_choice,
+    needs_fields,
+    public_fields,
+    render_step,
+    setup_pending,
+)
 from tamtree_server.credential_types import (
     CredentialTypeSpec,
     merged_credential_types,
@@ -77,6 +86,35 @@ class CredentialUpdate(BaseModel):
     data: dict[str, str] | None = None  # absent = keep; empty dict = invalid
 
 
+class CredentialDataPatch(BaseModel):
+    """Fields to merge into the stored data — a setup step saves only its own."""
+
+    data: dict[str, str] = Field(min_length=1)
+
+
+class StoredField(BaseModel):
+    """What the edit page may show of one stored field. `preview` is the value
+    for a plain field, `••••` plus the last four characters for a `masked`
+    one, and absent for a `secret` one — whose value never leaves the server."""
+
+    name: str
+    stored: bool
+    preview: str | None = None
+
+
+_MASK = "••••••••"
+
+
+def _preview(field: Any, value: str) -> str | None:
+    if not value:
+        return None
+    if field.secret:
+        return None
+    if field.masked:
+        return _MASK + value[-4:] if len(value) > 8 else _MASK
+    return value
+
+
 class CredentialOut(BaseModel):
     id: str
     name: str
@@ -87,6 +125,9 @@ class CredentialOut(BaseModel):
     auth_kind: str | None = None
     has_secret: bool
     oauth_status: str | None = None
+    #: §7 credential setup: the first setup step this credential has not done,
+    #: or `None` when it is ready. The listing shows "Finish setup" from it.
+    setup_pending: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -117,6 +158,7 @@ async def _oauth_status_for_row(
     workspace_id: str,
     row: Any,
     registry: PluginRegistry | None = None,
+    data: dict[str, str] | None = None,
 ) -> str | None:
     spec = oauth_type_spec(str(row.type), registry)
     if spec is None:
@@ -125,11 +167,34 @@ async def _oauth_status_for_row(
         return "pending"
     if not row.has_secret:
         return "pending"
-    try:
-        data = await provider.get(workspace_id, str(row.id))
-    except KeyError:
-        return "pending"
+    if data is None:
+        try:
+            data = await provider.get(workspace_id, str(row.id))
+        except KeyError:
+            return "pending"
     return oauth_status(spec.auth_kind, data)
+
+
+async def _out(
+    provider: EnvelopeEncryptionProvider,
+    workspace_id: str,
+    row: Any,
+    registry: PluginRegistry | None = None,
+) -> CredentialOut:
+    """`CredentialOut` with its OAuth status and setup state, decrypting the
+    stored data at most once — and only for a type that needs to look."""
+    spec = merged_credential_types(registry).get(str(row.type))
+    data: dict[str, str] | None = None
+    if spec is not None and row.has_secret and (spec.auth_kind == "oauth2" or needs_fields(spec)):
+        try:
+            data = await provider.get(workspace_id, str(row.id))
+        except KeyError:
+            data = None
+    status = await _oauth_status_for_row(provider, workspace_id, row, registry, data)
+    out = _credential_out(row, oauth_status_value=status, registry=registry)
+    if spec is not None:
+        out.setup_pending = setup_pending(spec, data, status)
+    return out
 
 
 def _credential_out(
@@ -153,21 +218,37 @@ def _credential_out(
     )
 
 
-def _validate_payload(deps: V1Deps, type_: str, data: dict[str, str]) -> None:
+def _validate_payload(
+    deps: V1Deps, type_: str, data: dict[str, str], *, creating: bool = False
+) -> None:
     """Validate against the *merged* vocabulary, not just the built-ins (D-G6).
 
     Reading `CREDENTIAL_TYPES` directly here would make a contributed type
     listable but unusable — visible in the picker and rejected on save.
+
+    On create only the fields of the type's `create` steps are required: a field
+    a later setup step collects (an AWS role's ARN) cannot exist yet, and its
+    absence is what `setup_pending` reports rather than a reason to refuse.
     """
     spec = merged_credential_types(deps.registry).get(type_)
     if spec is None:
         raise ApiError(422, "validation_error", f"unknown credential type {type_!r}")
     skip = {"access_token", "refresh_token", "expires_at"} if spec.auth_kind == "oauth2" else set()
+    if creating:
+        asked = {
+            name
+            for step in spec.effective_setup()
+            if step.stage == "create"
+            for name in step.fields
+        }
+        skip |= {field.name for field in spec.fields if field.name not in asked}
     for field in spec.fields:
         if field.name in skip:
             continue
         if field.required and not str(data.get(field.name, "")).strip():
             raise ApiError(422, "validation_error", f"credential field {field.name!r} is required")
+    if reason := invalid_choice(spec, data):
+        raise ApiError(422, "validation_error", reason)
 
 
 def _with_field_defaults(deps: V1Deps, type_: str, data: dict[str, str]) -> dict[str, str]:
@@ -266,8 +347,15 @@ async def list_credential_types(deps: DepsDep) -> CredentialTypePage:
     """Built-in types plus every contributed one (D-G6).
 
     A clash between contributors already refused the boot, so this merge can
-    never be where a type is silently shadowed."""
-    return CredentialTypePage(items=list(merged_credential_types(deps.registry).values()))
+    never be where a type is silently shadowed. Each carries its *effective*
+    setup — declared or derived — so the UI renders every type's steps one way
+    and never infers them."""
+    return CredentialTypePage(
+        items=[
+            spec.model_copy(update={"setup": spec.effective_setup()})
+            for spec in merged_credential_types(deps.registry).values()
+        ]
+    )
 
 
 @credentials_router.get("")
@@ -282,8 +370,7 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
         ).all()
     items: list[CredentialOut] = []
     for row in rows:
-        status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
-        items.append(_credential_out(row, oauth_status_value=status, registry=deps.registry))
+        items.append(await _out(provider, ctx.workspace_id, row, deps.registry))
     return CredentialPage(items=items)
 
 
@@ -292,7 +379,7 @@ async def create_credential(
     body: CredentialCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> CredentialOut:
     data = _with_generated_fields(deps, body.type, _with_field_defaults(deps, body.type, body.data))
-    _validate_payload(deps, body.type, data)
+    _validate_payload(deps, body.type, data, creating=True)
     await _refuse_own_account_role(body.type, data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -308,8 +395,7 @@ async def create_credential(
             conn, ctx.workspace_id, name=body.name, type_=body.type, data=data
         )
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
-    return _credential_out(row, oauth_status_value=status, registry=deps.registry)
+    return await _out(provider, ctx.workspace_id, row, deps.registry)
 
 
 @credentials_router.put("/{credential_id}")
@@ -346,8 +432,110 @@ async def update_credential(
             await _refuse_own_account_role(row.type, data)
             await provider.put(ctx.workspace_id, credential_id, data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
-    status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
-    return _credential_out(row, oauth_status_value=status, registry=deps.registry)
+    return await _out(provider, ctx.workspace_id, row, deps.registry)
+
+
+@credentials_router.patch("/{credential_id}/data")
+async def patch_credential_data(
+    credential_id: str, body: CredentialDataPatch, ctx: WorkspaceDep, deps: DepsDep
+) -> CredentialOut:
+    """Merge fields into the stored data (§7 credential setup).
+
+    A setup step saves only the fields it collects. `PUT` replaces the whole
+    blob — right for rotating a secret, wrong here, where it would wipe what an
+    earlier step stored. A generated field is refused, as on every write, and a
+    required field may not be blanked.
+    """
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+        spec = merged_credential_types(deps.registry).get(str(row.type))
+        if spec is None:
+            raise ApiError(422, "validation_error", f"unknown credential type {row.type!r}")
+        known = {field.name: field for field in spec.fields}
+        for name, value in body.data.items():
+            field = known.get(name)
+            if field is None:
+                raise ApiError(422, "validation_error", f"unknown credential field {name!r}")
+            if field.generated:
+                raise ApiError(
+                    422, "validation_error", f"credential field {name!r} is set by Tamtree"
+                )
+            if field.required and not value.strip():
+                raise ApiError(422, "validation_error", f"credential field {name!r} is required")
+        if reason := invalid_choice(spec, body.data):
+            raise ApiError(422, "validation_error", reason)
+        try:
+            stored = await provider.get(ctx.workspace_id, credential_id)
+        except KeyError:
+            stored = {}
+        merged = {**stored, **body.data}
+        await _refuse_own_account_role(str(row.type), merged)
+        await provider.put(ctx.workspace_id, credential_id, merged)
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    return await _out(provider, ctx.workspace_id, row, deps.registry)
+
+
+@credentials_router.get("/{credential_id}/fields")
+async def credential_stored_fields(
+    credential_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> list[StoredField]:
+    """Which of the type's fields are stored, and what of each may be shown.
+
+    The edit page fills a plain field with its value and shows a saved
+    secret or masked one as dots, so nobody has to wonder whether the ARN
+    they pasted last week is still there — without a secret ever leaving.
+    """
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    spec = merged_credential_types(deps.registry).get(str(row.type))
+    if spec is None:
+        return []
+    try:
+        data = await provider.get(ctx.workspace_id, credential_id)
+    except KeyError:
+        data = {}
+    out: list[StoredField] = []
+    for field in spec.fields:
+        if field.generated:
+            continue
+        value = str(data.get(field.name, "")).strip()
+        out.append(StoredField(name=field.name, stored=bool(value), preview=_preview(field, value)))
+    return out
+
+
+@credentials_router.get("/{credential_id}/setup/{step_id}")
+async def credential_setup_step(
+    credential_id: str,
+    step_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    choice: str | None = Query(default=None, max_length=100),
+) -> list[SetupBlock]:
+    """What one setup step shows for this credential: its static guidance with
+    the credential's non-secret fields filled in, then its provider's.
+    An unknown `choice` falls back to the one the step stored, then to the
+    step's default."""
+    provider = _provider(deps)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await _fetch(conn, ctx.workspace_id, credential_id)
+    spec = merged_credential_types(deps.registry).get(str(row.type))
+    step = next((s for s in spec.effective_setup() if s.id == step_id), None) if spec else None
+    if spec is None or step is None:
+        raise ApiError(404, "not_found", f"credential setup step {step_id!r} not found")
+    try:
+        data = await provider.get(ctx.workspace_id, credential_id)
+    except KeyError:
+        data = {}
+    setup_ctx = HostSetupContext(
+        credential_id=credential_id,
+        workspace_id=ctx.workspace_id,
+        credential_type=spec.type,
+        public_url=Settings().public_url,
+        public_fields=public_fields(spec, data),
+    )
+    return await render_step(step, setup_ctx, choice, deps.registry)
 
 
 #: How many dependent names a 409 spells out before it summarizes. One skills

@@ -39,11 +39,17 @@ if TYPE_CHECKING:
     from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
     from tamtree_plugin_sdk.http_client import SafeHttpClient
 
+    from tamtree_engine.digest import DigestRunSpec
     from tamtree_engine.models import (
         AppBuildResult,
         AppBuildTarget,
         AppDeploymentReconcileResult,
         CodePackageResolveResult,
+        DigestAdded,
+        DigestEntry,
+        DigestKey,
+        DigestSettings,
+        DigestStatus,
         EgressGatewayResult,
         ErrorReport,
         EvalCaseOutcome,
@@ -74,6 +80,7 @@ __all__ = [
     "AgentSource",
     "CallbackDirectory",
     "CodePackageGateway",
+    "DigestStore",
     "ErrorReporter",
     "EvalGateway",
     "EventPublisher",
@@ -472,6 +479,65 @@ class RunStore(Protocol):
         baseline, an unchanged feed (`ok`), a gated skip (`skipped`), or a
         failed poll (`error`, sanitized message). Own best-effort transaction:
         observability never blocks execution (I8/P7.6)."""
+        ...
+
+
+class DigestStore(Protocol):
+    """Digest (D2/D3): the `digest_items` rows and the runs a release starts.
+
+    Rows are keyed `(workspace, digest name, key hash)`; the digest name finds
+    its settings on the *active* Digest Trigger of that name. Every method is
+    workspace-scoped (RLS, I1) except the two sweep reads, which walk the
+    workspaces one transaction at a time like `ResumeTokenStore.sweep`."""
+
+    async def add(
+        self,
+        workspace_id: str,
+        digest_name: str,
+        *,
+        key: str,
+        key_hash: str,
+        payload: Any,
+        source_ref: str | None = None,
+    ) -> "DigestAdded | None":
+        """Insert one waiting item. None when no active Digest Trigger has this
+        name (nothing is written). `source_ref` makes a retried step converge:
+        a second add with the same ref writes nothing and reports the first."""
+        ...
+
+    async def status(self, key: "DigestKey") -> "DigestStatus":
+        """The key's waiting count and first/last times, with the active
+        trigger's settings (None when the digest is not active)."""
+        ...
+
+    async def pending(self, key: "DigestKey", *, limit: int) -> "list[DigestEntry]":
+        """Up to `limit` waiting rows, oldest first."""
+        ...
+
+    async def create_release_runs(
+        self, key: "DigestKey", settings: "DigestSettings", *, specs: "list[DigestRunSpec]"
+    ) -> "list[TriggeredRun] | None":
+        """The release's exactly-once core: insert the `trigger_type='digest'`
+        run row(s) and mark each spec's rows released to its run, in **one**
+        transaction. None (nothing claimed) when admission refuses — inactive
+        flow, budget, the P9.7 quota. Raises if a row was already claimed, so
+        the transaction rolls back rather than releasing an item twice."""
+        ...
+
+    async def release_runs(
+        self, workspace_id: str, *, idempotency_prefix: str
+    ) -> "list[TriggeredRun]":
+        """Recovery: the runs a release already committed (their idempotency
+        keys share the prefix), for an activity that crashed after commit."""
+        ...
+
+    async def stranded(self, *, grace_s: int, limit_per_workspace: int) -> "list[DigestKey]":
+        """D6: keys of active digests whose oldest waiting item is older than
+        `max_wait + grace_s` — their signal was lost."""
+        ...
+
+    async def prune_released(self, *, before: datetime, limit_per_workspace: int) -> int:
+        """Delete released rows older than `before`; returns how many."""
         ...
 
 

@@ -7,6 +7,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.credential_field_spec import CredentialFieldSpec
+    from ..models.credential_setup_step import CredentialSetupStep
 
 
 T = TypeVar("T", bound="CredentialTypeSpec")
@@ -26,6 +27,7 @@ class CredentialTypeSpec:
             type_ (str):
             fields (Union[Unset, list['CredentialFieldSpec']]):
             icon (Union[None, Unset, str]):
+            setup (Union[None, Unset, list['CredentialSetupStep']]):
             test_url_field (Union[None, Unset, str]):
     """
 
@@ -35,6 +37,7 @@ class CredentialTypeSpec:
     type_: str
     fields: Union[Unset, list["CredentialFieldSpec"]] = UNSET
     icon: Union[None, Unset, str] = UNSET
+    setup: Union[None, Unset, list["CredentialSetupStep"]] = UNSET
     test_url_field: Union[None, Unset, str] = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -59,6 +62,18 @@ class CredentialTypeSpec:
         else:
             icon = self.icon
 
+        setup: Union[None, Unset, list[dict[str, Any]]]
+        if isinstance(self.setup, Unset):
+            setup = UNSET
+        elif isinstance(self.setup, list):
+            setup = []
+            for setup_type_0_item_data in self.setup:
+                setup_type_0_item = setup_type_0_item_data.to_dict()
+                setup.append(setup_type_0_item)
+
+        else:
+            setup = self.setup
+
         test_url_field: Union[None, Unset, str]
         if isinstance(self.test_url_field, Unset):
             test_url_field = UNSET
@@ -79,6 +94,8 @@ class CredentialTypeSpec:
             field_dict["fields"] = fields
         if icon is not UNSET:
             field_dict["icon"] = icon
+        if setup is not UNSET:
+            field_dict["setup"] = setup
         if test_url_field is not UNSET:
             field_dict["test_url_field"] = test_url_field
 
@@ -87,6 +104,7 @@ class CredentialTypeSpec:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.credential_field_spec import CredentialFieldSpec
+        from ..models.credential_setup_step import CredentialSetupStep
 
         d = dict(src_dict)
         auth_kind = d.pop("auth_kind")
@@ -113,6 +131,28 @@ class CredentialTypeSpec:
 
         icon = _parse_icon(d.pop("icon", UNSET))
 
+        def _parse_setup(data: object) -> Union[None, Unset, list["CredentialSetupStep"]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                setup_type_0 = []
+                _setup_type_0 = data
+                for setup_type_0_item_data in _setup_type_0:
+                    setup_type_0_item = CredentialSetupStep.from_dict(setup_type_0_item_data)
+
+                    setup_type_0.append(setup_type_0_item)
+
+                return setup_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list["CredentialSetupStep"]], data)
+
+        setup = _parse_setup(d.pop("setup", UNSET))
+
         def _parse_test_url_field(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -129,6 +169,7 @@ class CredentialTypeSpec:
             type_=type_,
             fields=fields,
             icon=icon,
+            setup=setup,
             test_url_field=test_url_field,
         )
 

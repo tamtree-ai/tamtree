@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from tamtree_plugin_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
@@ -52,6 +53,7 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_RERANKERS: "reranker",
     GROUP_CREDENTIAL_PROVIDERS: "credential_provider",
     GROUP_CREDENTIAL_TYPES: "credential_type",
+    GROUP_CREDENTIAL_SETUP: "credential_setup",
     GROUP_CURATED_BACKENDS: "curated_backend",
     GROUP_TELEMETRY_EXPORTERS: "telemetry_exporter",
     GROUP_FUNCTION_PROVIDERS: "function_provider",

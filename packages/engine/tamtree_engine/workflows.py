@@ -42,6 +42,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
     from tamtree_engine.activities.crew import CrewActivities
+    from tamtree_engine.activities.digest import DigestActivities
     from tamtree_engine.activities.evals import EvalActivities
     from tamtree_engine.activities.guardrails import GuardrailActivities
     from tamtree_engine.activities.knowledge import KbIngestActivities
@@ -49,6 +50,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.promotions import PromotionActivities
     from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
     from tamtree_engine.activities.skillscan import SkillScanActivities
+    from tamtree_engine.digest import release_due_at
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
         AppBuildInput,
@@ -76,6 +78,11 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnResult,
         CrewRunInput,
         CrewSegmentInput,
+        DigestReleaseInput,
+        DigestSignal,
+        DigestSweepInput,
+        DigestSweepResult,
+        DigestWorkflowInput,
         EgressGatewayResult,
         EmitOutputInput,
         ErrorRunInput,
@@ -172,6 +179,8 @@ __all__ = [
     "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
+    "DigestSweepWorkflow",
+    "DigestWorkflow",
     "EvalRunWorkflow",
     "GuardrailDriftWorkflow",
     "KbIngestWorkflow",
@@ -637,6 +646,137 @@ class PollFireWorkflow:
                 raise
             started.append(run.run_id)
         return started
+
+
+# Continue-As-New bound for `DigestWorkflow`: each added item is one signal and
+# usually one status read, so 200 keeps a busy key's history to roughly a
+# thousand events however long the client keeps commenting.
+_DIGEST_SIGNALS_BEFORE_CONTINUE = 200
+
+
+@workflow.defn
+class DigestWorkflow:
+    """Digest (D3/D4): one workflow per `(workspace, digest name, key)`,
+    started by the first *Add to Digest* for the key and signalled by every
+    later one (`signal_with_start`). Temporal handles one workflow id at a
+    time, which is what makes concurrent adds to one key safe without a lock.
+
+    The items are rows, not history (D2): a signal says only *when*, and the
+    loop re-reads the key's count and first/last times from the database. It
+    releases at `min(last + quiet, first + max_wait)`, at once when
+    `max_items` are waiting, or on a `release_now` signal (DG3, *Release
+    now*). A release claims the rows and creates the run in one activity
+    transaction, then starts `PipelineWorkflow` exactly as `PollFireWorkflow`
+    does. When nothing is waiting, the workflow ends — it only exists while
+    items do (R1).
+
+    A digest that is no longer active (deactivated, unpublished) ends the
+    workflow and leaves its rows waiting; activation starts it again (D7)."""
+
+    def __init__(self) -> None:
+        self._signals = 0  # this run's signals, for the Continue-As-New bound
+        self._unseen = 0  # signals since the last status read
+        self._release_now = False
+
+    @workflow.signal
+    def item_added(self, signal: DigestSignal) -> None:
+        self._signals += 1
+        self._unseen += 1
+
+    @workflow.signal
+    def release_now(self) -> None:
+        self._release_now = True
+
+    @workflow.run
+    async def run(self, inp: DigestWorkflowInput) -> int:
+        key = inp.key
+        release_seq = inp.release_seq
+        started = 0
+        release_at_once = False
+        while True:
+            if (
+                self._signals >= _DIGEST_SIGNALS_BEFORE_CONTINUE
+                or workflow.info().is_continue_as_new_suggested()
+            ):
+                # The items are in the database, so nothing is carried but the
+                # release counter that keeps idempotency keys unique.
+                workflow.continue_as_new(DigestWorkflowInput(key=key, release_seq=release_seq))
+            self._unseen = 0
+            status = await workflow.execute_activity_method(
+                DigestActivities.digest_status,
+                key,
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            settings = status.settings
+            if settings is None or status.count == 0 or status.first_at is None:
+                if self._unseen:
+                    continue  # an add landed while we were reading (R2)
+                return started
+            due_now = release_at_once or self._release_now or status.count >= settings.max_items
+            if not due_now:
+                due = release_due_at(
+                    first_at=status.first_at,
+                    last_at=status.last_at or status.first_at,
+                    settings=settings,
+                )
+                remaining = (due - workflow.now()).total_seconds()
+                if remaining > 0:
+                    try:
+                        await workflow.wait_condition(
+                            lambda: self._unseen > 0 or self._release_now,
+                            timeout=timedelta(seconds=remaining),
+                        )
+                        continue  # a new item restarts the quiet period: read again
+                    except TimeoutError:
+                        pass
+            self._release_now = False
+            release = await workflow.execute_activity_method(
+                DigestActivities.release_digest,
+                DigestReleaseInput(key=key, release_seq=release_seq),
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+            if release.retry_after_s is not None:
+                # Admission refused (budget, quota, inactive flow): nothing was
+                # claimed. Ask again later, or sooner on *Release now*.
+                with contextlib.suppress(TimeoutError):
+                    await workflow.wait_condition(
+                        lambda: self._release_now,
+                        timeout=timedelta(seconds=release.retry_after_s),
+                    )
+                release_at_once = True
+                continue
+            release_at_once = release.more_waiting
+            if not release.runs or release.flow_id is None:
+                continue
+            release_seq += 1
+            for triggered in release.runs:
+                child = RunInput(
+                    run_id=triggered.run_id,
+                    flow_id=release.flow_id,
+                    flow_version=triggered.flow_version,
+                    workspace_id=key.workspace_id,
+                )
+                try:
+                    # ABANDON: the release is done once the run has started; the
+                    # run's own retries and error flow take it from there (R5).
+                    with contextlib.suppress(WorkflowAlreadyStartedError):
+                        await workflow.start_child_workflow(
+                            PipelineWorkflow.run,
+                            child,
+                            id=f"run-{triggered.run_id}",
+                            task_queue=triggered.task_queue,
+                            parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                        )
+                except (asyncio.CancelledError, CancelledError):
+                    raise
+                except Exception as error:  # T2.1 — see `ScheduleFireWorkflow`
+                    # The rows belong to this run now, so the failed run is
+                    # where the author finds them; the key carries on.
+                    await _fail_undispatched_run(child, error)
+                    continue
+                started += 1
 
 
 @workflow.defn
@@ -2510,6 +2650,26 @@ class ResumeTokenSweepWorkflow:
     async def run(self, inp: ResumeTokenSweepInput) -> ResumeTokenSweepResult:
         return await workflow.execute_activity_method(
             PipelineActivities.sweep_resume_tokens,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+
+
+@workflow.defn
+class DigestSweepWorkflow:
+    """Digest D6 (tamtree-system): the hourly sweep. Re-signals every key
+    whose oldest waiting item is older than its `max_wait` plus a grace — its
+    signal was lost between the row insert and `signal_with_start` — and
+    deletes released rows past retention.
+
+    Fail-soft and idempotent like `ResumeTokenSweepWorkflow`: a re-signal of a
+    live key is a no-op signal, and the retention cutoff is absolute."""
+
+    @workflow.run
+    async def run(self, inp: DigestSweepInput) -> DigestSweepResult:
+        return await workflow.execute_activity_method(
+            DigestActivities.sweep_digests,
             inp,
             start_to_close_timeout=_GC_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

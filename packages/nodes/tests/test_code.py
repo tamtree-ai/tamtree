@@ -204,7 +204,8 @@ async def test_a_failed_step_that_printed_nothing_says_so() -> None:
     # `output` at all — see `test_non_code_kind_is_refused_in_v0`.
     result = await _run_code("raise ValueError('boom')")
     assert result.ok is False
-    assert result.output == {"logs": []}
+    # …and, beside it, the line the code broke on — the envelope's other half.
+    assert result.output == {"logs": [], "error_line": 1}
 
 
 async def test_a_refusal_that_never_ran_code_reports_no_output_at_all() -> None:

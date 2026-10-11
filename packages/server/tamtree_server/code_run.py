@@ -83,6 +83,13 @@ class CodeTestOut(BaseModel):
     logs: list[str] | None = None
     error: str | None = None
     detail: str | None = None
+    # On a failure, the line of the code it broke on — 1-based, the editor's
+    # own gutter number, since the code runs verbatim. An int bounded by the
+    # code's own length (`tamtree_exec.code_execution.code_error_line`), so it
+    # needs none of `sanitize_error`'s treatment: there is no text in it to
+    # carry a path or a control character. `None` whenever the line is not
+    # known for certain, which the pane reads as "say nothing".
+    error_line: int | None = None
     duration_ms: int = 0
     # §6.7: the `$vars` this test resolved against, name -> starting value. The
     # result pane prints it so "this ran against the flow's starting values,

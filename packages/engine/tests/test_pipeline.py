@@ -21,6 +21,8 @@ from tamtree_engine import (
 )
 from tamtree_engine.activities.pipeline import (
     _authoring_run_error,
+    _bag_line,
+    _step_complete_event,
     _step_error_bag,
     _wait_until,
 )
@@ -628,6 +630,51 @@ class TestExpressionFailureReachesTheAuthor:
         assert "The 'text' parameter" in failure.message
         assert "$json['missing'] is empty (null)" in failure.message
         assert "NoneType" not in failure.message
+
+
+class _ReportedError(StepExecutionError):
+    """Any node error that reports its own structure — a Code step's
+    `CodeNodeError` is one. Local, because the engine must not import nodes."""
+
+    def as_node_error(self) -> dict[str, object]:
+        return {
+            "code": "CodeNodeError",
+            "message": str(self),
+            "line": 12,
+            "code_hash": "0a1b2c3d",
+            "field": None,
+        }
+
+
+class TestAStepErrorThatReportsItsOwnStructure:
+    """`_step_error_bag` asks for `as_node_error()`, not for `ExpressionError` by
+    name — so a Code step's failure line reaches the step row as a field."""
+
+    def test_its_fields_land_in_the_bag_stringified(self) -> None:
+        assert _step_error_bag(_ReportedError("Code node failed: KeyError: 'k'")) == {
+            "code": "CodeNodeError",
+            "message": "Code node failed: KeyError: 'k'",
+            # Stringified like everything else in the bag; a missing value is
+            # dropped rather than written as "None".
+            "line": "12",
+            "code_hash": "0a1b2c3d",
+        }
+
+    def test_the_line_goes_back_on_the_wire_as_an_int(self) -> None:
+        assert _bag_line({"line": "12"}) == 12
+        assert _bag_line({"message": "no line"}) is None
+        assert _bag_line({"line": "twelve"}) is None
+        assert _bag_line({"line": "-3"}) is None
+
+    def test_a_failed_step_complete_carries_the_line_and_the_code_it_ran(self) -> None:
+        event = _step_complete_event(
+            "run", "code_1", "failed", 5, output_ref=None, error_line=12, code_hash="0a1b2c3d"
+        )
+        assert (event.error_line, event.code_hash) == (12, "0a1b2c3d")
+
+    def test_every_other_step_complete_carries_neither(self) -> None:
+        event = _step_complete_event("run", "code_1", "succeeded", 5, output_ref=None)
+        assert (event.error_line, event.code_hash) == (None, None)
 
 
 class TestAStepThatRanAndFailedReachesTheAuthorToo:

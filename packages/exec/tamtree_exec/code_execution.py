@@ -204,8 +204,10 @@ def _install_guard(payload):
     )
     # H2: the addresses allowlisted names resolved to when the guard checked
     # them. `connect` sees the IP the library resolved, not the name, so this
-    # is what ties the two together. Resolve-then-connect is still a window
-    # (a DNS answer can change in between); the egress proxy closes it.
+    # is what ties the two together. A name handed to `connect` itself is
+    # refused (see `check_address`), so the private-range check always runs on
+    # the address the kernel actually dials, and a DNS answer that changes
+    # between the check and the dial has nothing left to slip past.
     pinned = set()
 
     # MC-2/ST-2. Deno scopes filesystem access with --allow-read/--allow-write;
@@ -295,12 +297,16 @@ def _install_guard(payload):
         except ValueError:
             literal = None
         if literal is None:
-            if network == "allowlist" and not listed(host):
-                refuse_unlisted()
-            addresses = resolve(host)
-            refuse_private(host, addresses)
-            pinned.update(addresses)
-            return
+            # `sock.connect(("name", port))` resolves inside the C call, after
+            # this hook returns and out of its sight, so a name that answered
+            # with a public address here can answer with a private one there
+            # (DNS rebinding). Every library path — `create_connection`,
+            # `http.client`, asyncio — looks the name up first and connects to
+            # the address, which this hook does see.
+            raise PermissionError(
+                "code steps connect to addresses, not names: use "
+                "socket.create_connection((host, port)), which looks " + host + " up first"
+            )
         refuse_private(host, [host])
         if network == "allowlist" and not (listed(host) or host in pinned):
             refuse_unlisted()

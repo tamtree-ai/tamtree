@@ -24,7 +24,15 @@
  */
 
 import { Code2, Maximize2, Play, WrapText } from 'lucide-react';
-import { forwardRef, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 
 import {
   Button,
@@ -179,6 +187,13 @@ export interface CodePaneProps {
    *  the canvas. Omitted, the names render as plain text — the same
    *  degrade `StepPanelNav`'s own `onSelectStep` takes. */
   onSelectStep?: (id: string) => void;
+  /** The line this code last broke on, for the editor to paint until the next
+   *  edit — `CodeEditor`'s `errorMarker`, passed straight through. */
+  errorMarker?: { line: number } | null;
+  /** Filled with "scroll this pane's editor to line N", for a control outside
+   *  the pane — the Run Code result's `line N` — that has no editor handle of
+   *  its own. Nulled on unmount. */
+  revealLineRef?: MutableRefObject<((line: number) => void) | null>;
 }
 
 /** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
@@ -258,6 +273,8 @@ export function CodePane({
   onGenerate,
   onLanguageChange,
   onSelectStep,
+  errorMarker,
+  revealLineRef,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
   // Wrap is per surface and per session, not a stored preference: it is a thing
@@ -273,6 +290,13 @@ export function CodePane({
   const editor = useRef<CodeEditorHandle | null>(null);
 
   const insert = (text: string) => editor.current?.insertAtCursor(text);
+  useEffect(() => {
+    if (!revealLineRef) return;
+    revealLineRef.current = (line) => editor.current?.revealLine(line);
+    return () => {
+      revealLineRef.current = null;
+    };
+  }, [revealLineRef]);
   /* The rows already on this step, so an indirect pick reuses one instead of
      appending a duplicate — `data.args` is `inputArgs(input_data)`, the same
      read the argument chips below use, so the picker and the chips cannot
@@ -393,6 +417,7 @@ export function CodePane({
           // inside the card's own. `StepCard` already draws the outer frame.
           bordered={false}
           handleRef={editor}
+          errorMarker={errorMarker}
         />
       </div>
 

@@ -44,7 +44,10 @@ export function codeRunSummary(state: CodeRunState): string | undefined {
   if (state.running) return 'Running…';
   const result = state.result;
   if (!result) return undefined;
-  if (!result.ok) return `Failed after ${result.duration_ms} ms`;
+  if (!result.ok) {
+    const where = result.error_line != null ? ` on line ${result.error_line}` : '';
+    return `Failed${where} after ${result.duration_ms} ms`;
+  }
   const count = result.items?.length ?? 0;
   return `Ran in ${result.duration_ms} ms · ${count} item${count === 1 ? '' : 's'}`;
 }
@@ -232,8 +235,12 @@ export function CodeRunSection({
   onFixWithAi,
   onAdoptShape,
   schemaInfer,
+  onRevealLine,
 }: CodeRunState & {
   onFixWithAi?: () => void;
+  /** Scroll the code editor to a line and put the caret on it — what the
+   *  Error tab's "Line N" does. Omitted, the line is still said, as text. */
+  onRevealLine?: (line: number) => void;
   /** T3.10: write this run's shape into the step's output contract. */
   onAdoptShape?: (schema: unknown) => void;
   /** T3.10's AI fallback, for a step with no run to adopt a shape from. */
@@ -349,6 +356,21 @@ export function CodeRunSection({
               <p className="text-sm font-[650] text-danger-ink">
                 {result.error ?? 'Something went wrong.'}
               </p>
+              {/* Where, as well as what: the same close-the-loop move as the
+                  run banner's "Open the failing field". The editor has already
+                  painted the line; this takes you to it. */}
+              {result.error_line != null &&
+                (onRevealLine ? (
+                  <button
+                    type="button"
+                    onClick={() => onRevealLine(result.error_line as number)}
+                    className="self-start rounded-sm px-1 text-sm font-semibold text-danger-ink underline underline-offset-2 hover:bg-danger-soft"
+                  >
+                    Line {result.error_line} of your code
+                  </button>
+                ) : (
+                  <p className="text-sm text-danger-ink">Line {result.error_line} of your code</p>
+                ))}
               {/* CN7/T4.3: offered only on a failure, and only ever as a
                   proposal — it opens the same preview-then-Apply flow. */}
               {onFixWithAi && (

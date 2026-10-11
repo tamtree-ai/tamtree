@@ -1457,6 +1457,23 @@ describe('the run banners (C8)', () => {
     const { container } = panel([FIELDS.string]);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it('opens the parameter the failure blames (Stage E)', () => {
+    panel([FIELDS.string, FIELDS.number], {}, [], {
+      props: { runState: state({ status: 'failed', error: 'bad expression', errorField: 'count' }) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open the failing “Count”' }));
+    expect(document.activeElement).toBe(
+      document.querySelector('[data-param-field="count"] input'),
+    );
+  });
+
+  it('offers no link to a parameter the panel does not show', () => {
+    panel([FIELDS.string], {}, [], {
+      props: { runState: state({ status: 'failed', error: 'bad', errorField: 'not_here' }) },
+    });
+    expect(screen.queryByRole('button', { name: /open the failing/i })).toBeNull();
+  });
 });
 
 describe('the sticky footer (C5)', () => {

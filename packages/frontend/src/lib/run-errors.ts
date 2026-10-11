@@ -98,6 +98,17 @@ export interface StepFailure {
   expression: string | null;
   /** The suggested next move, when the worker had one. */
   hint: string | null;
+  /** A Code step: the line of its code it broke on, 1-based — the number the
+   *  editor's gutter shows. The bag is stringified, so this is parsed back. */
+  line: number | null;
+}
+
+/** A bag value that is a positive whole number, as a number — `null` for
+ *  anything else, including the absent key every non-Code step has. */
+function positiveInt(value: unknown): number | null {
+  const text = str(value);
+  if (text === null || !/^[1-9]\d*$/.test(text)) return null;
+  return Number(text);
 }
 
 /** Read a failed step's `error` bag. Always returns something to show — a step
@@ -109,6 +120,7 @@ export function parseStepFailure(error: Record<string, unknown> | null | undefin
     field: str(error?.field),
     expression: str(error?.expression),
     hint: str(error?.hint),
+    line: positiveInt(error?.line),
   };
 }
 

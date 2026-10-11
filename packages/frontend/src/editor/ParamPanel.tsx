@@ -13,13 +13,23 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router';
 
 import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
+import { codeDigest } from '../lib/code';
 import { cn } from '../lib/utils';
 import { type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
@@ -196,6 +206,11 @@ interface FieldControlProps {
    *  Only the Code node threads this — it is `ParamPanel`'s own
    *  `onSelectStep`, the same one `StepPanelNav` already uses. */
   codeOnSelectStep?: (id: string) => void;
+  /** The line the Code step's code broke on, for `CodePane`'s editor to paint
+   *  until the next edit, and the hook a control outside the pane uses to
+   *  scroll that editor to it. Only the Code node threads these. */
+  codeErrorMarker?: { line: number } | null;
+  codeRevealLineRef?: MutableRefObject<((line: number) => void) | null>;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -396,6 +411,8 @@ function FieldControl(props: FieldControlProps) {
           onGenerate={props.codeOnGenerate}
           onSelectStep={props.codeOnSelectStep}
           onLanguageChange={props.codeOnLanguageChange}
+          errorMarker={props.codeErrorMarker}
+          revealLineRef={props.codeRevealLineRef}
         />
       );
 
@@ -1349,6 +1366,26 @@ function KvCountChip({ count, noun }: { count: number; noun: string }) {
   return <CountChip count={count} label={`${noun}${count === 1 ? '' : 's'}`} />;
 }
 
+/** Stage E: scroll to and focus the field row named `name` inside `root`,
+ *  opening any collapsed `<details>` it sits in first — a link that names
+ *  a field in the closed Advanced card has to land on it, not on the card.
+ *  Rows are found by the `data-param-field` both row shapes carry. */
+function revealParamField(root: HTMLElement | null, name: string): void {
+  // Manifest param names are identifiers; anything else is not ours to put in
+  // a selector (and jsdom has no `CSS.escape` to make it safe).
+  if (!root || !/^[\w.-]+$/.test(name)) return;
+  const row = root.querySelector<HTMLElement>(`[data-param-field="${name}"]`);
+  if (!row) return;
+  for (let details = row.closest('details'); details; details = details.parentElement?.closest('details') ?? null) {
+    details.open = true;
+  }
+  // Optional call: jsdom has no scrollIntoView, and this must not throw there.
+  row.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  row
+    .querySelector<HTMLElement>('input, textarea, select, [contenteditable="true"], button')
+    ?.focus({ preventScroll: true });
+}
+
 /** One labelled field block in the panel body. */
 function FieldRow(props: FieldControlProps) {
   const { field } = props;
@@ -1365,7 +1402,7 @@ function FieldRow(props: FieldControlProps) {
     // *labelling*). A second label from `PanelField` here would be the
     // one this component exists to prevent duplicating.
     return (
-      <div onBlur={props.onCommit}>
+      <div onBlur={props.onCommit} data-param-field={field.name}>
         <FieldControlBody {...props} />
       </div>
     );
@@ -1378,7 +1415,7 @@ function FieldRow(props: FieldControlProps) {
       hint={field.type === 'agent_reference' ? null : shortFieldHint(field)}
       className={field.type === 'agent_reference' ? 'gap-1' : undefined}
     >
-      <div onBlur={props.onCommit}>
+      <div onBlur={props.onCommit} data-param-field={field.name}>
         <FieldControlBody {...props} />
       </div>
     </PanelField>
@@ -1394,6 +1431,7 @@ function SettingFieldRow(props: FieldControlProps) {
     <CompactSettingRow label={field.label} hint={shortFieldHint(field)}>
       <div
         onBlur={props.onCommit}
+        data-param-field={field.name}
         className={compactSelect ? 'w-[148px]' : undefined}
       >
         {isApprovalWait ? (
@@ -1932,6 +1970,36 @@ export function ParamPanel({
     }, [workspaceOpen]),
   );
 
+  /* Where the Code step's code broke, from whichever of the two ways it fails
+     here happened last: a Run Code test, or the step in a flow run. Both stay
+     in state after the fact, so "most recent" is tracked rather than guessed. */
+  const [lineSource, setLineSource] = useState<'test' | 'run'>('test');
+  useEffect(() => {
+    if (codeRun.result) setLineSource('test');
+  }, [codeRun.result]);
+  useEffect(() => {
+    if (runState?.status === 'failed') setLineSource('run');
+  }, [runState]);
+  const codeText = typeof instance?.params?.code === 'string' ? instance.params.code : '';
+  const codeHash = useMemo(() => codeDigest(codeText), [codeText]);
+  const testLine = codeRun.result && !codeRun.result.ok ? (codeRun.result.error_line ?? null) : null;
+  const runLine = runState?.status === 'failed' ? (runState.errorLine ?? null) : null;
+  /* C3 / D2: a flow run's line is a claim about the code *as it ran*. Painted
+     only while the buffer still is that code; otherwise the banner says the
+     number and nothing marks a line that may have moved. */
+  const runLineIsCurrent = runLine != null && runState?.errorCodeHash === codeHash;
+  const markedLine = lineSource === 'test' ? testLine : runLineIsCurrent ? runLine : null;
+  /* A fresh object per report — `CodeEditor` watches identity, so a second run
+     failing on the line an edit just cleared marks it again. */
+  const codeErrorMarker = useMemo(
+    () => (markedLine == null ? null : { line: markedLine }),
+    [markedLine, codeRun.result, runState],
+  );
+  const codeRevealLineRef = useRef<((line: number) => void) | null>(null);
+  const revealCodeLine = useCallback((line: number) => codeRevealLineRef.current?.(line), []);
+  // Stage E: the panel body, for "Open the failing …" to find its field in.
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
   if (!instance || !manifest) {
     return (
       <StepPanelShell className="items-center justify-center p-6 text-center text-sm text-ink-3">
@@ -1986,6 +2054,13 @@ export function ParamPanel({
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
     .filter((field) => !(isTrigger && field.name === 'input_schema'));
+  /* Stage E: the parameter `run_failed` blamed, when it is one this panel
+     shows. One that isn't on screen gets no link at all — a link that lands
+     nowhere is worse than none (`StepRunBanner`). */
+  const failingField =
+    runState?.status === 'failed' && runState.errorField
+      ? visible.find((field) => field.name === runState.errorField)
+      : undefined;
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -2279,6 +2354,8 @@ export function ParamPanel({
                 onInsertDockOpenChange={onInsertDockOpenChange}
                 codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
                 codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}
+                codeErrorMarker={isCodeNode ? codeErrorMarker : undefined}
+                codeRevealLineRef={isCodeNode ? codeRevealLineRef : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -2361,6 +2438,7 @@ export function ParamPanel({
           the first. Reset per step, like the insert target beside it. */}
       <InsertDockSlotProvider resetKey={instance.id}>
         <div
+          ref={bodyRef}
           inert={readOnly || undefined}
           className={cn(
             // No measure cap: the panel is a column narrower than any reading
@@ -2378,6 +2456,16 @@ export function ParamPanel({
             state={runState}
             otherRunningStep={otherRunningStep}
             onStopAndRun={onStopAndRun}
+            onOpenFailingField={
+              failingField ? () => revealParamField(bodyRef.current, failingField.name) : undefined
+            }
+            failingFieldLabel={failingField?.label ?? null}
+            failingLine={isCodeNode ? runLine : null}
+            onRevealFailingLine={
+              isCodeNode && runLine != null && runLineIsCurrent
+                ? () => revealCodeLine(runLine)
+                : undefined
+            }
           />
 
           {/* Beside the banner because it is about the same run, and above the
@@ -2610,6 +2698,7 @@ export function ParamPanel({
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}
+              onRevealLine={revealCodeLine}
               onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
               onAdoptShape={(schema) => onChange('output_schema', schema)}
               schemaInfer={readOnly ? undefined : schemaInfer}
@@ -2705,6 +2794,7 @@ export function ParamPanel({
           onCommit={onCommit}
           readOnly={readOnly}
           codeRun={codeRun}
+          errorMarker={codeErrorMarker}
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}

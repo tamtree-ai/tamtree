@@ -40,6 +40,13 @@ export interface StepRunBannerProps {
   onOpenFailingField?: () => void;
   /** What that link is called, e.g. `condition`. */
   failingFieldLabel?: string | null;
+  /** A Code step: the line of its code the run broke on. Said whenever it is
+   *  known — it is true of the run either way. */
+  failingLine?: number | null;
+  /** Scroll the code editor to `failingLine`. Passed only while the editor's
+   *  buffer is still the code that ran (C3): otherwise the line may have moved,
+   *  so the number is said, flagged as about the earlier code, and not linked. */
+  onRevealFailingLine?: () => void;
   /** `Date.now()` at render, so "started 2 s ago" is testable rather than
    *  reading the clock inside the component. */
   now?: number;
@@ -60,6 +67,8 @@ export function StepRunBanner({
   onStopAndRun,
   onOpenFailingField,
   failingFieldLabel,
+  failingLine,
+  onRevealFailingLine,
   now = Date.now(),
 }: StepRunBannerProps) {
   // Precedence is "what is true right now" before "what was true last time":
@@ -90,8 +99,22 @@ export function StepRunBanner({
               Failed{state.durationMs != null ? ` after ${formatElapsed(state.durationMs)}` : ''}
             </span>
             {state.error && <span className="mt-0.5 block break-words">{state.error}</span>}
+            {failingLine != null && !onRevealFailingLine && (
+              <span className="mt-0.5 block">
+                On line {failingLine} of the code as it ran — it has changed since.
+              </span>
+            )}
           </span>
         </span>
+        {failingLine != null && onRevealFailingLine && (
+          <Button
+            variant="secondary"
+            className="h-7 self-start px-2 text-xs"
+            onClick={onRevealFailingLine}
+          >
+            Go to line {failingLine}
+          </Button>
+        )}
         {onOpenFailingField && (
           <Button
             variant="secondary"

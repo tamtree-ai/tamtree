@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { categoryOf, failureCopy, parseRunFailure } from './run-errors';
+import { categoryOf, failureCopy, parseRunFailure, parseStepFailure } from './run-errors';
 
 const bag = (over: Record<string, unknown> = {}) => ({
   code: 'workflow.invalid_definition',
@@ -111,5 +111,18 @@ describe('failureCopy', () => {
     const copy = copyFor('workflow.some_future_reason');
     expect(copy.title).toBe(copyFor('workflow.invalid_definition').title);
     expect(copy.chip).toBe('Workflow');
+  });
+});
+
+describe('parseStepFailure — the line', () => {
+  it('reads a Code step’s line back out of the stringified bag', () => {
+    expect(parseStepFailure({ message: 'KeyError', line: '12' }).line).toBe(12);
+  });
+
+  it('is null for every step that has none, and for anything that is not a line', () => {
+    expect(parseStepFailure({ message: 'boom' }).line).toBeNull();
+    for (const line of ['0', '-3', '1.5', 'twelve', '']) {
+      expect(parseStepFailure({ message: 'boom', line }).line).toBeNull();
+    }
   });
 });

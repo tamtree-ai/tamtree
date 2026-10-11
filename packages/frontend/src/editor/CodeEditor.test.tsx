@@ -98,3 +98,82 @@ describe('CodeEditor — field drop', () => {
     expect(screen.getByTestId('code-editor').textContent).toContain('abYcdef');
   });
 });
+
+/** The failing-line marker (`error-line.ts`) and the handle that goes to it. */
+describe('CodeEditor — failing line', () => {
+  const CODE = 'a = 1\nb = a["k"]\nc = 3';
+  const marked = () =>
+    Array.from(screen.getByTestId('code-editor').querySelectorAll('.cm-line.cm-errorLine')).map(
+      (line) => line.textContent,
+    );
+
+  it('paints the line it is given', () => {
+    render(<CodeEditor language="python" value={CODE} onChange={vi.fn()} errorMarker={{ line: 2 }} />);
+    expect(marked()).toEqual(['b = a["k"]']);
+  });
+
+  it('clears on the first edit — D1: after a change, line 2 may not be the line that broke', () => {
+    function Harness() {
+      const handle = useRef<CodeEditorHandle | null>(null);
+      return (
+        <>
+          <button onClick={() => handle.current?.insertAt(0, '# ')}>edit</button>
+          <CodeEditor
+            language="python"
+            value={CODE}
+            onChange={() => {}}
+            handleRef={handle}
+            errorMarker={{ line: 2 }}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    expect(marked()).toHaveLength(1);
+    fireEvent.click(screen.getByText('edit'));
+    expect(marked()).toEqual([]);
+  });
+
+  it('marks again on a fresh report, even of the same line', () => {
+    const { rerender } = render(
+      <CodeEditor language="python" value={CODE} onChange={vi.fn()} errorMarker={{ line: 2 }} />,
+    );
+    rerender(<CodeEditor language="python" value={CODE} onChange={vi.fn()} errorMarker={null} />);
+    expect(marked()).toEqual([]);
+    rerender(
+      <CodeEditor language="python" value={CODE} onChange={vi.fn()} errorMarker={{ line: 2 }} />,
+    );
+    expect(marked()).toEqual(['b = a["k"]']);
+  });
+
+  it('paints nothing for a line the doc does not have', () => {
+    render(<CodeEditor language="python" value={CODE} onChange={vi.fn()} errorMarker={{ line: 99 }} />);
+    expect(marked()).toEqual([]);
+  });
+
+  it('revealLine puts the caret at the start of that line', () => {
+    const onCaret = vi.fn();
+    function Harness() {
+      const handle = useRef<CodeEditorHandle | null>(null);
+      return (
+        <>
+          <button onClick={() => handle.current?.revealLine(3)}>go</button>
+          <button onClick={() => handle.current?.revealLine(40)}>past the end</button>
+          <CodeEditor
+            language="python"
+            value={CODE}
+            onChange={() => {}}
+            onCaret={onCaret}
+            handleRef={handle}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByText('go'));
+    expect(onCaret).toHaveBeenLastCalledWith({ line: 3, col: 1 });
+    onCaret.mockClear();
+    fireEvent.click(screen.getByText('past the end'));
+    expect(onCaret).not.toHaveBeenCalled();
+  });
+});

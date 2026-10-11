@@ -401,6 +401,22 @@ describe('useRunTree — nodeStates', () => {
     });
   });
 
+  it('reads where a stored failure broke off its bag, as the stream would have said it', async () => {
+    const { result } = mount([
+      step('fetch', {
+        status: 'failed',
+        error: { message: 'KeyError', line: '12', code_hash: '0a1b2c3d', field: 'code' },
+      }),
+    ]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+
+    expect(result.current.nodeStates.get('fetch')).toMatchObject({
+      errorLine: 12,
+      errorCodeHash: '0a1b2c3d',
+      errorField: 'code',
+    });
+  });
+
   it('leaves out a step that is not on this canvas', async () => {
     /* Same rule `canvasFacts` follows: a row inside a sub-flow has a path but
        no `stepId`, and the panel is only ever asked about canvas nodes. */

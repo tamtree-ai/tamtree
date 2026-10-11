@@ -51,6 +51,23 @@ function stubApi(record: Asset | null = asset(), role = 'editor') {
       });
     }
     if (method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
+    if (url.includes('/api/assets/bulk-delete')) return json({ trashed: [(record ?? asset()).id] });
+    if (url.includes('/api/assets/delete-impact')) {
+      const r = record ?? asset();
+      return json({
+        items: [
+          {
+            asset_id: r.id,
+            name: r.name,
+            size_bytes: r.size_bytes,
+            run_count: 2,
+            run_ids: ['run-a', 'run-b'],
+            flows: [{ id: 'f1', name: 'Brand reel' }],
+            load_by_name: 'repoints',
+          },
+        ],
+      });
+    }
     if (method === 'PATCH') return json({ ...(record ?? asset()), name: 'brand-logo.png' });
     if (url.includes('/api/assets/')) {
       return record
@@ -160,7 +177,7 @@ describe('AssetDetailPage', () => {
     expect((screen.getByLabelText('Tags') as HTMLInputElement).value).toBe('brand');
   });
 
-  it('deletes behind a confirm and returns to the listing', async () => {
+  it('moves to the trash behind a confirm showing the impact, then returns to the listing', async () => {
     const fetchMock = stubApi();
     mount();
     fireEvent.pointerDown(await screen.findByRole('button', { name: 'More actions for logo.png' }), {
@@ -168,12 +185,19 @@ describe('AssetDetailPage', () => {
       pointerType: 'mouse',
     });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete asset' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete asset' }));
+    // AD3.5: the dialog says what else reaches the file before anything moves.
+    expect(await screen.findByText(/used by 2 runs/)).toBeTruthy();
+    expect(screen.getByText(/Brand reel/)).toBeTruthy();
+    expect(screen.getByText(/will load an older file with the same name/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to trash' }));
 
     expect(await screen.findByText('Listing')).toBeTruthy();
-    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE')).toBe(
-      true,
-    );
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).includes('/api/assets/bulk-delete') && (init as RequestInit)?.method === 'POST',
+      ),
+    ).toBe(true);
   });
 
   /* §P9.3 — the UI never offers an action the authz matrix would reject. */

@@ -9,12 +9,15 @@ holds (one workspace never sees another's library). Lives in the server tests
 because the RLS DB fixtures (`engine_role_engine`, `admin_engine`) do.
 """
 
+import functools
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import DbAssetStore, WorkspaceObjectStore
+from tamtree_engine import DbAssetStore, WorkspaceObjectStore, gc_orphan_objects
+from tamtree_engine.assets import finished_run_ids, live_asset_keys, sweep_asset_trash
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_plugin_sdk import BinaryRef
 
@@ -238,3 +241,199 @@ async def test_tenant_isolation(engine_role_engine: AsyncEngine, admin_engine: A
     assert await store_b.list() == []
     # A still sees it.
     assert (await store_a.resolve(asset_id=info.id)) is not None
+
+
+async def test_live_asset_keys_is_tenant_scoped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD1.1: the orphan sweep's row check runs under the asked workspace's
+    RLS, so a row in one workspace never keeps another's bytes alive."""
+    ws_a = await _seed_workspace(admin_engine)
+    ws_b = await _seed_workspace(admin_engine)
+    store_a = _store(engine_role_engine, InMemoryObjectStore(), ws_a)
+    info = await store_a.save(data=b"kept", name="kept", mime_type="text/plain")
+    key = f"ws/{ws_a}/assets/{info.id}"
+    gone = f"ws/{ws_a}/assets/{uuid.uuid4()}"
+
+    assert await live_asset_keys(engine_role_engine.begin, ws_a, [key, gone]) == {key}
+    assert await live_asset_keys(engine_role_engine.begin, ws_b, [key]) == set()
+    assert await live_asset_keys(engine_role_engine.begin, ws_a, []) == set()
+
+
+async def test_orphan_sweep_drops_rowless_asset_bytes_only(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD1.3 end to end: bytes whose row was deleted are swept; a live asset's
+    bytes and a just-written orphan are kept."""
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+    live = await store.save(data=b"live", name="live", mime_type="text/plain")
+    orphan = f"ws/{ws}/assets/{uuid.uuid4()}"
+    young = f"ws/{ws}/assets/{uuid.uuid4()}"
+    await object_store.put_bytes(f"{orphan}/content", b"orphan")
+    await object_store.put_bytes(f"{young}/content", b"young")
+    now = datetime.now(UTC)
+    object_store.set_mtime(live.content_storage_key, now - timedelta(days=3))
+    object_store.set_mtime(f"{orphan}/content", now - timedelta(days=3))
+    object_store.set_mtime(f"{young}/content", now - timedelta(hours=1))
+
+    counts = await gc_orphan_objects(
+        object_store,
+        now=now,
+        ttl=timedelta(days=30),
+        live_asset_keys=functools.partial(live_asset_keys, engine_role_engine.begin),
+    )
+
+    assert counts.assets == 1
+    assert await object_store.get_bytes(f"{orphan}/content") is None
+    assert await object_store.get_bytes(f"{young}/content") == b"young"
+    assert await object_store.get_bytes(live.content_storage_key) == b"live"
+
+
+async def test_finished_run_ids_skips_live_and_parked_runs(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD2.3: only a run finished before the cutoff (or with no row) may lose
+    its run-scoped scratch; a running or parked run never does."""
+    ws = await _seed_workspace(admin_engine)
+    running = _run_for(ws)
+    parked = await _seed_run(admin_engine, ws, str(uuid.uuid4()))
+    done = await _seed_run(admin_engine, ws, str(uuid.uuid4()))
+    recent = await _seed_run(admin_engine, ws, str(uuid.uuid4()))
+    gone = str(uuid.uuid4())
+    now = datetime.now(UTC)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET status = 'awaiting_human', created_at = :t WHERE id = :id"),
+            {"id": parked, "t": now - timedelta(days=90)},
+        )
+        await conn.execute(
+            text("UPDATE runs SET status = 'succeeded', completed_at = :t WHERE id = :id"),
+            {"id": done, "t": now - timedelta(days=40)},
+        )
+        await conn.execute(
+            text("UPDATE runs SET status = 'failed', completed_at = :t WHERE id = :id"),
+            {"id": recent, "t": now - timedelta(days=2)},
+        )
+
+    found = await finished_run_ids(
+        engine_role_engine.begin,
+        ws,
+        [running, parked, done, recent, gone, "not-a-uuid"],
+        now - timedelta(days=30),
+    )
+
+    assert found == {done, gone}
+
+
+async def test_dedupe_hit_bumps_last_used_and_skips_the_trash(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    store = _store(engine_role_engine, InMemoryObjectStore(), ws)
+    first = await store.save(data=b"clip", name="clip", mime_type="video/mp4")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE assets SET last_used_at = now() - interval '10 days' WHERE id = :id"),
+            {"id": first.id},
+        )
+
+    hit = await store.save(data=b"clip", name="clip", mime_type="video/mp4")
+    assert hit.id == first.id and hit.deduped
+    async with admin_engine.begin() as conn:
+        used = (
+            await conn.execute(
+                text(
+                    "SELECT last_used_at > now() - interval '1 minute' FROM assets WHERE id = :id"
+                ),
+                {"id": first.id},
+            )
+        ).scalar_one()
+        assert used
+        await conn.execute(
+            text("UPDATE assets SET deleted_at = now() WHERE id = :id"), {"id": first.id}
+        )
+
+    fresh = await store.save(data=b"clip", name="clip", mime_type="video/mp4")
+    assert fresh.id != first.id and not fresh.deduped
+    # Load Asset by name never resolves to the trashed row either.
+    assert (await store.resolve(name="clip")).id == fresh.id  # type: ignore[union-attr]
+
+
+async def test_trash_sweep_retains_then_purges(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """AD3.4 + AD4.2: with retention on, a stale run output goes to the trash
+    (uploads and `keep`-tagged outputs never do); a row trashed past the window
+    is deleted with its bytes; a live row is never deleted."""
+    ws = await _seed_workspace(admin_engine)
+    object_store = InMemoryObjectStore()
+    store = _store(engine_role_engine, object_store, ws)
+    stale = await store.save(data=b"stale", name="stale", mime_type="text/plain")
+    kept = await store.save(
+        data=b"kept", name="kept", mime_type="text/plain", metadata={"tags": ["keep"]}
+    )
+    old_trash = await store.save(data=b"old", name="old", mime_type="text/plain")
+    fresh = await store.save(data=b"fresh", name="fresh", mime_type="text/plain")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE workspaces SET settings = settings || '{\"asset_retention_days\": 7}'"
+                " WHERE id = :ws"
+            ),
+            {"ws": ws},
+        )
+        await conn.execute(
+            text(
+                "UPDATE assets SET last_used_at = now() - interval '30 days'"
+                " WHERE id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [stale.id, kept.id]},
+        )
+        await conn.execute(
+            text("UPDATE assets SET deleted_at = now() - interval '40 days' WHERE id = :id"),
+            {"id": old_trash.id},
+        )
+        upload = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO assets (id, workspace_id, name, kind, mime_type, size_bytes,"
+                " storage_key, last_used_at) VALUES (:id, :ws, 'brand', 'image', 'image/png', 1,"
+                " :key, now() - interval '400 days')"
+            ),
+            {"id": upload, "ws": ws, "key": f"ws/{ws}/assets/{upload}"},
+        )
+
+    sweep = await sweep_asset_trash(
+        engine_role_engine.begin,
+        object_store,
+        now=datetime.now(UTC),
+        trash_window=timedelta(days=30),
+    )
+
+    assert sweep.trashed >= 1 and sweep.purged >= 1
+    async with admin_engine.begin() as conn:
+        rows = {
+            str(r.id): r.deleted_at
+            for r in await conn.execute(
+                text("SELECT id, deleted_at FROM assets WHERE workspace_id = :ws"), {"ws": ws}
+            )
+        }
+    assert rows[stale.id] is not None  # moved to the trash
+    assert rows[kept.id] is None and rows[upload] is None and rows[fresh.id] is None
+    assert old_trash.id not in rows  # purged
+    assert await object_store.get_bytes(old_trash.content_storage_key) is None
+    assert await object_store.get_bytes(stale.content_storage_key) == b"stale"
+
+
+async def test_engine_role_cannot_delete_a_live_asset(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    store = _store(engine_role_engine, InMemoryObjectStore(), ws)
+    info = await store.save(data=b"live", name="live", mime_type="text/plain")
+    async with engine_role_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        deleted = await conn.execute(text("DELETE FROM assets WHERE id = :id"), {"id": info.id})
+        assert deleted.rowcount == 0

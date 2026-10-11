@@ -16,6 +16,7 @@ from tamtree_engine import (
     TQ_DEFAULT,
     AppBuildSweepInput,
     AppImageGcInput,
+    AssetTrashPurgeInput,
     BinaryGcInput,
     DigestSweepInput,
     GuardrailDriftInput,
@@ -29,6 +30,7 @@ from tamtree_engine import (
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
     DigestSweepWorkflow,
     GuardrailDriftWorkflow,
@@ -54,6 +56,7 @@ __all__ = [
     "APP_BUILD_SCHEDULE_ID",
     "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
+    "ASSET_TRASH_PURGE_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
     "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
@@ -65,6 +68,7 @@ __all__ = [
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
+    "ensure_asset_trash_purge_schedule",
     "ensure_binary_gc_schedule",
     "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
@@ -283,6 +287,32 @@ async def ensure_binary_gc_schedule(client: Client, *, ttl_days: int = 30) -> No
                     BinaryGcWorkflow.run,
                     BinaryGcInput(ttl_days=float(ttl_days)),
                     id="binary-gc-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+ASSET_TRASH_PURGE_SCHEDULE_ID = "tamtree-asset-trash-purge"
+
+
+async def ensure_asset_trash_purge_schedule(client: Client) -> None:
+    """Create the daily asset trash sweep Schedule if it does not exist yet
+    (AD3.4 + AD4.2). Daily, like the scratch GC: the trash window and the
+    retention setting are both measured in days. Overlap SKIP so a long sweep
+    is never doubled; the per-workspace cap drains a backlog over several days."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            ASSET_TRASH_PURGE_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AssetTrashPurgeWorkflow.run,
+                    AssetTrashPurgeInput(),
+                    id="asset-trash-purge",
                     task_queue=TQ_DEFAULT,
                 ),
                 spec=ScheduleSpec(

@@ -14,6 +14,11 @@
  * read-only — the UI never offers an action the authz matrix (§P9.3) would
  * reject.
  *
+ * Deleting (AD3.6): `Select` turns the cards and rows into a selection, and
+ * the bar it raises moves every selected output's files to the trash after the
+ * impact check (`DeleteAssetsDialog`). `Sort: Largest first` is the way to
+ * find what is taking the space. The Trash tab restores or purges.
+ *
  * Uploading and inspecting both left this page. The drop target used to unfold
  * between the hero and the filter bar, pushing the grid you were adding to down
  * the page behind a primary that read "Close"; the detail was a 22rem `<aside>`
@@ -23,12 +28,14 @@
  */
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Upload } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CheckSquare, Upload } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, Checkbox, CountChip, EmptyState, EntityCard, FilterButton, FilterChip, FilterChipGroup, FilterRow, Input, Label, LIST_PAGE_FRAME, ListToolbar, PageHeader, Pagination, StickyActionBar, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, fieldClass } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
+import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
+import { AssetTrash } from './AssetTrash';
 import { contentsSummary, primaryAsset, sectionByDate } from '../lib/asset-groups';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
@@ -45,6 +52,7 @@ import {
   type AssetFacets,
   type AssetGroup,
   type AssetFilters,
+  type AssetOrder,
   type AssetSource,
 } from '../lib/assets';
 
@@ -69,6 +77,19 @@ const GROUP_BY_OPTIONS = [
 ];
 
 const GROUP_BY_KEY = 'tamtree.assets.groupBy';
+
+const ORDER_OPTIONS = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'largest', label: 'Largest first' },
+];
+
+type Tab = 'library' | 'trash';
+
+/** Date headings, or — sorted by size — one run in size order, where a date
+ *  heading would split it at every change of day. */
+function sectioned<T>(items: T[], order: AssetOrder, dateOf: (item: T) => string) {
+  return order === 'largest' ? [{ label: 'Largest first', items }] : sectionByDate(items, dateOf);
+}
 
 /** Guarded both ways, like `useListView`: a blocked `localStorage` throws, and
  *  a remembered preference is worth less than a page that renders. */
@@ -95,9 +116,10 @@ function tagList(tags: string): string[] {
     .filter(Boolean);
 }
 
-function toQuery(filters: FilterState, offset: number): AssetFilters {
+function toQuery(filters: FilterState, offset: number, order: AssetOrder = 'newest'): AssetFilters {
   const tag = tagList(filters.tags);
   return {
+    order,
     kind: filters.kind || undefined,
     source: filters.source || undefined,
     tag: tag.length > 0 ? tag : undefined,
@@ -120,8 +142,14 @@ export function AssetsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [groupBy, setGroupByState] = useState<GroupBy>(readGroupBy);
   const grouped = groupBy === 'output';
+  const [tab, setTab] = useState<Tab>('library');
+  const [order, setOrder] = useState<AssetOrder>('newest');
+  const [selecting, setSelecting] = useState(false);
+  // An output's key (or a file's id) -> the asset ids deleting it moves.
+  const [selected, setSelected] = useState<Map<string, string[]>>(new Map());
+  const [deleting, setDeleting] = useState(false);
 
-  const query = useMemo(() => toQuery(filters, offset), [filters, offset]);
+  const query = useMemo(() => toQuery(filters, offset, order), [filters, offset, order]);
   // The grid holds the last page while a filter or page change loads, rather
   // than flashing a skeleton under every chip press.
   const assets = useQuery({
@@ -157,7 +185,22 @@ export function AssetsPage() {
     writeGroupBy(value);
     setGroupByState(value);
     setOffset(0);
+    setSelected(new Map());
   };
+
+  const toggle = (key: string, ids: string[]) =>
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, ids);
+      return next;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Map());
+  };
+  const selectedIds = [...selected.values()].flat();
+  const selection = selecting ? { selected, toggle } : undefined;
 
   const items = assets.data?.items ?? [];
   const groupItems = groups.data?.items ?? [];
@@ -196,7 +239,25 @@ export function AssetsPage() {
         }
       />
 
+      <Tabs className="mt-3" value={tab} onValueChange={(value) => setTab(value as Tab)}>
+        <TabsList aria-label="Assets" variant="underline">
+          <TabsTrigger value="library">Library</TabsTrigger>
+          <TabsTrigger value="trash">Trash</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {tab === 'trash' ? (
+        <AssetTrash canWrite={canWrite} />
+      ) : (
+      <>
       <FilterBar
+        order={order}
+        onOrder={(value) => {
+          setOrder(value);
+          setOffset(0);
+        }}
+        selecting={canWrite ? selecting : undefined}
+        onSelecting={() => (selecting ? stopSelecting() : setSelecting(true))}
         filters={filters}
         onChange={patchFilter}
         view={view}
@@ -282,18 +343,26 @@ export function AssetsPage() {
       {grouped && groupItems.length > 0 && (
         <>
           {view === 'cards' ? (
-            sectionByDate(groupItems, (group) => group.created_at).map((section) => (
+            sectioned(groupItems, order, (group) => group.created_at).map((section) => (
               <section key={section.label} aria-label={section.label}>
                 <SectionHeading label={section.label} />
                 <CardGrid className="mt-3" minWidth="16rem">
                   {section.items.map((group) => (
-                    <OutputCard key={group.key} group={group} />
+                    <Selectable
+                      key={group.key}
+                      id={group.key}
+                      ids={group.items.map((item) => item.id)}
+                      label={group.title}
+                      selection={selection}
+                    >
+                      <OutputCard group={group} />
+                    </Selectable>
                   ))}
                 </CardGrid>
               </section>
             ))
           ) : (
-            <OutputTable groups={groupItems} />
+            <OutputTable groups={groupItems} order={order} selection={selection} />
           )}
           <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
             <Pagination
@@ -309,18 +378,26 @@ export function AssetsPage() {
 
       {!grouped && items.length > 0 &&
         (view === 'cards' ? (
-          sectionByDate(items, (asset) => asset.created_at).map((section) => (
+          sectioned(items, order, (asset) => asset.created_at).map((section) => (
             <section key={section.label} aria-label={section.label}>
               <SectionHeading label={section.label} />
               <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
                 {section.items.map((asset) => (
-                  <AssetCard key={asset.id} asset={asset} />
+                  <Selectable
+                    key={asset.id}
+                    id={asset.id}
+                    ids={[asset.id]}
+                    label={asset.name}
+                    selection={selection}
+                  >
+                    <AssetCard asset={asset} />
+                  </Selectable>
                 ))}
               </div>
             </section>
           ))
         ) : (
-          <AssetTable items={items} />
+          <AssetTable items={items} order={order} selection={selection} />
         ))}
 
       {!grouped && items.length > 0 && (
@@ -348,7 +425,84 @@ export function AssetsPage() {
           </div>
         </div>
       )}
+      </>
+      )}
+
+      <StickyActionBar
+        visible={tab === 'library' && selecting && selected.size > 0}
+        label="Selection"
+        left={
+          <span className="text-sm text-ink-2">
+            {selected.size} selected · {selectedIds.length === 1 ? '1 file' : `${selectedIds.length} files`}
+          </span>
+        }
+        actions={
+          <>
+            <Button variant="ghost" onClick={() => setSelected(new Map())}>
+              Clear
+            </Button>
+            <Button variant="danger" onClick={() => setDeleting(true)}>
+              Delete
+            </Button>
+          </>
+        }
+      />
+      <DeleteAssetsDialog
+        isOpen={deleting}
+        onClose={() => setDeleting(false)}
+        ids={selectedIds}
+        subject={selected.size === 1 ? 'the selected item' : `${selected.size} selected items`}
+        onDeleted={stopSelecting}
+      />
     </div>
+  );
+}
+
+interface Selection {
+  selected: Map<string, string[]>;
+  toggle: (key: string, ids: string[]) => void;
+}
+
+/** A card with a tick box over its corner while selecting. The box sits beside
+ *  the card's link, not inside it, so ticking never navigates. */
+function Selectable({
+  id,
+  ids,
+  label,
+  selection,
+  children,
+}: {
+  id: string;
+  ids: string[];
+  label: string;
+  selection?: Selection;
+  children: ReactNode;
+}) {
+  if (!selection) return <>{children}</>;
+  const on = selection.selected.has(id);
+  return (
+    <div className={`relative rounded ${on ? 'ring-2 ring-brand' : ''}`}>
+      {children}
+      <span className="absolute left-2 top-2 rounded bg-surface/90 p-1 shadow-sm">
+        <Checkbox
+          checked={on}
+          onChange={() => selection.toggle(id, ids)}
+          aria-label={`Select ${label}`}
+        />
+      </span>
+    </div>
+  );
+}
+
+function SelectCell({ id, ids, label, selection }: { id: string; ids: string[]; label: string; selection: Selection }) {
+  return (
+    <Td className="w-8">
+      <Checkbox
+        checked={selection.selected.has(id)}
+        onChange={() => selection.toggle(id, ids)}
+        aria-label={`Select ${label}`}
+      />
+    </Td>
   );
 }
 
@@ -359,6 +513,10 @@ export function AssetsPage() {
  * usually untouched, which is exactly what a disclosure with a count is for.
  */
 function FilterBar({
+  order,
+  onOrder,
+  selecting,
+  onSelecting,
   filters,
   onChange,
   view,
@@ -371,6 +529,11 @@ function FilterBar({
   onGroupBy,
   showSource,
 }: {
+  order: AssetOrder;
+  onOrder: (order: AssetOrder) => void;
+  /** Undefined for a viewer: there is nothing they could do with a selection. */
+  selecting?: boolean;
+  onSelecting: () => void;
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
   view: 'cards' | 'table';
@@ -419,6 +582,24 @@ function FilterBar({
               defaultValue="output"
               onSelect={(value) => onGroupBy(value === 'file' ? 'file' : 'output')}
             />
+            <FilterChip
+              label={`Sort: ${order === 'largest' ? 'Largest first' : 'Newest'}`}
+              options={ORDER_OPTIONS}
+              selected={order}
+              defaultValue="newest"
+              onSelect={(value) => onOrder(value === 'largest' ? 'largest' : 'newest')}
+            />
+            {selecting !== undefined && (
+              <Button
+                variant={selecting ? 'secondary' : 'ghost'}
+                size="sm"
+                icon={<CheckSquare className="h-4 w-4" aria-hidden />}
+                onClick={onSelecting}
+                aria-pressed={selecting}
+              >
+                {selecting ? 'Done' : 'Select'}
+              </Button>
+            )}
           </>
         }
       />
@@ -571,11 +752,25 @@ function AssetCard({ asset }: { asset: Asset }) {
   );
 }
 
-function AssetTable({ items }: { items: Asset[] }) {
+function AssetTable({
+  items,
+  order,
+  selection,
+}: {
+  items: Asset[];
+  order: AssetOrder;
+  selection?: Selection;
+}) {
+  const columns = selection ? 6 : 5;
   return (
     <Table>
       <thead>
         <Tr>
+          {selection && (
+            <Th className="w-8">
+              <span className="sr-only">Select</span>
+            </Th>
+          )}
           <Th className="pr-3">Name</Th>
           <Th className="pr-3">Kind</Th>
           <Th className="pr-3">Source</Th>
@@ -584,10 +779,13 @@ function AssetTable({ items }: { items: Asset[] }) {
         </Tr>
       </thead>
       <tbody>
-        {sectionByDate(items, (asset) => asset.created_at).flatMap((section) => [
-          <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+        {sectioned(items, order, (asset) => asset.created_at).flatMap((section) => [
+          <SectionRow key={`section-${section.label}`} label={section.label} columns={columns} />,
           ...section.items.map((asset) => (
           <Tr key={asset.id}>
+            {selection && (
+              <SelectCell id={asset.id} ids={[asset.id]} label={asset.name} selection={selection} />
+            )}
             <TdTitle className="max-w-[18rem] truncate pr-3" title={asset.name}>
               <Link to={`/assets/${asset.id}`} className="hover:underline">
                 {asset.name}
@@ -657,12 +855,26 @@ function OutputCard({ group }: { group: AssetGroup }) {
   );
 }
 
-function OutputTable({ groups }: { groups: AssetGroup[] }) {
+function OutputTable({
+  groups,
+  order,
+  selection,
+}: {
+  groups: AssetGroup[];
+  order: AssetOrder;
+  selection?: Selection;
+}) {
+  const columns = selection ? 6 : 5;
   return (
     <TableFrame className="mt-6" label="Outputs">
       <Table>
         <thead>
           <Tr>
+            {selection && (
+              <Th className="w-8">
+                <span className="sr-only">Select</span>
+              </Th>
+            )}
             <Th>Name</Th>
             <Th>From</Th>
             <Th>Contents</Th>
@@ -671,12 +883,20 @@ function OutputTable({ groups }: { groups: AssetGroup[] }) {
           </Tr>
         </thead>
         <tbody>
-          {sectionByDate(groups, (group) => group.created_at).flatMap((section) => [
-            <SectionRow key={`section-${section.label}`} label={section.label} columns={5} />,
+          {sectioned(groups, order, (group) => group.created_at).flatMap((section) => [
+            <SectionRow key={`section-${section.label}`} label={section.label} columns={columns} />,
             ...section.items.map((group) => {
             const single = group.items.length === 1 ? group.items[0] : null;
             return (
               <Tr key={group.key}>
+                {selection && (
+                  <SelectCell
+                    id={group.key}
+                    ids={group.items.map((item) => item.id)}
+                    label={group.title}
+                    selection={selection}
+                  />
+                )}
                 <TdTitle className="max-w-[18rem] truncate" title={group.title}>
                   <Link
                     to={single ? `/assets/${single.id}` : `/assets/outputs/${group.run_id}`}

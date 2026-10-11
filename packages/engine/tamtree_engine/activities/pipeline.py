@@ -8,6 +8,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -71,7 +72,12 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
-from tamtree_engine.assets import DbAssetStore
+from tamtree_engine.assets import (
+    DbAssetStore,
+    finished_run_ids,
+    live_asset_keys,
+    sweep_asset_trash,
+)
 from tamtree_engine.digest import DigestHandle, DigestSignaller
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
@@ -84,6 +90,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetTrashPurgeInput,
+    AssetTrashPurgeResult,
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
@@ -148,9 +156,10 @@ from tamtree_engine.stores import (
     SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
-    gc_orphan_binaries,
+    gc_orphan_objects,
     nested_trigger_input_key,
     run_options_key,
+    run_scratch_key,
     step_output_key,
     trigger_input_key,
 )
@@ -852,14 +861,47 @@ class PipelineActivities:
         """P14 T9.2: reclaim run-orphan `ws/{ws}/binary/{id}` scratch across all
         workspaces (a maintenance context, so the raw store — not a
         `WorkspaceObjectStore`). TTL-based, never reference-traced: see
-        `gc_orphan_binaries` in `stores.py` for why the TTL alone is safe."""
-        deleted = await gc_orphan_binaries(
+        `gc_orphan_objects` in `stores.py` for why the TTL alone is safe.
+
+        AD1.1: the same pass drops asset bytes whose row is gone, and (AD2.3)
+        run-scoped scratch of runs finished more than the TTL ago, both checked
+        against the DB per workspace. A worker with no DB handle skips those."""
+        asset_db = self._ctx.asset_db
+        counts = await gc_orphan_objects(
             self._store(),
             now=datetime.now(UTC),
             ttl=timedelta(days=inp.ttl_days),
             max_deletes=inp.max_deletes,
+            live_asset_keys=(
+                functools.partial(live_asset_keys, asset_db) if asset_db is not None else None
+            ),
+            finished_run_ids=(
+                functools.partial(finished_run_ids, asset_db) if asset_db is not None else None
+            ),
         )
-        return BinaryGcResult(deleted=deleted)
+        return BinaryGcResult(
+            deleted=counts.binaries,
+            assets_deleted=counts.assets,
+            run_binaries_deleted=counts.run_binaries,
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def purge_asset_trash(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
+        """AD3.4 + AD4.2: move stale run outputs to the trash where a workspace
+        has retention on, then delete what has been in the trash past the
+        window — rows first, then bytes. A worker with no DB handle has no
+        library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetTrashPurgeResult()
+        sweep = await sweep_asset_trash(
+            self._ctx.asset_db,
+            self._store(),
+            now=datetime.now(UTC),
+            trash_window=timedelta(days=inp.trash_days),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
 
     @activity.defn
     @run_error_boundary
@@ -3712,7 +3754,8 @@ class _NodeExecutionContext:
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
         binary_id = str(uuid7())
-        key = f"ws/{self.workspace_id}/binary/{binary_id}"
+        # AD2.1: under the run's folder, so a parked run keeps its scratch.
+        key = run_scratch_key(self.workspace_id, self.run_id, binary_id)
         await self._store.put_bytes(key, data)
         return BinaryRef(
             id=binary_id,

@@ -32,6 +32,11 @@ export interface CodeTestResult {
   logs?: string[] | null;
   error?: string | null;
   detail?: string | null;
+  /** On a failure, the line of the code it broke on — 1-based, the editor's own
+   *  gutter number. Absent when the line isn't known for certain (a timeout, a
+   *  sandbox refusal, a JavaScript syntax error) or from an older server; the
+   *  pane then simply doesn't point anywhere. */
+  error_line?: number | null;
   duration_ms: number;
   /** §6.7 `$vars` as this test resolved them — the flow's *declared starting
    *  values*, since Run Code has no run to read live state from. Reported on
@@ -53,3 +58,23 @@ export const runCode = (flowId: string, nodeId: string, body: CodeTestRequest) =
     method: 'POST',
     body,
   });
+
+/**
+ * D2: the fingerprint a failed flow-run step records of the code it ran —
+ * FNV-1a over UTF-8, as 8 hex digits. The editor marks a flow run's failing line
+ * only when its own buffer still hashes to this; after an edit, "line 12" may be
+ * a different line, and a marker on it would be the wrong-line failure again.
+ *
+ * Mirrors `code_digest` in `tamtree_nodes/code.py` byte for byte (the Python
+ * test pins one known value, and `code.test.ts` pins the same one here). Not SHA
+ * because `crypto.subtle` is missing on a self-hosted install served over plain
+ * HTTP, and this is a staleness check, not a security boundary.
+ */
+export function codeDigest(code: string): string {
+  let value = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(code)) {
+    value ^= byte;
+    value = Math.imul(value, 0x01000193) >>> 0;
+  }
+  return value.toString(16).padStart(8, '0');
+}

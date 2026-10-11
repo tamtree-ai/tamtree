@@ -40,6 +40,9 @@ describe('applyRunEvent', () => {
       // `step_complete` carries no reason on the wire, even when it failed —
       // only `run_failed` does. See the blame tests below.
       error: null,
+      // Only a failed Code step says where its code broke.
+      errorLine: null,
+      errorCodeHash: null,
       // The step is no longer running, so nothing needs its start time.
       startedAt: null,
     });
@@ -377,6 +380,9 @@ describe('applyRunEvent — run_failed blames a node', () => {
       durationMs: null,
       stepStatus: null,
       error: 'credential expired',
+      errorLine: null,
+      errorCodeHash: null,
+      errorField: null,
       startedAt: null,
     });
   });
@@ -405,8 +411,64 @@ describe('applyRunEvent — run_failed blames a node', () => {
       durationMs: 90,
       stepStatus: 'failed',
       error: 'boom',
+      errorLine: null,
+      errorCodeHash: null,
+      errorField: null,
       startedAt: null,
     });
+  });
+
+  it('keeps where a Code step broke when the run blames it', () => {
+    // `step_complete` says where (the line, and the code it is a line of);
+    // `run_failed` adds why. The second must not erase the first.
+    const progress = play([
+      {
+        event: 'step_complete',
+        step_id: 'code',
+        status: 'failed',
+        duration_ms: 4,
+        output_ref: null,
+        error_line: 12,
+        code_hash: '0a1b2c3d',
+      },
+      { event: 'run_failed', error_code: 'workflow.step_failed', message: 'KeyError', node_id: 'code' },
+    ]);
+    expect(progress.nodes.code).toMatchObject({
+      error: 'KeyError',
+      errorLine: 12,
+      errorCodeHash: '0a1b2c3d',
+    });
+  });
+
+  it('records the parameter the run blames, for the banner to open', () => {
+    const progress = play([
+      {
+        event: 'run_failed',
+        error_code: 'workflow.invalid_expression',
+        message: 'bad expression',
+        node_id: 'fetch',
+        field: 'url',
+      },
+    ]);
+    expect(progress.nodes.fetch.errorField).toBe('url');
+  });
+
+  it('a new attempt forgets the last one’s line', () => {
+    const progress = play([
+      {
+        event: 'step_complete',
+        step_id: 'code',
+        status: 'failed',
+        duration_ms: 4,
+        output_ref: null,
+        error_line: 12,
+        code_hash: '0a1b2c3d',
+      },
+      { event: 'step_start', step_id: 'code' },
+      { event: 'step_complete', step_id: 'code', status: 'succeeded', duration_ms: 4, output_ref: null },
+    ]);
+    expect(progress.nodes.code.errorLine).toBeNull();
+    expect(progress.nodes.code.errorCodeHash).toBeNull();
   });
 });
 

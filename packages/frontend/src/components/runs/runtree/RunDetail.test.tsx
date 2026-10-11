@@ -163,6 +163,21 @@ describe('RunDetail', () => {
     expect(trace).toHaveTextContent('while handling 2 items');
   });
 
+  it('says which line of a Code step’s code broke', () => {
+    mount({
+      node: node({
+        status: 'failed',
+        durationMs: 3,
+        error: { message: "Code node failed: KeyError: 'k'", line: '12', code_hash: '0a1b2c3d' },
+      }),
+    });
+    const trace = screen.getByText(/KeyError/);
+    expect(trace).toHaveTextContent('at step "format"');
+    expect(trace).toHaveTextContent('on line 12 of its code');
+    // The fingerprint is for the editor's staleness check, not for reading.
+    expect(trace).not.toHaveTextContent('0a1b2c3d');
+  });
+
   it('says why a skipped step has nothing, rather than drawing an empty table', () => {
     mount({ node: node({ status: 'skipped' }) });
     expect(

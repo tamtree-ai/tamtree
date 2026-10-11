@@ -231,3 +231,53 @@ async def test_javascript_binds_empty_variables_when_the_flow_declares_none() ->
     code = "items = [{ json: { n: Object.keys(variables).length } }];"
     outputs = await CodeNode().execute(_ctx(code))
     assert [item.json_ for item in outputs["main"]] == [{"n": 0}]
+
+
+async def _js_failure(code: str) -> tuple[int | None, str]:
+    """The line a failed JavaScript step reports, and everything it sent back
+    as text — for the no-path assertions."""
+    result = await SubprocessToolRuntime().execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "javascript", "code": code, "items": [], "inputs": {}},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    output = result.output or {}
+    return output.get("error_line"), f"{result.error} {output}"
+
+
+@needs_deno
+async def test_javascript_reports_body_line_one_as_line_one() -> None:
+    """Pins the launcher's `BODY_OFFSET` against the Deno this worker ships:
+    V8 reports an AsyncFunction body's line N as N + 2. If Deno ever changes
+    that preamble this fails here, rather than every marker landing two lines
+    off in the editor."""
+    line, _ = await _js_failure("throw new Error('first line');")
+    assert line == 1
+
+
+@needs_deno
+async def test_javascript_innermost_line_of_the_authors_code_wins() -> None:
+    code = "const a = 1;\nfunction f() {\n  throw new Error('boom');\n}\nf();"
+    line, _ = await _js_failure(code)
+    assert line == 3
+
+
+@needs_deno
+async def test_javascript_syntax_error_reports_no_line() -> None:
+    # The body never compiled, so V8 gives no frame inside it — no number is
+    # better than a guessed one.
+    line, _ = await _js_failure("let = = 2;")
+    assert line is None
+
+
+@needs_deno
+async def test_javascript_line_names_no_path() -> None:
+    # The whitelist is the boundary: only frames of the author's own function
+    # count, so the launcher's file and the workdir never leave the sandbox.
+    line, text = await _js_failure("null.x;")
+    assert line == 1
+    assert "_tamtree_launcher" not in text
+    assert "file://" not in text

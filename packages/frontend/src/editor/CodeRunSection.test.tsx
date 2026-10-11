@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CodeTestResult } from '../lib/code';
-import { CodeRunSection, useCodeRun, useSchemaInfer } from './CodeRunSection';
+import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './CodeRunSection';
 
 const idle = { run: vi.fn(), running: false, disabled: false, result: null };
 
@@ -18,6 +18,41 @@ function stubFetch(body: unknown, status = 200) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('CodeRunSection — the failing line', () => {
+  const failed: CodeTestResult = {
+    ok: false,
+    error: "KeyError: 'k'",
+    error_line: 3,
+    logs: [],
+    duration_ms: 9,
+  };
+
+  it('says the line on the Error tab, and takes you there', () => {
+    const onRevealLine = vi.fn();
+    render(<CodeRunSection {...idle} result={failed} onRevealLine={onRevealLine} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Line 3 of your code' }));
+    expect(onRevealLine).toHaveBeenCalledWith(3);
+  });
+
+  it('still says it, as text, with nowhere to take you', () => {
+    render(<CodeRunSection {...idle} result={failed} />);
+    expect(screen.getByText('Line 3 of your code')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /line 3/i })).toBeNull();
+  });
+
+  it('says nothing about a line it does not know', () => {
+    render(<CodeRunSection {...idle} result={{ ...failed, error_line: null }} />);
+    expect(screen.queryByText(/of your code/)).toBeNull();
+  });
+
+  it('puts the line in the status bar summary', () => {
+    expect(codeRunSummary({ ...idle, result: failed })).toBe('Failed on line 3 after 9 ms');
+    expect(codeRunSummary({ ...idle, result: { ...failed, error_line: undefined } })).toBe(
+      'Failed after 9 ms',
+    );
+  });
+});
 
 describe('CodeRunSection', () => {
   it('shows a plain-language empty state before the first run', () => {

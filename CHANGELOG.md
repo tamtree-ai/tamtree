@@ -84,6 +84,17 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **A failed Code step says which line of its code broke.** The editor paints
+  that line, and the result's "Line N of your code" takes you to it. The run
+  page's trace and the step banner name it too. The marker clears on your
+  first edit. For a flow run it only appears while the code is still the code
+  that ran; otherwise the banner gives the number and says the code has changed
+  since. Works for Python and JavaScript, except a JavaScript syntax error,
+  which has no line to report. The step banner's "Open the failing …" link now
+  opens the parameter a failed expression names. `step_complete` gains
+  `error_line` and `code_hash`, and `run_failed` gains `field`. All three are
+  optional. `CONTRACTS_VERSION` is unchanged.
+
 - **Collect items and act on them once (Digest).** An *Add to Digest* step
   collects items from many runs under a digest name and a key; a *Digest
   Trigger* flow with the same name runs once per key with everything collected,

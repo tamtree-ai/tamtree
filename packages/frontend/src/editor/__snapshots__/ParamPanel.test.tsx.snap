@@ -75,7 +75,9 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
           <div
             class="shrink-0"
           >
-            <div>
+            <div
+              data-param-field="on"
+            >
               <button
                 aria-checked="true"
                 aria-label="Enabled"
@@ -156,7 +158,9 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
     <div
       class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
     >
-      <div>
+      <div
+        data-param-field="code"
+      >
         <div
           class="flex flex-col gap-1.5"
         >
@@ -418,7 +422,9 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
         >
           Items
         </label>
-        <div>
+        <div
+          data-param-field="items"
+        >
           <div
             class="flex flex-col gap-1"
           >
@@ -502,7 +508,9 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
         >
           Credential
         </label>
-        <div>
+        <div
+          data-param-field="cred"
+        >
           <div
             class="flex flex-col gap-2"
           >
@@ -625,7 +633,9 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
         >
           Body
         </label>
-        <div>
+        <div
+          data-param-field="body"
+        >
           <div
             class="flex flex-col gap-1"
           >
@@ -709,7 +719,9 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
         >
           Channel
         </label>
-        <div>
+        <div
+          data-param-field="channel"
+        >
           <button
             aria-autocomplete="none"
             aria-expanded="false"
@@ -816,7 +828,9 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
         >
           Tags
         </label>
-        <div>
+        <div
+          data-param-field="tags"
+        >
           <div
             class="flex flex-col gap-1.5"
           >
@@ -995,7 +1009,9 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
           <div
             class="shrink-0"
           >
-            <div>
+            <div
+              data-param-field="count"
+            >
               <input
                 class="rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 h-[34px] w-14 text-center text-sm font-bold"
                 type="number"
@@ -1075,7 +1091,9 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
         >
           Method
         </label>
-        <div>
+        <div
+          data-param-field="method"
+        >
           <button
             aria-autocomplete="none"
             aria-expanded="false"
@@ -1182,7 +1200,9 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
         >
           Name
         </label>
-        <div>
+        <div
+          data-param-field="name"
+        >
           <div
             class="flex flex-col gap-1.5"
           >

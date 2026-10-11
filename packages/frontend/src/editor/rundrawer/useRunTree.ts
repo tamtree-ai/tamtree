@@ -371,12 +371,20 @@ export function useRunTree({
     const out = new Map<string, NodeRunState>();
     const walk = (node: RunNode): void => {
       if (node.stepId) {
+        const failure = node.error ? parseStepFailure(node.error) : null;
+        const hash = node.error?.code_hash;
         out.set(node.stepId, {
           status: node.status,
           outputRef: node.outputRef ?? null,
           durationMs: node.durationMs ?? null,
           stepStatus: node.status,
-          error: node.error ? parseStepFailure(node.error).message : null,
+          error: failure?.message ?? null,
+          // The same facts the live stream carries (`step_complete`,
+          // `run_failed`), read off the stored bag — so a run opened after
+          // the fact marks its line and links its field exactly as one watched.
+          errorLine: failure?.line ?? null,
+          errorCodeHash: typeof hash === 'string' ? hash : null,
+          errorField: failure?.field ?? null,
           startedAt: null,
         });
       }

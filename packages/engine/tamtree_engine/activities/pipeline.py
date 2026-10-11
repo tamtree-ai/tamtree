@@ -673,14 +673,18 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     separate things, and it can only do that if they arrive separately. Values
     are stringified because every other reader of this bag (and of
     `runs.error`) already assumes strings.
+
+    Asked of anything with an `as_node_error()`, not of `ExpressionError` by
+    name — that method is what the test was really about. A Code step's
+    `CodeNodeError` reports the line its code broke on the same way, so the run
+    page and the editor read it as a field instead of parsing the sentence. A
+    missing value is dropped rather than written as `"None"`, as before.
     """
-    if not isinstance(error, ExpressionError):
+    reporter = getattr(error, "as_node_error", None)
+    if not callable(reporter):
         return {"code": type(error).__name__, "message": str(error)}
-    return {
-        key: value
-        for key, value in error.as_node_error().items()
-        if isinstance(value, str) and value
-    }
+    fields = reporter()
+    return {key: str(value) for key, value in fields.items() if value is not None and str(value)}
 
 
 def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]:
@@ -779,6 +783,8 @@ def _step_complete_event(
     items_out: int | None = None,
     ports: dict[str, int] | None = None,
     variables: dict[str, Any] | None = None,
+    error_line: int | None = None,
+    code_hash: str | None = None,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -804,7 +810,16 @@ def _step_complete_event(
         items_out=items_out,
         ports=ports,
         variables=variables,
+        error_line=error_line,
+        code_hash=code_hash,
     )
+
+
+def _bag_line(bag: Mapping[str, str]) -> int | None:
+    """The step bag's `line`, back as the int the wire carries — `None` when
+    absent or not a number (the bag is stringified, `_step_error_bag`)."""
+    raw = bag.get("line")
+    return int(raw) if raw is not None and raw.isdigit() else None
 
 
 class _ListedPrice(NamedTuple):
@@ -2126,6 +2141,7 @@ class PipelineActivities:
             # Tokens burned by the failing attempt are real spend: price and
             # ledger them on the failed step too (P4.9).
             usage = await self._price_usage(exec_ctx.usage)
+            bag = _step_error_bag(error)
             await self._record_step(
                 StepRecord(
                     run_id=inp.run.run_id,
@@ -2153,7 +2169,7 @@ class PipelineActivities:
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
                     error={
-                        **_step_error_bag(error),
+                        **bag,
                         # T3.2: how many items went down with this step. A step
                         # runs once per input item and fails as a whole, so a
                         # failure at item 47 of 50 loses the 46 that worked —
@@ -2186,6 +2202,10 @@ class PipelineActivities:
                     items_out=0,
                     ports={},
                     variables=_state_snapshot(inp.variables),
+                    # The editor's copy of a Code step's failure line — it reads
+                    # SSE, not the step row the run page reads.
+                    error_line=_bag_line(bag),
+                    code_hash=bag.get("code_hash"),
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -3415,6 +3435,7 @@ class PipelineActivities:
                     ref=inp.error.ref if inp.error else None,
                     node_id=inp.failed_node_id or (inp.error.node_id if inp.error else None),
                     attempt=inp.error.attempt if inp.error else 1,
+                    field=inp.error.field if inp.error else None,
                 ),
                 workspace_id=inp.run.workspace_id,
             )

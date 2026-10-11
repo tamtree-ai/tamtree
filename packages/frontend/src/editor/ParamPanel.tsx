@@ -68,7 +68,7 @@ import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES } from './flow-lint';
+import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
 import { claimCardFields, planCards, summarizeCard } from './steppanel/card-inventory';
@@ -2113,8 +2113,18 @@ export function ParamPanel({
   const isCloudFunction = manifest.name === CLOUD_FUNCTION_TYPE;
   const cloudProvider = typeof values.provider === 'string' ? values.provider : 'https';
   const cloudSlotTypes = CLOUD_FUNCTION_CONNECTIONS[cloudProvider] ?? [];
+  // A Webhook trigger's signing secret only means something once "Verify
+  // sender" checks one; a bound secret stays listed so it can be removed.
+  const webhookUnverified =
+    WEBHOOK_TRIGGER_TYPES.has(manifest.name) && (values.verify ?? 'none') === 'none';
   const slots = (manifest.credentials ?? []).filter(
-    (requirement) => !isCloudFunction || cloudSlotTypes.includes(requirement.type),
+    (requirement) =>
+      (!isCloudFunction || cloudSlotTypes.includes(requirement.type)) &&
+      !(
+        webhookUnverified &&
+        requirement.type === 'webhook_secret' &&
+        !instance.credentials[requirement.type]
+      ),
   );
   // Which connections are listed depends on "Where it runs", so the list sits
   // right under it in the Function card: above it, changing the provider

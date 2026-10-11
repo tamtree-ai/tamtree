@@ -113,6 +113,15 @@ async def test_a_name_that_resolves_to_loopback_is_refused() -> None:
     assert "private or internal network addresses" in await _run(code, network="full")
 
 
+@pytest.mark.parametrize("network", ["full", "allowlist"])
+async def test_a_name_handed_to_connect_itself_is_refused(network: NetworkLevel) -> None:
+    """B1 phase 2: `connect` resolves a name inside the C call, after the hook
+    has checked it, so a rebinding answer would reach a private address."""
+    code = "import socket\ns = socket.socket()\ns.connect(('example.com', 80))"
+    error = await _run(code, network=network, allowlist=("example.com",))
+    assert "connect to addresses, not names" in error
+
+
 async def test_a_unix_socket_is_not_an_internet_host() -> None:
     code = "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect('/var/run/docker.sock')"
     assert "only connect to internet hosts" in await _run(code, network="full")

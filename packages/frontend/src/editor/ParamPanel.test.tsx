@@ -925,6 +925,23 @@ describe('manifest credential slots', () => {
     expect(screen.getByText('Name')).toBeInTheDocument();
   });
 
+  it("hides a Webhook trigger's signing secret until Verify sender checks one", () => {
+    const webhook = { name: 'tamtree.webhook_trigger', kind: 'trigger' as const };
+    const slots = [{ type: 'webhook_secret' }];
+    const unverified = panel([], { verify: 'none' }, [], { ...webhook, slots });
+    expect(screen.queryByRole('combobox', { name: 'webhook_secret' })).toBeNull();
+    unverified.unmount();
+
+    const signed = panel([], { verify: 'hmac_sha256' }, [], { ...webhook, slots });
+    expect(screen.getByRole('combobox', { name: 'webhook_secret' })).toBeInTheDocument();
+    signed.unmount();
+
+    // A secret already bound stays listed, so turning the check off can't
+    // strand it out of sight.
+    panel([], { verify: 'none' }, [], { ...webhook, slots, bound: { webhook_secret: 'c1' } });
+    expect(screen.getByRole('combobox', { name: 'webhook_secret' })).toBeInTheDocument();
+  });
+
   it('matches the snapshot for a credential slot row', () => {
     const { container } = panel([], {}, [], { slots: [{ type: 'slack_api', required: true }] });
     expect(container).toMatchSnapshot();

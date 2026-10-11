@@ -14,6 +14,18 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **A Python Code step connects to an address, never to a name.** With
+  network access on (*Full* or *Allowlist*), `sock.connect(("example.com", 80))`
+  and `sendto` with a name are refused: the name resolved inside the call,
+  after Tamtree's private-address check had passed, so a DNS answer that
+  changed in between could reach a private address. `socket.create_connection`,
+  `requests`, `httpx`, `urllib` and asyncio all look the name up first and are
+  unaffected. Security audit B1 phase 2.
+
+- **A Webhook Trigger shows its signing-secret box only when Verify sender
+  checks one.** With *No check* the box is hidden unless a secret is already
+  attached, so it can still be removed.
+
 - **Each AWS role purpose has its own CloudFormation template.** *Lambda
   functions* hands out `tamtree-lambda-role.yaml`, *Bedrock models*
   `tamtree-bedrock-role.yaml` and *Both* `tamtree-lambda-bedrock-role.yaml`.

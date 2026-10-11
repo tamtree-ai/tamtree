@@ -11,7 +11,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 |---|---|---|
 | `token` | `TokenEvent` | `step_id`, `delta`, `member` |
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
-| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables` |
+| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash` |
 | `think` | `ThinkEvent` | `iteration`, `summary`, `member` |
 | `act` | `ActEvent` | `iteration`, `act_type`, `target` |
 | `observe` | `ObserveEvent` | `iteration`, `summary`, `member` |
@@ -20,7 +20,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `guardrail` | `GuardrailEvent` | `rule`, `action`, `detail`, `retracted_step_id` |
 | `usage` | `UsageEvent` | `tokens_in`, `tokens_out`, `cost_usd` |
 | `run_complete` | `RunCompleteEvent` | `status`, `output_ref`, `duration_ms`, `total_cost_usd` |
-| `run_failed` | `RunFailedEvent` | `error_code`, `message`, `category`, `ref`, `node_id`, `attempt` |
+| `run_failed` | `RunFailedEvent` | `error_code`, `message`, `category`, `ref`, `node_id`, `attempt`, `field` |
 | `llm_call` | `LlmCallEvent` | `step_id`, `iteration`, `member`, `model`, `provider`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`, `payload_ref` |
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
@@ -70,6 +70,8 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `items_out` | `int \| None` | no |
 | `ports` | `dict[str, int] \| None` | no |
 | `variables` | `dict[str, Any] \| None` | no |
+| `error_line` | `int \| None` | no |
+| `code_hash` | `str \| None` | no |
 
 ### `think`
 
@@ -147,6 +149,7 @@ The terminal failure event (§17.4).      T3.1: `error_code` is a taxonomy code 
 | `ref` | `str \| None` | no |
 | `node_id` | `str \| None` | no |
 | `attempt` | `int` | no |
+| `field` | `str \| None` | no |
 
 ### `llm_call`
 

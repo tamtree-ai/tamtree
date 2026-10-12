@@ -85,78 +85,141 @@ class EnvelopeEncryptionProvider:
         self, workspace_id: str, credential_id: str, *, run_id: str | None = None
     ) -> dict[str, str]:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
+            credential_type, data = await self._read(
+                conn, workspace_id, credential_id, run_id=run_id
             )
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT type, data_enc FROM credentials"
-                        " WHERE id = :id AND workspace_id = :ws"
-                    ),
-                    {"id": credential_id, "ws": workspace_id},
+        spec = oauth_type_spec(credential_type, self._registry)
+        if spec is not None:
+            from tamtree_server.oauth import needs_refresh
+
+            if needs_refresh(data):
+                return await self._refresh_serialized(
+                    workspace_id, credential_id, spec.client_id_param, run_id=run_id
                 )
-            ).first()
-            if row is None:
-                raise KeyError(f"credential {credential_id!r} not found")
-            plaintext = await self._crypto.decrypt(
-                conn, workspace_id, row.data_enc, aad=credential_aad(workspace_id, credential_id)
-            )
-            # SEC-H1: every decrypt leaves an access row, keyed by run when
-            # the fetch happens on a run's behalf (node ctx.credential()).
-            # Same transaction as the read — an unauditable access fails.
-            metadata: dict[str, str] = {"type": str(row.type)}
-            if run_id is not None:
-                metadata["run_id"] = run_id
+        return data
+
+    async def _read(
+        self,
+        conn: AsyncConnection,
+        workspace_id: str,
+        credential_id: str,
+        *,
+        run_id: str | None,
+        purpose: str | None = None,
+    ) -> tuple[str, dict[str, str]]:
+        """Decrypt one credential inside `conn`'s transaction, auditing the access."""
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        row = (
             await conn.execute(
                 text(
-                    "INSERT INTO audit_log (workspace_id, actor_role, action,"
-                    " target_type, target_id, outcome, metadata)"
-                    " VALUES (:ws, 'system', 'credential.access', 'credential',"
-                    " :target, 'success', CAST(:metadata AS jsonb))"
+                    "SELECT type, data_enc FROM credentials WHERE id = :id AND workspace_id = :ws"
                 ),
-                {"ws": workspace_id, "target": credential_id, "metadata": json.dumps(metadata)},
+                {"id": credential_id, "ws": workspace_id},
             )
+        ).first()
+        if row is None:
+            raise KeyError(f"credential {credential_id!r} not found")
+        plaintext = await self._crypto.decrypt(
+            conn, workspace_id, row.data_enc, aad=credential_aad(workspace_id, credential_id)
+        )
+        # SEC-H1: every decrypt leaves an access row, keyed by run when
+        # the fetch happens on a run's behalf (node ctx.credential()).
+        # Same transaction as the read — an unauditable access fails.
+        metadata: dict[str, str] = {"type": str(row.type)}
+        if run_id is not None:
+            metadata["run_id"] = run_id
+        if purpose is not None:
+            metadata["purpose"] = purpose
+        await conn.execute(
+            text(
+                "INSERT INTO audit_log (workspace_id, actor_role, action,"
+                " target_type, target_id, outcome, metadata)"
+                " VALUES (:ws, 'system', 'credential.access', 'credential',"
+                " :target, 'success', CAST(:metadata AS jsonb))"
+            ),
+            {"ws": workspace_id, "target": credential_id, "metadata": json.dumps(metadata)},
+        )
         try:
             parsed = json.loads(plaintext)
         except json.JSONDecodeError as error:
             raise ValueError("credential payload is not valid JSON") from error
         if not isinstance(parsed, dict):
             raise ValueError("credential payload must be a JSON object")
-        data = {str(key): str(value) for key, value in parsed.items()}
-        if oauth_type_spec(str(row.type), self._registry) is not None:
-            from tamtree_server.oauth import maybe_refresh_oauth_tokens
-            from tamtree_server.settings import Settings
+        return str(row.type), {str(key): str(value) for key, value in parsed.items()}
 
-            settings = Settings()
-            refreshed = await maybe_refresh_oauth_tokens(
-                data, block_private=settings.egress_block_private_effective()
-            )
-            if refreshed != data:
-                await self.put(workspace_id, credential_id, refreshed)
-                return refreshed
-        return data
+    async def _refresh_serialized(
+        self,
+        workspace_id: str,
+        credential_id: str,
+        client_id_param: str,
+        *,
+        run_id: str | None,
+    ) -> dict[str, str]:
+        """Refresh an OAuth credential's tokens, one refresh per credential at a time.
 
-    async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:
-        blob = json.dumps(data, separators=(",", ":"))
+        Some vendors rotate the refresh token on every use — TikTok retires the
+        old one the moment it issues the new. Two steps that read an expiring
+        credential at once would both refresh with the same token: one gets an
+        error, or worse, the slower write stores a token the vendor has already
+        retired and every later run fails until someone reconnects.
+
+        So the refresh holds a transaction-scoped advisory lock keyed on the
+        credential, and re-reads the payload once it has it. A step that waited
+        finds the token its predecessor just stored, `needs_refresh` is false,
+        and the vendor is not called at all. Read, refresh and write share one
+        transaction; releasing between them is the race this closes.
+
+        The vendor call runs with the lock and a pooled connection held — bounded
+        by the HTTP client's timeout, and only ever on the rare expiring read.
+        """
+        from tamtree_server.oauth import maybe_refresh_oauth_tokens
+        from tamtree_server.settings import Settings
+
+        settings = Settings()
         async with self._engine.begin() as conn:
             await conn.execute(
-                text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-                {"workspace_id": workspace_id},
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"credential-refresh:{credential_id}"},
             )
-            data_enc = await self._crypto.encrypt(
-                conn, workspace_id, blob, aad=credential_aad(workspace_id, credential_id)
+            _, data = await self._read(
+                conn, workspace_id, credential_id, run_id=run_id, purpose="oauth_refresh"
             )
-            updated = await conn.execute(
-                text(
-                    "UPDATE credentials SET data_enc = :data, updated_at = now()"
-                    " WHERE id = :id AND workspace_id = :ws"
-                ),
-                {"data": data_enc, "id": credential_id, "ws": workspace_id},
+            refreshed = await maybe_refresh_oauth_tokens(
+                data,
+                block_private=settings.egress_block_private_effective(),
+                client_id_param=client_id_param,
             )
-            if updated.rowcount:
-                return
+            if refreshed != data:
+                await self._write(conn, workspace_id, credential_id, refreshed)
+        return refreshed
+
+    async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:
+        async with self._engine.begin() as conn:
+            await self._write(conn, workspace_id, credential_id, data)
+
+    async def _write(
+        self, conn: AsyncConnection, workspace_id: str, credential_id: str, data: dict[str, str]
+    ) -> None:
+        """Encrypt and store `data` inside `conn`'s transaction."""
+        blob = json.dumps(data, separators=(",", ":"))
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
+            {"workspace_id": workspace_id},
+        )
+        data_enc = await self._crypto.encrypt(
+            conn, workspace_id, blob, aad=credential_aad(workspace_id, credential_id)
+        )
+        updated = await conn.execute(
+            text(
+                "UPDATE credentials SET data_enc = :data, updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
+            ),
+            {"data": data_enc, "id": credential_id, "ws": workspace_id},
+        )
+        if not updated.rowcount:
             raise KeyError(f"credential {credential_id!r} not found")
 
     async def delete(self, workspace_id: str, credential_id: str) -> None:

@@ -23,6 +23,7 @@ class CodeTestOut:
         detail (Union[None, Unset, str]):
         duration_ms (Union[Unset, int]):  Default: 0.
         error (Union[None, Unset, str]):
+        error_line (Union[None, Unset, int]):
         inputs (Union[Unset, CodeTestOutInputs]):
         items (Union[None, Unset, list['CodeTestOutItemsType0Item']]):
         logs (Union[None, Unset, list[str]]):
@@ -33,6 +34,7 @@ class CodeTestOut:
     detail: Union[None, Unset, str] = UNSET
     duration_ms: Union[Unset, int] = 0
     error: Union[None, Unset, str] = UNSET
+    error_line: Union[None, Unset, int] = UNSET
     inputs: Union[Unset, "CodeTestOutInputs"] = UNSET
     items: Union[None, Unset, list["CodeTestOutItemsType0Item"]] = UNSET
     logs: Union[None, Unset, list[str]] = UNSET
@@ -55,6 +57,12 @@ class CodeTestOut:
             error = UNSET
         else:
             error = self.error
+
+        error_line: Union[None, Unset, int]
+        if isinstance(self.error_line, Unset):
+            error_line = UNSET
+        else:
+            error_line = self.error_line
 
         inputs: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.inputs, Unset):
@@ -98,6 +106,8 @@ class CodeTestOut:
             field_dict["duration_ms"] = duration_ms
         if error is not UNSET:
             field_dict["error"] = error
+        if error_line is not UNSET:
+            field_dict["error_line"] = error_line
         if inputs is not UNSET:
             field_dict["inputs"] = inputs
         if items is not UNSET:
@@ -137,6 +147,15 @@ class CodeTestOut:
             return cast(Union[None, Unset, str], data)
 
         error = _parse_error(d.pop("error", UNSET))
+
+        def _parse_error_line(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        error_line = _parse_error_line(d.pop("error_line", UNSET))
 
         _inputs = d.pop("inputs", UNSET)
         inputs: Union[Unset, CodeTestOutInputs]
@@ -196,6 +215,7 @@ class CodeTestOut:
             detail=detail,
             duration_ms=duration_ms,
             error=error,
+            error_line=error_line,
             inputs=inputs,
             items=items,
             logs=logs,

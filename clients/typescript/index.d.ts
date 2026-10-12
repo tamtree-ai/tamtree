@@ -2188,6 +2188,8 @@ export interface components {
             duration_ms: number;
             /** Error */
             error?: string | null;
+            /** Error Line */
+            error_line?: number | null;
             /**
              * Inputs
              * @default {}
@@ -2700,6 +2702,11 @@ export interface components {
         CredentialTypeSpec: {
             /** Auth Kind */
             auth_kind: string;
+            /**
+             * Client Id Param
+             * @default client_id
+             */
+            client_id_param: string;
             /** Description */
             description: string;
             /** Display Name */

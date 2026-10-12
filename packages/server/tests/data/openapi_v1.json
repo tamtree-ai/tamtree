@@ -3718,6 +3718,17 @@
             ],
             "title": "Error"
           },
+          "error_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Line"
+          },
           "inputs": {
             "additionalProperties": true,
             "default": {},
@@ -5001,6 +5012,12 @@
         "properties": {
           "auth_kind": {
             "title": "Auth Kind",
+            "type": "string"
+          },
+          "client_id_param": {
+            "default": "client_id",
+            "minLength": 1,
+            "title": "Client Id Param",
             "type": "string"
           },
           "description": {

@@ -11,6 +11,10 @@ export interface CredentialFieldSpec {
   secret: boolean;
   required: boolean;
   placeholder?: string | null;
+  /** What the server writes on create when the field is left blank — a
+   *  vendor's fixed authorize/token URL, say. The form folds such a field
+   *  into "Advanced" so nobody retypes what the plugin already knows. */
+  default?: string | null;
   /** Set by Tamtree when the credential is created (an AWS ExternalId) and
    *  never editable, so the form neither asks for it nor requires it. */
   generated?: boolean;

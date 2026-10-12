@@ -201,6 +201,11 @@ nav:
           - Start here (new to AWS): user-guide/your-code/cloud-functions-start.md
           - With an AWS role: user-guide/your-code/aws-role.md
           - With AWS access keys: user-guide/your-code/aws-access-keys.md
+      - Publishing videos:
+          - user-guide/publishing/index.md
+          - YouTube: user-guide/publishing/youtube.md
+          - Facebook and Instagram: user-guide/publishing/meta.md
+          - TikTok: user-guide/publishing/tiktok.md
       - Workspace:
           - user-guide/workspace/index.md
           - Members and access: user-guide/workspace/members-and-access.md

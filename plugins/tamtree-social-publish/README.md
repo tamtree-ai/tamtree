@@ -18,8 +18,8 @@ pip install tamtree-server[social]
 | Instagram Reels | `instagram.upload_reel` → `instagram.publish_reel` | `meta_system_user` | live once published — put an approval step between the two |
 | TikTok | `tiktok.upload_to_inbox` | `tiktok_oauth` | the creator's TikTok inbox, posted from the app |
 
-Step-by-step app and token setup for each platform lives in the planning repo:
-`changes/2026-09-27-tamshoot-social-share/02-platform-setup-guide.md`.
+Step-by-step app and token setup for each platform is in the user guide:
+`docs/user-guide/publishing/` (*Publishing videos*).
 
 ## YouTube
 

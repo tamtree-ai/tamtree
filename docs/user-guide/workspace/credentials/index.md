@@ -35,7 +35,7 @@ The app lists credentials on the **Credentials** page.
 | HTTPS function | *Endpoint URL*, *Signing secret*, an optional *Bearer token*, and whether to *Require signed callbacks*, for Cloud Function steps that call an HTTPS endpoint |
 | Service types | Ready-made types for *Slack API*, *GitHub API*, *Telegram bot*, *Notion integration*, *Google API*, *AWS S3 (and S3-compatible)* and *Postgres*. Pick the one for your service, such as *Slack API* for Slack; the fields it needs appear once you pick it. |
 
-Plugins can add more types. A credential's type cannot change; to sign in a different way, add a new credential.
+Plugins can add more types, such as *YouTube*, *TikTok* and *Meta (Facebook Page & Instagram)*, which come with the social plugin; see [Publishing videos](../../publishing/index.md). When a type fills in fields for you, such as a service's sign-in addresses, they sit under **Advanced** on the form and can stay as they are. A credential's type cannot change; to sign in a different way, add a new credential.
 
 ## How Tamtree signs in to AWS
 

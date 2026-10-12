@@ -154,3 +154,31 @@ def test_discriminator_selects_correct_model() -> None:
         {**BASE, "event": "guardrail", "rule": "injection", "action": "block", "detail": None}
     )
     assert isinstance(parsed, GuardrailEvent)
+
+
+def test_the_failure_coordinates_are_additive() -> None:
+    """A Code step's failing line and code fingerprint, and the parameter a
+    run failure blames, are optional: a payload from a worker that predates
+    them still parses, and reads as "not known" rather than as a value."""
+    old_step = StepCompleteEvent(
+        **BASE,
+        step_id="code_1",
+        status="failed",
+        duration_ms=5,
+        output_ref=None,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )
+    assert (old_step.error_line, old_step.code_hash) == (None, None)
+    assert RunFailedEvent(**BASE, error_code="node_error", message="boom").field is None
+
+    step = run_event_adapter.validate_python(
+        {**old_step.model_dump(mode="json"), "error_line": 12, "code_hash": "0a1b2c3d"}
+    )
+    assert isinstance(step, StepCompleteEvent)
+    assert (step.error_line, step.code_hash) == (12, "0a1b2c3d")
+    failed = RunFailedEvent(
+        **BASE, error_code="workflow.invalid_expression", message="bad", field="url"
+    )
+    assert failed.model_dump(mode="json")["field"] == "url"

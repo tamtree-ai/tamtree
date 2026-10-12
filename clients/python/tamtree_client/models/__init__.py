@@ -33,16 +33,23 @@ from .approval_out import ApprovalOut
 from .approval_out_metadata_type_0 import ApprovalOutMetadataType0
 from .approval_out_pending_tool_type_0 import ApprovalOutPendingToolType0
 from .approval_page import ApprovalPage
+from .asset_delete_impact_out import AssetDeleteImpactOut
 from .asset_facets_out import AssetFacetsOut
 from .asset_facets_out_sources import AssetFacetsOutSources
 from .asset_group_out import AssetGroupOut
 from .asset_group_page import AssetGroupPage
+from .asset_ids import AssetIds
+from .asset_impact_out import AssetImpactOut
+from .asset_impact_out_load_by_name import AssetImpactOutLoadByName
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
 from .asset_page import AssetPage
 from .asset_patch import AssetPatch
 from .asset_patch_metadata_type_0 import AssetPatchMetadataType0
+from .asset_retention_in import AssetRetentionIn
+from .asset_retention_out import AssetRetentionOut
+from .asset_trash_page import AssetTrashPage
 from .attachment_ref import AttachmentRef
 from .audit_entry_out import AuditEntryOut
 from .audit_entry_out_metadata import AuditEntryOutMetadata
@@ -76,6 +83,7 @@ from .code_test_out_inputs import CodeTestOutInputs
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .code_test_out_variables import CodeTestOutVariables
 from .collision_out import CollisionOut
+from .command_block import CommandBlock
 from .component_state_out import ComponentStateOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
@@ -101,16 +109,28 @@ from .conversation_create import ConversationCreate
 from .conversation_out import ConversationOut
 from .credential_create import CredentialCreate
 from .credential_create_data import CredentialCreateData
+from .credential_data_patch import CredentialDataPatch
+from .credential_data_patch_data import CredentialDataPatchData
 from .credential_field_spec import CredentialFieldSpec
 from .credential_out import CredentialOut
 from .credential_page import CredentialPage
 from .credential_requirement import CredentialRequirement
+from .credential_setup_step import CredentialSetupStep
+from .credential_setup_step_action_type_0 import CredentialSetupStepActionType0
+from .credential_setup_step_done_when_type_0 import CredentialSetupStepDoneWhenType0
+from .credential_setup_step_stage import CredentialSetupStepStage
 from .credential_slot_out import CredentialSlotOut
 from .credential_type_page import CredentialTypePage
 from .credential_type_spec import CredentialTypeSpec
 from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
+from .digest_key_out import DigestKeyOut
+from .digest_option_out import DigestOptionOut
+from .digest_option_page import DigestOptionPage
+from .digest_release_in import DigestReleaseIn
+from .digest_release_out import DigestReleaseOut
+from .digest_waiting_out import DigestWaitingOut
 from .disposition_in import DispositionIn
 from .document_create import DocumentCreate
 from .document_create_config import DocumentCreateConfig
@@ -118,6 +138,7 @@ from .document_out import DocumentOut
 from .document_page import DocumentPage
 from .document_patch import DocumentPatch
 from .document_preview import DocumentPreview
+from .download_block import DownloadBlock
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
 from .end_user_merge import EndUserMerge
@@ -162,6 +183,7 @@ from .flow_out import FlowOut
 from .flow_page import FlowPage
 from .flow_publish_out import FlowPublishOut
 from .flow_publish_out_status import FlowPublishOutStatus
+from .flow_ref import FlowRef
 from .flow_rollup import FlowRollup
 from .flow_rollup_entry import FlowRollupEntry
 from .flow_rollup_totals import FlowRollupTotals
@@ -208,6 +230,8 @@ from .guardrail_stats_out_by_detector import GuardrailStatsOutByDetector
 from .guardrail_stats_out_by_detector_errors import GuardrailStatsOutByDetectorErrors
 from .guardrail_summary_out import GuardrailSummaryOut
 from .guardrail_summary_out_fingerprint_type_0 import GuardrailSummaryOutFingerprintType0
+from .howto_block import HowtoBlock
+from .howto_item import HowtoItem
 from .http_auth_spec import HttpAuthSpec
 from .http_auth_spec_kind import HttpAuthSpecKind
 from .http_operation_spec import HttpOperationSpec
@@ -272,6 +296,7 @@ from .key_list import KeyList
 from .key_out import KeyOut
 from .knowledge_slot_out import KnowledgeSlotOut
 from .left_workspace import LeftWorkspace
+from .link_block import LinkBlock
 from .load_options_spec import LoadOptionsSpec
 from .login_body import LoginBody
 from .mcp_server_create import McpServerCreate
@@ -339,6 +364,8 @@ from .node_settings import NodeSettings
 from .node_settings_on_error import NodeSettingsOnError
 from .node_type_out import NodeTypeOut
 from .node_types_out import NodeTypesOut
+from .notice_block import NoticeBlock
+from .notice_block_tone import NoticeBlockTone
 from .observability_config import ObservabilityConfig
 from .observability_status import ObservabilityStatus
 from .observability_status_capture import ObservabilityStatusCapture
@@ -408,12 +435,14 @@ from .publish_request_catalog_type_0 import PublishRequestCatalogType0
 from .publish_status_out import PublishStatusOut
 from .publish_status_out_status import PublishStatusOutStatus
 from .published_entry_out import PublishedEntryOut
+from .purged_out import PurgedOut
 from .quality_row import QualityRow
 from .register_body import RegisterBody
 from .registry_config_in import RegistryConfigIn
 from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
+from .retention_preview import RetentionPreview
 from .rollout_out import RolloutOut
 from .run_asset_out import RunAssetOut
 from .run_asset_page import RunAssetPage
@@ -456,6 +485,8 @@ from .seed_from_run import SeedFromRun
 from .seeded_case_out import SeededCaseOut
 from .session_in import SessionIn
 from .session_out import SessionOut
+from .setup_choice import SetupChoice
+from .setup_choice_option import SetupChoiceOption
 from .shape_node_out import ShapeNodeOut
 from .shape_out import ShapeOut
 from .skill_create import SkillCreate
@@ -482,6 +513,7 @@ from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
+from .stored_field import StoredField
 from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
 from .stripped_out import StrippedOut
@@ -519,6 +551,7 @@ from .test_connector_result import TestConnectorResult
 from .test_data_source import TestDataSource
 from .test_data_source_kind import TestDataSourceKind
 from .test_trace_result import TestTraceResult
+from .text_block import TextBlock
 from .tool_attach_options import ToolAttachOptions
 from .tool_out import ToolOut
 from .tool_out_annotations import ToolOutAnnotations
@@ -538,6 +571,7 @@ from .totals import Totals
 from .trace_export_status import TraceExportStatus
 from .trace_link_out import TraceLinkOut
 from .transcript_turn import TranscriptTurn
+from .trashed_out import TrashedOut
 from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
@@ -552,6 +586,7 @@ from .usage_summary_out import UsageSummaryOut
 from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
 from .validation_error_context import ValidationErrorContext
+from .value_block import ValueBlock
 from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
@@ -613,16 +648,23 @@ __all__ = (
     "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
+    "AssetDeleteImpactOut",
     "AssetFacetsOut",
     "AssetFacetsOutSources",
     "AssetGroupOut",
     "AssetGroupPage",
+    "AssetIds",
+    "AssetImpactOut",
+    "AssetImpactOutLoadByName",
     "AssetOut",
     "AssetOutMetadata",
     "AssetOutSource",
     "AssetPage",
     "AssetPatch",
     "AssetPatchMetadataType0",
+    "AssetRetentionIn",
+    "AssetRetentionOut",
+    "AssetTrashPage",
     "AttachmentRef",
     "AuditEntryOut",
     "AuditEntryOutMetadata",
@@ -656,6 +698,7 @@ __all__ = (
     "CodeTestOutItemsType0Item",
     "CodeTestOutVariables",
     "CollisionOut",
+    "CommandBlock",
     "ComponentStateOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
@@ -681,16 +724,28 @@ __all__ = (
     "ConversationOut",
     "CredentialCreate",
     "CredentialCreateData",
+    "CredentialDataPatch",
+    "CredentialDataPatchData",
     "CredentialFieldSpec",
     "CredentialOut",
     "CredentialPage",
     "CredentialRequirement",
+    "CredentialSetupStep",
+    "CredentialSetupStepActionType0",
+    "CredentialSetupStepDoneWhenType0",
+    "CredentialSetupStepStage",
     "CredentialSlotOut",
     "CredentialTypePage",
     "CredentialTypeSpec",
     "CredentialUpdate",
     "CredentialUpdateDataType0",
     "DailyPoint",
+    "DigestKeyOut",
+    "DigestOptionOut",
+    "DigestOptionPage",
+    "DigestReleaseIn",
+    "DigestReleaseOut",
+    "DigestWaitingOut",
     "DispositionIn",
     "DocumentCreate",
     "DocumentCreateConfig",
@@ -698,6 +753,7 @@ __all__ = (
     "DocumentPage",
     "DocumentPatch",
     "DocumentPreview",
+    "DownloadBlock",
     "EgressPolicyBody",
     "EgressPolicyOut",
     "EndUserMerge",
@@ -742,6 +798,7 @@ __all__ = (
     "FlowPage",
     "FlowPublishOut",
     "FlowPublishOutStatus",
+    "FlowRef",
     "FlowRollup",
     "FlowRollupEntry",
     "FlowRollupTotals",
@@ -788,6 +845,8 @@ __all__ = (
     "GuardrailStatsOutByDetectorErrors",
     "GuardrailSummaryOut",
     "GuardrailSummaryOutFingerprintType0",
+    "HowtoBlock",
+    "HowtoItem",
     "HttpAuthSpec",
     "HttpAuthSpecKind",
     "HttpOperationSpec",
@@ -852,6 +911,7 @@ __all__ = (
     "KeyOut",
     "KnowledgeSlotOut",
     "LeftWorkspace",
+    "LinkBlock",
     "LoadOptionsSpec",
     "LoginBody",
     "McpServerCreate",
@@ -919,6 +979,8 @@ __all__ = (
     "NodeSettingsOnError",
     "NodeTypeOut",
     "NodeTypesOut",
+    "NoticeBlock",
+    "NoticeBlockTone",
     "ObservabilityConfig",
     "ObservabilityStatus",
     "ObservabilityStatusCapture",
@@ -988,12 +1050,14 @@ __all__ = (
     "PublishRequestCatalogType0",
     "PublishStatusOut",
     "PublishStatusOutStatus",
+    "PurgedOut",
     "QualityRow",
     "RegisterBody",
     "RegistryConfigIn",
     "RegistryConfigOut",
     "ReplayIn",
     "ResourceSummary",
+    "RetentionPreview",
     "RolloutOut",
     "RunAssetOut",
     "RunAssetPage",
@@ -1036,6 +1100,8 @@ __all__ = (
     "SeedFromRun",
     "SessionIn",
     "SessionOut",
+    "SetupChoice",
+    "SetupChoiceOption",
     "ShapeNodeOut",
     "ShapeOut",
     "SkillCreate",
@@ -1062,6 +1128,7 @@ __all__ = (
     "StepOutErrorType0",
     "StepOutVariablesType0",
     "StepPage",
+    "StoredField",
     "StreamTicketIn",
     "StreamTicketOut",
     "StrippedOut",
@@ -1099,6 +1166,7 @@ __all__ = (
     "TestDataSource",
     "TestDataSourceKind",
     "TestTraceResult",
+    "TextBlock",
     "ToolAttachOptions",
     "ToolOut",
     "ToolOutAnnotations",
@@ -1118,6 +1186,7 @@ __all__ = (
     "TraceExportStatus",
     "TraceLinkOut",
     "TranscriptTurn",
+    "TrashedOut",
     "TriggerAttentionOut",
     "TriggerAttentionPage",
     "TriggerHealthOut",
@@ -1132,6 +1201,7 @@ __all__ = (
     "UsedConfigOut",
     "ValidationError",
     "ValidationErrorContext",
+    "ValueBlock",
     "VariableSpec",
     "VariableSpecType",
     "VectorStoreOut",

@@ -83,6 +83,6 @@ Step-by-step app and token setup for each platform lives in the planning repo:
 
 - At most **5 videos may wait** in a creator's inbox per 24 hours.
 - TikTok rotates its refresh token on every refresh; the core serializes
-  refreshes per credential (SDK 2.3.0), so parallel steps cannot lose it.
+  refreshes per credential (SDK 2.4.0), so parallel steps cannot lose it.
 - Up to 64 MB uploads as one chunk; larger files go in 10 MB chunks, and a
   failed chunk is re-sent.

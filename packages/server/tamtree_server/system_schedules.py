@@ -16,7 +16,9 @@ from tamtree_engine import (
     TQ_DEFAULT,
     AppBuildSweepInput,
     AppImageGcInput,
+    AssetTrashPurgeInput,
     BinaryGcInput,
+    DigestSweepInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
     OnlineEvalTickInput,
@@ -28,7 +30,9 @@ from tamtree_engine import (
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
+    DigestSweepWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
@@ -52,7 +56,9 @@ __all__ = [
     "APP_BUILD_SCHEDULE_ID",
     "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
+    "ASSET_TRASH_PURGE_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
+    "DIGEST_SWEEP_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
@@ -62,7 +68,9 @@ __all__ = [
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
+    "ensure_asset_trash_purge_schedule",
     "ensure_binary_gc_schedule",
+    "ensure_digest_sweep_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
     "ensure_online_eval_schedule",
@@ -96,6 +104,13 @@ RESUME_TOKEN_SWEEP_SCHEDULE_ID = "tamtree-resume-token-sweep"
 # token an hour after it was minted — a slower tick would leave an orphaned
 # resume URL live for up to a tick longer than that.
 _RESUME_SWEEP_INTERVAL_MINUTES = 60
+
+DIGEST_SWEEP_SCHEDULE_ID = "tamtree-digest-sweep"
+
+# Digest D6: hourly, like the resume-token sweep. A stranded key is found once
+# its oldest item is `max_wait + 10 min` old, so an hour's tick is the most a
+# lost signal can add to that.
+_DIGEST_SWEEP_INTERVAL_MINUTES = 60
 
 GUARDRAIL_DRIFT_SCHEDULE_ID = "tamtree-guardrail-drift"
 
@@ -187,6 +202,32 @@ async def ensure_resume_token_sweep_schedule(client: Client) -> None:
         )
 
 
+async def ensure_digest_sweep_schedule(client: Client) -> None:
+    """Create the hourly digest sweep Schedule if it does not exist yet: it
+    re-signals keys whose signal was lost (D6) and deletes released items past
+    retention. Overlap SKIP so a long sweep is never doubled."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            DIGEST_SWEEP_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    DigestSweepWorkflow.run,
+                    DigestSweepInput(),
+                    id="digest-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[
+                        ScheduleIntervalSpec(
+                            every=timedelta(minutes=_DIGEST_SWEEP_INTERVAL_MINUTES)
+                        )
+                    ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
 async def ensure_partition_maintenance_schedule(client: Client) -> None:
     """Create the daily §10.4 partition-maintenance Schedule if it does not
     exist yet (OB2-T6). Overlap SKIP for symmetry with the other housekeeping
@@ -246,6 +287,32 @@ async def ensure_binary_gc_schedule(client: Client, *, ttl_days: int = 30) -> No
                     BinaryGcWorkflow.run,
                     BinaryGcInput(ttl_days=float(ttl_days)),
                     id="binary-gc-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+ASSET_TRASH_PURGE_SCHEDULE_ID = "tamtree-asset-trash-purge"
+
+
+async def ensure_asset_trash_purge_schedule(client: Client) -> None:
+    """Create the daily asset trash sweep Schedule if it does not exist yet
+    (AD3.4 + AD4.2). Daily, like the scratch GC: the trash window and the
+    retention setting are both measured in days. Overlap SKIP so a long sweep
+    is never doubled; the per-workspace cap drains a backlog over several days."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            ASSET_TRASH_PURGE_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AssetTrashPurgeWorkflow.run,
+                    AssetTrashPurgeInput(),
+                    id="asset-trash-purge",
                     task_queue=TQ_DEFAULT,
                 ),
                 spec=ScheduleSpec(

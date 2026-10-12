@@ -130,6 +130,9 @@ export interface CodeWorkspaceProps {
   /** CN3's run, shared with the panel — the same `useCodeRun` instance, so a
    *  run fired here is the run the panel shows when this closes. */
   codeRun: CodeRunState;
+  /** The line to paint in this editor — the panel's own marker, so the panel
+   *  and the workspace agree on it (`CodeEditor`'s `errorMarker`). */
+  errorMarker?: { line: number } | null;
   /** For the Input pane: the same answer the Input card gives. */
   upstreamSteps: UpstreamRef[];
   runId?: string;
@@ -192,6 +195,7 @@ export function CodeWorkspace({
   onCommit,
   readOnly,
   codeRun,
+  errorMarker,
   upstreamSteps,
   runId,
   pinnedData,
@@ -318,6 +322,7 @@ export function CodeWorkspace({
             onReferences={setReferences}
             onFieldDrop={onFieldDrop}
             handleRef={editor}
+            errorMarker={errorMarker}
           />
           {data && <CodeArgs data={data} onInsert={insert} />}
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
@@ -372,13 +377,27 @@ export function CodeWorkspace({
                 failure's reason belongs to the Logs pane and is printed there
                 in full: C8 had this exact bug in the panel header, where a
                 truncated copy of the reason sat above the real one. */}
-            {result && !codeRun.running && (
-              <span className={cn('ml-auto text-xs', result.ok ? 'text-ink-3' : 'text-danger-ink')}>
-                {result.ok
-                  ? `Finished in ${result.duration_ms} ms`
-                  : `Failed after ${result.duration_ms} ms`}
-              </span>
-            )}
+            {result &&
+              !codeRun.running &&
+              (!result.ok && result.error_line != null ? (
+                /* Where it broke, as a way there: the line is already painted
+                   in the editor beside this, and this puts the caret on it. */
+                <button
+                  type="button"
+                  onClick={() => editor.current?.revealLine(result.error_line as number)}
+                  className="ml-auto rounded-sm px-1 text-xs text-danger-ink underline underline-offset-2 hover:bg-danger-soft"
+                >
+                  Failed on line {result.error_line} after {result.duration_ms} ms
+                </button>
+              ) : (
+                <span
+                  className={cn('ml-auto text-xs', result.ok ? 'text-ink-3' : 'text-danger-ink')}
+                >
+                  {result.ok
+                    ? `Finished in ${result.duration_ms} ms`
+                    : `Failed after ${result.duration_ms} ms`}
+                </span>
+              ))}
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto">

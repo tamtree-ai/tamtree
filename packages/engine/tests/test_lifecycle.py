@@ -443,6 +443,28 @@ async def test_run_failed_event_carries_the_same_record_as_the_run_row() -> None
     assert runs.error["category"] == failed.category
 
 
+async def test_run_failed_event_names_the_parameter_the_record_blames() -> None:
+    """The editor's banner offers to open the failing parameter, and it can only
+    do that if the stream says which one — the same `field` the run row has."""
+    activities, runs, events = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    error = RunError.of(
+        "workflow.invalid_expression", "bad expression", node_id="lookup", field="url"
+    )
+    await env.run(
+        activities.finalize_run,
+        FinalizeRunInput(run=RUN, status="failed", failed_node_id="lookup", error=error),
+    )
+
+    failed = events.events[-1]
+    assert failed.event == "run_failed"
+    assert failed.field == "url"
+    assert runs.error is not None
+    assert runs.error["field"] == failed.field
+
+
 async def test_run_failed_event_leaks_no_internals_for_a_platform_fault() -> None:
     """G4: the SSE payload is tenant-reachable, so the sanitized sentence is the
     only thing that may ride it — never the SQL that actually broke."""

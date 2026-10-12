@@ -258,6 +258,7 @@ async def erase_end_user(
                 for row in (
                     await conn.execute(
                         text(
+                            # trash-aware: erase deletes trashed rows too.
                             "DELETE FROM assets"
                             " WHERE created_by_run_id = ANY(CAST(:rids AS uuid[]))"
                             " RETURNING storage_key"
@@ -266,6 +267,18 @@ async def erase_end_user(
                     )
                 ).all()
             ]
+
+        # Digest (R3): a digest key is often the subject's address. Delete the
+        # items keyed by any of the subject's identities, and the items the
+        # subject's runs released. Before the identities go, which name them.
+        await conn.execute(
+            text(
+                "DELETE FROM digest_items WHERE key IN ("
+                " SELECT external_id FROM end_user_identities WHERE end_user_id = :eu)"
+                " OR released_run_id = ANY(CAST(:rids AS uuid[]))"
+            ),
+            {"eu": end_user_id, "rids": run_ids},
+        )
 
         kb_documents_deleted = await _erase_kb_documents(
             deps, conn, ctx.workspace_id, body.kb_document_ids
@@ -285,7 +298,8 @@ async def erase_end_user(
         # (`ws/{ws}/assets/{id}`) with content at `{prefix}/content`, so
         # delete_prefix clears it. Row-before-object ordering (the DELETE
         # committed above) means a failure here leaves at most an orphaned
-        # object (T9.2 GC reclaims it), never a row pointing at absent bytes.
+        # object (the daily `gc_orphan_objects` sweep reclaims it), never a row
+        # pointing at absent bytes.
         for storage_key in asset_storage_keys:
             await deps.object_store.delete_prefix(storage_key)
 

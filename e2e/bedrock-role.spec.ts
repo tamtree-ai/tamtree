@@ -6,7 +6,7 @@
  *   picking a connection is enough to add the model, and its page then names
  *   the shared connection in the hero and the rail.
  * - **"Create new" comes back.** The model form sends you to a new AWS role
- *   connection with the purpose preset; its setup hands out the Bedrock (and
+ *   connection with the purpose (its setup step's choice) preset; its setup hands out the Bedrock (and
  *   "Both") commands; saving the role ARN returns to the model form with what
  *   you had typed and the new connection chosen.
  *
@@ -141,10 +141,11 @@ test('Create new comes back to the model with the new connection chosen', async 
     const connectionName = page.getByRole('textbox', { name: 'Name', exact: true });
     await connectionName.fill(`E2E new role ${stamp}`);
     await expect(connectionName).toHaveValue(`E2E new role ${stamp}`);
-    await page.getByRole('button', { name: 'Save credential' }).click();
+    await page.getByRole('button', { name: 'Save & continue setup' }).click();
 
-    // The setup opens on Bedrock, naming a Bedrock role with Lambda off.
-    await page.waitForURL(/\/credentials\/[0-9a-f-]{36}\/edit\?purpose=bedrock&return_to=/);
+    // The setup opens on Bedrock, naming a Bedrock role and its own template,
+    // with nothing of Lambda in the command.
+    await page.waitForURL(/\/credentials\/[0-9a-f-]{36}\/edit\?step=create-role&choice=bedrock&return_to=/);
     credentials.push(new URL(page.url()).pathname.split('/')[2]);
     await expect(page.getByRole('radio', { name: /Bedrock models/ })).toHaveAttribute(
       'aria-checked',
@@ -153,17 +154,23 @@ test('Create new comes back to the model with the new connection chosen', async 
     const cli = page.getByText(/aws cloudformation deploy/);
     await expect(cli).toContainText(/--stack-name tamtree-bedrock-[0-9a-f]{8} /);
     await expect(cli).toContainText("'BedrockModels=*'");
-    await expect(cli).toContainText("'LambdaFunctions=false'");
+    await expect(cli).toContainText('--template-file tamtree-bedrock-role.yaml ');
+    await expect(cli).not.toContainText(/lambda/i);
+    // Step 2 looks for the ARN in the stack step 1 just named.
+    const arn = page.getByText(/aws cloudformation describe-stacks/);
+    await expect(arn).toContainText(/--stack-name tamtree-bedrock-[0-9a-f]{8} /);
     await shot(page, '3-setup-bedrock', 1440, 'light');
 
-    // Both: one role, under the Lambda stack's name, Lambda left on.
+    // Both: one role with a name of its own, from the combined template.
     await page.getByRole('radio', { name: /^Both/ }).click();
-    await expect(cli).toContainText(/--stack-name tamtree-functions-[0-9a-f]{8} /);
+    await expect(cli).toContainText(/--stack-name tamtree-functions-bedrock-[0-9a-f]{8} /);
     await expect(cli).toContainText("'BedrockModels=*'");
-    await expect(cli).not.toContainText('LambdaFunctions');
+    await expect(cli).toContainText('--template-file tamtree-lambda-bedrock-role.yaml ');
+    await expect(arn).toContainText(/--stack-name tamtree-functions-bedrock-[0-9a-f]{8} /);
     await shot(page, '4-setup-both', 1440, 'light');
     await phoneShot(page, '3-setup-bedrock', async function (this: Page) {
-      await expect(this.getByText(/--stack-name tamtree-bedrock-/)).toBeVisible();
+      // Both the deploy command and step 2's lookup name the stack.
+      await expect(this.getByText(/deploy --stack-name tamtree-bedrock-/)).toBeVisible();
     });
 
     await page.getByLabel('Role ARN').fill(ROLE_ARN);

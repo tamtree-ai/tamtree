@@ -94,6 +94,7 @@ __all__ = [
     "PackagePaths",
     "SpawnPlan",
     "cap_logs",
+    "code_error_line",
     "deno_binary",
     "explain_error",
     "run_code",
@@ -203,8 +204,10 @@ def _install_guard(payload):
     )
     # H2: the addresses allowlisted names resolved to when the guard checked
     # them. `connect` sees the IP the library resolved, not the name, so this
-    # is what ties the two together. Resolve-then-connect is still a window
-    # (a DNS answer can change in between); the egress proxy closes it.
+    # is what ties the two together. A name handed to `connect` itself is
+    # refused (see `check_address`), so the private-range check always runs on
+    # the address the kernel actually dials, and a DNS answer that changes
+    # between the check and the dial has nothing left to slip past.
     pinned = set()
 
     # MC-2/ST-2. Deno scopes filesystem access with --allow-read/--allow-write;
@@ -294,12 +297,16 @@ def _install_guard(payload):
         except ValueError:
             literal = None
         if literal is None:
-            if network == "allowlist" and not listed(host):
-                refuse_unlisted()
-            addresses = resolve(host)
-            refuse_private(host, addresses)
-            pinned.update(addresses)
-            return
+            # `sock.connect(("name", port))` resolves inside the C call, after
+            # this hook returns and out of its sight, so a name that answered
+            # with a public address here can answer with a private one there
+            # (DNS rebinding). Every library path — `create_connection`,
+            # `http.client`, asyncio — looks the name up first and connects to
+            # the address, which this hook does see.
+            raise PermissionError(
+                "code steps connect to addresses, not names: use "
+                "socket.create_connection((host, port)), which looks " + host + " up first"
+            )
         refuse_private(host, [host])
         if network == "allowlist" and not (listed(host) or host in pinned):
             refuse_unlisted()
@@ -364,9 +371,34 @@ captured = io.StringIO()
 # channel (which stays a clean JSON stream) and never discarded on success.
 sys.stdout = captured
 sys.stderr = captured
+
+
+def _code_line(error):
+    # Where in the author's code it broke, read off the live exception rather
+    # than parsed back out of printed text, which their own prints could forge.
+    # Whitelist, not blacklist: only a `<code-node>` frame counts, so this
+    # launcher, the stdlib and the package cache can never contribute a number
+    # (or a path). The last one is the innermost — the line the author wrote
+    # that raised, or that called into the library that did.
+    try:
+        # A syntax error never ran, so it has no frame of ours: the parser's
+        # own position is the line.
+        if isinstance(error, SyntaxError) and error.filename == "<code-node>":
+            return error.lineno
+        line = None
+        for frame in traceback.extract_tb(error.__traceback__):
+            if frame.filename == "<code-node>":
+                line = frame.lineno
+        return line
+    except Exception:
+        # Reporting the line is a nicety on a path that has already failed; it
+        # must never replace the author's error with one of ours.
+        return None
+
+
 try:
     exec(compile(payload["code"], "<code-node>", "exec"), scope)
-except BaseException:
+except BaseException as error:
     sys.stdout = result_channel
     # Keep any logs emitted before the failure, then the traceback, on the real
     # stderr so the runtime builds its error message from the last line.
@@ -378,7 +410,12 @@ except BaseException:
     # writes were redirected to `captured` above — so nothing the code printed
     # can forge this envelope. `ok` is what marks it as the failure shape; the
     # error sentence still comes from stderr's last line (I5), unchanged.
-    json.dump({"ok": False, "logs": captured.getvalue()}, result_channel)
+    # `line` rides the same envelope for the same reason: stderr's traceback
+    # is text the author's code could have printed, this channel is not.
+    json.dump(
+        {"ok": False, "logs": captured.getvalue(), "line": _code_line(error)},
+        result_channel,
+    )
     raise SystemExit(1)
 sys.stdout = result_channel
 # `output_files` (P14 T7) is the optional materialize manifest: when the step
@@ -432,6 +469,34 @@ for (const name of ["listen", "listenTls", "listenDatagram", "serve"]) {
 // real bindings, supports top-level await, and lets the code reassign `items`
 // the same way the Python launcher's exec scope does.
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+
+// V8 compiles an AsyncFunction's body behind a two-line preamble
+// (`(async function anonymous(items,inputs,variables` / `) {`), so body line N
+// is reported as N + 2. Pinned by a test against the shipped Deno
+// (`test_code_javascript.py`), which fails loudly if that ever changes.
+const BODY_OFFSET = 2;
+
+// Where in the author's code it broke. Whitelist, not blacklist: only a frame
+// *of this AsyncFunction* — `(eval at <anonymous> (<launcher>), <anonymous>:L:C)`
+// — counts, so this launcher's own file, Deno's internals and the npm cache
+// can never contribute a number or a path. V8 prints innermost first, so the
+// first match is the line the author wrote that threw (or called what did). A
+// SyntaxError carries no such frame — the body never compiled — and reports
+// none. Lines past the author's own (the appended `return` trailer) are
+// dropped by the runtime, which knows how long the code was.
+const codeLine = (error) => {
+  try {
+    const frames = String(error?.stack ?? "").split("\n");
+    for (const frame of frames) {
+      const hit = /\(eval at <anonymous> \([^()]*\), <anonymous>:(\d+):\d+\)/.exec(frame);
+      if (hit) return Number(hit[1]) - BODY_OFFSET;
+    }
+  } catch {
+    // A nicety on a path that has already failed — never a second failure.
+  }
+  return null;
+};
+
 try {
   // `output_files` (P14 T7) is the optional materialize manifest — a var the
   // step may set; `typeof` keeps it safe to reference when it never declared
@@ -466,7 +531,10 @@ try {
   // can put them on the step row without separating user output from the error
   // line in one stderr blob. stdout is the launcher's alone — `console.*` was
   // rebound to the buffer above — so user code cannot forge this envelope.
-  await write(Deno.stdout, JSON.stringify({ ok: false, logs: logs.join("\n") }));
+  await write(
+    Deno.stdout,
+    JSON.stringify({ ok: false, logs: logs.join("\n"), line: codeLine(error) }),
+  );
   const name = error?.name ?? "Error";
   const raw = error?.message ?? String(error);
   let message = `${name}: ${raw}`;
@@ -701,6 +769,25 @@ class CodeExecution:
     raw: dict[str, Any] = field(default_factory=dict)
     #: Files the sandbox collected before teardown, keyed by declared name.
     output_files: dict[str, bytes] = field(default_factory=dict)
+    #: On a failure, the line of the author's code it broke on — 1-based, and
+    #: the same number the editor's gutter shows, since the code runs verbatim.
+    #: `None` whenever that is not known for certain: a timeout, a sandbox
+    #: refusal, a JavaScript syntax error, or an older launcher.
+    error_line: int | None = None
+
+
+def code_error_line(reported: object, code: str) -> int | None:
+    """The launcher's reported line, if it can be a line of `code`.
+
+    The envelope is written by our launcher, but inside a process running the
+    author's code, so it is checked like any other untrusted number: an int
+    (never a bool), and within the code the author actually wrote. The upper
+    bound also drops a JavaScript frame in the trailer the launcher appends
+    after the body — a line the author cannot see is not one to point them at.
+    """
+    if isinstance(reported, bool) or not isinstance(reported, int):
+        return None
+    return reported if 1 <= reported <= code.count("\n") + 1 else None
 
 
 async def run_code(
@@ -729,17 +816,19 @@ async def run_code(
     def elapsed() -> int:
         return int((time.monotonic() - started) * 1000)
 
-    def fail(message: str, logs: list[str] | None = None) -> CodeExecution:
-        return CodeExecution(ok=False, error=message, logs=logs or [], duration_ms=elapsed())
+    def fail(message: str, logs: list[str] | None = None, line: int | None = None) -> CodeExecution:
+        return CodeExecution(
+            ok=False, error=message, logs=logs or [], duration_ms=elapsed(), error_line=line
+        )
 
-    def failure_logs(stdout: bytes) -> list[str]:
-        """D16 (F): what the code printed before it broke.
+    def failure_envelope(stdout: bytes) -> dict[str, Any]:
+        """D16 (F): what the launcher said on its way out of a failure.
 
-        The launchers write `{"ok": false, "logs": …}` on the result channel on
-        their way out, precisely so this does not have to separate user output
-        from a traceback inside one stderr blob. Anything else on stdout — an
-        empty channel, a half-written line from a process killed mid-write, or
-        an *older* launcher that predates the envelope — reads as "no logs
+        The launchers write `{"ok": false, "logs": …, "line": …}` on the result
+        channel, precisely so this does not have to separate user output from a
+        traceback inside one stderr blob. Anything else on stdout — an empty
+        channel, a half-written line from a process killed mid-write, or an
+        *older* launcher that predates the envelope — reads as "nothing
         recovered" rather than as an error: this runs on a path that has already
         failed, and a second failure here would replace the author's error
         message with ours.
@@ -747,10 +836,14 @@ async def run_code(
         try:
             envelope = json.loads(stdout)
         except (json.JSONDecodeError, ValueError):
-            return []
+            return {}
         if not isinstance(envelope, dict) or envelope.get("ok") is not False:
-            return []
-        captured = envelope.get("logs")
+            return {}
+        return envelope
+
+    def failure_logs(stdout: bytes) -> list[str]:
+        """What the code printed before it broke — `[]` when nothing came back."""
+        captured = failure_envelope(stdout).get("logs")
         return cap_logs(captured) if isinstance(captured, str) else []
 
     if language not in LANGUAGES:
@@ -819,7 +912,10 @@ async def run_code(
         logs = failure_logs(run.stdout)
         if not last:
             return fail(f"code stopped with exit status {run.returncode}", logs)
-        return fail(explain_error(last), logs)
+        # Only beside a sentence from the code itself: a bare exit status means
+        # the launcher never reached its handler, so nothing it left is a line.
+        line = code_error_line(failure_envelope(run.stdout).get("line"), code)
+        return fail(explain_error(last), logs, line)
     try:
         output = json.loads(run.stdout)
     except json.JSONDecodeError:

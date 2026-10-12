@@ -174,6 +174,37 @@ describe('ApprovalBanner', () => {
     expect(screen.getByText('bin_draft')).toBeTruthy();
   });
 
+  it('says an attachment is gone when its bytes are no longer stored (AD0.2)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    const { container } = mount({
+      pending: {
+        ...PENDING,
+        attachments: [
+          { binaryId: 'bin_old', name: 'still', mimeType: 'image/png', sizeBytes: 10, fileName: 'still.png' },
+        ],
+      },
+    });
+    fireEvent.error(container.querySelector('img')!);
+    expect(await screen.findByText('still is no longer stored.')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Download/ })).toBeNull();
+  });
+
+  it('keeps the player and download when the error is not a missing file', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('x', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = mount({
+      pending: {
+        ...PENDING,
+        attachments: [
+          { binaryId: 'bin_hevc', name: 'clip', mimeType: 'video/mp4', sizeBytes: 10, fileName: 'c.mp4' },
+        ],
+      },
+    });
+    fireEvent.error(container.querySelector('video')!);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.getByRole('link', { name: 'Download clip' })).toBeTruthy();
+  });
+
   it('shows no preview section for a gate holding no media', () => {
     mount();
     expect(screen.queryByRole('list', { name: 'What you are approving' })).toBeNull();

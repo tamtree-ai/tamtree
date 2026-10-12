@@ -1918,6 +1918,22 @@
         "title": "ApprovalPage",
         "type": "object"
       },
+      "AssetDeleteImpactOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetImpactOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetDeleteImpactOut",
+        "type": "object"
+      },
       "AssetFacetsOut": {
         "description": "File counts per filter value, for the library's chips. Each dimension is\ncounted under every other filter but not its own; `tags` is the top tags\nunder all filters (they combine by AND).",
         "properties": {
@@ -2057,6 +2073,79 @@
         "title": "AssetGroupPage",
         "type": "object"
       },
+      "AssetIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "AssetIds",
+        "type": "object"
+      },
+      "AssetImpactOut": {
+        "description": "What deleting one asset touches. `run_ids` is capped (`run_count` is\nthe true total); `flows` is a lower bound \u2014 only literal `Load Asset`\nreferences are found. `load_by_name`: `unchanged`, `repoints` (an older\nfile of the same name takes over) or `missing`.",
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/FlowRef"
+            },
+            "title": "Flows",
+            "type": "array"
+          },
+          "load_by_name": {
+            "enum": [
+              "unchanged",
+              "repoints",
+              "missing"
+            ],
+            "title": "Load By Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Ids",
+            "type": "array"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_id",
+          "name",
+          "size_bytes",
+          "run_count",
+          "run_ids",
+          "flows",
+          "load_by_name"
+        ],
+        "title": "AssetImpactOut",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -2086,6 +2175,18 @@
             ],
             "title": "Created By Run Id"
           },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2093,6 +2194,18 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
           },
           "metadata": {
             "additionalProperties": true,
@@ -2186,6 +2299,94 @@
           }
         },
         "title": "AssetPatch",
+        "type": "object"
+      },
+      "AssetRetentionIn": {
+        "properties": {
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "title": "AssetRetentionIn",
+        "type": "object"
+      },
+      "AssetRetentionOut": {
+        "description": "Output retention (AD4, D8): run outputs not used for `retention_days`\nmove to the trash, then leave it after the trash window. Uploads and\n`keep`-tagged files are exempt. `retention_days` null = off (the default).\n`preview` answers for `?days=`, else for the current setting.",
+        "properties": {
+          "keep_tag": {
+            "title": "Keep Tag",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetentionPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "required": [
+          "retention_days",
+          "preview",
+          "keep_tag"
+        ],
+        "title": "AssetRetentionOut",
+        "type": "object"
+      },
+      "AssetTrashPage": {
+        "description": "The trash, most recently deleted first. `total_files`/`total_bytes`\ncover the whole trash, not the page; the bytes still count toward the\nstorage meter until the purge (D6).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "purge_after_days": {
+            "title": "Purge After Days",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "total_files": {
+            "title": "Total Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_files",
+          "total_bytes",
+          "purge_after_days"
+        ],
+        "title": "AssetTrashPage",
         "type": "object"
       },
       "AttachmentRef": {
@@ -3517,6 +3718,17 @@
             ],
             "title": "Error"
           },
+          "error_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Line"
+          },
           "inputs": {
             "additionalProperties": true,
             "default": {},
@@ -3632,6 +3844,51 @@
           "suggested_name"
         ],
         "title": "CollisionOut",
+        "type": "object"
+      },
+      "CommandBlock": {
+        "additionalProperties": false,
+        "description": "A command to run, copyable. `placeholders` name the parts the user must\nreplace (`<region>`, `<profile>`); the UI highlights them and says so, so a\ncommand is never copied with a placeholder still in it unnoticed.",
+        "properties": {
+          "kind": {
+            "const": "command",
+            "default": "command",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Placeholders",
+            "type": "array"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "CommandBlock",
         "type": "object"
       },
       "ComponentStateOut": {
@@ -4388,6 +4645,24 @@
         "title": "CredentialCreate",
         "type": "object"
       },
+      "CredentialDataPatch": {
+        "description": "Fields to merge into the stored data \u2014 a setup step saves only its own.",
+        "properties": {
+          "data": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "minProperties": 1,
+            "title": "Data",
+            "type": "object"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "CredentialDataPatch",
+        "type": "object"
+      },
       "CredentialFieldSpec": {
         "properties": {
           "default": {
@@ -4409,6 +4684,11 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "masked": {
+            "default": false,
+            "title": "Masked",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -4484,6 +4764,17 @@
             ],
             "title": "Oauth Status"
           },
+          "setup_pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Pending"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -4538,6 +4829,147 @@
           "type"
         ],
         "title": "CredentialRequirement",
+        "type": "object"
+      },
+      "CredentialSetupStep": {
+        "additionalProperties": false,
+        "description": "One step of a credential's setup.\n\n`done_when` decides what `setup_pending` reports. Left unset it follows from\nthe step: `authorized` for an `authorize` action, `fields` when the step\ncollects any, otherwise `never` \u2014 guidance and test steps never hold setup\nopen.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "authorize",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "blocks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "command": "#/components/schemas/CommandBlock",
+                  "download": "#/components/schemas/DownloadBlock",
+                  "howto": "#/components/schemas/HowtoBlock",
+                  "link": "#/components/schemas/LinkBlock",
+                  "notice": "#/components/schemas/NoticeBlock",
+                  "text": "#/components/schemas/TextBlock",
+                  "value": "#/components/schemas/ValueBlock"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TextBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/ValueBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/CommandBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/LinkBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/DownloadBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/NoticeBlock"
+                },
+                {
+                  "$ref": "#/components/schemas/HowtoBlock"
+                }
+              ]
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "done_when": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fields",
+                  "authorized",
+                  "never"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done When"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z][a-z0-9_-]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "stage": {
+            "default": "setup",
+            "enum": [
+              "create",
+              "setup"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CredentialSetupStep",
         "type": "object"
       },
       "CredentialSlotOut": {
@@ -4613,6 +5045,20 @@
               }
             ],
             "title": "Icon"
+          },
+          "setup": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CredentialSetupStep"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup"
           },
           "test_url_field": {
             "anyOf": [
@@ -4710,6 +5156,149 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DigestKeyOut": {
+        "description": "One key waiting in a digest. `key` is shown as given (R3: it can be\npersonal data, and it is deleted with the rows); `key_hash` is what\n*Release now* names.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_at": {
+            "format": "date-time",
+            "title": "First At",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "key_hash": {
+            "title": "Key Hash",
+            "type": "string"
+          },
+          "last_at": {
+            "format": "date-time",
+            "title": "Last At",
+            "type": "string"
+          },
+          "release_at": {
+            "format": "date-time",
+            "title": "Release At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "key_hash",
+          "count",
+          "first_at",
+          "last_at",
+          "release_at"
+        ],
+        "title": "DigestKeyOut",
+        "type": "object"
+      },
+      "DigestOptionOut": {
+        "properties": {
+          "digest_name": {
+            "title": "Digest Name",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest_name",
+          "flow_id",
+          "flow_name"
+        ],
+        "title": "DigestOptionOut",
+        "type": "object"
+      },
+      "DigestOptionPage": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DigestOptionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "DigestOptionPage",
+        "type": "object"
+      },
+      "DigestReleaseIn": {
+        "description": "*Release now*: one key, or every waiting key when `key_hash` is None.",
+        "properties": {
+          "key_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Hash"
+          }
+        },
+        "title": "DigestReleaseIn",
+        "type": "object"
+      },
+      "DigestReleaseOut": {
+        "description": "How many keys were told to release.",
+        "properties": {
+          "keys": {
+            "title": "Keys",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "DigestReleaseOut",
+        "type": "object"
+      },
+      "DigestWaitingOut": {
+        "description": "A Digest Trigger's panel (A11): what is waiting and when it goes.",
+        "properties": {
+          "digest_name": {
+            "title": "Digest Name",
+            "type": "string"
+          },
+          "keys": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DigestKeyOut"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "trigger_id": {
+            "title": "Trigger Id",
+            "type": "string"
+          },
+          "waiting_items": {
+            "title": "Waiting Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trigger_id",
+          "digest_name",
+          "waiting_items"
+        ],
+        "title": "DigestWaitingOut",
         "type": "object"
       },
       "DispositionIn": {
@@ -5085,6 +5674,43 @@
           "record_count_estimate"
         ],
         "title": "DocumentPreview",
+        "type": "object"
+      },
+      "DownloadBlock": {
+        "additionalProperties": false,
+        "description": "A file the browser saves \u2014 a CloudFormation template, a config file.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "filename": {
+            "pattern": "^[A-Za-z0-9._-]+$",
+            "title": "Filename",
+            "type": "string"
+          },
+          "kind": {
+            "const": "download",
+            "default": "download",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "media_type": {
+            "default": "text/plain",
+            "title": "Media Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "filename",
+          "body"
+        ],
+        "title": "DownloadBlock",
         "type": "object"
       },
       "EgressPolicyBody": {
@@ -6368,6 +6994,24 @@
           "status"
         ],
         "title": "FlowPublishOut",
+        "type": "object"
+      },
+      "FlowRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FlowRef",
         "type": "object"
       },
       "FlowRollup": {
@@ -7754,6 +8398,74 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HowtoBlock": {
+        "additionalProperties": false,
+        "description": "\"Where to find \u2026\" \u2014 the ways to get a value the step asks for.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HowtoItem"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "const": "howto",
+            "default": "howto",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "items"
+        ],
+        "title": "HowtoBlock",
+        "type": "object"
+      },
+      "HowtoItem": {
+        "additionalProperties": false,
+        "description": "One way to find a value: where to click, or a command that prints it.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "placeholders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Placeholders",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "HowtoItem",
         "type": "object"
       },
       "HttpAuthSpec": {
@@ -10031,6 +10743,37 @@
         "title": "LeftWorkspace",
         "type": "object"
       },
+      "LinkBlock": {
+        "additionalProperties": false,
+        "description": "A button that opens `url` in a new tab. `https:` only: a `javascript:` or\n`data:` URL from a contributed provider would be script on Tamtree's page.",
+        "properties": {
+          "kind": {
+            "const": "link",
+            "default": "link",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "primary": {
+            "default": false,
+            "title": "Primary",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "LinkBlock",
+        "type": "object"
+      },
       "LoadOptionsSpec": {
         "additionalProperties": false,
         "description": "A dropdown populated by calling the vendor's own API (D-H4).\n\nThe declarative answer to \"pick a Slack channel\", \"list my projects\". Before\nthis, dynamic options existed only as `load_options_method` \u2014 a *string* naming\na loader compiled into the frontend bundle \u2014 so no third-party extension in\neither tier could ever have one, and the fallback was a text field labelled\n\"Channel ID\". That is the difference between a connector and a form.\n\nBoth mechanisms stay, and they are for different things: the registry is\nright for first-party lookups against Tamtree's own API, this is right for\nthird-party lookups against the vendor's. See `ParamField.load_options`.",
@@ -11729,6 +12472,41 @@
         "title": "NodeTypesOut",
         "type": "object"
       },
+      "NoticeBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "default": "",
+            "title": "Body",
+            "type": "string"
+          },
+          "kind": {
+            "const": "notice",
+            "default": "notice",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "default": "info",
+            "enum": [
+              "info",
+              "warn",
+              "error"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "NoticeBlock",
+        "type": "object"
+      },
       "ObservabilityConfig": {
         "description": "The two workspace-level decisions (OB-D5).",
         "properties": {
@@ -13383,6 +14161,19 @@
         "title": "PublishedEntryOut",
         "type": "object"
       },
+      "PurgedOut": {
+        "properties": {
+          "purged": {
+            "title": "Purged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purged"
+        ],
+        "title": "PurgedOut",
+        "type": "object"
+      },
       "QualityRow": {
         "properties": {
           "avg_score": {
@@ -13549,6 +14340,35 @@
           "display_name"
         ],
         "title": "ResourceSummary",
+        "type": "object"
+      },
+      "RetentionPreview": {
+        "description": "What retention at `days` would move to the trash on its next run.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "outputs": {
+            "title": "Outputs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "outputs",
+          "files",
+          "bytes"
+        ],
+        "title": "RetentionPreview",
         "type": "object"
       },
       "RolloutOut": {
@@ -14622,6 +15442,70 @@
         "title": "SessionOut",
         "type": "object"
       },
+      "SetupChoice": {
+        "additionalProperties": false,
+        "description": "A question a step asks before its guidance can be computed \u2014 an AWS role's\npurpose. The chosen value goes to the provider.\n\nWith `field`, the choice is also stored in that credential field, and the\nstep opens on what was last chosen. The field is one of the spec's own: not\nsecret, generated or required, and in no step's `fields` \u2014 the choice is\nhow it is collected. Without `field`, a choice lasts as long as the page.",
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "legend": {
+            "title": "Legend",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SetupChoiceOption"
+            },
+            "minItems": 2,
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "legend",
+          "options",
+          "default"
+        ],
+        "title": "SetupChoice",
+        "type": "object"
+      },
+      "SetupChoiceOption": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "SetupChoiceOption",
+        "type": "object"
+      },
       "ShapeNodeOut": {
         "properties": {
           "g": {
@@ -15385,6 +16269,36 @@
           "next_cursor"
         ],
         "title": "StepPage",
+        "type": "object"
+      },
+      "StoredField": {
+        "description": "What the edit page may show of one stored field. `preview` is the value\nfor a plain field, `\u2022\u2022\u2022\u2022` plus the last four characters for a `masked`\none, and absent for a `secret` one \u2014 whose value never leaves the server.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "stored"
+        ],
+        "title": "StoredField",
         "type": "object"
       },
       "StreamTicketIn": {
@@ -16698,6 +17612,28 @@
         "title": "TestTraceResult",
         "type": "object"
       },
+      "TextBlock": {
+        "additionalProperties": false,
+        "description": "A paragraph. Plain text; a `` `span` `` renders as inline code.",
+        "properties": {
+          "body": {
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "kind": {
+            "const": "text",
+            "default": "text",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "TextBlock",
+        "type": "object"
+      },
       "ToolAttachOptions": {
         "properties": {
           "allow_autonomous": {
@@ -17226,6 +18162,22 @@
         "title": "TranscriptTurn",
         "type": "object"
       },
+      "TrashedOut": {
+        "properties": {
+          "trashed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trashed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trashed"
+        ],
+        "title": "TrashedOut",
+        "type": "object"
+      },
       "TriggerAttentionOut": {
         "description": "One enabled trigger currently in error, named by its flow \u2014 the payload\nfor the workspace-level \"needs attention\" surface (Runs page). Carries the\nflow name and the already-sanitized `last_error` (LL6) so an owner learns a\nworkflow stopped triggering without opening each flow's editor.",
         "properties": {
@@ -17638,6 +18590,11 @@
             "title": "Storage Bytes",
             "type": "integer"
           },
+          "storage_trash_bytes": {
+            "default": 0,
+            "title": "Storage Trash Bytes",
+            "type": "integer"
+          },
           "tokens_in": {
             "title": "Tokens In",
             "type": "integer"
@@ -17763,6 +18720,37 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "ValueBlock": {
+        "additionalProperties": false,
+        "description": "A labelled value the user carries elsewhere \u2014 an External ID, a principal.",
+        "properties": {
+          "copyable": {
+            "default": true,
+            "title": "Copyable",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "value",
+            "default": "value",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "ValueBlock",
         "type": "object"
       },
       "VariableSpec": {

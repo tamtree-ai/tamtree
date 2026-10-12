@@ -52,6 +52,7 @@ runtime and works on Cloud.
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
+| `tamtree.credential_setup` | `CredentialSetupProvider` | `credential_types`, `name`, `render` | code only | `name` (a Protocol member) | `CredentialSetupProviderContract` |
 
 Two groups carry no extension family and are not in the table:
 
@@ -174,14 +175,60 @@ async def poll(self, conn: FunctionConnection, handle: PollHandle) -> PollStatus
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])
+#   optional: setup=[CredentialSetupStep(...), ...] — see "Declaring setup steps"
+
+# tamtree.credential_setup — CredentialSetupProvider
+name: ClassVar[str]                          # what a step's `provider` names
+credential_types: ClassVar[tuple[str, ...]]  # the types whose steps may name it
+async def render(
+    self, ctx: SetupContext, step_id: str, choice: str | None
+) -> list[SetupBlock]: ...  # ctx carries non-secret fields only; unknown step -> []
 ```
 
 An OAuth2 type whose vendor names the client id something other than
-`client_id` sets `client_id_param` (2.3.0) — TikTok's `client_key`, for one. The
+`client_id` sets `client_id_param` (2.4.0) — TikTok's `client_key`, for one. The
 stored field is still `client_id`; only the name sent in the authorize query and
 the token-endpoint form changes. A field with a `default` should be
 `required=False`: the server fills blanks with the default on create, and the
 studio form will not save while a required field is empty.
+
+### Declaring setup steps
+
+A credential type that is more than one form, such as save, then create
+something in the vendor's console, then paste a value back, declares its setup
+as ordered steps on `CredentialTypeSpec.setup`. Every type gets steps: one
+that declares none gets a single **create** step with all of its fields, plus a
+**Connect your account** step when `auth_kind` is `oauth2`.
+
+- **`stage`**: a `create` step renders on the new-credential form, before the
+  credential exists. A `setup` step renders after the save, so it can show a
+  value only the saved credential has, such as a `generated` field. Every
+  create step comes before every setup step.
+- **`fields`**: which of the spec's fields the step collects. Each
+  non-generated field belongs to exactly one step. On create, only the fields
+  of create steps are required; a later step's required field is what the
+  listing's **Finish setup** is waiting for.
+- **`blocks`**: static guidance from a closed set: `text`, `value`, `command`
+  (with its `placeholders`), `link` (`https:` only), `download`, `notice` and
+  `howto`. `{field_name}` and `{credential_id}` are filled in from the stored,
+  non-secret values. This half works on both carriers, a template package
+  included.
+- **`provider`** and **`choice`**: guidance that must be computed comes from a
+  `tamtree.credential_setup` provider, asked with the user's current `choice`
+  (a radio the step shows). A step naming a provider that is missing, or that
+  does not list the step's type, stops the boot. A later step of the same
+  provider that has no choice of its own is asked with the earlier step's.
+- **`choice.field`**: set it to one of the spec's fields to store the choice
+  on the credential, so the step opens on what was last chosen. The field
+  must not be `secret`, `generated` or `required`, and no step lists it in
+  `fields`. Your provider also reads it from `ctx.public_fields`. Leave it
+  unset and the choice lasts only as long as the page.
+- **`action`**: `authorize` (an OAuth sign-in) or `test` (the credential's
+  Test). `done_when` follows from the step unless you set it.
+- **What a saved field shows.** On the edit page a plain field is filled with
+  its stored value, a `secret` one shows only as dots, and one marked
+  `masked=True` (not a secret, but not for display either, like an AWS Role
+  ARN) shows as dots plus its last four characters.
 
 ## Two mistakes that pass boot and fail at use
 

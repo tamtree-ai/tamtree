@@ -1,3 +1,9 @@
+---
+# The landing page has no tree of its own: its sidebar would hold one link.
+hide:
+  - navigation
+---
+
 # Tamtree
 
 Tamtree runs workflows that mix ordinary steps with AI agents. You build a workflow in the app, or describe it and let the Composer draw it. Tamtree runs it when its trigger fires, stops to ask a person before risky steps, and records every run so you can see what happened.

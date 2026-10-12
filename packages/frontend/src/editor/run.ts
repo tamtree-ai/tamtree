@@ -18,6 +18,16 @@ export interface NodeRunState {
    *  shows this beside the failed tile; without it the tile can only say
    *  "something here went wrong", which is not worth a colour. */
   error: string | null;
+  /** A failed Code step's line — where in the code it broke, 1-based — and the
+   *  fingerprint of the code that ran (`codeDigest`, `lib/code.ts`), both from
+   *  its `step_complete`. The panel paints the line only while its buffer still
+   *  hashes to `errorCodeHash`; once edited, the number is only *said*.
+   *  Absent on every other step and from a worker that predates them. */
+  errorLine?: number | null;
+  errorCodeHash?: string | null;
+  /** The parameter `run_failed` blamed, when the classified error names one —
+   *  what the banner's "Open the failing …" link opens. */
+  errorField?: string | null;
   /** W2: when this run of the step started, by the client's clock — same
    *  reasoning as `RunProgress.startedAt`: the wire carries no worker
    *  timestamp the viewer can trust. Stamped on `step_start`, cleared once
@@ -254,6 +264,10 @@ interface StepCompletePayload extends WirePayloadBase, StepPathFields {
   items_in?: number | null;
   items_out?: number | null;
   ports?: Record<string, number> | null;
+  /** A failed Code step: the line its code broke on and that code's
+   *  fingerprint. Optional on the same terms as the counts above. */
+  error_line?: number | null;
+  code_hash?: string | null;
 }
 interface RunCompletePayload extends WirePayloadBase {
   event: 'run_complete';
@@ -273,6 +287,8 @@ interface RunFailedPayload extends WirePayloadBase {
   ref?: string | null;
   node_id?: string | null;
   attempt?: number;
+  /** The parameter at fault, when the classified error names one. */
+  field?: string | null;
 }
 interface TokenPayload extends WirePayloadBase {
   event: 'token';
@@ -538,6 +554,7 @@ function blameNode(
   nodes: Record<string, NodeRunState>,
   nodeId: string | null | undefined,
   message: string,
+  field?: string | null,
 ): Record<string, NodeRunState> {
   if (!nodeId) return nodes;
   const existing = nodes[nodeId];
@@ -549,6 +566,11 @@ function blameNode(
       durationMs: existing?.durationMs ?? null,
       stepStatus: existing?.stepStatus ?? null,
       error: message,
+      // The step's own `step_complete` came first and said where its code
+      // broke; the run-level blame adds the why without erasing the where.
+      errorLine: existing?.errorLine ?? null,
+      errorCodeHash: existing?.errorCodeHash ?? null,
+      errorField: field ?? null,
       startedAt: null,
     },
   };
@@ -613,6 +635,8 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             durationMs: data.duration_ms,
             stepStatus: data.status,
             error: null,
+            errorLine: data.error_line ?? null,
+            errorCodeHash: data.code_hash ?? null,
             startedAt: null,
           },
         },
@@ -657,7 +681,7 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
            and mark it failed, since a run can die before the step ever emits a
            `step_complete`. `node_id` is optional (runs from before T3.1 carry
            none), so a payload without it leaves the node map alone. */
-        nodes: blameNode(progress.nodes, data.node_id, data.message),
+        nodes: blameNode(progress.nodes, data.node_id, data.message, data.field),
         awaitingHuman: null,
         messages: [
           ...finalizeAssistantStream(progress.messages),

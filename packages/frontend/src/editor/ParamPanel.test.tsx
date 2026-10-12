@@ -925,6 +925,23 @@ describe('manifest credential slots', () => {
     expect(screen.getByText('Name')).toBeInTheDocument();
   });
 
+  it("hides a Webhook trigger's signing secret until Verify sender checks one", () => {
+    const webhook = { name: 'tamtree.webhook_trigger', kind: 'trigger' as const };
+    const slots = [{ type: 'webhook_secret' }];
+    const unverified = panel([], { verify: 'none' }, [], { ...webhook, slots });
+    expect(screen.queryByRole('combobox', { name: 'webhook_secret' })).toBeNull();
+    unverified.unmount();
+
+    const signed = panel([], { verify: 'hmac_sha256' }, [], { ...webhook, slots });
+    expect(screen.getByRole('combobox', { name: 'webhook_secret' })).toBeInTheDocument();
+    signed.unmount();
+
+    // A secret already bound stays listed, so turning the check off can't
+    // strand it out of sight.
+    panel([], { verify: 'none' }, [], { ...webhook, slots, bound: { webhook_secret: 'c1' } });
+    expect(screen.getByRole('combobox', { name: 'webhook_secret' })).toBeInTheDocument();
+  });
+
   it('matches the snapshot for a credential slot row', () => {
     const { container } = panel([], {}, [], { slots: [{ type: 'slack_api', required: true }] });
     expect(container).toMatchSnapshot();
@@ -1456,6 +1473,23 @@ describe('the run banners (C8)', () => {
   it('says nothing when there is nothing to say', () => {
     const { container } = panel([FIELDS.string]);
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('opens the parameter the failure blames (Stage E)', () => {
+    panel([FIELDS.string, FIELDS.number], {}, [], {
+      props: { runState: state({ status: 'failed', error: 'bad expression', errorField: 'count' }) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open the failing “Count”' }));
+    expect(document.activeElement).toBe(
+      document.querySelector('[data-param-field="count"] input'),
+    );
+  });
+
+  it('offers no link to a parameter the panel does not show', () => {
+    panel([FIELDS.string], {}, [], {
+      props: { runState: state({ status: 'failed', error: 'bad', errorField: 'not_here' }) },
+    });
+    expect(screen.queryByRole('button', { name: /open the failing/i })).toBeNull();
   });
 });
 

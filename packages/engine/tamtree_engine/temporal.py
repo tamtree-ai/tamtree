@@ -32,6 +32,7 @@ with workflow.unsafe.imports_passed_through():
         CodePackageActivities,
         ComposerActivities,
         CrewActivities,
+        DigestActivities,
         EvalActivities,
         GuardrailActivities,
         KbIngestActivities,
@@ -41,15 +42,19 @@ with workflow.unsafe.imports_passed_through():
         WorkspaceRuntimeActivities,
     )
     from tamtree_engine.activities.boundary import run_error_boundary
-    from tamtree_engine.runtime import RuntimeContext
+    from tamtree_engine.digest import DigestSignaller
+    from tamtree_engine.runtime import NAMESPACE_RUNS, RuntimeContext
     from tamtree_engine.workflows import (
         AppBuildSweepWorkflow,
         AppImageGcWorkflow,
+        AssetTrashPurgeWorkflow,
         BinaryGcWorkflow,
         CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
         CrewWorkflow,
+        DigestSweepWorkflow,
+        DigestWorkflow,
         EvalRunWorkflow,
         GuardrailDriftWorkflow,
         KbIngestWorkflow,
@@ -210,11 +215,14 @@ class TestConnectionWorkflow:
 WORKFLOWS: list[type] = [
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
     CallbackDeliveryWorkflow,
     CodePackageResolveWorkflow,
     ComposerWorkflow,
     CrewWorkflow,
+    DigestSweepWorkflow,
+    DigestWorkflow,
     EvalRunWorkflow,
     GuardrailDriftWorkflow,
     HelloWorkflow,
@@ -257,8 +265,18 @@ def worker_activities(
         assert eval_runs_client is not None
         return eval_runs_client
 
+    async def _connect_runs() -> Client:
+        return await connect(ctx.settings.temporal_address, NAMESPACE_RUNS)
+
+    # Digest: `signal_with_start` on a key's `DigestWorkflow`, which lives in
+    # the runs namespace whichever namespace this worker serves — the sweep
+    # runs in tamtree-system. One signaller, so one lazily-made client.
+    digest_signaller = DigestSignaller(
+        _eval_runs_client if eval_runs_client is not None else _connect_runs
+    )
     system = SystemActivities(ctx)
-    pipeline = PipelineActivities(ctx)
+    pipeline = PipelineActivities(ctx, digest_signaller=digest_signaller)
+    digest = DigestActivities(ctx, signaller=digest_signaller)
     crew = CrewActivities(ctx)
     composer = ComposerActivities(ctx)
     kb_ingest = KbIngestActivities(ctx)
@@ -277,9 +295,13 @@ def worker_activities(
         system.probe_model_connection,
         pipeline.load_execution_plan,
         pipeline.sweep_orphan_binaries,
+        pipeline.purge_asset_trash,
         pipeline.purge_expired_traces,
         pipeline.sweep_resume_tokens,
         pipeline.ensure_partitions,
+        digest.digest_status,
+        digest.release_digest,
+        digest.sweep_digests,
         pipeline.run_node,
         pipeline.create_scheduled_run,
         pipeline.execute_poll,

@@ -207,7 +207,7 @@ describe('ModelNewPage', () => {
     // Shared, and says so, linking to the connection's setup.
     expect(screen.getByRole('link', { name: 'Prod AWS role' })).toHaveAttribute(
       'href',
-      '/credentials/cred-role/edit?purpose=bedrock',
+      '/credentials/cred-role/edit?step=create-role&choice=bedrock',
     );
     fireEvent.click(addButton());
 
@@ -228,7 +228,7 @@ describe('ModelNewPage', () => {
     const create = screen.getByRole('link', { name: 'Create new AWS role connection' });
     expect(create).toHaveAttribute(
       'href',
-      '/credentials/new?type=aws_role&purpose=bedrock&return_to=%2Fmodels%2Fnew',
+      '/credentials/new?type=aws_role&choice=bedrock&return_to=%2Fmodels%2Fnew',
     );
     fireEvent.click(create);
     expect(await screen.findByText('New credential')).toBeTruthy();

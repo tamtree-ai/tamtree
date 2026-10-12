@@ -25,7 +25,6 @@ import { useNavigate, useParams } from 'react-router';
 
 import {
   Button,
-  ConfirmDialog,
   DETAIL_COLUMN,
   DETAIL_GRID,
   DETAIL_PAGE_FRAME_STICKY,
@@ -50,13 +49,13 @@ import {
   useToast,
 } from '../components/ui';
 import { AssetPreview } from '../components/assets/AssetPreview';
+import { DeleteAssetsDialog } from '../components/assets/DeleteAssetsDialog';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import {
   assetContentUrl,
   assetKindLabel,
   assetSourceLabel,
   assetTags,
-  deleteAsset,
   formatBytes,
   getAsset,
   updateAsset,
@@ -117,16 +116,6 @@ export function AssetDetailPage() {
       toast('Saved.', 'success');
     },
     onError: () => toast('Could not save this asset.', 'error'),
-  });
-
-  const remove = useMutation({
-    mutationFn: () => deleteAsset(id),
-    onSuccess: () => {
-      invalidate();
-      toast('Asset deleted.', 'success');
-      navigate('/assets', { replace: true });
-    },
-    onError: () => toast('Could not delete this asset.', 'error'),
   });
 
   const copyReference = async () => {
@@ -323,15 +312,13 @@ export function AssetDetailPage() {
         }
       />
 
-      <ConfirmDialog
+      <DeleteAssetsDialog
         isOpen={confirmingDelete}
         onClose={() => setConfirmingDelete(false)}
-        onConfirm={() => remove.mutate()}
-        title={`Delete “${record.name}”?`}
-        description="The file and everything referencing it by id stop resolving. This cannot be undone."
-        confirmLabel="Delete asset"
-        danger
-        isConfirming={remove.isPending}
+        ids={[record.id]}
+        subject={`“${record.name}”`}
+        runId={record.created_by_run_id}
+        onDeleted={() => navigate('/assets', { replace: true })}
       />
     </div>
   );

@@ -52,8 +52,8 @@ A webhook address is public. Until you turn on **Verify sender**, anyone who kno
 
 **Verify sender** checks every request against a *Webhook signing secret* [credential](../../get-started/key-ideas.md#credential) that you attach to the trigger:
 
-1. Create a *Webhook signing secret* credential and attach it to the Webhook Trigger.
-2. Change **Verify sender** from *No check (the URL is the secret)* to how the sender proves itself: *Signed (X-Tamtree-Signature, HMAC-SHA256)* or *Secret header (X-Tamtree-Secret)*.
+1. Change **Verify sender** from *No check (the URL is the secret)* to how the sender proves itself: *Signed (X-Tamtree-Signature, HMAC-SHA256)* or *Secret header (X-Tamtree-Secret)*. The trigger then shows a *Webhook signing secret* box.
+2. Create a *Webhook signing secret* credential and attach it in that box.
 3. Give the same secret to whoever runs the sending system.
 
 Tamtree checks the request before doing anything else. A request that fails gets the answer `401`, starts no run, and is not kept as a sample. You cannot turn the workflow on while **Verify sender** is on and no secret is attached.

@@ -20,7 +20,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import WorkspaceObjectStore
+from tamtree_engine.assets import KEEP_TAG, LIVE
 
 from tamtree_server import assets_service
 from tamtree_server.assets_service import AssetRecord
@@ -96,10 +97,83 @@ class AssetOut(BaseModel):
     content_hash: str | None
     created_at: datetime
     updated_at: datetime
+    deleted_at: datetime | None = None  # set while the asset is in the trash
+    last_used_at: datetime | None = None  # last save or dedupe hit by a run
 
 
 class AssetPage(BaseModel):
     items: list[AssetOut]
+
+
+class AssetTrashPage(BaseModel):
+    """The trash, most recently deleted first. `total_files`/`total_bytes`
+    cover the whole trash, not the page; the bytes still count toward the
+    storage meter until the purge (D6)."""
+
+    items: list[AssetOut]
+    total_files: int
+    total_bytes: int
+    purge_after_days: int
+
+
+class AssetIds(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class TrashedOut(BaseModel):
+    trashed: list[str]
+
+
+class PurgedOut(BaseModel):
+    purged: int
+
+
+class FlowRef(BaseModel):
+    id: str
+    name: str
+
+
+class AssetImpactOut(BaseModel):
+    """What deleting one asset touches. `run_ids` is capped (`run_count` is
+    the true total); `flows` is a lower bound — only literal `Load Asset`
+    references are found. `load_by_name`: `unchanged`, `repoints` (an older
+    file of the same name takes over) or `missing`."""
+
+    asset_id: str
+    name: str
+    size_bytes: int
+    run_count: int
+    run_ids: list[str]
+    flows: list[FlowRef]
+    load_by_name: Literal["unchanged", "repoints", "missing"]
+
+
+class AssetDeleteImpactOut(BaseModel):
+    items: list[AssetImpactOut]
+
+
+class RetentionPreview(BaseModel):
+    """What retention at `days` would move to the trash on its next run."""
+
+    days: int
+    outputs: int
+    files: int
+    bytes: int
+
+
+class AssetRetentionOut(BaseModel):
+    """Output retention (AD4, D8): run outputs not used for `retention_days`
+    move to the trash, then leave it after the trash window. Uploads and
+    `keep`-tagged files are exempt. `retention_days` null = off (the default).
+    `preview` answers for `?days=`, else for the current setting."""
+
+    retention_days: int | None
+    preview: RetentionPreview | None
+    keep_tag: str
+
+
+class AssetRetentionIn(BaseModel):
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class AssetGroupOut(BaseModel):
@@ -156,6 +230,8 @@ def _out(record: AssetRecord) -> AssetOut:
         content_hash=record.content_hash,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        deleted_at=record.deleted_at,
+        last_used_at=record.last_used_at,
     )
 
 
@@ -279,6 +355,7 @@ async def list_assets(
     created_after: datetime | None = None,
     created_before: datetime | None = None,
     run_id: str | None = None,
+    order: Literal["newest", "largest"] = "newest",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AssetPage:
@@ -297,6 +374,7 @@ async def list_assets(
             created_after=created_after,
             created_before=created_before,
             run_id=run_id,
+            order=order,
             limit=limit,
             offset=offset,
         )
@@ -320,6 +398,7 @@ async def list_asset_groups(
     q: str | None = None,
     created_after: datetime | None = None,
     created_before: datetime | None = None,
+    order: Literal["newest", "largest"] = "newest",
     limit: Annotated[int, Query(ge=1, le=100)] = 24,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AssetGroupPage:
@@ -338,6 +417,7 @@ async def list_asset_groups(
             name_query=q,
             created_after=created_after,
             created_before=created_before,
+            order=order,
             limit=limit,
             offset=offset,
         )
@@ -391,6 +471,122 @@ async def get_asset_facets(
         sources=facets.sources,
         tags=[FacetCount(value=t, count=n) for t, n in facets.tags],
     )
+
+
+# Trashed assets are deleted for good after this many days (D7). The purge
+# Schedule's own default (`AssetTrashPurgeInput.trash_days`) matches it.
+TRASH_PURGE_DAYS = 30
+
+
+@assets_router.get("/trash")
+async def list_trash(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AssetTrashPage:
+    """The trash, most recently deleted first, with its totals."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        records = await assets_service.list_assets(
+            conn, ctx.workspace_id, trashed=True, limit=limit, offset=offset
+        )
+        files, size = await assets_service.trash_summary(conn, ctx.workspace_id)
+    return AssetTrashPage(
+        items=[_out(r) for r in records],
+        total_files=files,
+        total_bytes=size,
+        purge_after_days=TRASH_PURGE_DAYS,
+    )
+
+
+@assets_router.get("/retention")
+async def get_retention(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: Annotated[int | None, Query(ge=1, le=3650)] = None,
+) -> AssetRetentionOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = await assets_service.get_retention_days(conn, ctx.workspace_id)
+        asked = days or current
+        preview = None
+        if asked is not None:
+            outputs, files, size = await assets_service.retention_preview(
+                conn, ctx.workspace_id, asked, now=datetime.now(UTC)
+            )
+            preview = RetentionPreview(days=asked, outputs=outputs, files=files, bytes=size)
+    return AssetRetentionOut(retention_days=current, preview=preview, keep_tag=KEEP_TAG)
+
+
+@assets_router.put("/retention")
+async def put_retention(
+    body: AssetRetentionIn, ctx: WorkspaceDep, deps: DepsDep
+) -> AssetRetentionOut:
+    """Admin-only (authz matrix): retention deletes data on a schedule, so it
+    is a workspace policy, not an editor's call."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await assets_service.set_retention_days(conn, ctx.workspace_id, body.retention_days)
+    return await get_retention(ctx, deps, days=None)
+
+
+@assets_router.get("/delete-impact")
+async def get_delete_impact(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    ids: Annotated[list[str], Query(min_length=1, max_length=500)],
+) -> AssetDeleteImpactOut:
+    """What deleting these assets would touch, for the confirm dialog: the runs
+    that share each file, the flows that name it, and what `Load Asset` by its
+    name resolves to afterwards. Read-only."""
+    for asset_id in ids:
+        _uuid_or_422(asset_id, "ids")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        impacts = await assets_service.delete_impact(conn, ctx.workspace_id, ids)
+    return AssetDeleteImpactOut(
+        items=[
+            AssetImpactOut(
+                asset_id=i.asset_id,
+                name=i.name,
+                size_bytes=i.size_bytes,
+                run_count=i.run_count,
+                run_ids=i.run_ids,
+                flows=[FlowRef(id=f_id, name=f_name) for f_id, f_name in i.flows],
+                load_by_name=i.load_by_name,  # type: ignore[arg-type]
+            )
+            for i in impacts
+        ]
+    )
+
+
+@assets_router.post("/bulk-delete")
+async def bulk_delete_assets(body: AssetIds, ctx: WorkspaceDep, deps: DepsDep) -> TrashedOut:
+    """Move several assets (an output's files, a selection) to the trash. Ids
+    already in the trash or not in this workspace are skipped, not an error."""
+    for asset_id in body.ids:
+        _uuid_or_422(asset_id, "ids")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        trashed = await assets_service.trash_assets(conn, ctx.workspace_id, body.ids)
+    return TrashedOut(trashed=trashed)
+
+
+@assets_router.post("/trash/empty")
+async def empty_trash(ctx: WorkspaceDep, deps: DepsDep) -> PurgedOut:
+    """Delete everything in the trash for good, rows then bytes."""
+    store = _store(deps, ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        keys = await assets_service.purge_assets(conn, ctx.workspace_id)
+    for key in keys:
+        await store.delete_prefix(key)
+    return PurgedOut(purged=len(keys))
+
+
+@assets_router.post("/{asset_id}/restore")
+async def restore_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AssetOut:
+    _uuid_or_422(asset_id, "asset_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        record = await assets_service.restore_asset(conn, ctx.workspace_id, asset_id)
+    if record is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} is not in the trash")
+    return _out(record)
 
 
 @assets_router.get("/{asset_id}")
@@ -481,9 +677,19 @@ async def patch_asset(
 
 
 @assets_router.delete("/{asset_id}", status_code=204)
-async def delete_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+async def delete_asset(
+    asset_id: str, ctx: WorkspaceDep, deps: DepsDep, permanent: bool = False
+) -> Response:
+    """Move the asset to the trash (AD3.3), restorable for `TRASH_PURGE_DAYS`.
+    `permanent=true` deletes it for good, from the library or the trash."""
+    _uuid_or_404(asset_id, "asset")
     store = _store(deps, ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
+        if not permanent:
+            trashed = await assets_service.trash_assets(conn, ctx.workspace_id, [asset_id])
+            if not trashed:
+                raise ApiError(404, "not_found", f"asset {asset_id} not found")
+            return Response(status_code=204)
         storage_key = await assets_service.delete_asset(conn, ctx.workspace_id, asset_id)
     if storage_key is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
@@ -551,7 +757,7 @@ async def list_run_assets(
                 text(
                     "SELECT a.id, a.name, a.kind, a.mime_type, a.size_bytes, a.created_at,"
                     " l.run_id FROM run_assets l JOIN assets a ON a.id = l.asset_id"
-                    f" WHERE l.run_id = :run AND l.workspace_id = :ws{after}"
+                    f" WHERE l.run_id = :run AND l.workspace_id = :ws AND a.{LIVE}{after}"
                     " ORDER BY l.asset_id LIMIT :limit"
                 ),
                 params,

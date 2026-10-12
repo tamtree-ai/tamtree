@@ -52,6 +52,8 @@ All items into one puts everything into a single item. The original items are co
 
 One item per group produces one item for each different value of the *Group by* field. Groups come out in the order their first item arrived; Aggregate never sorts them, so put a Sort step in front if you want an order. The group's value is stored under the last part of the path: grouping by `user.email` stores it under `email`. Items where the path does not exist form one group under `null`.
 
+Aggregate works on the items of one run. To collect items from many runs and act on them once, use a [digest](digest.md).
+
 Both modes can also work out totals. Each total has a name, a field and an operation:
 
 ```json

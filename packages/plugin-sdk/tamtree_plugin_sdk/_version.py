@@ -622,9 +622,23 @@ from typing import Final
 # type — never its contents). No `/v1` path changed; the schemas reach the
 # OpenAPI document and the generated clients as components.
 #
-# 2.3.0 (social-publish, TikTok part A): additive — `CredentialTypeSpec` gains
+# 2.3.0 (credential-setup-steps A): additive. A credential type may declare its
+# setup as steps — `CredentialTypeSpec.setup` (`CredentialSetupStep`, the
+# `SetupBlock` vocabulary, `SetupChoice`) and `effective_setup()`, which derives
+# the steps of a type that declares none. A new family, `tamtree.credential_setup`
+# (`CredentialSetupProvider`, `SetupContext`; `CredentialSetupProviderContract`
+# and `FakeSetupContext` in `testing`), computes a step's guidance. On `/v1`,
+# `CredentialOut` gains an optional `setup_pending`, and two routes are added:
+# `GET /credentials/{id}/setup/{step}`, `PATCH /credentials/{id}/data` and
+# `GET /credentials/{id}/fields` (what is stored, never a secret). And
+# `CredentialFieldSpec.masked`: a non-secret field shown masked once saved. And
+# `SetupChoice.field`: the credential field a step's choice is stored in, so
+# the step opens on what was last chosen; unset, a choice is not stored. No
+# path or field changed meaning, so `^2.0` pins load unchanged.
+#
+# 2.4.0 (social-publish, TikTok part A): additive — `CredentialTypeSpec` gains
 # `client_id_param` (default `"client_id"`), the wire name of the OAuth2 client
 # id in the authorize query and token-endpoint form. Every existing type keeps
 # the default and sends exactly what it sent before; the schema reaches the
 # OpenAPI document and the generated clients as an optional property.
-CONTRACTS_VERSION: Final = "2.3.0"
+CONTRACTS_VERSION: Final = "2.4.0"

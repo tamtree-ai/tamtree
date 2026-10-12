@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.budget_out import BudgetOut
 
@@ -24,6 +26,7 @@ class UsageSummaryOut:
         tokens_in (int):
         tokens_out (int):
         unpriced_calls (int):
+        storage_trash_bytes (Union[Unset, int]):  Default: 0.
     """
 
     budget: Union["BudgetOut", None]
@@ -35,6 +38,7 @@ class UsageSummaryOut:
     tokens_in: int
     tokens_out: int
     unpriced_calls: int
+    storage_trash_bytes: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +66,8 @@ class UsageSummaryOut:
 
         unpriced_calls = self.unpriced_calls
 
+        storage_trash_bytes = self.storage_trash_bytes
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -77,6 +83,8 @@ class UsageSummaryOut:
                 "unpriced_calls": unpriced_calls,
             }
         )
+        if storage_trash_bytes is not UNSET:
+            field_dict["storage_trash_bytes"] = storage_trash_bytes
 
         return field_dict
 
@@ -117,6 +125,8 @@ class UsageSummaryOut:
 
         unpriced_calls = d.pop("unpriced_calls")
 
+        storage_trash_bytes = d.pop("storage_trash_bytes", UNSET)
+
         usage_summary_out = cls(
             budget=budget,
             cost_estimated=cost_estimated,
@@ -127,6 +137,7 @@ class UsageSummaryOut:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             unpriced_calls=unpriced_calls,
+            storage_trash_bytes=storage_trash_bytes,
         )
 
         usage_summary_out.additional_properties = d

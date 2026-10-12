@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
+from tamtree_plugin_sdk.credential_setup import SetupContext
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.functions import AwsCredentials, FunctionProvider, IdentityUnavailable
 from tamtree_plugin_sdk.http_client import SafeHttpClient
@@ -844,3 +845,20 @@ class FakeFunctionConnection:
         if self._aws is None:
             raise IdentityUnavailable("this connection has no AWS credentials")
         return self._aws
+
+
+@dataclasses.dataclass
+class FakeSetupContext:
+    """`SetupContext` (§7 credential setup) for `CredentialSetupProviderContract`
+    and a provider's own tests. `public_fields` is what the host would pass:
+    the credential's non-secret fields, generated ones included."""
+
+    public_fields: dict[str, str] = dataclasses.field(default_factory=dict)
+    credential_id: str = "cred_1"
+    workspace_id: str = "ws_a"
+    credential_type: str = "api_key"
+    public_url: str = "https://tamtree.example"
+
+
+if TYPE_CHECKING:
+    _fake_setup_context: SetupContext = FakeSetupContext()

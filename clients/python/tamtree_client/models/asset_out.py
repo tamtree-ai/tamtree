@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.asset_out_source import AssetOutSource
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.asset_out_metadata import AssetOutMetadata
@@ -30,6 +31,8 @@ class AssetOut:
         size_bytes (int):
         source (AssetOutSource):
         updated_at (datetime.datetime):
+        deleted_at (Union[None, Unset, datetime.datetime]):
+        last_used_at (Union[None, Unset, datetime.datetime]):
     """
 
     content_hash: Union[None, str]
@@ -43,6 +46,8 @@ class AssetOut:
     size_bytes: int
     source: AssetOutSource
     updated_at: datetime.datetime
+    deleted_at: Union[None, Unset, datetime.datetime] = UNSET
+    last_used_at: Union[None, Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -70,6 +75,22 @@ class AssetOut:
 
         updated_at = self.updated_at.isoformat()
 
+        deleted_at: Union[None, Unset, str]
+        if isinstance(self.deleted_at, Unset):
+            deleted_at = UNSET
+        elif isinstance(self.deleted_at, datetime.datetime):
+            deleted_at = self.deleted_at.isoformat()
+        else:
+            deleted_at = self.deleted_at
+
+        last_used_at: Union[None, Unset, str]
+        if isinstance(self.last_used_at, Unset):
+            last_used_at = UNSET
+        elif isinstance(self.last_used_at, datetime.datetime):
+            last_used_at = self.last_used_at.isoformat()
+        else:
+            last_used_at = self.last_used_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -87,6 +108,10 @@ class AssetOut:
                 "updated_at": updated_at,
             }
         )
+        if deleted_at is not UNSET:
+            field_dict["deleted_at"] = deleted_at
+        if last_used_at is not UNSET:
+            field_dict["last_used_at"] = last_used_at
 
         return field_dict
 
@@ -128,6 +153,40 @@ class AssetOut:
 
         updated_at = isoparse(d.pop("updated_at"))
 
+        def _parse_deleted_at(data: object) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                deleted_at_type_0 = isoparse(data)
+
+                return deleted_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        deleted_at = _parse_deleted_at(d.pop("deleted_at", UNSET))
+
+        def _parse_last_used_at(data: object) -> Union[None, Unset, datetime.datetime]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_used_at_type_0 = isoparse(data)
+
+                return last_used_at_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, datetime.datetime], data)
+
+        last_used_at = _parse_last_used_at(d.pop("last_used_at", UNSET))
+
         asset_out = cls(
             content_hash=content_hash,
             created_at=created_at,
@@ -140,6 +199,8 @@ class AssetOut:
             size_bytes=size_bytes,
             source=source,
             updated_at=updated_at,
+            deleted_at=deleted_at,
+            last_used_at=last_used_at,
         )
 
         asset_out.additional_properties = d

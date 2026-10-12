@@ -11,7 +11,8 @@
   connection's setup screen shows: the connection's External ID, the principal
   the role must trust, and either a one-click CloudFormation link or the
   template and a CLI command. `purpose` (`functions`, `bedrock` or `both`)
-  picks the role's name and which of the template's permissions it switches on.
+  picks the role's name and its template, which holds that purpose's
+  permissions only.
   `GET /api/functions/aws/setup` is the same thing for `purpose=functions`,
   kept for the Cloud Functions screen.
 
@@ -21,9 +22,7 @@ Both decrypt a stored credential to act in the customer's cloud, so both are
 
 import time
 from collections.abc import Mapping
-from importlib.resources import files
-from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, Query
@@ -39,6 +38,7 @@ from tamtree_plugin_sdk.functions import FunctionError
 from tamtree_plugin_sdk.http_client import check_egress_host
 
 from tamtree_server.auth import require_workspace
+from tamtree_server.credential_setup_aws import AwsPurpose, aws_role_setup, role_template
 from tamtree_server.credentials_api import _provider, _tx
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep
@@ -68,22 +68,6 @@ class FunctionOptions(BaseModel):
     # A picker that cannot list must still leave the free-text field usable, so
     # a refusal is a sentence here rather than a 4xx/5xx.
     error: str | None = None
-
-
-AwsPurpose = Literal["functions", "bedrock", "both"]
-
-# The template parameters each purpose switches away from their defaults. The
-# defaults are the Cloud Functions role, so `functions` needs none.
-_PURPOSE_PARAMS: dict[str, dict[str, str]] = {
-    "functions": {},
-    "bedrock": {"BedrockModels": "*", "LambdaFunctions": "false"},
-    "both": {"BedrockModels": "*"},
-}
-# A connection holds one role ARN, so `both` is one role. It keeps the Cloud
-# Functions name: a connection that already has that stack updates it in place
-# (`aws cloudformation deploy` on the same stack name) instead of gaining a
-# second role it cannot use.
-_PURPOSE_ROLE_NAME = {"functions": "functions", "bedrock": "bedrock", "both": "functions"}
 
 
 class AwsSetup(BaseModel):
@@ -233,50 +217,15 @@ async def _aws_setup(
     credential_type, fields = await _credential(deps, workspace_id, credential_id)
     if credential_type != "aws_role":
         raise ApiError(422, "validation_error", "setup applies to AWS role connections")
-    external_id = fields.get("external_id", "")
-    settings = Settings()
-    principal = settings.aws_principal_arn.strip() or None
-    if principal is None:
-        from tamtree_nodes.functions.aws_identity import caller_principal_arn
-
-        principal = await caller_principal_arn()
-    template_url = settings.aws_template_url.strip() or None
-    # One role and one stack per connection and purpose, named rather than
-    # stack-derived: an operator's AssumeRole policy is usually scoped to a
-    # `tamtree-*` name prefix, and each connection's role trusts a different
-    # External ID, so two connections in one account cannot share a name.
-    name = f"tamtree-{_PURPOSE_ROLE_NAME[purpose]}-{external_id.removeprefix('tamtree-')[:8]}"
-    extra = _PURPOSE_PARAMS[purpose]
-    quick_create = None
-    if template_url and principal:
-        quick_create = (
-            "https://console.aws.amazon.com/cloudformation/home#/stacks/quickcreate"
-            f"?templateURL={quote(template_url, safe='')}"
-            f"&stackName={name}"
-            f"&param_TamtreePrincipalArn={quote(principal, safe='')}"
-            f"&param_ExternalId={quote(external_id, safe='')}"
-            f"&param_RoleName={name}"
-        ) + "".join(f"&param_{key}={quote(value, safe='')}" for key, value in extra.items())
-    # Quoted, so a shell does not glob `BedrockModels=*`.
-    overrides = "".join(f" '{key}={value}'" for key, value in extra.items())
+    setup = await aws_role_setup(dict(fields), purpose)
     return AwsSetup(
-        external_id=external_id,
-        principal_arn=principal,
-        template_url=template_url,
-        quick_create_url=quick_create,
-        template_body=role_template(),
-        cli_command=(
-            f"aws cloudformation deploy --stack-name {name} "
-            "--template-file tamtree-lambda-role.yaml --capabilities CAPABILITY_NAMED_IAM "
-            f"--parameter-overrides TamtreePrincipalArn={principal or '<Tamtree principal ARN>'} "
-            f"ExternalId={external_id} RoleName={name}{overrides}"
-        ),
+        external_id=setup.external_id,
+        principal_arn=setup.principal_arn,
+        template_url=setup.template_url,
+        quick_create_url=setup.quick_create_url,
+        template_body=role_template(purpose),
+        cli_command=setup.cli_command,
     )
-
-
-def role_template() -> str:
-    """The CloudFormation template for an `aws_role` connection, as shipped."""
-    return (files("tamtree_server") / "assets" / "aws" / "tamtree-lambda-role.yaml").read_text()
 
 
 def _describe(runtime: str | None, timeout_s: int | None, description: str) -> str:

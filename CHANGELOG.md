@@ -14,6 +14,62 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **A Python Code step connects to an address, never to a name.** With
+  network access on (*Full* or *Allowlist*), `sock.connect(("example.com", 80))`
+  and `sendto` with a name are refused: the name resolved inside the call,
+  after Tamtree's private-address check had passed, so a DNS answer that
+  changed in between could reach a private address. `socket.create_connection`,
+  `requests`, `httpx`, `urllib` and asyncio all look the name up first and are
+  unaffected. Security audit B1 phase 2.
+
+- **A Webhook Trigger shows its signing-secret box only when Verify sender
+  checks one.** With *No check* the box is hidden unless a secret is already
+  attached, so it can still be removed.
+
+- **Each AWS role purpose has its own CloudFormation template.** *Lambda
+  functions* hands out `tamtree-lambda-role.yaml`, *Bedrock models*
+  `tamtree-bedrock-role.yaml` and *Both* `tamtree-lambda-bedrock-role.yaml`.
+  Each holds that purpose's permissions only, and the download, the CLI command
+  and the **Launch in AWS** link name the same file. A Bedrock role's command no
+  longer carries `LambdaFunctions=false`. A stack redeployed from its new
+  template updates in place: the role keeps its name and its logical ID.
+  *Both* now has a stack and a role of its own, `tamtree-functions-bedrock-…`,
+  where it used to take the Lambda stack's name. Deploying it no longer
+  changes a connection's Lambda role; paste the new role's ARN. The name stays
+  under `tamtree-functions-*`, so `sts:AssumeRole` policies need no change.
+  `CONTRACTS_VERSION` is unchanged.
+  **Operators:** publish the two new templates beside `tamtree-lambda-role.yaml`
+  and republish that one. `TAMTREE_AWS_TEMPLATE_URL` stays as it is.
+
+- **An AWS role connection remembers what its role is for.** The *What the role
+  is for* choice is saved with the connection when you pick it, and step 2's
+  command for finding the Role ARN follows it. Before, a reload put the page
+  back on *Lambda functions*. A connection made earlier has nothing saved and
+  opens on *Lambda functions* until you choose. For extension authors,
+  `SetupChoice.field` names the credential field a step's choice is stored in
+  (additive, part of `CONTRACTS_VERSION` 2.3.0). No migration: the value lives
+  with the connection's other fields.
+
+- **Credentials that take more than one form now guide you through their setup.**
+  A credential type can declare its setup as numbered steps: what the new form
+  asks, what to do outside Tamtree once it is saved, what to bring back, and a
+  test. Every credential page renders those steps the same way. An **AWS role**
+  connection now asks for a name and its region, then shows *1 · Create the
+  role in AWS*, *2 · Connect the role* and *3 · Test the connection* in order.
+  Its CLI commands carry that region, with a highlighted `<profile>` (and
+  `<region>` if none was given), and step 2 says where to find the Role ARN.
+  The edit page shows what is saved, a plain value as itself and a Role ARN or
+  a secret masked, and saving sends only what changed, so replacing an API key
+  no longer means retyping the rest.
+  A half-set-up credential is listed as *setup not finished*, with a **Finish
+  setup** link. OAuth's **Connect** moved into its own step. For plugin
+  authors: `CredentialTypeSpec.setup`, and a new entry-point group,
+  `tamtree.credential_setup`, for guidance that has to be computed.
+  `CONTRACTS_VERSION` is 2.3.0 (additive): the credential schemas gain `setup`
+  and `setup_pending`, field specs gain `masked`, and three routes are added:
+  `GET /api/credentials/{id}/setup/{step}`, `GET /api/credentials/{id}/fields`
+  and `PATCH /api/credentials/{id}/data`.
+  See ADR 0008 and *Connecting to AWS with an AWS role* in the user guide.
 - **⚠️ A Git skill import whose URL carries its own credential is now refused.**
   `https://ghp_xxx@github.com/acme/private.git` used to import: the URL was
   stored with the token stripped out, so the first clone worked and every update
@@ -51,7 +107,27 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   An OAuth token refresh now runs under a per-credential lock and re-reads the
   credential first, so two steps reading an expiring credential make one vendor
   call; vendors that rotate refresh tokens no longer lose the race.
-  `CONTRACTS_VERSION` is 2.3.0.
+  `CONTRACTS_VERSION` is 2.4.0.
+
+- **A failed Code step says which line of its code broke.** The editor paints
+  that line, and the result's "Line N of your code" takes you to it. The run
+  page's trace and the step banner name it too. The marker clears on your
+  first edit. For a flow run it only appears while the code is still the code
+  that ran; otherwise the banner gives the number and says the code has changed
+  since. Works for Python and JavaScript, except a JavaScript syntax error,
+  which has no line to report. The step banner's "Open the failing …" link now
+  opens the parameter a failed expression names. `step_complete` gains
+  `error_line` and `code_hash`, and `run_failed` gains `field`. All three are
+  optional. `CONTRACTS_VERSION` is unchanged.
+
+- **Collect items and act on them once (Digest).** An *Add to Digest* step
+  collects items from many runs under a digest name and a key; a *Digest
+  Trigger* flow with the same name runs once per key with everything collected,
+  after a quiet period (15 min by default), a maximum wait (60 min) or a number
+  of items (100). The trigger panel lists waiting keys with *Release now*.
+  Migration `1790900000_digest_items` adds the `digest_items` table;
+  `CONTRACTS_VERSION` is unchanged. See ADR 0007 and *Collect items and act on
+  them once* in the user guide.
 
 - **Bedrock models can sign in through an AWS role.** A Bedrock model can choose
   a shared *AWS role* connection instead of storing an access key. Tamtree

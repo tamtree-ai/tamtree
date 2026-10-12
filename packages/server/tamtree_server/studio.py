@@ -64,6 +64,7 @@ from tamtree_engine.activities.pipeline import (
     SUBFLOW_NODE_TYPES,
     SUBWORKFLOW_TRIGGER_TYPES,
 )
+from tamtree_engine.digest import digest_settings_from_config, release_due_at
 from tamtree_kernel import FlowDefinition, PluginRegistry, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
@@ -90,6 +91,15 @@ from tamtree_server.code_run import (
     sanitize_error,
     strip_control,
     variable_defaults,
+)
+from tamtree_server.digests import (
+    active_digests,
+    cancel_digest_workflows,
+    delete_digest_items,
+    digest_names_in,
+    release_digest_now,
+    resume_digest_workflows,
+    waiting_digest_keys,
 )
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
@@ -1109,12 +1119,19 @@ async def update_flow(
 async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        published = await _fetch_published_definition(conn, ctx.workspace_id, flow_id)
+        digest_names = digest_names_in(published.nodes) if published is not None else []
+        waiting = await waiting_digest_keys(conn, digest_names)
         # The FK cascade removes trigger rows but not Temporal Schedules —
         # deregister first (P3.3 accept: deleting the flow removes them).
         await deregister_flow_triggers(
             conn, workspace_id=ctx.workspace_id, flow_id=flow_id, temporal=deps.temporal
         )
+        # Digest: the flow's digests go with it, waiting items included —
+        # unlike a deactivation, there is no later activation to release them.
+        await delete_digest_items(conn, digest_names)
         await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
+    await cancel_digest_workflows(deps.temporal, ctx.workspace_id, waiting)
     return Response(status_code=204)
 
 
@@ -1273,15 +1290,23 @@ async def activate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studi
             definition=definition,
             temporal=deps.temporal,
         )
+        waiting = await waiting_digest_keys(conn, digest_names_in(definition.nodes))
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    # D7: items that waited while the flow was off are released by the usual
+    # rule from now. After the commit, so the workflows find the digest active.
+    await resume_digest_workflows(deps.temporal, ctx.workspace_id, waiting)
     return _flow_out(row)
 
 
 @studio_flows_router.post("/flows/{flow_id}/deactivate")
 async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
-    """Turn triggers off and drop their registrations. Idempotent."""
+    """Turn triggers off and drop their registrations. Idempotent.
+
+    Digest (D7): a digest's waiting items are kept, and released on the next
+    activation; only the workflows waiting on them stop."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        digest_names = await _registered_digest_names(conn, flow_id)
         await conn.execute(
             text("UPDATE flows SET is_active = false, updated_at = now() WHERE id = :id"),
             {"id": flow_id},
@@ -1289,8 +1314,23 @@ async def deactivate_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Stu
         await deregister_flow_triggers(
             conn, workspace_id=ctx.workspace_id, flow_id=flow_id, temporal=deps.temporal
         )
+        waiting = await waiting_digest_keys(conn, digest_names)
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    await cancel_digest_workflows(deps.temporal, ctx.workspace_id, waiting)
     return _flow_out(row)
+
+
+async def _registered_digest_names(conn: AsyncConnection, flow_id: str) -> list[str]:
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT config->>'digest_name' AS name FROM triggers"
+                " WHERE flow_id = :fid AND type = 'digest'"
+            ),
+            {"fid": flow_id},
+        )
+    ).all()
+    return [str(row.name) for row in rows if row.name]
 
 
 # -- promotion gates (P7.5) ---------------------------------------------------
@@ -1452,6 +1492,147 @@ async def list_trigger_attention(ctx: WorkspaceDep, deps: DepsDep) -> TriggerAtt
             )
         )
     return TriggerAttentionPage(items=items)
+
+
+class DigestKeyOut(BaseModel):
+    """One key waiting in a digest. `key` is shown as given (R3: it can be
+    personal data, and it is deleted with the rows); `key_hash` is what
+    *Release now* names."""
+
+    key: str
+    key_hash: str
+    count: int
+    first_at: datetime
+    last_at: datetime
+    release_at: datetime
+
+
+class DigestWaitingOut(BaseModel):
+    """A Digest Trigger's panel (A11): what is waiting and when it goes."""
+
+    trigger_id: str
+    digest_name: str
+    waiting_items: int
+    keys: list[DigestKeyOut] = []
+
+
+class DigestReleaseIn(BaseModel):
+    """*Release now*: one key, or every waiting key when `key_hash` is None."""
+
+    key_hash: str | None = None
+
+
+class DigestReleaseOut(BaseModel):
+    """How many keys were told to release."""
+
+    keys: int
+
+
+class DigestOptionOut(BaseModel):
+    digest_name: str
+    flow_id: str
+    flow_name: str
+
+
+class DigestOptionPage(BaseModel):
+    items: list[DigestOptionOut] = []
+
+
+async def _digest_trigger(conn: AsyncConnection, trigger_id: str) -> Any:
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id, config FROM triggers WHERE id = CAST(:id AS uuid) AND type = 'digest'"
+            ),
+            {"id": trigger_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"digest trigger {trigger_id} not found")
+    return row
+
+
+@studio_flows_router.get("/triggers/{trigger_id}/digest")
+async def get_digest_waiting(trigger_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DigestWaitingOut:
+    """A11: the digest's waiting keys — count, first and last item, and when
+    the release rule says each goes. The editor's trigger panel polls it, and
+    the deactivate dialog reads `waiting_items` for "N items are waiting"."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        trigger = await _digest_trigger(conn, trigger_id)
+        config = dict(trigger.config or {})
+        name = str(config.get("digest_name") or "")
+        rows = await waiting_digest_keys(conn, [name])
+    settings = digest_settings_from_config(config, flow_id="", trigger_id=str(trigger.id))
+    keys = [
+        DigestKeyOut(
+            key=str(row.key),
+            key_hash=str(row.key_hash),
+            count=int(row.count),
+            first_at=row.first_at,
+            last_at=row.last_at,
+            release_at=(
+                row.last_at
+                if int(row.count) >= settings.max_items
+                else release_due_at(first_at=row.first_at, last_at=row.last_at, settings=settings)
+            ),
+        )
+        for row in rows
+    ]
+    return DigestWaitingOut(
+        trigger_id=str(trigger.id),
+        digest_name=name,
+        waiting_items=sum(key.count for key in keys),
+        keys=keys,
+    )
+
+
+@studio_flows_router.post("/triggers/{trigger_id}/digest/release", status_code=202)
+async def release_digest(
+    trigger_id: str, body: DigestReleaseIn, ctx: WorkspaceDep, deps: DepsDep
+) -> DigestReleaseOut:
+    """A11 *Release now*: signal `release_now` to one key's workflow, or to
+    every waiting key's. The release itself is the workflow's, so this answers
+    202 and the panel's next poll shows the count going down."""
+    if deps.temporal is None:
+        raise ApiError(503, "unavailable", "the workflow engine is unavailable — try again")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        trigger = await _digest_trigger(conn, trigger_id)
+        name = str((trigger.config or {}).get("digest_name") or "")
+        rows = await waiting_digest_keys(conn, [name])
+        hashes = [str(row.key_hash) for row in rows]
+        if body.key_hash is not None:
+            if body.key_hash not in hashes:
+                raise ApiError(404, "not_found", "nothing is waiting under that key")
+            hashes = [body.key_hash]
+        # Releasing starts runs on the author's say-so, ahead of the rule they
+        # set — an editor action worth a row, like activating the flow.
+        await record_audit(
+            conn,
+            ctx,
+            action="digest.release",
+            target_type="trigger",
+            target_id=trigger_id,
+            metadata={"digest": name, "keys": len(hashes)},
+        )
+    await release_digest_now(deps.temporal, ctx.workspace_id, name, hashes)
+    return DigestReleaseOut(keys=len(hashes))
+
+
+@studio_flows_router.get("/digests")
+async def list_digests(ctx: WorkspaceDep, deps: DepsDep) -> DigestOptionPage:
+    """The workspace's active digests, for the Add to Digest picker (A7)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = await active_digests(conn)
+    return DigestOptionPage(
+        items=[
+            DigestOptionOut(
+                digest_name=str(row.digest_name),
+                flow_id=str(row.flow_id),
+                flow_name=str(row.flow_name),
+            )
+            for row in rows
+        ]
+    )
 
 
 async def _next_fire_at(deps: DepsDep, schedule_id: Any) -> datetime | None:
@@ -2424,10 +2605,12 @@ async def test_code(
     if not result.ok:
         message = sanitize_error(result.error or "code failed")
         failed_logs = (result.output or {}).get("logs", []) or []
+        reported_line = (result.output or {}).get("error_line")
         return CodeTestOut(
             ok=False,
             error=message,
             detail=message,
+            error_line=reported_line if isinstance(reported_line, int) else None,
             # Whatever the code printed before it failed. The runtime recovers
             # these from the launcher's stderr; this branch used to send none at
             # all, so the Logs pane offered "Nothing logged. Add print() to your

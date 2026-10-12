@@ -207,7 +207,7 @@ describe('ModelDetailPage', () => {
     expect(screen.getByRole('radio', { name: /AWS role/ })).toHaveAttribute('aria-checked', 'true');
     expect(await screen.findByRole('link', { name: 'Prod AWS role' })).toHaveAttribute(
       'href',
-      '/credentials/cred-role/edit?purpose=bedrock',
+      '/credentials/cred-role/edit?step=create-role&choice=bedrock',
     );
     expect(screen.getByText(/Shared: everything using/)).toBeTruthy();
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);

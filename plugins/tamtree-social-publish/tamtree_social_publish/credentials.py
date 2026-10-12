@@ -145,7 +145,7 @@ TIKTOK_CREDENTIAL_TYPE: Final = CredentialTypeSpec(
     ),
     auth_kind="oauth2",
     # TikTok names the client id `client_key` in the authorize query and both
-    # token forms (SDK 2.3.0). The stored field is still `client_id`.
+    # token forms (SDK 2.4.0). The stored field is still `client_id`.
     client_id_param="client_key",
     fields=[
         CredentialFieldSpec(name="client_id", label="Client key", secret=False),

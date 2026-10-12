@@ -95,7 +95,7 @@ def test_the_meta_credential_is_a_bearer_token_the_test_button_can_send(
 
 
 def test_the_tiktok_credential_sends_client_key(registry: PluginRegistry) -> None:
-    """The one vendor quirk the core now carries as data (SDK 2.3.0), not code."""
+    """The one vendor quirk the core now carries as data (SDK 2.4.0), not code."""
     spec = registry.credential_types()["tiktok_oauth"]
     assert spec.auth_kind == "oauth2"
     assert spec.client_id_param == "client_key"

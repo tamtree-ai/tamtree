@@ -178,7 +178,7 @@ async def test_delete_removes_row_and_object(
     asset = (await _upload(api)).json()
     assert any(k.startswith("ws/") and asset["id"] in k for k in object_store._bytes)
 
-    deleted = await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+    deleted = await api.delete(f"/api/assets/{asset['id']}?permanent=true", headers=CSRF)
     assert deleted.status_code == 204
     assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 404
     assert not any(asset["id"] in k for k in object_store._bytes)
@@ -274,7 +274,7 @@ async def test_delete_row_durable_even_if_object_drop_fails(
 
     object_store.delete_prefix = boom  # type: ignore[method-assign]
     with pytest.raises(RuntimeError, match="store down"):
-        await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+        await api.delete(f"/api/assets/{asset['id']}?permanent=true", headers=CSRF)
     # The object drop failed, but the row DELETE already committed (R5 ordering).
     assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 404
 
@@ -618,3 +618,168 @@ def test_group_cover_prefers_cover_then_thumbnail_then_any_image() -> None:
     assert _group(still, thumb).cover is thumb
     assert _group(still, _record("x.mp4", "video")).cover is still
     assert _group(_record("x.txt", "other")).cover is None
+
+
+# -- AD3: trash, restore, bulk delete, delete impact ----------------------------
+
+
+async def test_delete_moves_to_trash_and_restore_brings_it_back(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore
+) -> None:
+    asset = (await _upload(api)).json()
+
+    assert (await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)).status_code == 204
+    # Gone from every read, bytes kept.
+    assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 404
+    assert (await api.get("/api/assets")).json()["items"] == []
+    assert (await api.get("/api/assets/groups")).json()["total"] == 0
+    assert any(asset["id"] in k for k in object_store._bytes)
+
+    trash = (await api.get("/api/assets/trash")).json()
+    assert [a["id"] for a in trash["items"]] == [asset["id"]]
+    assert trash["items"][0]["deleted_at"] is not None
+    assert trash["total_files"] == 1
+    assert trash["total_bytes"] == asset["size_bytes"]
+    assert trash["purge_after_days"] == 30
+    # D6: the meter still counts it, and says how much is in the trash.
+    usage = (await api.get("/api/usage/summary")).json()
+    assert usage["storage_bytes"] == usage["storage_trash_bytes"] == asset["size_bytes"]
+
+    restored = await api.post(f"/api/assets/{asset['id']}/restore", headers=CSRF)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["deleted_at"] is None
+    assert (await api.get(f"/api/assets/{asset['id']}")).status_code == 200
+    again = await api.post(f"/api/assets/{asset['id']}/restore", headers=CSRF)
+    assert again.status_code == 404  # not in the trash any more
+
+
+async def test_dedupe_never_hands_back_a_trashed_row(api: httpx.AsyncClient) -> None:
+    first = (await _upload(api, content=b"same bytes")).json()
+    await api.delete(f"/api/assets/{first['id']}", headers=CSRF)
+
+    second = (await _upload(api, content=b"same bytes")).json()
+
+    assert second["id"] != first["id"]  # a fresh row, not the one the purge will drop
+
+
+async def test_bulk_delete_and_empty_trash(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore
+) -> None:
+    ids = [
+        (await _upload(api, filename=f"f{i}.png", content=uuid.uuid4().bytes)).json()["id"]
+        for i in range(3)
+    ]
+
+    bulk = await api.post("/api/assets/bulk-delete", json={"ids": ids[:2]}, headers=CSRF)
+    assert bulk.status_code == 200, bulk.text
+    assert sorted(bulk.json()["trashed"]) == sorted(ids[:2])
+    # Already-trashed ids are skipped, not an error.
+    again = await api.post("/api/assets/bulk-delete", json={"ids": ids[:2]}, headers=CSRF)
+    assert again.json()["trashed"] == []
+    assert [a["id"] for a in (await api.get("/api/assets")).json()["items"]] == [ids[2]]
+
+    emptied = await api.post("/api/assets/trash/empty", headers=CSRF)
+    assert emptied.json() == {"purged": 2}
+    assert (await api.get("/api/assets/trash")).json()["total_files"] == 0
+    assert not any(ids[0] in k or ids[1] in k for k in object_store._bytes)
+    assert any(ids[2] in k for k in object_store._bytes)  # the live one is untouched
+
+
+async def test_list_orders_largest_first(api: httpx.AsyncClient) -> None:
+    small = (await _upload(api, filename="s.png", content=b"x" * 10)).json()
+    large = (await _upload(api, filename="l.png", content=b"y" * 1000)).json()
+
+    flat = (await api.get("/api/assets", params={"order": "largest"})).json()["items"]
+    assert [a["id"] for a in flat] == [large["id"], small["id"]]
+    groups = (await api.get("/api/assets/groups", params={"order": "largest"})).json()["items"]
+    assert [g["key"] for g in groups] == [large["id"], small["id"]]
+
+
+async def test_delete_impact_reports_shared_runs_flows_and_name_resolution(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run_a = await _seed_flow_run(admin_engine, ws, "Skits")
+    run_b = await _seed_flow_run(admin_engine, ws, "Reels")
+    older = await _generated(api, admin_engine, run_a, "intro.mp4", "video/mp4", minutes_ago=60)
+    newer = await _generated(api, admin_engine, run_a, "intro.mp4", "video/mp4", minutes_ago=5)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_assets (workspace_id, run_id, asset_id)"
+                " VALUES (:ws, :a, :id), (:ws, :b, :id)"
+            ),
+            {"ws": ws, "a": run_a, "b": run_b, "id": newer},
+        )
+        await conn.execute(
+            text(
+                "UPDATE flows SET draft_definition = CAST(:d AS jsonb) WHERE workspace_id = :ws"
+                " AND name = 'Reels'"
+            ),
+            {
+                "ws": ws,
+                "d": '{"nodes": [{"id": "l", "type": "tamtree.load_asset",'
+                ' "params": {"name": "intro.mp4"}}]}',
+            },
+        )
+
+    resp = await api.get("/api/assets/delete-impact", params={"ids": [newer]})
+    assert resp.status_code == 200, resp.text
+    (impact,) = resp.json()["items"]
+    assert impact["run_count"] == 2
+    assert sorted(impact["run_ids"]) == sorted([run_a, run_b])
+    assert [f["name"] for f in impact["flows"]] == ["Reels"]
+    assert impact["load_by_name"] == "repoints"  # the older intro.mp4 takes over
+
+    both = (await api.get("/api/assets/delete-impact", params={"ids": [newer, older]})).json()
+    by_id = {i["asset_id"]: i["load_by_name"] for i in both["items"]}
+    assert by_id == {newer: "missing", older: "unchanged"}
+
+
+async def test_trashed_asset_is_not_patchable_or_downloadable(api: httpx.AsyncClient) -> None:
+    asset = (await _upload(api)).json()
+    await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+
+    patched = await api.patch(f"/api/assets/{asset['id']}", json={"name": "x"}, headers=CSRF)
+    assert patched.status_code == 404
+    assert (await api.get(f"/api/assets/{asset['id']}/content")).status_code == 404
+
+
+# -- AD4: output retention -------------------------------------------------------
+
+
+async def test_retention_is_off_by_default_and_previews_what_it_would_trash(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Daily reel")
+    stale = await _generated(api, admin_engine, run, "old.mp4", "video/mp4")
+    kept = await _generated(api, admin_engine, run, "keeper.mp4", "video/mp4")
+    await _upload(api, filename="brand.png")  # uploads are never candidates
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE assets SET last_used_at = now() - interval '60 days'"
+                " WHERE id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [stale, kept]},
+        )
+        await conn.execute(
+            text('UPDATE assets SET metadata = \'{"tags": ["keep"]}\' WHERE id = :id'),
+            {"id": kept},
+        )
+
+    off = (await api.get("/api/assets/retention")).json()
+    assert off["retention_days"] is None and off["preview"] is None
+    assert off["keep_tag"] == "keep"
+
+    preview = (await api.get("/api/assets/retention", params={"days": 30})).json()["preview"]
+    assert preview["outputs"] == 1 and preview["files"] == 1
+
+    on = await api.put("/api/assets/retention", json={"retention_days": 30}, headers=CSRF)
+    assert on.status_code == 200, on.text
+    assert on.json()["retention_days"] == 30
+    assert on.json()["preview"]["files"] == 1
+
+    off_again = await api.put("/api/assets/retention", json={"retention_days": None}, headers=CSRF)
+    assert off_again.json()["retention_days"] is None

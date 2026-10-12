@@ -187,6 +187,11 @@ function formatBytes(bytes: number | null): string {
  *
  * The id is shown because it is what the decision records — a reviewer
  * comparing a draft against the final can tell them apart by it.
+ *
+ * A player that errors may be a codec the browser lacks, or bytes that are
+ * gone (an old gate whose run's scratch was swept — AD0.2). Only a 404 from
+ * the route means gone, so the error asks it before saying so; a codec
+ * problem keeps the download link, which is the fallback for that.
  */
 function AttachmentPreview({
   runId,
@@ -199,18 +204,54 @@ function AttachmentPreview({
 }) {
   const src = approvalAttachmentUrl(runId, attachment.binaryId);
   const label = attachment.fileName || attachment.name || 'attachment';
+  const [gone, setGone] = useState(false);
+  const checkGone = () => {
+    const request = new AbortController();
+    fetch(src, { signal: request.signal, credentials: 'same-origin' })
+      .then((response) => {
+        request.abort(); // the status is all we wanted, not the bytes
+        if (response.status === 404) setGone(true);
+      })
+      .catch(() => {
+        // offline or aborted: leave the player and its download link be
+      });
+  };
+  if (gone) {
+    return (
+      <li className="min-w-0">
+        <p
+          className={cn(
+            'rounded border border-line bg-surface-2 p-3 text-ink-2',
+            dense ? 'text-xs' : 'text-sm',
+          )}
+        >
+          {attachment.name || label} is no longer stored.
+        </p>
+      </li>
+    );
+  }
   const media = cn('w-full rounded bg-surface-2', dense ? 'max-h-48' : 'max-h-[420px]');
   let player: ReactNode = null;
   if (attachment.mimeType.startsWith('video/')) {
     player = (
-      <video controls preload="metadata" src={src} className={cn(media, 'object-contain')}>
+      <video
+        controls
+        preload="metadata"
+        src={src}
+        onError={checkGone}
+        className={cn(media, 'object-contain')}
+      >
         Your browser cannot play this video — download it below.
       </video>
     );
   } else if (attachment.mimeType.startsWith('audio/')) {
-    player = <audio controls preload="metadata" src={src} className="w-full" />;
+    player = (
+      <audio controls preload="metadata" src={src} onError={checkGone} className="w-full" />
+    );
   } else if (attachment.mimeType.startsWith('image/')) {
-    player = <img src={src} alt={label} className={cn(media, 'object-contain')} />;
+    player = (
+      <img src={src} alt={label} onError={checkGone} className={cn(media, 'object-contain')} />
+    );
   }
   return (
     <li className="min-w-0">

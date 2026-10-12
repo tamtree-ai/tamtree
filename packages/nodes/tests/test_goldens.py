@@ -76,10 +76,11 @@ def _references_another_flow(definition: FlowDefinition) -> bool:
 
 #: Node types that need a worker seam this DB-less runner has none of:
 #: `Search Knowledge` needs `RuntimeContext.retriever` (the server owns the KB
-#: rows, the embedder and the vector store), and `Chat` needs a model profile.
+#: rows, the embedder and the vector store), `Chat` needs a model profile, and
+#: `Add to Digest` needs `RuntimeContext.digests` (the digest store is rows).
 #: A rule about the runner rather than a list of file names to maintain, like
 #: the flow-reference rule above.
-_NEEDS_A_WORKER_SEAM = frozenset({"tamtree.retrieve", "tamtree.llm_chat"})
+_NEEDS_A_WORKER_SEAM = frozenset({"tamtree.retrieve", "tamtree.llm_chat", "tamtree.digest_add"})
 
 
 def _needs_a_worker_seam(definition: FlowDefinition) -> bool:
@@ -113,7 +114,7 @@ async def test_example_flow_matches_golden(
         # resolver. An example needing either is an authoring fixture (still
         # parsed and schema-validated above); its execution lives in
         # `packages/engine/tests/test_rag_check_flow.py`, which can supply both.
-        pytest.skip("flow needs a retriever or a model — covered by the engine suite")
+        pytest.skip("flow needs a worker seam this runner lacks — covered by the engine suite")
     result = await run_flow_locally(client, definition, registry=registry)
     actual: dict[str, Any] = {
         "status": result.output.status,

@@ -388,6 +388,17 @@ export function CredentialControl({
           {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
         </button>
       )}
+      {!needsOAuth && selected?.setup_pending && (
+        <p className="text-sm text-warn-ink">
+          {selected.name}’s setup isn’t finished, so steps using it will fail.{' '}
+          <Link
+            to={`/credentials/${selected.id}/edit?step=${encodeURIComponent(selected.setup_pending)}`}
+            className="font-semibold text-brand hover:underline"
+          >
+            Finish setup
+          </Link>
+        </p>
+      )}
       <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing saved for this yet. '}
         <Link to="/credentials" className="font-semibold text-brand hover:underline">

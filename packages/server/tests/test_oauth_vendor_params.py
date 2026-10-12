@@ -326,3 +326,65 @@ async def test_a_fresh_credential_takes_no_lock_and_makes_no_call(
     data = await provider.get(workspace_id, credential_id)
     assert data["access_token"] == "access-0"
     assert idp.refreshes == 0
+
+
+# -- refresh on refusal (2.5.0) ------------------------------------------------
+
+
+async def test_a_refused_token_is_refreshed_though_the_clock_calls_it_good(
+    connected: tuple[httpx.AsyncClient, str, str],
+    idp: RotatingIdp,
+    app_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    registry: PluginRegistry,
+) -> None:
+    _, workspace_id, credential_id = connected
+    provider = EnvelopeEncryptionProvider(app_engine, crypto, registry=registry)
+    rejected = await provider.get(workspace_id, credential_id)  # access-0, a day to go
+
+    fresh = await provider.refresh(workspace_id, credential_id, rejected=rejected)
+
+    assert fresh is not None and fresh["access_token"] == "access-1"
+    assert idp.refreshes == 1
+    stored = await provider.get(workspace_id, credential_id)
+    assert stored["access_token"] == "access-1"
+    assert stored["refresh_token"] == idp.current_refresh
+
+
+async def test_steps_refused_together_refresh_once(
+    connected: tuple[httpx.AsyncClient, str, str],
+    idp: RotatingIdp,
+    app_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    registry: PluginRegistry,
+) -> None:
+    _, workspace_id, credential_id = connected
+    provider = EnvelopeEncryptionProvider(app_engine, crypto, registry=registry)
+    rejected = await provider.get(workspace_id, credential_id)
+
+    first, second = await asyncio.gather(
+        provider.refresh(workspace_id, credential_id, rejected=rejected),
+        provider.refresh(workspace_id, credential_id, rejected=rejected),
+    )
+
+    # The waiter found a different token stored and took it: a second refresh
+    # with the rotated-out token would have been refused, killing the grant.
+    assert idp.refreshes == 1
+    assert first is not None and second is not None
+    assert first["access_token"] == second["access_token"] == "access-1"
+
+
+async def test_a_refused_refresh_returns_nothing_and_keeps_the_credential(
+    connected: tuple[httpx.AsyncClient, str, str],
+    idp: RotatingIdp,
+    app_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    registry: PluginRegistry,
+) -> None:
+    _, workspace_id, credential_id = connected
+    provider = EnvelopeEncryptionProvider(app_engine, crypto, registry=registry)
+    rejected = await provider.get(workspace_id, credential_id)
+    idp.current_refresh = "revoked-elsewhere"  # the grant is dead at the IdP
+
+    assert await provider.refresh(workspace_id, credential_id, rejected=rejected) is None
+    assert (await provider.get(workspace_id, credential_id)) == rejected

@@ -641,4 +641,13 @@ from typing import Final
 # id in the authorize query and token-endpoint form. Every existing type keeps
 # the default and sends exactly what it sent before; the schema reaches the
 # OpenAPI document and the generated clients as an optional property.
-CONTRACTS_VERSION: Final = "2.4.0"
+#
+# 2.5.0 (social-publish, refresh on refusal): additive — the 1.15.0 precedent.
+# `ExecutionContext` gains `refresh_credential(type_, rejected)`: a node whose
+# vendor refused the access token asks once for a newer one before telling the
+# user to reconnect. A provider may back it with an optional `refresh(...)`
+# (`EnvelopeEncryptionProvider` does); without one it returns `None`.
+# `FakeExecutionContext`/`NodeTestKit` gain `refreshed_credentials`. A plugin's
+# own context double adds the member to stay `isinstance`-true; no signature
+# changed, so `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.5.0"

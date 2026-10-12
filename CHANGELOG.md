@@ -96,6 +96,18 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **YouTube and TikTok uploads refresh a refused token and retry.** When the
+  platform turns down an access token the core still thought was valid
+  (revoked, cut short, a clock disagreeing), the step refreshes it once and
+  retries before asking you to reconnect. Plugins get the same through
+  `ctx.refresh_credential(type_, rejected)` (`CONTRACTS_VERSION` 2.5.0,
+  additive); the refresh is serialized per credential, so a rotating refresh
+  token (TikTok) is never spent twice.
+
+- **The credential form folds fixed vendor values into "Advanced".** A field a
+  credential type fills in by default — YouTube's and TikTok's OAuth URLs,
+  scopes and check URL — no longer shows as a blank box to fill.
+
 - **Social video upload (`tamtree-server[social]`).** A first-party plugin that
   uploads a workflow's rendered video straight to YouTube (Shorts), Facebook
   Reels, Instagram Reels and TikTok, with your own platform apps and tokens.

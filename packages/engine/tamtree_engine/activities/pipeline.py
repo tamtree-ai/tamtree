@@ -3750,6 +3750,22 @@ class _NodeExecutionContext:
             self.workspace_id, credential_id, run_id=self.run_id
         )
 
+    async def refresh_credential(
+        self, type_: str, rejected: dict[str, str]
+    ) -> dict[str, str] | None:
+        credential_id = self._node.credentials.get(type_)
+        if not credential_id:
+            raise KeyError(f"no credential bound for type {type_!r}")
+        # Optional on a provider (2.5.0): one that cannot write tokens back
+        # has nothing newer to give, and the node asks for a reconnect.
+        refresh = getattr(self._credential_provider, "refresh", None)
+        if refresh is None:
+            return None
+        result: dict[str, str] | None = await refresh(
+            self.workspace_id, credential_id, rejected=rejected, run_id=self.run_id
+        )
+        return result
+
     def http(self) -> httpx.AsyncClient:
         if self._http is None:
             self._http = SafeHttpClient(

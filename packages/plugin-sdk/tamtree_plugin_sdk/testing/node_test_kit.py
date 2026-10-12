@@ -184,6 +184,7 @@ class NodeTestKit:
         self._inputs: dict[str, list[Item]] = {"main": []}
         self._params: dict[str, Any] = {}
         self._credentials: dict[str, dict[str, str]] = {}
+        self._refreshed_credentials: dict[str, dict[str, str]] = {}
         self._egress_block_private = False
         self._egress_allowlist: list[str] = []
         self._function_providers: dict[str, FunctionProvider] = {}
@@ -217,6 +218,12 @@ class NodeTestKit:
 
     def credentials(self, credentials: dict[str, dict[str, str]]) -> Self:
         self._credentials = dict(credentials)
+        return self
+
+    def refreshed_credentials(self, credentials: dict[str, dict[str, str]]) -> Self:
+        """What `ctx.refresh_credential(type_)` returns — the token the IdP
+        would issue. Unset, a refresh finds nothing and returns `None`."""
+        self._refreshed_credentials = dict(credentials)
         return self
 
     def egress(self, *, block_private: bool = False, allowlist: list[str] | None = None) -> Self:
@@ -254,6 +261,7 @@ class NodeTestKit:
             inputs=self._inputs,
             params=self._params,
             credentials=self._credentials,
+            refreshed_credentials=self._refreshed_credentials,
             egress_block_private=self._egress_block_private,
             egress_allowlist=self._egress_allowlist,
             function_providers=self._function_providers,

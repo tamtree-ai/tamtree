@@ -254,11 +254,17 @@ async def maybe_refresh_oauth_tokens(
     *,
     block_private: bool,
     client_id_param: str = "client_id",
+    force: bool = False,
 ) -> dict[str, str]:
-    """Refresh OAuth tokens when access is expired and a refresh token exists."""
-    if not needs_refresh(data):
+    """Refresh OAuth tokens when access is expired and a refresh token exists.
+
+    `force` refreshes whatever `expires_at` says — the vendor has just refused
+    the access token, so the clock is not the authority any more."""
+    if not (force or needs_refresh(data)):
         return data
     refresh = data.get("refresh_token", "").strip()
+    if not refresh:
+        return data
     token_url = data.get("token_url", "").strip()
     client_id = data.get("client_id", "").strip()
     client_secret = data.get("client_secret", "").strip()

@@ -227,6 +227,23 @@ async def test_maps_init_refusals_by_whose_problem_they_are(
         await _kit([response]).run()
 
 
+async def test_a_refused_token_is_refreshed_and_the_init_retried() -> None:
+    kit = _kit([_err(401, "access_token_invalid"), _init(), httpx.Response(201)])
+    kit.refreshed_credentials({"tiktok_oauth": {"access_token": "act.fresh"}})
+    await kit.run_until_suspended()
+
+    kit.assert_request(0, headers={"Authorization": "Bearer act.token"})
+    kit.assert_request(1, headers={"Authorization": "Bearer act.fresh"})
+
+
+async def test_a_missing_scope_is_not_refreshed() -> None:
+    # One response only: a refresh-and-retry would ask for a second.
+    kit = _kit([_err(401, "scope_not_authorized")])
+    kit.refreshed_credentials({"tiktok_oauth": {"access_token": "act.fresh"}})
+    with pytest.raises(NodeConfigurationError, match="video.upload"):
+        await kit.run()
+
+
 async def test_refuses_an_unconnected_credential() -> None:
     kit = _kit([])
     kit.credentials({"tiktok_oauth": {"client_id": "key"}})

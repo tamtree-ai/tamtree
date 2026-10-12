@@ -281,6 +281,33 @@ async def test_maps_session_refusals_by_whose_problem_they_are(
         await _run(_kit([response]))
 
 
+async def test_a_refused_token_is_refreshed_and_the_session_retried() -> None:
+    kit = _kit([_google_error(401, "authError"), _session_opened(), _video()])
+    kit.refreshed_credentials({"youtube_oauth": {"access_token": "ya29.fresh"}})
+    ctx, out = await _run(kit)
+
+    assert ctx.credential_refreshes == ["youtube_oauth"]
+    kit.assert_request(0, headers={"Authorization": "Bearer ya29.token"})
+    kit.assert_request(1, headers={"Authorization": "Bearer ya29.fresh"})
+    assert out.json_["remote_id"] == "vid123"
+
+
+async def test_a_token_refused_even_fresh_asks_for_a_reconnect() -> None:
+    kit = _kit([_google_error(401, "authError"), _google_error(401, "authError")])
+    kit.refreshed_credentials({"youtube_oauth": {"access_token": "ya29.fresh"}})
+    with pytest.raises(NodeConfigurationError, match="Reconnect"):
+        await _run(kit)
+
+
+async def test_a_forbidden_upload_is_not_refreshed() -> None:
+    kit = _kit([_google_error(403, "quotaExceeded")])
+    kit.refreshed_credentials({"youtube_oauth": {"access_token": "ya29.fresh"}})
+    ctx = _seed(kit.context(), _item())
+    with pytest.raises(NodeConfigurationError, match="daily upload limit"):
+        await YouTubeUploadVideoNode().execute(ctx)
+    assert ctx.credential_refreshes == []
+
+
 async def test_a_session_without_a_location_is_retryable() -> None:
     with pytest.raises(StepExecutionError, match="no upload session"):
         await _run(_kit([httpx.Response(200)]))

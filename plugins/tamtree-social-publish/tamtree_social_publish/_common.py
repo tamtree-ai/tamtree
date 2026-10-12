@@ -8,7 +8,8 @@ platform's module, not here.
 
 from __future__ import annotations
 
-from typing import Any, Final, Literal
+from collections.abc import Awaitable, Callable
+from typing import Any, Final, Literal, TypeVar
 
 import httpx
 from tamtree_plugin_sdk import BinaryRef, ExecutionContext, Item, NodeConfigurationError
@@ -16,6 +17,8 @@ from tamtree_plugin_sdk import BinaryRef, ExecutionContext, Item, NodeConfigurat
 __all__ = [
     "OUTPUT_SCHEMA",
     "UPLOAD_TIMEOUT",
+    "Bearer",
+    "TokenRejected",
     "UploadStatus",
     "bearer_headers",
     "flag",
@@ -141,6 +144,55 @@ def bearer_headers(credential: dict[str, str], *, platform: str) -> dict[str, st
             "and click Connect."
         )
     return {"Authorization": f"Bearer {token}"}
+
+
+class TokenRejected(NodeConfigurationError):
+    """The platform refused the access token itself — the one refusal a
+    refresh can cure. Its message is what the user sees if none does."""
+
+
+_T = TypeVar("_T")
+
+
+class Bearer:
+    """A step's OAuth bearer token, refreshed once if the platform refuses it.
+
+    The core already refreshes a token `expires_at` says is due before handing
+    it out; this covers the token it called good that the platform turned down
+    anyway — revoked, cut short, or a clock that disagrees.
+    """
+
+    def __init__(self, ctx: ExecutionContext, credential_type: str, *, platform: str) -> None:
+        self._ctx = ctx
+        self._type = credential_type
+        self._platform = platform
+        self._credential: dict[str, str] = {}
+        self._refreshed = False
+        self.headers: dict[str, str] = {}
+
+    async def load(self) -> Bearer:
+        # Fetched once for the step: each read is a decrypt-audit row.
+        self._credential = await self._ctx.credential(self._type)
+        self.headers = bearer_headers(self._credential, platform=self._platform)
+        return self
+
+    async def call(self, request: Callable[[dict[str, str]], Awaitable[_T]]) -> _T:
+        """`request(headers)`, sent once more with a refreshed token on a
+        `TokenRejected` — once per step, so a token the platform refuses even
+        fresh surfaces as the reconnect it is."""
+        try:
+            return await request(self.headers)
+        except TokenRejected:
+            if self._refreshed:
+                raise
+            self._refreshed = True
+            fresh = await self._ctx.refresh_credential(self._type, self._credential)
+            if fresh is None:
+                raise
+            self._ctx.logger.info("%s refused the access token; retrying refreshed", self._platform)
+            self._credential = fresh
+            self.headers = bearer_headers(fresh, platform=self._platform)
+        return await request(self.headers)
 
 
 def output_item(

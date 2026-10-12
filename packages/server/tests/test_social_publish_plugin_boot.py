@@ -53,7 +53,7 @@ def test_the_plugin_loads_without_being_refused(registry: PluginRegistry) -> Non
     """Any manifest problem aborts `discover()` — reaching here is the assertion."""
     plugin = registry.plugins()[PLUGIN_NAME]
     assert set(plugin.manifest.kinds) == {"node", "credential_type"}
-    assert plugin.manifest.contracts.sdk == "^2.0"
+    assert plugin.manifest.contracts.sdk == "^2.5"  # calls `ctx.refresh_credential`
 
 
 def test_the_nodes_register_under_the_names_flows_reference(registry: PluginRegistry) -> None:

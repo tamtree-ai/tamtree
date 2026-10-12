@@ -1390,6 +1390,8 @@ class ExecutionContext(Protocol):
     def input_items(self, port: str = "main") -> list[Item]: ...
     def param(self, name: str, item: Item | None = None) -> Any: ...      # expression-resolved
     async def credential(self, type_: str) -> dict[str, str]: ...          # decrypted; auto-redacted in logs
+    async def refresh_credential(self, type_: str,
+                                 rejected: dict[str, str]) -> dict[str, str] | None: ...  # 2.5.0: vendor refused the token; newer one, or None → reconnect
     def http(self) -> httpx.AsyncClient: ...                               # egress-policy-aware client
     async def put_binary(self, data: bytes, mime_type: str,
                          file_name: str | None = None) -> BinaryRef: ...

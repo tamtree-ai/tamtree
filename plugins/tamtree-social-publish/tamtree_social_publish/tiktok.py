@@ -41,7 +41,8 @@ from tamtree_plugin_sdk import (
 from tamtree_social_publish._common import (
     OUTPUT_SCHEMA,
     UPLOAD_TIMEOUT,
-    bearer_headers,
+    Bearer,
+    TokenRejected,
     output_item,
     read_video,
     text,
@@ -105,7 +106,10 @@ def _error_code(response: httpx.Response) -> tuple[str, str]:
 def _refusal(response: httpx.Response, *, stage: str) -> Exception:
     code, message = _error_code(response)
     if code in ("access_token_invalid", "scope_not_authorized") or response.status_code == 401:
-        return NodeConfigurationError(
+        # A missing scope stays missing however fresh the token; only the
+        # token's own refusal is worth a refresh.
+        refused = NodeConfigurationError if code == "scope_not_authorized" else TokenRejected
+        return refused(
             f"TikTok refused the credential ({code or 'HTTP 401'}). Reconnect the TikTok "
             "credential, granting the video.upload permission."
         )
@@ -216,7 +220,7 @@ class TikTokUploadToInboxNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        headers = bearer_headers(await ctx.credential(CREDENTIAL_TYPE), platform="TikTok")
+        bearer = await Bearer(ctx, CREDENTIAL_TYPE, platform="TikTok").load()
         http = ctx.http()
         sent: list[dict[str, Any]] = []
 
@@ -229,19 +233,20 @@ class TikTokUploadToInboxNode(ProgrammaticNode):
                 )
             chunk_size, count = chunk_plan(len(data))
             try:
-                started = await _api_post(
-                    http,
-                    "post/publish/inbox/video/init/",
-                    headers,
-                    {
-                        "source_info": {
-                            "source": "FILE_UPLOAD",
-                            "video_size": len(data),
-                            "chunk_size": chunk_size,
-                            "total_chunk_count": count,
-                        }
-                    },
-                    stage="starting the upload",
+                source_info = {
+                    "source": "FILE_UPLOAD",
+                    "video_size": len(data),
+                    "chunk_size": chunk_size,
+                    "total_chunk_count": count,
+                }
+                started = await bearer.call(
+                    lambda headers: _api_post(
+                        http,
+                        "post/publish/inbox/video/init/",
+                        headers,
+                        {"source_info": source_info},
+                        stage="starting the upload",
+                    )
                 )
                 publish_id = str(started.get("publish_id") or "")
                 upload_url = str(started.get("upload_url") or "")
@@ -261,17 +266,20 @@ class TikTokUploadToInboxNode(ProgrammaticNode):
 
     async def poll(self, ctx: ExecutionContext) -> PollOutcome:
         """One status check per upload; done when every one has reached the inbox."""
-        headers = bearer_headers(await ctx.credential(CREDENTIAL_TYPE), platform="TikTok")
+        bearer = await Bearer(ctx, CREDENTIAL_TYPE, platform="TikTok").load()
         http = ctx.http()
         uploads: list[dict[str, Any]] = list(ctx.state().get("uploads") or [])
 
         for upload in uploads:
-            status = await _api_post(
-                http,
-                "post/publish/status/fetch/",
-                headers,
-                {"publish_id": upload["publish_id"]},
-                stage="checking the upload",
+            publish_id = upload["publish_id"]
+            status = await bearer.call(
+                lambda headers: _api_post(
+                    http,
+                    "post/publish/status/fetch/",
+                    headers,
+                    {"publish_id": publish_id},
+                    stage="checking the upload",
+                )
             )
             state = str(status.get("status") or "")
             if state == "FAILED":

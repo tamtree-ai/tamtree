@@ -50,8 +50,9 @@ from tamtree_plugin_sdk import (
 from tamtree_social_publish._common import (
     OUTPUT_SCHEMA,
     UPLOAD_TIMEOUT,
+    Bearer,
+    TokenRejected,
     UploadStatus,
-    bearer_headers,
     flag,
     output_item,
     read_video,
@@ -203,7 +204,7 @@ def _refusal(response: httpx.Response, *, stage: str) -> Exception:
     status = response.status_code
     detail = f" ({reason})" if reason else ""
     if status == 401:
-        return NodeConfigurationError(
+        return TokenRejected(
             "YouTube rejected the credential's token. Reconnect the YouTube credential "
             "— and if it keeps expiring after about a week, publish the Google app to "
             "'In production' (see the setup guide)."
@@ -459,9 +460,7 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        # Fetched once for the step: each read is a decrypt-audit row.
-        credential = await ctx.credential(CREDENTIAL_TYPE)
-        headers = bearer_headers(credential, platform="YouTube")
+        bearer = await Bearer(ctx, CREDENTIAL_TYPE, platform="YouTube").load()
         http = ctx.http()
         outputs: list[Item] = []
 
@@ -492,13 +491,19 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
             if publish_at:
                 status["publishAt"] = publish_at
 
-            session_url = await _start_session(
-                http,
-                headers,
-                {"snippet": snippet, "status": status},
-                size=len(data),
-                mime=mime,
-                notify_subscribers=flag(ctx.param("notify_subscribers", item=item)),
+            metadata = {"snippet": snippet, "status": status}
+            notify = flag(ctx.param("notify_subscribers", item=item))
+            # Only the session start carries the token: the bytes go to the
+            # session URI, which is its own authorization.
+            session_url = await bearer.call(
+                lambda headers: _start_session(
+                    http,
+                    headers,
+                    metadata,
+                    size=len(data),
+                    mime=mime,
+                    notify_subscribers=notify,
+                )
             )
             video = await _send_bytes(http, session_url, data, mime)
 

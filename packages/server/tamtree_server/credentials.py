@@ -8,8 +8,10 @@ Absorbs the P4.1 interim ``crypto.py`` module: same ``workspace_keys`` /
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_kernel.ids import uuid7
@@ -35,8 +37,18 @@ __all__ = [
     "register",
 ]
 
+_log = logging.getLogger(__name__)
+
 _engine: AsyncEngine | None = None
 _crypto: EnvelopeCrypto | None = None
+
+
+async def _lock_for_refresh(conn: AsyncConnection, credential_id: str) -> None:
+    """One refresh per credential at a time, held until `conn`'s transaction ends."""
+    await conn.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"credential-refresh:{credential_id}"},
+    )
 
 
 def configure(*, engine: AsyncEngine, crypto: EnvelopeCrypto) -> None:
@@ -180,10 +192,7 @@ class EnvelopeEncryptionProvider:
 
         settings = Settings()
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                {"key": f"credential-refresh:{credential_id}"},
-            )
+            await _lock_for_refresh(conn, credential_id)
             _, data = await self._read(
                 conn, workspace_id, credential_id, run_id=run_id, purpose="oauth_refresh"
             )
@@ -194,6 +203,58 @@ class EnvelopeEncryptionProvider:
             )
             if refreshed != data:
                 await self._write(conn, workspace_id, credential_id, refreshed)
+        return refreshed
+
+    async def refresh(
+        self,
+        workspace_id: str,
+        credential_id: str,
+        *,
+        rejected: dict[str, str],
+        run_id: str | None = None,
+    ) -> dict[str, str] | None:
+        """Refresh after the vendor refused a token `expires_at` called good —
+        revoked, cut short, or a clock that disagrees (2.5.0).
+
+        `None` when there is nothing newer to give: not an OAuth type, no
+        refresh token, or the IdP refused the refresh (a Google testing-mode
+        grant past its seven days) — the node then asks for a reconnect.
+
+        Under `_refresh_serialized`'s lock, and for its reason: a step that
+        finds a different access token stored than the one refused takes it
+        without calling the vendor. TikTok retires a refresh token on use, so a
+        second refresh for the same refusal would break the credential.
+        """
+        from tamtree_server.oauth import maybe_refresh_oauth_tokens
+        from tamtree_server.settings import Settings
+
+        async with self._engine.begin() as conn:
+            await _lock_for_refresh(conn, credential_id)
+            credential_type, data = await self._read(
+                conn, workspace_id, credential_id, run_id=run_id, purpose="oauth_refresh"
+            )
+            if data.get("access_token", "") != rejected.get("access_token", ""):
+                return data
+            spec = oauth_type_spec(credential_type, self._registry)
+            if spec is None:
+                return None
+            try:
+                refreshed = await maybe_refresh_oauth_tokens(
+                    data,
+                    block_private=Settings().egress_block_private_effective(),
+                    client_id_param=spec.client_id_param,
+                    force=True,
+                )
+            except httpx.HTTPStatusError as error:
+                _log.warning(
+                    "credential %s: the IdP refused the refresh (HTTP %s)",
+                    credential_id,
+                    error.response.status_code,
+                )
+                return None
+            if refreshed == data:
+                return None
+            await self._write(conn, workspace_id, credential_id, refreshed)
         return refreshed
 
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None:

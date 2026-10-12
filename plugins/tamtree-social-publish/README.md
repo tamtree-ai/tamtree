@@ -42,6 +42,10 @@ Step-by-step app and token setup for each platform lives in the planning repo:
   the same video twice — check YouTube Studio before running again.
 - **Shorts** are YouTube's decision: up to 3 minutes and vertical or square.
   The API has no flag for it.
+- **Expired tokens.** The core refreshes a token that is due before the step
+  gets it; if YouTube refuses one anyway (401), the node refreshes once and
+  retries (SDK 2.5.0). Only a refusal that survives the refresh asks for a
+  reconnect — typically a testing-mode app's 7-day refresh token.
 - **Quota:** 100 uploads a day per Google Cloud project, reset at midnight
   Pacific time.
 - **Large files:** the whole video is held in memory, and a step's default
@@ -83,6 +87,8 @@ Step-by-step app and token setup for each platform lives in the planning repo:
 
 - At most **5 videos may wait** in a creator's inbox per 24 hours.
 - TikTok rotates its refresh token on every refresh; the core serializes
-  refreshes per credential (SDK 2.4.0), so parallel steps cannot lose it.
+  refreshes per credential (SDK 2.4.0), so parallel steps cannot lose it. A
+  token TikTok refuses (`access_token_invalid`) is refreshed once and the call
+  retried (SDK 2.5.0); a missing `video.upload` scope is not — reconnect.
 - Up to 64 MB uploads as one chunk; larger files go in 10 MB chunks, and a
   failed chunk is re-sent.

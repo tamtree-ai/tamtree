@@ -1918,6 +1918,22 @@
         "title": "ApprovalPage",
         "type": "object"
       },
+      "AssetDeleteImpactOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetImpactOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetDeleteImpactOut",
+        "type": "object"
+      },
       "AssetFacetsOut": {
         "description": "File counts per filter value, for the library's chips. Each dimension is\ncounted under every other filter but not its own; `tags` is the top tags\nunder all filters (they combine by AND).",
         "properties": {
@@ -2057,6 +2073,79 @@
         "title": "AssetGroupPage",
         "type": "object"
       },
+      "AssetIds": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "AssetIds",
+        "type": "object"
+      },
+      "AssetImpactOut": {
+        "description": "What deleting one asset touches. `run_ids` is capped (`run_count` is\nthe true total); `flows` is a lower bound \u2014 only literal `Load Asset`\nreferences are found. `load_by_name`: `unchanged`, `repoints` (an older\nfile of the same name takes over) or `missing`.",
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/FlowRef"
+            },
+            "title": "Flows",
+            "type": "array"
+          },
+          "load_by_name": {
+            "enum": [
+              "unchanged",
+              "repoints",
+              "missing"
+            ],
+            "title": "Load By Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Ids",
+            "type": "array"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_id",
+          "name",
+          "size_bytes",
+          "run_count",
+          "run_ids",
+          "flows",
+          "load_by_name"
+        ],
+        "title": "AssetImpactOut",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -2086,6 +2175,18 @@
             ],
             "title": "Created By Run Id"
           },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2093,6 +2194,18 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
           },
           "metadata": {
             "additionalProperties": true,
@@ -2186,6 +2299,94 @@
           }
         },
         "title": "AssetPatch",
+        "type": "object"
+      },
+      "AssetRetentionIn": {
+        "properties": {
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "title": "AssetRetentionIn",
+        "type": "object"
+      },
+      "AssetRetentionOut": {
+        "description": "Output retention (AD4, D8): run outputs not used for `retention_days`\nmove to the trash, then leave it after the trash window. Uploads and\n`keep`-tagged files are exempt. `retention_days` null = off (the default).\n`preview` answers for `?days=`, else for the current setting.",
+        "properties": {
+          "keep_tag": {
+            "title": "Keep Tag",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetentionPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "required": [
+          "retention_days",
+          "preview",
+          "keep_tag"
+        ],
+        "title": "AssetRetentionOut",
+        "type": "object"
+      },
+      "AssetTrashPage": {
+        "description": "The trash, most recently deleted first. `total_files`/`total_bytes`\ncover the whole trash, not the page; the bytes still count toward the\nstorage meter until the purge (D6).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "purge_after_days": {
+            "title": "Purge After Days",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "total_files": {
+            "title": "Total Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_files",
+          "total_bytes",
+          "purge_after_days"
+        ],
+        "title": "AssetTrashPage",
         "type": "object"
       },
       "AttachmentRef": {
@@ -3517,6 +3718,17 @@
             ],
             "title": "Error"
           },
+          "error_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Line"
+          },
           "inputs": {
             "additionalProperties": true,
             "default": {},
@@ -4800,6 +5012,12 @@
         "properties": {
           "auth_kind": {
             "title": "Auth Kind",
+            "type": "string"
+          },
+          "client_id_param": {
+            "default": "client_id",
+            "minLength": 1,
+            "title": "Client Id Param",
             "type": "string"
           },
           "description": {
@@ -6776,6 +6994,24 @@
           "status"
         ],
         "title": "FlowPublishOut",
+        "type": "object"
+      },
+      "FlowRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FlowRef",
         "type": "object"
       },
       "FlowRollup": {
@@ -13925,6 +14161,19 @@
         "title": "PublishedEntryOut",
         "type": "object"
       },
+      "PurgedOut": {
+        "properties": {
+          "purged": {
+            "title": "Purged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purged"
+        ],
+        "title": "PurgedOut",
+        "type": "object"
+      },
       "QualityRow": {
         "properties": {
           "avg_score": {
@@ -14091,6 +14340,35 @@
           "display_name"
         ],
         "title": "ResourceSummary",
+        "type": "object"
+      },
+      "RetentionPreview": {
+        "description": "What retention at `days` would move to the trash on its next run.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "outputs": {
+            "title": "Outputs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "outputs",
+          "files",
+          "bytes"
+        ],
+        "title": "RetentionPreview",
         "type": "object"
       },
       "RolloutOut": {
@@ -17884,6 +18162,22 @@
         "title": "TranscriptTurn",
         "type": "object"
       },
+      "TrashedOut": {
+        "properties": {
+          "trashed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trashed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trashed"
+        ],
+        "title": "TrashedOut",
+        "type": "object"
+      },
       "TriggerAttentionOut": {
         "description": "One enabled trigger currently in error, named by its flow \u2014 the payload\nfor the workspace-level \"needs attention\" surface (Runs page). Carries the\nflow name and the already-sanitized `last_error` (LL6) so an owner learns a\nworkflow stopped triggering without opening each flow's editor.",
         "properties": {
@@ -18294,6 +18588,11 @@
           },
           "storage_bytes": {
             "title": "Storage Bytes",
+            "type": "integer"
+          },
+          "storage_trash_bytes": {
+            "default": 0,
+            "title": "Storage Trash Bytes",
             "type": "integer"
           },
           "tokens_in": {

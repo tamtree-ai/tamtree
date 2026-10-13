@@ -1390,6 +1390,8 @@ class ExecutionContext(Protocol):
     def input_items(self, port: str = "main") -> list[Item]: ...
     def param(self, name: str, item: Item | None = None) -> Any: ...      # expression-resolved
     async def credential(self, type_: str) -> dict[str, str]: ...          # decrypted; auto-redacted in logs
+    async def refresh_credential(self, type_: str,
+                                 rejected: dict[str, str]) -> dict[str, str] | None: ...  # 2.5.0: vendor refused the token; newer one, or None → reconnect
     def http(self) -> httpx.AsyncClient: ...                               # egress-policy-aware client
     async def put_binary(self, data: bytes, mime_type: str,
                          file_name: str | None = None) -> BinaryRef: ...
@@ -1459,6 +1461,8 @@ RunEvent = TokenEvent | StepStartEvent | ... | RunFailedEvent | FlowEditEvent | 
 ```
 
 **Composer events (shipped 2026-08-01, `changes/03-2026-07-18-workflow-composer-chat/`).** Both are *additive*: no existing event's shape or terminal semantics change. `flow_edit` is advisory UI — one chip per mutation the agent applied to its working copy, `revision` being a 1-based op counter within the turn. `composer_done` carries the turn's authoritative product, the full `FlowDefinition` the client applies as a **single undo step** (`definition` non-null iff `status == "applied"`); `open_items` are advisory issues surfaced as a checklist. `composer_done` is **not terminal** in the §17.4 sense — `run_complete` still closes the stream and `TERMINAL_EVENTS` is untouched. Both ride the replayable Redis Stream, never the token pub/sub: a `Last-Event-ID` reconnect must be able to reconstruct a turn's whole edit sequence, and a dropped edit would leave the canvas disagreeing with `composer_done.definition`.
+
+**Failure coordinates (shipped 2026-10-11, `changes/2026-09-12-code-node-error-line/`).** Additive, `CONTRACTS_VERSION` unchanged. A failed **Code** step's `step_complete` carries `error_line` (1-based, the editor's own gutter number — the code runs verbatim, compiled as `<code-node>`) and `code_hash` (FNV-1a/UTF-8 of the code that ran, `tamtree_nodes.code.code_digest`); both are `None` on every other step. The step row's error bag carries the same pair as `line`/`code_hash` (`CodeNodeError.as_node_error()`, read by `_step_error_bag` off any error with that method). The line is read by the launcher off the live exception — only `<code-node>` frames (Python) or frames of the step's own `AsyncFunction` (JavaScript, body offset +2) count, never printed text — and `run_code` drops any number outside the code the author wrote. A JavaScript syntax error, a timeout or a sandbox refusal reports none. The editor paints the line until the first edit, and for a flow run only while its buffer still hashes to `code_hash`; otherwise it says the number without marking it. `run_failed` carries `field`, the classified error's `RunError.field`, so the editor can open the parameter it blames.
 
 **Delivery split (§6.10):** `TokenEvent` rides the best-effort pub/sub channel and is excluded from replay guarantees; every other event rides the Redis Stream with `Last-Event-ID` replay. `seq` is monotonic per run across the lifecycle stream only.
 

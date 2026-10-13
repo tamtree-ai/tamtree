@@ -22,7 +22,13 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import draft_definition_key, run_options_key, step_output_key
+from tamtree_engine import (
+    WorkspaceObjectStore,
+    draft_definition_key,
+    run_options_key,
+    run_scratch_key,
+    step_output_key,
+)
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.ids import uuid7
@@ -208,10 +214,10 @@ async def test_replay_pins_recorded_attachments(
     (or fail on) an attachment the original run already paid for, which is the
     whole reason to replay rather than re-run.
 
-    It also pins *why* the surviving ref still resolves: `storage_key` is
-    workspace-scoped (`ws/{ws}/binary/{id}`), not run-scoped, so a ref recorded
-    by the original run is readable from the brand-new replay run. A run-scoped
-    key would make every one of these pins dangle.
+    It also pins *why* the surviving ref still resolves: the pin keeps the
+    original run's `storage_key` verbatim (`ws/{ws}/runs/{run}/binary/{id}`
+    since AD2.1), and the object store fences keys by workspace, not by run,
+    so the brand-new replay run reads the original run's bytes.
     """
     _flow_id, run_id = await _seed_flow_and_run(admin_engine, workspace_id)
     binary_id = str(uuid7())
@@ -220,7 +226,7 @@ async def test_replay_pins_recorded_attachments(
         "file_name": "clip.mp4",
         "mime_type": "video/mp4",
         "size_bytes": 1234,
-        "storage_key": f"ws/{workspace_id}/binary/{binary_id}",
+        "storage_key": run_scratch_key(workspace_id, run_id, binary_id),
     }
     await object_store.put_json(
         step_output_key(workspace_id, run_id, "a"),
@@ -236,11 +242,11 @@ async def test_replay_pins_recorded_attachments(
     pinned = snapshot["pinned_data"]["a"]
     assert pinned == [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]
 
-    # The surviving key belongs to the workspace, not to either run — which is
-    # what makes it dereferenceable from the replay run.
+    # The surviving key is still the original run's, inside this workspace —
+    # which is what makes it dereferenceable from the replay run.
     storage_key = pinned[0]["binary"]["clip"]["storage_key"]
-    assert storage_key.startswith(f"ws/{workspace_id}/binary/")
-    assert run_id not in storage_key
+    assert storage_key == run_scratch_key(workspace_id, run_id, binary_id)
+    WorkspaceObjectStore(object_store, workspace_id).guard(storage_key)
     assert new_run_id not in storage_key
 
 

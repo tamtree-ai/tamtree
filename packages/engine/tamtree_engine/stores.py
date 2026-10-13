@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -114,6 +115,7 @@ __all__ = [
     "draft_definition_key",
     "nested_trigger_input_key",
     "run_options_key",
+    "run_scratch_key",
     "step_output_key",
     "tool_calls_key",
     "trigger_input_key",
@@ -124,6 +126,16 @@ def step_output_key(workspace_id: str, run_id: str, node_id: str) -> str:
     """Deterministic per-(run, node) key: at-least-once activity retries
     overwrite the same doc (idempotent writes keyed by run/step, §6.5)."""
     return f"ws/{workspace_id}/runs/{run_id}/steps/{node_id}/output.json"
+
+
+def run_scratch_key(workspace_id: str, run_id: str, binary_id: str) -> str:
+    """AD2.1: where a run's `put_binary` scratch lives. Under the run's own
+    folder, so the bytes last as long as the run needs them (a run parked past
+    the scratch TTL keeps them) and go with it on privacy erase. The orphan
+    sweep reclaims them once the run has finished (`gc_orphan_objects`).
+    Writers with no run (the global `ws/{ws}/binary/{id}` layout) are read the
+    same way: a `BinaryRef` carries its full `storage_key`."""
+    return f"ws/{workspace_id}/runs/{run_id}/binary/{binary_id}"
 
 
 def draft_definition_key(workspace_id: str, run_id: str) -> str:
@@ -1394,6 +1406,23 @@ _WORKSPACE_ID = re.compile(r"^[A-Za-z0-9._-]+$")
 _STREAM_CHUNK_BYTES = 1024 * 1024
 
 
+# Asks which of one workspace's asset prefixes still have an `assets` row:
+# `(workspace_id, storage_keys) -> the keys that do`. The worker binds it to the
+# engine DB role (`assets.live_asset_keys`); RLS scopes it to that workspace.
+LiveAssetKeys = Callable[[str, Sequence[str]], Awaitable[set[str]]]
+
+# Asks which of one workspace's runs may lose their scratch:
+# `(workspace_id, run_ids, finished_before) -> the run ids that finished before
+# that instant, or have no row`. A queued, running or parked run is never in the
+# answer. Bound to the engine DB role (`assets.finished_run_ids`).
+FinishedRunIds = Callable[[str, Sequence[str], datetime], Awaitable[set[str]]]
+
+# An asset's bytes are written inside the transaction that inserts its row
+# (`create_asset`), so a prefix with no row may only be waiting on a commit.
+# Leave anything this young alone.
+ASSET_ORPHAN_GRACE = timedelta(hours=24)
+
+
 async def gc_orphan_binaries(
     store: "ObjectStore",
     *,
@@ -1401,32 +1430,121 @@ async def gc_orphan_binaries(
     ttl: timedelta,
     max_deletes: int | None = None,
 ) -> int:
-    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`.
+    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`. The
+    scratch-only form of `gc_orphan_objects`; returns how many it deleted."""
+    counts = await gc_orphan_objects(store, now=now, ttl=ttl, max_deletes=max_deletes)
+    return counts.binaries
 
-    A `put_binary` mints `ws/{ws}/binary/{uuid7}` and forgets it; a `Save Asset`
-    graduates the bytes into `ws/{ws}/assets/…` but leaves the scratch behind.
-    There is no durable row referencing these keys, so the sweep is **TTL-based,
-    not reference-traced**: delete only objects older than `ttl`. The TTL must
-    exceed the maximum run/conversation lifetime so a long-parked crew's still-
-    reachable scratch (a live `BinaryRef` in run output or a checkpoint) is never
-    reclaimed — bytes are refs-only in Temporal history (§6.2), so no workflow
-    history holds them and the only live holders are TTL-bounded.
 
-    Operates on the raw store across all workspaces (a maintenance context), and
-    targets exactly the `binary/` leaf (`ws/{ws}/binary/{id}`) — never `assets/`
-    or `runs/`. Returns the number of objects deleted; `max_deletes` bounds one
-    sweep so a huge backlog is drained over several runs."""
+@dataclass(frozen=True)
+class OrphanGcCounts:
+    binaries: int = 0  # `ws/{ws}/binary/{id}` scratch objects deleted
+    assets: int = 0  # `ws/{ws}/assets/{id}/` prefixes with no row, deleted
+    run_binaries: int = 0  # `ws/{ws}/runs/{run}/binary/{id}` of finished runs, deleted
+
+
+async def gc_orphan_objects(
+    store: "ObjectStore",
+    *,
+    now: datetime,
+    ttl: timedelta,
+    max_deletes: int | None = None,
+    live_asset_keys: LiveAssetKeys | None = None,
+    asset_grace: timedelta = ASSET_ORPHAN_GRACE,
+    finished_run_ids: FinishedRunIds | None = None,
+) -> OrphanGcCounts:
+    """T9.2: reclaim run-orphan scratch under `ws/{ws}/binary/{id}`, (AD1.1)
+    asset bytes whose `assets` row is gone, and (AD2.3) run-scoped scratch
+    under `ws/{ws}/runs/{run_id}/binary/{id}` once its run is long finished.
+
+    The global layout (`ws/{ws}/binary/{uuid7}`) records no run, so that sweep
+    is **TTL-based, not reference-traced**: delete only objects older than
+    `ttl`. Nothing bounds how long a run may park (an approval with no timeout,
+    a long Wait), so a parked run could lose scratch it still needs; AD2.1
+    moved run writers under the run's folder for that reason, and the global
+    prefix now only holds keys minted before the move (they age out) and keys
+    written with no run.
+
+    Run-scoped scratch is swept by run state instead: an object older than
+    `ttl` whose run `finished_run_ids` reports as finished before `now - ttl`
+    (or gone). A parked run is never reported, however old. With no
+    `finished_run_ids` (a worker with no DB) run-scoped scratch is never touched.
+
+    Asset prefixes are reference-traced: the row is the reference. A row delete
+    commits before its bytes are dropped (the trash purge, privacy erase), and
+    a failed `create_asset` commit leaves bytes with no row; either way the
+    prefix outlives its row. A prefix is deleted when its newest object is
+    older than `asset_grace` and `live_asset_keys` finds no row for it. With no
+    `live_asset_keys` assets are never touched.
+
+    Every kind is collected during the one listing, so the bucket is listed
+    once. Operates on the raw store across all workspaces (a maintenance
+    context); never touches anything else under `runs/`. `max_deletes` bounds
+    each kind per sweep so a huge backlog is drained over several runs."""
     cutoff = now - ttl
-    deleted = 0
+    asset_cutoff = now - asset_grace
+    binaries = 0
+    # `ws/{ws}/assets/{id}` -> the newest mtime under it, grouped by workspace.
+    asset_prefixes: dict[str, dict[str, datetime]] = {}
+    # workspace -> run id -> scratch keys older than the TTL.
+    run_scratch: dict[str, dict[str, list[str]]] = {}
+    collect_more = live_asset_keys is not None or finished_run_ids is not None
     async for key, modified in store.iter_keys("ws/"):
         parts = key.split("/")
-        is_binary_leaf = len(parts) == 4 and parts[0] == "ws" and parts[2] == "binary"
-        if is_binary_leaf and modified < cutoff:
-            await store.delete(key)
-            deleted += 1
-            if max_deletes is not None and deleted >= max_deletes:
+        if len(parts) < 4 or parts[0] != "ws":
+            continue
+        if parts[2] == "binary" and len(parts) == 4:
+            if modified < cutoff and (max_deletes is None or binaries < max_deletes):
+                await store.delete(key)
+                binaries += 1
+            if not collect_more and max_deletes is not None and binaries >= max_deletes:
                 break
-    return deleted
+        elif parts[2] == "assets" and len(parts) >= 5 and live_asset_keys is not None:
+            prefix = "/".join(parts[:4])
+            seen = asset_prefixes.setdefault(parts[1], {})
+            if prefix not in seen or modified > seen[prefix]:
+                seen[prefix] = modified
+        elif (
+            parts[2] == "runs"
+            and len(parts) == 6
+            and parts[4] == "binary"
+            and finished_run_ids is not None
+            and modified < cutoff
+        ):
+            run_scratch.setdefault(parts[1], {}).setdefault(parts[3], []).append(key)
+
+    run_binaries = 0
+    if finished_run_ids is not None:
+        for workspace_id, runs in run_scratch.items():
+            run_ids = list(runs)
+            for start in range(0, len(run_ids), _LOOKUP_BATCH):
+                batch = run_ids[start : start + _LOOKUP_BATCH]
+                for run_id in await finished_run_ids(workspace_id, batch, cutoff):
+                    for key in runs.get(run_id, ()):
+                        if max_deletes is not None and run_binaries >= max_deletes:
+                            break
+                        await store.delete(key)
+                        run_binaries += 1
+
+    assets = 0
+    if live_asset_keys is not None:
+        for workspace_id, prefixes in asset_prefixes.items():
+            old = [p for p, newest in prefixes.items() if newest < asset_cutoff]
+            for start in range(0, len(old), _LOOKUP_BATCH):
+                batch = old[start : start + _LOOKUP_BATCH]
+                live = await live_asset_keys(workspace_id, batch)
+                for prefix in batch:
+                    if prefix in live:
+                        continue
+                    if max_deletes is not None and assets >= max_deletes:
+                        break
+                    await store.delete_prefix(prefix + "/")
+                    assets += 1
+    return OrphanGcCounts(binaries=binaries, assets=assets, run_binaries=run_binaries)
+
+
+# How many asset prefixes or run ids one DB lookup checks.
+_LOOKUP_BATCH = 500
 
 
 class ObjectStoreTenantError(ValueError):

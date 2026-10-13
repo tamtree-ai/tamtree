@@ -78,10 +78,11 @@ def build_authorize_url(
     redirect_uri: str,
     state: str,
     scopes: str = "",
+    client_id_param: str = "client_id",
 ) -> str:
     query = {
         "response_type": "code",
-        "client_id": client_id,
+        client_id_param: client_id,
         "redirect_uri": redirect_uri,
         "state": state,
     }
@@ -102,6 +103,7 @@ async def exchange_code(
     code: str,
     redirect_uri: str,
     block_private: bool,
+    client_id_param: str = "client_id",
 ) -> dict[str, str]:
     client = SafeHttpClient(block_private=block_private)
     try:
@@ -111,7 +113,7 @@ async def exchange_code(
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
-                "client_id": client_id,
+                client_id_param: client_id,
                 "client_secret": client_secret,
             },
             headers={"Accept": "application/json"},
@@ -129,6 +131,7 @@ async def refresh_access_token(
     client_secret: str,
     refresh_token: str,
     block_private: bool,
+    client_id_param: str = "client_id",
 ) -> dict[str, str]:
     client = SafeHttpClient(block_private=block_private)
     try:
@@ -137,7 +140,7 @@ async def refresh_access_token(
             data={
                 "grant_type": "refresh_token",
                 "refresh_token": refresh_token,
-                "client_id": client_id,
+                client_id_param: client_id,
                 "client_secret": client_secret,
             },
             headers={"Accept": "application/json"},
@@ -229,21 +232,38 @@ def load_oauth_state(raw: Any) -> OAuthState | None:
     )
 
 
+def needs_refresh(data: dict[str, str]) -> bool:
+    """Whether `maybe_refresh_oauth_tokens` would call the vendor for `data`:
+    a refresh token exists and the access token is expired or about to be.
+
+    Cheap and side-effect free, so the read path can ask it before paying for
+    the lock a refresh is serialized under.
+    """
+    expires_raw = data.get("expires_at", "").strip()
+    if not data.get("refresh_token", "").strip() or not expires_raw:
+        return False
+    try:
+        expires_at = int(expires_raw)
+    except ValueError:
+        return False
+    return expires_at <= int(time.time()) + _REFRESH_SKEW_SECONDS
+
+
 async def maybe_refresh_oauth_tokens(
     data: dict[str, str],
     *,
     block_private: bool,
+    client_id_param: str = "client_id",
+    force: bool = False,
 ) -> dict[str, str]:
-    """Refresh OAuth tokens when access is expired and a refresh token exists."""
-    expires_raw = data.get("expires_at", "").strip()
+    """Refresh OAuth tokens when access is expired and a refresh token exists.
+
+    `force` refreshes whatever `expires_at` says — the vendor has just refused
+    the access token, so the clock is not the authority any more."""
+    if not (force or needs_refresh(data)):
+        return data
     refresh = data.get("refresh_token", "").strip()
-    if not refresh or not expires_raw:
-        return data
-    try:
-        expires_at = int(expires_raw)
-    except ValueError:
-        return data
-    if expires_at > int(time.time()) + _REFRESH_SKEW_SECONDS:
+    if not refresh:
         return data
     token_url = data.get("token_url", "").strip()
     client_id = data.get("client_id", "").strip()
@@ -259,6 +279,7 @@ async def maybe_refresh_oauth_tokens(
         client_secret=client_secret,
         refresh_token=refresh,
         block_private=block_private,
+        client_id_param=client_id_param,
     )
     merged = dict(data)
     merged.update(refreshed)

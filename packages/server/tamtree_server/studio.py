@@ -2605,10 +2605,12 @@ async def test_code(
     if not result.ok:
         message = sanitize_error(result.error or "code failed")
         failed_logs = (result.output or {}).get("logs", []) or []
+        reported_line = (result.output or {}).get("error_line")
         return CodeTestOut(
             ok=False,
             error=message,
             detail=message,
+            error_line=reported_line if isinstance(reported_line, int) else None,
             # Whatever the code printed before it failed. The runtime recovers
             # these from the launcher's stderr; this branch used to send none at
             # all, so the Logs pane offered "Nothing logged. Add print() to your

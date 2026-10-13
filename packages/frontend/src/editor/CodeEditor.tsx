@@ -40,6 +40,7 @@ import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 
 import { cn } from '../lib/utils';
+import { errorLineExtension, setErrorLine } from './error-line';
 import { FIELD_DRAG_MIME } from './insertpicker/catalog';
 import {
   chipsExtension,
@@ -129,6 +130,12 @@ interface CodeEditorProps {
    *  named prop keeps the one escape hatch visible at every call site instead
    *  of hidden in a wrapper's second argument. */
   handleRef?: MutableRefObject<CodeEditorHandle | null>;
+  /** The line this code broke on, painted until the first edit (`error-line.ts`,
+   *  D1). An object rather than a bare number so a fresh report re-marks even
+   *  when it names the same line as the one an edit just cleared — the caller
+   *  builds one per result, and identity is what this effect watches. `null`
+   *  or absent clears it. */
+  errorMarker?: { line: number } | null;
 }
 
 /** The imperative affordances the editor exposes. */
@@ -145,6 +152,10 @@ export interface CodeEditorHandle {
    *  `Esc` needs (design spec §A4: "focus returns to the editor caret on
    *  close"), where there is no insert to carry the focus call along. */
   focus: () => void;
+  /** Scroll `line` (1-based) into the middle of the view, put the caret at its
+   *  start and focus the editor — where the result pane's "line N" lands you.
+   *  A line past the end of the doc does nothing. */
+  revealLine: (line: number) => void;
 }
 
 /** The editor's two completion sources, in the order CodeMirror consults them.
@@ -291,6 +302,7 @@ export function CodeEditor({
   onFieldDrop,
   bordered = true,
   handleRef,
+  errorMarker,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -351,6 +363,7 @@ export function CodeEditor({
           chipsExtension(chips, chipContext ?? {}, (found) => onReferencesRef.current?.(found)),
         ),
         search({ top: true }),
+        errorLineExtension(),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
         languageCompartment.current.of(languageExtension(language)),
@@ -453,6 +466,14 @@ export function CodeEditor({
     });
   }, [chips, chipContext]);
 
+  // After the value effect above, so a doc replaced in the same render clears
+  // the old marker first and this one lands on the new text.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: setErrorLine.of(errorMarker?.line ?? null) });
+  }, [errorMarker]);
+
   useEffect(() => {
     if (!handleRef) return;
     handleRef.current = {
@@ -482,6 +503,16 @@ export function CodeEditor({
       },
       focus: () => {
         viewRef.current?.focus();
+      },
+      revealLine: (line: number) => {
+        const view = viewRef.current;
+        if (!view || line < 1 || line > view.state.doc.lines) return;
+        const pos = view.state.doc.line(line).from;
+        view.dispatch({
+          selection: { anchor: pos },
+          effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+        });
+        view.focus();
       },
     };
     const ref = handleRef;

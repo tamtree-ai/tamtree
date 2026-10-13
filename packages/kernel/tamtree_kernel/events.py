@@ -113,6 +113,13 @@ class StepCompleteEvent(_Base):
     # `items_out` state: state that was never captured must not read as "this
     # run had no variables".
     variables: dict[str, Any] | None = None
+    # Additive: on a failed Code step, the line of the author's code it broke on
+    # and a fingerprint of that code (`tamtree_nodes.code.code_digest`). The
+    # editor marks the line only when its buffer still hashes to `code_hash` —
+    # after an edit, "line 12" may be a different line. `None` on every other
+    # step, and from a worker that predates them.
+    error_line: int | None = None
+    code_hash: str | None = None
 
 
 class ThinkEvent(_Base):
@@ -197,6 +204,10 @@ class RunFailedEvent(_Base):
     ref: str | None = None  # the ERR- support handle (D-E7), copyable in the UI
     node_id: str | None = None  # the failing node, when the fault has coordinates
     attempt: int = 1  # attempts made — what "after N tries" in the UI counts
+    # Additive: the parameter at fault, when the classified error names one — the
+    # same `RunError.field` the run row stores. The editor's banner offers to
+    # open it; absent, it offers nothing rather than a link that lands nowhere.
+    field: str | None = None
 
     @model_validator(mode="after")
     def _derive_category(self) -> "RunFailedEvent":

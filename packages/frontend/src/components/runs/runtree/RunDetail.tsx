@@ -800,6 +800,7 @@ function Output({
           {[
             failure.message,
             `    at step "${node.label}"`,
+            failure.line != null ? `    on line ${failure.line} of its code` : null,
             failure.expression ? `    expression {{ ${failure.expression.trim()} }}` : null,
             itemScope(node.error),
           ]

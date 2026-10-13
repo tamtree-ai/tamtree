@@ -11,7 +11,7 @@
 
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
-import { Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui';
+import { Disclosure, Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui';
 import { oauthStatusLabel } from '../lib/credential-card';
 import {
   probeDetail,
@@ -55,44 +55,67 @@ export function CredentialSecretFields({
    *  so it is plain that something is saved without showing it. */
   stored?: Record<string, StoredField>;
 }) {
+  const renderField = (field: CredentialFieldSpec) => {
+    const saved = stored?.[field.name];
+    const hidden = saved?.stored && !showsStoredValue(field);
+    return (
+      <Field
+        key={field.name}
+        htmlFor={`${idPrefix}-${field.name}`}
+        label={field.label}
+        hint={
+          hidden ? 'Saved — shown masked. Type a new value to replace it.' : hintFor?.(field)
+        }
+        error={errorFor?.(field)}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            type={field.secret ? 'password' : 'text'}
+            autoComplete="off"
+            className={hidden ? 'placeholder:text-ink-2 placeholder:tracking-wider' : undefined}
+            placeholder={
+              hidden
+                ? (saved?.preview ?? '••••••••••••')
+                : // The default only on create: an update never fills it in,
+                  // so on the edit page a cleared field would just be empty.
+                  (field.placeholder ?? (stored ? undefined : field.default) ?? undefined)
+            }
+            value={
+              values[field.name] ??
+              (saved?.stored && showsStoredValue(field) ? (saved.preview ?? '') : '')
+            }
+            onChange={(event) => onChange(field.name, event.target.value)}
+          />
+        )}
+      </Field>
+    );
+  };
+
+  const shown = spec.fields.filter((field) => !field.generated);
+  const advanced = shown.filter(isAdvanced);
   return (
     <>
-      {spec.fields.filter((field) => !field.generated).map((field) => {
-        const saved = stored?.[field.name];
-        const hidden = saved?.stored && !showsStoredValue(field);
-        return (
-          <Field
-            key={field.name}
-            htmlFor={`${idPrefix}-${field.name}`}
-            label={field.label}
-            hint={
-              hidden
-                ? 'Saved — shown masked. Type a new value to replace it.'
-                : hintFor?.(field)
-            }
-            error={errorFor?.(field)}
-          >
-            {(control) => (
-              <Input
-                {...control}
-                type={field.secret ? 'password' : 'text'}
-                autoComplete="off"
-                className={hidden ? 'placeholder:text-ink-2 placeholder:tracking-wider' : undefined}
-                placeholder={
-                  hidden ? (saved?.preview ?? '••••••••••••') : (field.placeholder ?? undefined)
-                }
-                value={
-                  values[field.name] ??
-                  (saved?.stored && showsStoredValue(field) ? (saved.preview ?? '') : '')
-                }
-                onChange={(event) => onChange(field.name, event.target.value)}
-              />
-            )}
-          </Field>
-        );
-      })}
+      {shown.filter((field) => !isAdvanced(field)).map(renderField)}
+      {advanced.length > 0 && (
+        <Disclosure
+          title="Advanced"
+          description="Filled in for you — change these only if your setup differs."
+          // Open when something in here needs fixing, or the error is out of sight.
+          defaultOpen={advanced.some((field) => errorFor?.(field))}
+        >
+          <div className="flex flex-col gap-4">{advanced.map(renderField)}</div>
+        </Disclosure>
+      )}
     </>
   );
+}
+
+/** A field the server fills in on create when left blank (a vendor's fixed
+ *  OAuth URLs and scopes): nobody needs to see it to get a working credential,
+ *  so it waits behind "Advanced", its default showing as the placeholder. */
+function isAdvanced(field: CredentialFieldSpec): boolean {
+  return !field.required && Boolean(field.default);
 }
 
 /** The edit page's rail: what this credential is, and what it last did.

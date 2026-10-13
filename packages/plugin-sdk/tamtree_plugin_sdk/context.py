@@ -36,6 +36,16 @@ class ExecutionContext(Protocol):
 
     async def credential(self, type_: str) -> dict[str, str]: ...  # decrypted; redacted in logs
 
+    async def refresh_credential(
+        self, type_: str, rejected: dict[str, str]
+    ) -> dict[str, str] | None: ...
+
+    # 2.5.0: the vendor refused `rejected` (the credential `credential()` gave
+    # out) as an expired or revoked token. Returns the credential with a newer
+    # access token — refreshed now, or already refreshed by a concurrent step —
+    # or `None` when there is none to get (not OAuth, no refresh token, the IdP
+    # refused the refresh): the node then says to reconnect. Retry once at most.
+
     def http(self) -> httpx.AsyncClient: ...  # SafeHttpClient in production (SEC-C1/C2)
 
     async def validate_egress(self, host: str, port: int = 0) -> None: ...

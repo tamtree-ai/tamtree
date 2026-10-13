@@ -8,6 +8,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -71,7 +72,12 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
-from tamtree_engine.assets import DbAssetStore
+from tamtree_engine.assets import (
+    DbAssetStore,
+    finished_run_ids,
+    live_asset_keys,
+    sweep_asset_trash,
+)
 from tamtree_engine.digest import DigestHandle, DigestSignaller
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
 from tamtree_engine.graph import (
@@ -84,6 +90,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetTrashPurgeInput,
+    AssetTrashPurgeResult,
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
@@ -148,9 +156,10 @@ from tamtree_engine.stores import (
     SkillSource,
     WorkspaceObjectStore,
     draft_definition_key,
-    gc_orphan_binaries,
+    gc_orphan_objects,
     nested_trigger_input_key,
     run_options_key,
+    run_scratch_key,
     step_output_key,
     trigger_input_key,
 )
@@ -664,14 +673,18 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     separate things, and it can only do that if they arrive separately. Values
     are stringified because every other reader of this bag (and of
     `runs.error`) already assumes strings.
+
+    Asked of anything with an `as_node_error()`, not of `ExpressionError` by
+    name — that method is what the test was really about. A Code step's
+    `CodeNodeError` reports the line its code broke on the same way, so the run
+    page and the editor read it as a field instead of parsing the sentence. A
+    missing value is dropped rather than written as `"None"`, as before.
     """
-    if not isinstance(error, ExpressionError):
+    reporter = getattr(error, "as_node_error", None)
+    if not callable(reporter):
         return {"code": type(error).__name__, "message": str(error)}
-    return {
-        key: value
-        for key, value in error.as_node_error().items()
-        if isinstance(value, str) and value
-    }
+    fields = reporter()
+    return {key: str(value) for key, value in fields.items() if value is not None and str(value)}
 
 
 def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]:
@@ -770,6 +783,8 @@ def _step_complete_event(
     items_out: int | None = None,
     ports: dict[str, int] | None = None,
     variables: dict[str, Any] | None = None,
+    error_line: int | None = None,
+    code_hash: str | None = None,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -795,7 +810,16 @@ def _step_complete_event(
         items_out=items_out,
         ports=ports,
         variables=variables,
+        error_line=error_line,
+        code_hash=code_hash,
     )
+
+
+def _bag_line(bag: Mapping[str, str]) -> int | None:
+    """The step bag's `line`, back as the int the wire carries — `None` when
+    absent or not a number (the bag is stringified, `_step_error_bag`)."""
+    raw = bag.get("line")
+    return int(raw) if raw is not None and raw.isdigit() else None
 
 
 class _ListedPrice(NamedTuple):
@@ -852,14 +876,47 @@ class PipelineActivities:
         """P14 T9.2: reclaim run-orphan `ws/{ws}/binary/{id}` scratch across all
         workspaces (a maintenance context, so the raw store — not a
         `WorkspaceObjectStore`). TTL-based, never reference-traced: see
-        `gc_orphan_binaries` in `stores.py` for why the TTL alone is safe."""
-        deleted = await gc_orphan_binaries(
+        `gc_orphan_objects` in `stores.py` for why the TTL alone is safe.
+
+        AD1.1: the same pass drops asset bytes whose row is gone, and (AD2.3)
+        run-scoped scratch of runs finished more than the TTL ago, both checked
+        against the DB per workspace. A worker with no DB handle skips those."""
+        asset_db = self._ctx.asset_db
+        counts = await gc_orphan_objects(
             self._store(),
             now=datetime.now(UTC),
             ttl=timedelta(days=inp.ttl_days),
             max_deletes=inp.max_deletes,
+            live_asset_keys=(
+                functools.partial(live_asset_keys, asset_db) if asset_db is not None else None
+            ),
+            finished_run_ids=(
+                functools.partial(finished_run_ids, asset_db) if asset_db is not None else None
+            ),
         )
-        return BinaryGcResult(deleted=deleted)
+        return BinaryGcResult(
+            deleted=counts.binaries,
+            assets_deleted=counts.assets,
+            run_binaries_deleted=counts.run_binaries,
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def purge_asset_trash(self, inp: AssetTrashPurgeInput) -> AssetTrashPurgeResult:
+        """AD3.4 + AD4.2: move stale run outputs to the trash where a workspace
+        has retention on, then delete what has been in the trash past the
+        window — rows first, then bytes. A worker with no DB handle has no
+        library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetTrashPurgeResult()
+        sweep = await sweep_asset_trash(
+            self._ctx.asset_db,
+            self._store(),
+            now=datetime.now(UTC),
+            trash_window=timedelta(days=inp.trash_days),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
 
     @activity.defn
     @run_error_boundary
@@ -2084,6 +2141,7 @@ class PipelineActivities:
             # Tokens burned by the failing attempt are real spend: price and
             # ledger them on the failed step too (P4.9).
             usage = await self._price_usage(exec_ctx.usage)
+            bag = _step_error_bag(error)
             await self._record_step(
                 StepRecord(
                     run_id=inp.run.run_id,
@@ -2111,7 +2169,7 @@ class PipelineActivities:
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
                     error={
-                        **_step_error_bag(error),
+                        **bag,
                         # T3.2: how many items went down with this step. A step
                         # runs once per input item and fails as a whole, so a
                         # failure at item 47 of 50 loses the 46 that worked —
@@ -2144,6 +2202,10 @@ class PipelineActivities:
                     items_out=0,
                     ports={},
                     variables=_state_snapshot(inp.variables),
+                    # The editor's copy of a Code step's failure line — it reads
+                    # SSE, not the step row the run page reads.
+                    error_line=_bag_line(bag),
+                    code_hash=bag.get("code_hash"),
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -3373,6 +3435,7 @@ class PipelineActivities:
                     ref=inp.error.ref if inp.error else None,
                     node_id=inp.failed_node_id or (inp.error.node_id if inp.error else None),
                     attempt=inp.error.attempt if inp.error else 1,
+                    field=inp.error.field if inp.error else None,
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -3687,6 +3750,22 @@ class _NodeExecutionContext:
             self.workspace_id, credential_id, run_id=self.run_id
         )
 
+    async def refresh_credential(
+        self, type_: str, rejected: dict[str, str]
+    ) -> dict[str, str] | None:
+        credential_id = self._node.credentials.get(type_)
+        if not credential_id:
+            raise KeyError(f"no credential bound for type {type_!r}")
+        # Optional on a provider (2.5.0): one that cannot write tokens back
+        # has nothing newer to give, and the node asks for a reconnect.
+        refresh = getattr(self._credential_provider, "refresh", None)
+        if refresh is None:
+            return None
+        result: dict[str, str] | None = await refresh(
+            self.workspace_id, credential_id, rejected=rejected, run_id=self.run_id
+        )
+        return result
+
     def http(self) -> httpx.AsyncClient:
         if self._http is None:
             self._http = SafeHttpClient(
@@ -3712,7 +3791,8 @@ class _NodeExecutionContext:
         self, data: bytes, mime_type: str, file_name: str | None = None
     ) -> BinaryRef:
         binary_id = str(uuid7())
-        key = f"ws/{self.workspace_id}/binary/{binary_id}"
+        # AD2.1: under the run's folder, so a parked run keeps its scratch.
+        key = run_scratch_key(self.workspace_id, self.run_id, binary_id)
         await self._store.put_bytes(key, data)
         return BinaryRef(
             id=binary_id,

@@ -68,10 +68,12 @@ _CtxBinaryStore = CtxBinaryStore
 __all__ = [
     "MAX_CODE_TIMEOUT_S",
     "CodeNode",
+    "CodeNodeError",
     "MissingRuntime",
     "SubprocessToolRuntime",
     "build_hosts",
     "build_inputs",
+    "code_digest",
     "explain_error",
     "resolve_network_level",
     "step_failure",
@@ -197,6 +199,50 @@ def step_failure(prefix: str, error: str | None) -> Exception:
     if is_runtime_configuration_refusal(error):
         return NodeConfigurationError(message)
     return StepExecutionError(message)
+
+
+def code_digest(code: str) -> str:
+    """A short fingerprint of the code a step ran, for the editor to compare
+    against the buffer it has open (D2).
+
+    A line number is a claim about one particular text; once the author edits,
+    line 12 may be a different line. The editor paints its marker only when its
+    buffer hashes to this, and otherwise just says the number.
+
+    FNV-1a over UTF-8, not SHA: the frontend recomputes it, and `crypto.subtle`
+    does not exist on a self-hosted install served over plain HTTP. It is a
+    staleness check, not a security boundary — a collision paints a marker on an
+    edited buffer, which is the status quo without it. `lib/code.ts` holds the
+    other copy; `test_code_digest_matches_the_editor` pins them together."""
+    value = 0x811C9DC5
+    for byte in code.encode("utf-8"):
+        value = ((value ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"{value:08x}"
+
+
+class CodeNodeError(StepExecutionError):
+    """A Code step whose code raised, and where.
+
+    A `StepExecutionError` in every respect the engine reads — same `workflow`
+    blame on the banner, same retry budget — plus the line of the author's code
+    it broke on and a fingerprint of that code. `as_node_error()` is how they
+    reach the step's error bag (`_step_error_bag`) as separate fields rather than
+    folded into the sentence, which would leave the run page and the editor to
+    parse them back out.
+    """
+
+    def __init__(self, message: str, *, line: int | None, code_hash: str) -> None:
+        super().__init__(message)
+        self.line = line
+        self.code_hash = code_hash
+
+    def as_node_error(self) -> dict[str, Any]:
+        return {
+            "code": type(self).__name__,
+            "message": str(self),
+            "line": self.line,
+            "code_hash": self.code_hash,
+        }
 
 
 def _materialize_fsize_bytes() -> int:
@@ -373,7 +419,17 @@ class SubprocessToolRuntime:
     ) -> ToolResult:
         started = time.monotonic()
 
-        def fail(message: str, logs: list[str] | None = None) -> ToolResult:
+        def fail(
+            message: str, logs: list[str] | None = None, line: int | None = None
+        ) -> ToolResult:
+            output: dict[str, Any] | None = None
+            if logs is not None:
+                output = {"logs": logs}
+                # The line it broke on rides `output` beside the logs rather
+                # than as a new `ToolResult` field: `ToolResult` is plugin-facing
+                # contract, and this is one driver's detail about one tool kind.
+                if line is not None:
+                    output["error_line"] = line
             return ToolResult(
                 ok=False,
                 # D16 (F): a failure that *ran the code* carries what it printed
@@ -381,7 +437,7 @@ class SubprocessToolRuntime:
                 # Every other refusal below never reached a sandbox and so has no
                 # output to report at all, which is why `None` is still the
                 # default rather than `{}`.
-                output={"logs": logs} if logs is not None else None,
+                output=output,
                 error=message,
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
@@ -460,7 +516,7 @@ class SubprocessToolRuntime:
             # through `run_code` rather than from it.
             return fail(str(error))
         if not execution.ok:
-            return fail(execution.error or "the step failed", execution.logs)
+            return fail(execution.error or "the step failed", execution.logs, execution.error_line)
 
         out_items = execution.items
         if materialize:
@@ -735,7 +791,19 @@ class CodeNode:
         if logs:
             ctx.logger.info("Code node output:\n%s", "\n".join(logs))
         if not result.ok:
-            raise step_failure("Code node failed", result.error)
+            failure = step_failure("Code node failed", result.error)
+            # Only a failure of the code itself has a line; a refusal of the
+            # deployment (`NodeConfigurationError`) never ran any. `type() is`,
+            # not `isinstance`, so a future subclass of `StepExecutionError` from
+            # `step_failure` is not silently re-typed here.
+            if type(failure) is StepExecutionError:
+                reported_line = (result.output or {}).get("error_line")
+                failure = CodeNodeError(
+                    str(failure),
+                    line=reported_line if isinstance(reported_line, int) else None,
+                    code_hash=code_digest(code),
+                )
+            raise failure
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
             raise StepExecutionError("code must leave `items` as a list of objects")

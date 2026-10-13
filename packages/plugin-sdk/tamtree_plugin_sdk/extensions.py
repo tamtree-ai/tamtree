@@ -279,3 +279,8 @@ class CredentialProvider(Protocol):
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
 
     async def delete(self, workspace_id: str, credential_id: str) -> None: ...
+
+    # Optional, not part of the protocol (2.5.0): `async def refresh(
+    # workspace_id, credential_id, *, rejected, run_id=None) -> dict | None`
+    # backs `ExecutionContext.refresh_credential`. A provider without it — one
+    # that cannot write tokens back — makes every refusal a reconnect.

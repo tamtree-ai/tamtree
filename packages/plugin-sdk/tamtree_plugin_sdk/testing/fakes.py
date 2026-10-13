@@ -401,6 +401,7 @@ class FakeExecutionContext:
         inputs: dict[str, list[Item]] | None = None,
         params: dict[str, Any] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
+        refreshed_credentials: dict[str, dict[str, str]] | None = None,
         model_profiles: dict[str, dict[str, Any]] | None = None,
         model_collections: dict[str, list[str]] | None = None,
         agents: dict[str, dict[str, Any]] | None = None,
@@ -435,6 +436,10 @@ class FakeExecutionContext:
         self._inputs = inputs if inputs is not None else {"main": []}
         self._params = params or {}
         self._credentials = credentials or {}
+        # What `refresh_credential` hands out per type, standing in for the
+        # IdP; a type absent here has nothing to refresh to (`None`).
+        self._refreshed_credentials = refreshed_credentials or {}
+        self.credential_refreshes: list[str] = []  # types `refresh_credential` was asked for
         self._model_profiles = model_profiles or {}
         # collection slug -> its ordered member profile names. This was the
         # per-tier rule map until collections superseded the tier table; the
@@ -492,6 +497,16 @@ class FakeExecutionContext:
 
     async def credential(self, type_: str) -> dict[str, str]:
         return dict(self._credentials[type_])
+
+    async def refresh_credential(
+        self, type_: str, rejected: dict[str, str]
+    ) -> dict[str, str] | None:
+        self.credential_refreshes.append(type_)
+        fresh = self._refreshed_credentials.get(type_)
+        if fresh is None or fresh.get("access_token") == rejected.get("access_token"):
+            return None
+        self._credentials[type_] = dict(fresh)
+        return dict(fresh)
 
     def http(self) -> httpx.AsyncClient:
         if self._http is None:

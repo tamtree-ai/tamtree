@@ -14,6 +14,18 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **A Python Code step connects to an address, never to a name.** With
+  network access on (*Full* or *Allowlist*), `sock.connect(("example.com", 80))`
+  and `sendto` with a name are refused: the name resolved inside the call,
+  after Tamtree's private-address check had passed, so a DNS answer that
+  changed in between could reach a private address. `socket.create_connection`,
+  `requests`, `httpx`, `urllib` and asyncio all look the name up first and are
+  unaffected. Security audit B1 phase 2.
+
+- **A Webhook Trigger shows its signing-secret box only when Verify sender
+  checks one.** With *No check* the box is hidden unless a secret is already
+  attached, so it can still be removed.
+
 - **Each AWS role purpose has its own CloudFormation template.** *Lambda
   functions* hands out `tamtree-lambda-role.yaml`, *Bedrock models*
   `tamtree-bedrock-role.yaml` and *Both* `tamtree-lambda-bedrock-role.yaml`.
@@ -83,6 +95,42 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   the default, is unaffected.
 
 ### Added
+
+- **YouTube and TikTok uploads refresh a refused token and retry.** When the
+  platform turns down an access token the core still thought was valid
+  (revoked, cut short, a clock disagreeing), the step refreshes it once and
+  retries before asking you to reconnect. Plugins get the same through
+  `ctx.refresh_credential(type_, rejected)` (`CONTRACTS_VERSION` 2.5.0,
+  additive); the refresh is serialized per credential, so a rotating refresh
+  token (TikTok) is never spent twice.
+
+- **The credential form folds fixed vendor values into "Advanced".** A field a
+  credential type fills in by default — YouTube's and TikTok's OAuth URLs,
+  scopes and check URL — no longer shows as a blank box to fill.
+
+- **Social video upload (`tamtree-server[social]`).** A first-party plugin that
+  uploads a workflow's rendered video straight to YouTube (Shorts), Facebook
+  Reels, Instagram Reels and TikTok, with your own platform apps and tokens.
+  Unreviewed apps land the video private, as a draft or in the creator's inbox,
+  and each step's output links to where you finish the post.
+- **OAuth credential types can rename the client id, and refreshes are
+  serialized.** `CredentialTypeSpec.client_id_param` (default `client_id`) is
+  the name sent in the authorize query and token form — TikTok's `client_key`.
+  An OAuth token refresh now runs under a per-credential lock and re-reads the
+  credential first, so two steps reading an expiring credential make one vendor
+  call; vendors that rotate refresh tokens no longer lose the race.
+  `CONTRACTS_VERSION` is 2.4.0.
+
+- **A failed Code step says which line of its code broke.** The editor paints
+  that line, and the result's "Line N of your code" takes you to it. The run
+  page's trace and the step banner name it too. The marker clears on your
+  first edit. For a flow run it only appears while the code is still the code
+  that ran; otherwise the banner gives the number and says the code has changed
+  since. Works for Python and JavaScript, except a JavaScript syntax error,
+  which has no line to report. The step banner's "Open the failing …" link now
+  opens the parameter a failed expression names. `step_complete` gains
+  `error_line` and `code_hash`, and `run_failed` gains `field`. All three are
+  optional. `CONTRACTS_VERSION` is unchanged.
 
 - **Collect items and act on them once (Digest).** An *Add to Digest* step
   collects items from many runs under a digest name and a key; a *Digest

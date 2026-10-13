@@ -635,4 +635,19 @@ from typing import Final
 # `SetupChoice.field`: the credential field a step's choice is stored in, so
 # the step opens on what was last chosen; unset, a choice is not stored. No
 # path or field changed meaning, so `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.3.0"
+#
+# 2.4.0 (social-publish, TikTok part A): additive — `CredentialTypeSpec` gains
+# `client_id_param` (default `"client_id"`), the wire name of the OAuth2 client
+# id in the authorize query and token-endpoint form. Every existing type keeps
+# the default and sends exactly what it sent before; the schema reaches the
+# OpenAPI document and the generated clients as an optional property.
+#
+# 2.5.0 (social-publish, refresh on refusal): additive — the 1.15.0 precedent.
+# `ExecutionContext` gains `refresh_credential(type_, rejected)`: a node whose
+# vendor refused the access token asks once for a newer one before telling the
+# user to reconnect. A provider may back it with an optional `refresh(...)`
+# (`EnvelopeEncryptionProvider` does); without one it returns `None`.
+# `FakeExecutionContext`/`NodeTestKit` gain `refreshed_credentials`. A plugin's
+# own context double adds the member to stay `isinstance`-true; no signature
+# changed, so `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.5.0"

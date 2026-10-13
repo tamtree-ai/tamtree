@@ -185,6 +185,13 @@ async def render(
 ) -> list[SetupBlock]: ...  # ctx carries non-secret fields only; unknown step -> []
 ```
 
+An OAuth2 type whose vendor names the client id something other than
+`client_id` sets `client_id_param` (2.4.0) — TikTok's `client_key`, for one. The
+stored field is still `client_id`; only the name sent in the authorize query and
+the token-endpoint form changes. A field with a `default` should be
+`required=False`: the server fills blanks with the default on create, and the
+studio form will not save while a required field is empty.
+
 ### Declaring setup steps
 
 A credential type that is more than one form, such as save, then create

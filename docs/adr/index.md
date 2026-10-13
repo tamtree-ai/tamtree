@@ -27,3 +27,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0006](0006-bedrock-aws-role.md) | A Bedrock model may reach the customer's AWS through a role Tamtree assumes; Tamtree never signs the call itself | Accepted | 2026-10-05 |
 | [0007](0007-digest-workflow-per-key.md) | A digest batches items across runs with one Temporal workflow per key | Accepted | 2026-10-09 |
 | [0008](0008-credential-setup-steps.md) | A credential type declares its setup as steps; computed guidance comes from a setup provider | Accepted | 2026-10-10 |
+| [0009](0009-oauth-vendor-params.md) | An OAuth credential type may rename the client id, and token refresh is serialized per credential | Accepted | 2026-10-12 |

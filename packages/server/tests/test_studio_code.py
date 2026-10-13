@@ -142,6 +142,30 @@ async def test_a_failed_run_returns_what_the_code_printed(api: httpx.AsyncClient
     assert body["error"] == "ValueError: boom"
 
 
+async def test_a_failed_run_says_which_line_of_the_code_broke(api: httpx.AsyncClient) -> None:
+    """The panel paints this line in the editor: it is the gutter's own number
+    (the code runs verbatim), carried as an int so no text rides along with it."""
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="rows = items\nfirst = rows[0]\nvalue = first['json']['missing']\n",
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["error_line"] == 3
+
+
+async def test_a_successful_run_names_no_line(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = items\n")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["error_line"] is None
+
+
 async def test_a_failure_before_the_sandbox_reports_no_logs(api: httpx.AsyncClient) -> None:
     # An unresolvable Inputs row fails ahead of execution: nothing ran, so
     # "nothing printed" is the honest answer rather than an empty pane implying

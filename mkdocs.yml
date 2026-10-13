@@ -257,6 +257,7 @@ nav:
       - Keep it running:
           - self-hosting/keep-it-running/index.md
           - Backup and restore: self-hosting/keep-it-running/backup-restore.md
+          - Moving stored files to S3: self-hosting/keep-it-running/move-files-to-s3.md
           - Monitoring: self-hosting/keep-it-running/monitoring.md
           - Sending traces to another platform: self-hosting/keep-it-running/tracing.md
       - Plan size and cost:

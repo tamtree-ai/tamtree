@@ -325,6 +325,8 @@ AWS_SECRET_ACCESS_KEY=...
 
 Create the bucket once (`mc mb local/tamtree`). MinIO's credentials come from the same `secrets/` folder, not from a default password in the compose file.
 
+A server that already has runs and assets needs its existing files copied before the switch. [Moving stored files to S3](keep-it-running/move-files-to-s3.md) has the steps for an AWS S3 bucket.
+
 ## Next
 
 - [Choose a setup](choose-a-setup/index.md) for step-by-step guides.

@@ -227,7 +227,7 @@ Move to a bigger setup when one of these is true, not before:
 |---|---|
 | p95 latency stays above your target while CPU has room to spare | Split the services: the `scale` overlay on a bigger server |
 | A queue backlog that never clears | More workers: the `scale` overlay, then Kubernetes |
-| You need more than one server | First move stored data to S3-compatible storage (`--profile minio` or your provider's); `file://` is refused across several machines |
+| You need more than one server | First [move stored data to S3-compatible storage](../keep-it-running/move-files-to-s3.md) (`--profile minio` or your provider's); `file://` is refused across several machines |
 | You need deployments with no downtime, or autoscaling | Kubernetes, with the Helm chart |
 
 One server takes you further than people expect. The all-in-one setup reached its limit at about 150 users at once on 10 vCPU, and nothing failed beyond that: it only got gradually slower.

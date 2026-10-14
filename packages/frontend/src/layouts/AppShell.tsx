@@ -34,6 +34,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { AskDrawer } from '../ask/AskDrawer';
+import { TamtreeMark } from '../components/brand/TamtreeMark';
 import { ApiError } from '../lib/api';
 import { DOCS_BASE } from '../lib/docs';
 import { cn } from '../lib/utils';
@@ -61,31 +62,6 @@ function roleLabel(role: string | undefined): string {
 
 /* Every foldable group starts folded. */
 const DEFAULT_COLLAPSED = NAV_GROUPS.filter((g) => g.collapsible).map((g) => g.label);
-
-/* The demo shell's tree logo, re-branded to the burnt-orange gradient (D8). */
-function TreeLogo() {
-  return (
-    <svg width="30" height="30" viewBox="0 0 30 30" className="text-brand" aria-hidden>
-      {/* Flat --brand, not a gradient: rule 01 — colour is meaning, and the
-          mark is identity, not decoration. `currentColor` so the one place
-          that sets the hue is the class on the element above. */}
-      <rect width="30" height="30" rx="8" fill="currentColor" />
-      <path
-        d="M15 5.5c-3.6 0-6.2 2.7-6.2 5.8 0 2.2 1.3 3.9 3.1 4.9-.4 1.5-1.2 2.7-2.5 3.8 2-.2 3.6-.9 4.8-2 .3 0 .5.1.8.1 3.6 0 6.2-2.7 6.2-5.9S18.6 5.5 15 5.5z"
-        fill="#fff"
-        opacity=".15"
-      />
-      <path
-        d="M15 4.5v14M15 9l-3.6-3M15 9l3.6-3M15 13.5 11 10M15 13.5 19 10M11.5 18.5h7"
-        stroke="#fff"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path d="M15 18.5c-1.2 2-3 3.2-5.2 3.6h10.4c-2.2-.4-4-1.6-5.2-3.6z" fill="#fff" />
-    </svg>
-  );
-}
 
 function initialsOf(name: string, email: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -576,7 +552,7 @@ export function WorkspaceSwitcher({ collapsed }: { collapsed?: boolean } = {}) {
             collapsed ? 'justify-center py-1.5' : 'gap-2.5 px-2.5 pt-1.5 pb-4',
           )}
         >
-          <TreeLogo />
+          <TamtreeMark />
           {!collapsed && (
             <>
               <span className="min-w-0 flex-1">

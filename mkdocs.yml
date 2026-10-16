@@ -29,7 +29,7 @@ theme:
   # The app ships no webfont; the stylesheet sets the same system stack.
   font: false
   logo: assets/logo.svg
-  favicon: assets/logo.svg
+  favicon: assets/favicon.svg
   features:
     - navigation.tabs
     - navigation.tabs.sticky

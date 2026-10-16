@@ -1,28 +1,13 @@
 /**
  * Split auth chrome from the demo's login.html: a burnt-orange brand side panel
  * (logo + positioning copy, pinned quote) beside a form panel that centers a
- * 380px column. The side panel drops out below 900px, like the demo. The inline
- * logo is a translucent-white tile — brand-color-agnostic, so it reads on the
- * orange panel unchanged (D8).
+ * 380px column. The side panel drops out below 900px, like the demo. The mark
+ * is the translucent-white `glass` tile, so it reads on the orange panel.
  */
 
 import type { ReactNode } from 'react';
 
-function SideLogo() {
-  return (
-    <svg width="36" height="36" viewBox="0 0 30 30" aria-hidden>
-      <rect width="30" height="30" rx="8" fill="rgba(255,255,255,.14)" />
-      <path
-        d="M15 4.5v14M15 9l-3.6-3M15 9l3.6-3M15 13.5 11 10M15 13.5 19 10M11.5 18.5h7"
-        stroke="#fff"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path d="M15 18.5c-1.2 2-3 3.2-5.2 3.6h10.4c-2.2-.4-4-1.6-5.2-3.6z" fill="#fff" />
-    </svg>
-  );
-}
+import { TamtreeMark } from '../brand/TamtreeMark';
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -40,7 +25,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         }}
       >
         <div className="flex items-center gap-3">
-          <SideLogo />
+          <TamtreeMark size={36} variant="glass" />
           <span className="text-xl font-bold">Tamtree</span>
         </div>
         <div className="mt-auto max-w-[420px] text-lg leading-relaxed">

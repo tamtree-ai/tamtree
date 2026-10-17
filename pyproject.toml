@@ -12,7 +12,10 @@ dependencies = [
     # refuses with a message naming the missing extra, which is correct and is
     # not what a Tamtree install should do out of the box.
     "tamtree-kernel[runtime-client]",
-    "tamtree-server",
+    # First-party plugins this repo's deployments ship, as `tamtree-server`
+    # extras: requested here so the app image (`uv sync --no-dev`) installs
+    # them. Every other plugin under plugins/ stays dev-only (dependency-groups).
+    "tamtree-server[social]",
     "tamtree-ai",
     "tamtree-guardrails",
     "tamtree-evals",

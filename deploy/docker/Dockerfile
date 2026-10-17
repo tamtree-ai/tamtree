@@ -59,7 +59,11 @@ COPY packages/plugin-sdk/pyproject.toml packages/plugin-sdk/
 # enough for members whose code the image does not ship.
 COPY packages/authoring/pyproject.toml packages/authoring/
 COPY packages/testkit/pyproject.toml packages/testkit/
+COPY plugins/tamtree-embeddings-fastembed/pyproject.toml plugins/tamtree-embeddings-fastembed/
 COPY plugins/tamtree-vectorstore-qdrant/pyproject.toml plugins/tamtree-vectorstore-qdrant/
+COPY plugins/tamtree-vectorstore-opensearch/pyproject.toml plugins/tamtree-vectorstore-opensearch/
+COPY plugins/tamtree-connector-minio/pyproject.toml plugins/tamtree-connector-minio/
+COPY plugins/tamtree-social-publish/pyproject.toml plugins/tamtree-social-publish/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --no-install-workspace
 COPY packages/engine packages/engine
@@ -72,6 +76,9 @@ COPY packages/evals packages/evals
 COPY packages/nodes packages/nodes
 COPY packages/runner packages/runner
 COPY packages/plugin-sdk packages/plugin-sdk
+# First-party plugins the root project requests as `tamtree-server` extras
+# (root pyproject.toml) — the only plugins/ members whose code the image ships.
+COPY plugins/tamtree-social-publish plugins/tamtree-social-publish
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 

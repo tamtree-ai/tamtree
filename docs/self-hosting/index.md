@@ -157,6 +157,55 @@ Declarative extensions need nothing from you. They are data: they go through the
 
 Code plugins are installed into the image, when it is built. That is deliberate: a plugin runs inside Tamtree's own process, so the set of code that can load belongs to the image you review, sign and can roll back, not to the state of a running container. So Tamtree has no API for installing or uploading plugins while it runs, and the development-only `TAMTREE_DEV_PLUGINS_DIR` stops Tamtree starting when `TAMTREE_ENV=prod`, so the allowlist can never be bypassed by pointing it at other code.
 
+Code plugins come from two places, and you add each kind differently:
+
+- Tamtree's own plugins live in the repository's `plugins/` folder and ship as extras of the server package. They come from Tamtree and are versioned with each release.
+- Third-party plugins are published by someone else, usually to PyPI, and you declare them in the plugin set.
+
+Both load only when Tamtree starts, so adding either kind means a restart.
+
+### Add one of Tamtree's own plugins
+
+Each of Tamtree's own plugins is an extra of `tamtree-server`:
+
+| Extra | Plugin (manifest name) | Adds | In the Docker image |
+|---|---|---|---|
+| `social` | `tamtree-social-publish` | [publishing steps](../user-guide/publishing/index.md) for YouTube, Facebook, Instagram and TikTok, with their credential types | yes |
+| `minio` | `tamtree-connector-minio` | MinIO and S3-compatible steps, a knowledge source and a credential type | no |
+| `qdrant` | `tamtree-vectorstore-qdrant` | the Qdrant vector store | no |
+| `opensearch` | `tamtree-vectorstore-opensearch` | the OpenSearch vector store | no |
+| `fastembed` | `tamtree-embeddings-fastembed` | [embeddings on the machine itself](#embeddings-on-the-machine-with-no-api-key-optional) | no |
+
+How you add one depends on how you run Tamtree.
+
+**Installed with pip.** Install the extra and restart Tamtree:
+
+```sh
+pip install "tamtree-server[minio]"
+```
+
+**The Docker image built from the repository.** The image installs the extras that the repository's root `pyproject.toml` asks for, and nothing else. To add one:
+
+1. In the root `pyproject.toml`, add the extra to the `tamtree-server` line under `[project] dependencies`:
+
+    ```toml
+    "tamtree-server[social,minio]",
+    ```
+
+2. Run `uv lock` and commit the updated `uv.lock`.
+3. In `deploy/docker/Dockerfile`, copy the plugin's folder next to the existing line for `tamtree-social-publish`, just before the second `uv sync`:
+
+    ```dockerfile
+    COPY plugins/tamtree-connector-minio plugins/tamtree-connector-minio
+    ```
+
+    The `pyproject.toml` of every folder under `plugins/` is already copied earlier, whether the image installs that plugin or not. `uv sync --frozen` fails without them.
+
+4. If `TAMTREE_PLUGINS_ALLOWED` is set, add the plugin's manifest name to it (step 2 in [Add a third-party plugin](#add-a-third-party-plugin)).
+5. Build the image and deploy it. On one server, that is the usual [upgrade](choose-a-setup/one-server.md).
+
+### Add a third-party plugin
+
 Two steps, both needed:
 
 1. Declare the plugin in the plugin set, then write the build input and build the image. The plugin set is data, a list of revisions written through the admin API, and `deploy/docker/third-party-plugins.txt` is generated from it, never edited by hand:
@@ -174,17 +223,27 @@ Two steps, both needed:
 
     Every line must be an exact version (`name==version`); a line without one is refused with `422`, because otherwise the image you tested might not be the image you ship, and the set's hash would mean nothing between builds. The file is a pip requirements file read by its own Dockerfile stage, and is empty in a standard build. Saving a revision installs nothing; [Updating plugins without downtime](#updating-plugins-without-downtime) covers what turns it into running code.
 
+    Tamtree's own plugins do not go in the plugin set. They are not published to a package index, so a `name==version` line for one cannot be installed.
+
 2. Name the plugin in `TAMTREE_PLUGINS_ALLOWED` (comma-separated manifest names). A plugin that is installed but not listed is refused when Tamtree starts. That is intended: the allowlist makes what can load a decision, not a side effect of what happens to be installed.
 
     ```
     TAMTREE_PLUGINS_ALLOWED=acme-tamtree-confluence
     ```
 
-    Leaving it empty allows every installed plugin. That is acceptable on a self-hosted instance with one operator; set it explicitly anywhere shared.
+    Leaving it empty allows every installed plugin. That is acceptable on a self-hosted instance with one operator; set it explicitly anywhere shared. The allowlist covers Tamtree's own plugins too.
+
+### Check it worked
 
 When Tamtree starts, it checks each plugin's `tamtree-plugin.toml`: the contract version against this build, the declared kinds against the groups it registers into, and the declared permissions against what it calls. Any mismatch stops Tamtree starting, with the reason. A plugin that half loads would be worse than one that does not load.
 
-Tamtree's own optional integrations, such as the Qdrant vector store, are not third-party plugins. They live in the repository's `plugins/` folder and ship as extras of the server package, such as `pip install tamtree-server[qdrant]`. They still load when Tamtree starts, so the same restart rule applies; the difference is that they come from Tamtree and are versioned with each release.
+Once it is running, the Installed tab of the app's Extensions page (`/extensions`) lists the plugins that add steps. To see every plugin the image loads, ask the registry inside the container:
+
+```sh
+docker compose exec -T tamtree /app/.venv/bin/python -c "
+from tamtree_kernel import PluginRegistry
+r = PluginRegistry(); r.discover(); print(sorted(r.plugins()))"
+```
 
 !!! warning "Upgrading with Qdrant"
     The Qdrant adapter used to be part of `tamtree-server`, so a plain install picked it up from `TAMTREE_QDRANT_URL` alone. It is now an extra: after upgrading, run `pip install "tamtree-server[qdrant]"` and restart, or knowledge bases that use `qdrant` fail with a message naming the extra. The adapter's behaviour and your stored data are unchanged. pgvector, the default, is not affected.

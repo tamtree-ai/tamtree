@@ -7,7 +7,7 @@ Upload a workflow's finished video straight to YouTube, Facebook, Instagram or T
 - [TikTok](tiktok.md): Send videos to a creator's TikTok inbox through your own TikTok app.
 
 !!! info "Before you start"
-    For people who build workflows. The publishing steps come with the social plugin: on your own server, install it with `pip install "tamtree-server[social]"` and restart Tamtree. You need an account on each platform you publish to. Setting up one platform takes about 20 minutes.
+    For people who build workflows. The publishing steps come with the social plugin. The Docker image includes it; if you installed Tamtree with pip, install it with `pip install "tamtree-server[social]"` and restart Tamtree ([Installing plugins](../../self-hosting/index.md#add-one-of-tamtrees-own-plugins)). You need an account on each platform you publish to. Setting up one platform takes about 20 minutes.
 
 ## How it works
 

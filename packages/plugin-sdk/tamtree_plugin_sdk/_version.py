@@ -659,8 +659,9 @@ from typing import Final
 # first time a step reads it and stored at `storage_key` (run scratch). Only a
 # ref whose `source_sig` is `source_signature(...)` over (workspace, ref id,
 # canonical source) is read. `canonical_source`, `source_signature`,
-# `source_signature_valid` and `binary_source_key` (`BINARY_SOURCE_KEY_ENV`) are exported for the code that makes and checks
-# such refs. `EnvelopeBinary` gains an optional `s3` (`EnvelopeS3Location`),
+# `source_signature_valid` and `binary_source_key` (`BINARY_SOURCE_KEY_ENV`)
+# are exported for the code that makes and checks such refs. `EnvelopeBinary`
+# gains an optional `s3` (`EnvelopeS3Location`),
 # so a function can name a lasting location beside its link. `ExecutionContext`
 # gains `binary_url(ref, *, expires_s=900) -> EnvelopeBinary`, a link another
 # system can download an attachment from (the 1.15.0/2.5.0 precedent: a context

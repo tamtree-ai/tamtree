@@ -4,6 +4,7 @@ each refusal carries."""
 
 import io
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -245,7 +246,9 @@ async def test_the_files_sent_are_part_of_the_calls_identity() -> None:
     assert keys[0] != keys[1]
 
 
-async def test_a_link_that_cannot_be_made_names_the_step() -> None:
+async def test_a_link_that_cannot_be_made_names_the_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     item = Item.model_validate(
         {
             "json": {},
@@ -255,10 +258,10 @@ async def test_a_link_that_cannot_be_made_names_the_step() -> None:
     kit = _kit().inputs("main", [item])
     ctx = kit.context()
 
-    async def refuse(ref: BinaryRef, *, expires_s: int = 900) -> object:
+    async def refuse(ref: BinaryRef, *, expires_s: int = 900) -> Any:
         raise NodeConfigurationError("this Tamtree keeps files on its own disk")
 
-    ctx.binary_url = refuse  # type: ignore[method-assign]
+    monkeypatch.setattr(ctx, "binary_url", refuse)
     with pytest.raises(NodeConfigurationError, match="Cloud Function: this Tamtree keeps files"):
         await CloudFunctionNode().execute(ctx)
     assert kit.requests == []

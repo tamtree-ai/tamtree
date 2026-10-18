@@ -336,7 +336,7 @@ async def test_a_self_host_may_use_a_role_in_its_own_account(
 
 def _buckets_answer(monkeypatch: pytest.MonkeyPatch, refused: dict[str, str]) -> list[str]:
     """Stub the assume and the per-bucket call; `refused` maps bucket → S3 code."""
-    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+    from botocore.exceptions import ClientError
 
     async def assume(**kwargs: Any) -> AwsCredentials:
         assert kwargs["purpose"] == "storage"

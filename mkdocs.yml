@@ -167,6 +167,7 @@ nav:
           - Pipelines and crews: user-guide/workflows/pipelines-and-crews.md
           - Data between steps: user-guide/workflows/data-between-steps.md
           - Using values from earlier steps: user-guide/workflows/expressions.md
+          - Call a URL with HTTP Request: user-guide/workflows/http-request.md
           - Workflows that work together: user-guide/workflows/workflows-together.md
           - Collect items and act on them once: user-guide/workflows/digest.md
       - Starting a workflow:

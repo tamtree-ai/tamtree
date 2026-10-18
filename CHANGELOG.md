@@ -12,6 +12,25 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ## [Unreleased]
 
+### Breaking
+
+- **HTTP Request now fails the step on 4xx/5xx.** The step error gives the
+  status, the first 300 characters of the response and the request ID when
+  there is one, and in *Binary file* mode no attachment is stored. Before, an
+  error status counted as success, so a refused download saved the error page
+  as the file and the failure showed up a step later. This applies to existing
+  steps too: a step saved before the new *On error status* setting reads as
+  *Fail the step*. Set *On error status: Continue* to keep the old behaviour;
+  the output (`status`, `headers`, `body`) is unchanged. `CONTRACTS_VERSION`
+  is unchanged.
+
+### Fixed
+
+- **HTTP Request keeps the query string in its URL.** With *Query parameters*
+  empty, the step sent the URL without its `?…`, so a presigned S3 link reached
+  S3 unsigned and was refused. A query in the URL and the *Query parameters*
+  field are now merged, and the field wins on a name set in both.
+
 ### Changed
 
 - **A Python Code step connects to an address, never to a name.** With

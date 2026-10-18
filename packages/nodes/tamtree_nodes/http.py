@@ -16,11 +16,17 @@ R1: `auth` binds a stored API-key credential (§7) instead of asking the author
 to paste a key into `headers`. It exists *alongside* the headers param rather
 than through it because expressions deliberately have no credential namespace —
 params are persisted per run step, so a secret reachable from `{{ }}` would land
-in run history."""
+in run history.
+
+`on_error_status` decides what a 4xx/5xx means. The default, and the reading of
+a step saved before the param existed, is to fail: in binary mode an error page
+otherwise becomes the "file" and the failure surfaces a step later, as a broken
+upload or an unplayable video."""
 
 from typing import Any, ClassVar
 
-from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+import httpx
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, StepExecutionError
 from tamtree_plugin_sdk.http_client import credential_auth_headers
 
 from tamtree_nodes.utility import _manifest
@@ -31,6 +37,44 @@ _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")
 
 
 _AUTH_MODES = ("none", "credential")
+
+_ON_ERROR_STATUS = ("fail", "continue")
+
+# How much of an error body the step error quotes: enough for S3's
+# `<Code>AccessDenied</Code>` or an API's JSON `message`, short enough to read.
+_ERROR_BODY_CHARS = 300
+
+_REQUEST_ID_HEADERS = ("x-amz-request-id", "x-request-id")
+
+
+def _request_url(url: str, query: Any) -> httpx.URL:
+    """The URL with the Query parameters field merged into its own query string.
+
+    httpx **replaces** a URL's query string with `params=` whenever `params` is
+    not `None` — even `{}` — so passing the field straight through dropped every
+    `?…` an author typed or mapped into the URL. A presigned S3 link then went
+    out as a bare path and S3 answered 403, as anonymous. Merging here and never
+    passing `params=` keeps both, and the field wins on a key present in both."""
+    merged = httpx.URL(url)
+    if query:
+        merged = merged.copy_merge_params(query)
+    return merged
+
+
+def _error_status_message(response: Any) -> str:
+    """The step error for a 4xx/5xx: status, the start of the body, a request id."""
+    reason = getattr(response, "reason_phrase", "") or ""
+    message = f"the server answered {response.status_code}{f' {reason}' if reason else ''}"
+    body = response.text.strip() if response.content else ""
+    if body:
+        snippet = body[:_ERROR_BODY_CHARS] + ("…" if len(body) > _ERROR_BODY_CHARS else "")
+        message += f": {snippet}"
+    for name in _REQUEST_ID_HEADERS:
+        value = response.headers.get(name)
+        if value:
+            message += f" ({name}: {value})"
+            break
+    return message + ". Set 'On error status' to 'Continue' to receive error responses as output."
 
 
 async def _credential_headers(ctx: ExecutionContext) -> dict[str, str]:
@@ -118,7 +162,16 @@ class HttpRequestNode:
                 "options": [{"value": method, "label": method} for method in _METHODS],
             },
             {"name": "url", "label": "URL", "type": "string", "required": True},
-            {"name": "query", "label": "Query parameters", "type": "json", "default": {}},
+            {
+                "name": "query",
+                "label": "Query parameters",
+                "type": "json",
+                "default": {},
+                "description": (
+                    "Added to any query string already in the URL. A name in both "
+                    "takes the value set here."
+                ),
+            },
             {"name": "headers", "label": "Headers", "type": "json", "default": {}},
             {
                 "name": "auth",
@@ -163,6 +216,21 @@ class HttpRequestNode:
                 "description": "Attachment name to store the downloaded file under.",
                 "display_options": {"show": {"response_format": ["binary"]}},
             },
+            {
+                "name": "on_error_status",
+                "label": "On error status (4xx/5xx)",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the step"},
+                    {"value": "continue", "label": "Continue"},
+                ],
+                "description": (
+                    "Fail the step stops the run with the status and the start of the "
+                    "response. Continue outputs the error response like any other, "
+                    "for flows that branch on the status."
+                ),
+            },
         ],
     )
 
@@ -181,7 +249,12 @@ class HttpRequestNode:
             if method not in _METHODS:
                 raise ValueError(f"unsupported HTTP method {method!r}")
             headers = dict(ctx.param("headers", item=item) or {})
-            query = ctx.param("query", item=item) or {}
+            request_url = _request_url(url, ctx.param("query", item=item))
+            # A step saved before the param existed has none: that reads as fail
+            # too, so every HTTP Request step gets the same default (O7).
+            on_error = str(ctx.param("on_error_status", item=item) or "fail").lower()
+            if on_error not in _ON_ERROR_STATUS:
+                raise ValueError(f"unsupported 'On error status' {on_error!r}")
 
             auth_mode = str(ctx.param("auth", item=item) or "none").lower()
             if auth_mode not in _AUTH_MODES:
@@ -201,18 +274,20 @@ class HttpRequestNode:
                 data = await ctx.get_binary(ref)
                 if not any(key.lower() == "content-type" for key in headers):
                     headers["Content-Type"] = ref.mime_type
-                response = await client.request(
-                    method, url, headers=headers, params=query, content=data
-                )
+                response = await client.request(method, request_url, headers=headers, content=data)
             else:
                 body = ctx.param("body", item=item)
                 response = await client.request(
                     method,
-                    url,
+                    request_url,
                     headers=headers,
-                    params=query,
                     json=body if body is not None else None,
                 )
+
+            # Checked before anything is stored, so a failed binary download
+            # leaves no attachment behind.
+            if response.status_code >= 400 and on_error == "fail":
+                raise StepExecutionError(_error_status_message(response))
 
             # Ingress: store the response bytes and emit a ref, or parse as
             # before. The bytes are already size-capped by SafeHttpClient.

@@ -5,7 +5,7 @@ binary in/out over that same seam."""
 import httpx
 import pytest
 from tamtree_nodes import HttpRequestNode
-from tamtree_plugin_sdk import BinaryRef, Item
+from tamtree_plugin_sdk import BinaryRef, Item, StepExecutionError
 from tamtree_plugin_sdk.testing import NodeTestKit
 
 from ._contract import assert_matches_declaration
@@ -18,6 +18,7 @@ async def test_requests_once_per_input_item_with_per_item_url() -> None:
         .params(
             method="GET",
             url=lambda item: f"https://api.test/things/{item.json_['id']}" if item else "",
+            on_error_status="continue",
         )
         .responses(
             [
@@ -137,6 +138,125 @@ async def test_missing_input_attachment_is_a_clear_error() -> None:
         .responses([])
     )
     with pytest.raises(ValueError, match="no binary attachment 'file'"):
+        await kit.run()
+
+
+# -- Phase 0: the URL's own query string, and error statuses -----------------
+
+_SIGNED = (
+    "https://bucket.s3.amazonaws.com/jobs/abc/out.mp4"
+    "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA%2F20261018%2Fus-east-1"
+    "&X-Amz-Expires=3600&X-Amz-Signature=deadbeef"
+)
+
+
+@pytest.mark.parametrize("query", [None, {}])
+async def test_a_signed_url_keeps_its_query_string_when_the_field_is_empty(
+    query: dict[str, str] | None,
+) -> None:
+    # httpx replaces a URL's query with `params=` even when it is `{}`; the
+    # signed link then reached S3 as a bare path and was refused as anonymous.
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url=_SIGNED, query=query, response_format="binary")
+        .responses([httpx.Response(200, content=b"mp4", headers={"content-type": "video/mp4"})])
+    )
+    await HttpRequestNode().execute(kit.context())
+    assert str(kit.requests[0].url) == _SIGNED
+
+
+async def test_the_query_field_merges_with_the_urls_query_and_wins_on_a_shared_name() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/search?a=1&shared=url", query={"b": "2", "shared": "field"})
+        .responses([httpx.Response(200, json={})])
+    )
+    await kit.run()
+    params = kit.requests[0].url.params
+    assert params["a"] == "1"
+    assert params["b"] == "2"
+    assert params.get_list("shared") == ["field"]
+
+
+async def test_an_error_status_in_binary_mode_fails_and_stores_nothing() -> None:
+    xml = (
+        "<?xml version='1.0'?><Error><Code>AccessDenied</Code>"
+        "<Message>Access Denied</Message></Error>"
+    )
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url=_SIGNED, response_format="binary", on_error_status="fail")
+        .responses(
+            [
+                httpx.Response(
+                    403,
+                    text=xml,
+                    headers={"content-type": "application/xml", "x-amz-request-id": "R1D"},
+                )
+            ]
+        )
+    )
+    ctx = kit.context()
+    with pytest.raises(StepExecutionError) as caught:
+        await HttpRequestNode().execute(ctx)
+    message = str(caught.value)
+    assert "403" in message
+    assert "AccessDenied" in message
+    assert "x-amz-request-id: R1D" in message
+    assert ctx._binaries == {}
+
+
+async def test_a_step_saved_without_on_error_status_fails_on_403() -> None:
+    # The params of a step saved before the setting existed: no key at all (O7).
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/private")
+        .responses([httpx.Response(403, text="forbidden")])
+    )
+    with pytest.raises(StepExecutionError, match="403"):
+        await kit.run()
+
+
+async def test_a_long_error_body_is_cut_to_300_characters() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test/boom")
+        .responses([httpx.Response(500, text="x" * 1000)])
+    )
+    with pytest.raises(StepExecutionError) as caught:
+        await kit.run()
+    assert "x" * 300 + "…" in str(caught.value)
+    assert "x" * 301 not in str(caught.value)
+
+
+@pytest.mark.parametrize("response_format", ["auto", "binary"])
+async def test_continue_keeps_todays_output_shape(response_format: str) -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(
+            url="https://api.test/things/9",
+            response_format=response_format,
+            on_error_status="continue",
+        )
+        .responses([httpx.Response(404, json={"error": "missing"})])
+    )
+    outputs = await HttpRequestNode().execute(kit.context())
+    item = outputs["main"][0]
+    assert item.json_["status"] == 404
+    if response_format == "auto":
+        assert item.json_["body"] == {"error": "missing"}
+    else:
+        assert set(item.binary or {}) == {"data"}
+    assert_matches_declaration(HttpRequestNode, outputs)
+
+
+async def test_an_unknown_on_error_status_is_refused() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(url="https://api.test", on_error_status="ignore")
+        .responses([])
+    )
+    with pytest.raises(ValueError, match="On error status"):
         await kit.run()
 
 

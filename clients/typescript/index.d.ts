@@ -1795,6 +1795,13 @@ export interface components {
         /**
          * BinaryRef
          * @description Reference to binary payload in the object store — never inline bytes.
+         *
+         *     With `source` set the bytes start outside Tamtree (ADR 0010): `storage_key`
+         *     is then where they are stored *if* a step reads them, in the run's scratch
+         *     prefix, and `get_binary` fetches them from `source` the first time. Only
+         *     platform code that makes such a ref signs it (`source_sig`); a `source`
+         *     without a valid signature is never read, so an item a Code node or a
+         *     webhook shaped cannot make Tamtree fetch on its behalf.
          */
         BinaryRef: {
             /** File Name */
@@ -1805,6 +1812,10 @@ export interface components {
             mime_type: string;
             /** Size Bytes */
             size_bytes: number;
+            /** Source */
+            source?: (components["schemas"]["UrlSource"] | components["schemas"]["S3Source"]) | null;
+            /** Source Sig */
+            source_sig?: string | null;
             /** Storage Key */
             storage_key: string;
         };
@@ -6725,6 +6736,28 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * S3Source
+         * @description Where an external file lives: an object in the customer's S3, read with
+         *     `credential_id`, a connection of the same workspace.
+         */
+        S3Source: {
+            /** Bucket */
+            bucket: string;
+            /** Credential Id */
+            credential_id: string;
+            /** Key */
+            key: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "s3";
+            /** Region */
+            region: string;
+            /** Version Id */
+            version_id?: string | null;
+        };
         /** ScaffoldFamilyOut */
         ScaffoldFamilyOut: {
             /**
@@ -8163,6 +8196,21 @@ export interface components {
             throttled: boolean;
             /** Upstream Commit Sha */
             upstream_commit_sha?: string | null;
+        };
+        /**
+         * UrlSource
+         * @description Where an external file can be fetched: a link, often signed and short-lived.
+         */
+        UrlSource: {
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "url";
+            /** Url */
+            url: string;
         };
         /** UsageSummaryOut */
         UsageSummaryOut: {

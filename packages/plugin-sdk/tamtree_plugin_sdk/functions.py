@@ -361,6 +361,19 @@ class FunctionProvider(Protocol):
 # these models, which is what keeps it from drifting from the node.
 
 
+class EnvelopeS3Location(BaseModel):
+    """Where an attachment lives in S3, beside its `url`: a lasting location,
+    where a signed link expires. A function in the same account can read it
+    with its own role; Tamtree reads it through the step's Files connection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bucket: str
+    key: str
+    region: str | None = None
+    version_id: str | None = None
+
+
 class EnvelopeBinary(BaseModel):
     """An attachment, by URL — never inline, and never an internal storage key."""
 
@@ -371,6 +384,7 @@ class EnvelopeBinary(BaseModel):
     mime_type: str | None = None
     size_bytes: int | None = None
     expires_at: datetime | None = None
+    s3: EnvelopeS3Location | None = None
 
 
 class EnvelopeItem(BaseModel):

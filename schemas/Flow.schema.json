@@ -1,7 +1,7 @@
 {
   "$defs": {
     "BinaryRef": {
-      "description": "Reference to binary payload in the object store \u2014 never inline bytes.",
+      "description": "Reference to binary payload in the object store \u2014 never inline bytes.\n\nWith `source` set the bytes start outside Tamtree (ADR 0010): `storage_key`\nis then where they are stored *if* a step reads them, in the run's scratch\nprefix, and `get_binary` fetches them from `source` the first time. Only\nplatform code that makes such a ref signs it (`source_sig`); a `source`\nwithout a valid signature is never read, so an item a Code node or a\nwebhook shaped cannot make Tamtree fetch on its behalf.",
       "properties": {
         "file_name": {
           "anyOf": [
@@ -26,6 +26,44 @@
         "size_bytes": {
           "title": "Size Bytes",
           "type": "integer"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "s3": "#/$defs/S3Source",
+                  "url": "#/$defs/UrlSource"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/UrlSource"
+                },
+                {
+                  "$ref": "#/$defs/S3Source"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "source_sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sig"
         },
         "storage_key": {
           "title": "Storage Key",
@@ -231,6 +269,54 @@
       "title": "NodeSettings",
       "type": "object"
     },
+    "S3Source": {
+      "additionalProperties": false,
+      "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace.",
+      "properties": {
+        "bucket": {
+          "title": "Bucket",
+          "type": "string"
+        },
+        "credential_id": {
+          "title": "Credential Id",
+          "type": "string"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "kind": {
+          "const": "s3",
+          "title": "Kind",
+          "type": "string"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string"
+        },
+        "version_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version Id"
+        }
+      },
+      "required": [
+        "kind",
+        "bucket",
+        "key",
+        "region",
+        "credential_id"
+      ],
+      "title": "S3Source",
+      "type": "object"
+    },
     "TestDataSource": {
       "additionalProperties": false,
       "description": "Where a trigger's test fixture came from, so the editor can say so.\n\nThe fixture itself is `pinned_data[triggerId]` \u2014 items and nothing else, by\nthe \u00a717.1 item contract. Provenance is *about* the fixture rather than part\nof it, so it is recorded beside it here rather than by widening the item\nshape, which the engine, the API and every pinned step would then carry.\n\nDraft-only, exactly like the fixture: both are emptied at publish and at\ngit-sync, and the two must be emptied together or a published definition\nwould claim a source for a fixture that is no longer there.",
@@ -274,6 +360,40 @@
         "kind"
       ],
       "title": "TestDataSource",
+      "type": "object"
+    },
+    "UrlSource": {
+      "additionalProperties": false,
+      "description": "Where an external file can be fetched: a link, often signed and short-lived.",
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        },
+        "kind": {
+          "const": "url",
+          "title": "Kind",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "title": "UrlSource",
       "type": "object"
     },
     "VariableSpec": {

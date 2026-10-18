@@ -96,6 +96,18 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
+  gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and
+  `EnvelopeBinary` an optional `s3` location (`EnvelopeS3Location`). Tamtree
+  reads a `source` only when `source_sig` is the platform's signature over it
+  (`source_signature`), so an item a Code step builds can't make Tamtree fetch
+  a URL or an object for it. Both fields are additive and `^2.0` pins load
+  unchanged. A plugin that reads bytes with `get_binary` needs no change. One
+  that reads `storage_key` straight from the store, which was never
+  supported, finds nothing for such a ref until a step has read it. The
+  `/v1` schema, the generated clients and `schemas/Flow.schema.json` carry the
+  new fields. `CONTRACTS_VERSION` 2.5.0 → 2.6.0. ADR 0010.
+
 - **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
   connection has a new purpose, *Storage (S3 buckets)*, with its own template,
   `tamtree-storage-role.yaml`. It grants read, or read-write, on up to five

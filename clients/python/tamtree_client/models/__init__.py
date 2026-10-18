@@ -468,6 +468,7 @@ from .run_output_out import RunOutputOut
 from .run_output_out_ports import RunOutputOutPorts
 from .run_output_out_ports_additional_property_item import RunOutputOutPortsAdditionalPropertyItem
 from .run_page import RunPage
+from .s3_source import S3Source
 from .scaffold_family_out import ScaffoldFamilyOut
 from .scaffold_family_page import ScaffoldFamilyPage
 from .scaffold_tier_out import ScaffoldTierOut
@@ -582,6 +583,7 @@ from .update_import_out import UpdateImportOut
 from .update_preview_out import UpdatePreviewOut
 from .upstream_check_in import UpstreamCheckIn
 from .upstream_check_out import UpstreamCheckOut
+from .url_source import UrlSource
 from .usage_summary_out import UsageSummaryOut
 from .used_config_out import UsedConfigOut
 from .validation_error import ValidationError
@@ -1083,6 +1085,7 @@ __all__ = (
     "RunOutputOutPorts",
     "RunOutputOutPortsAdditionalPropertyItem",
     "RunPage",
+    "S3Source",
     "ScaffoldFamilyOut",
     "ScaffoldFamilyPage",
     "ScaffoldTierOut",
@@ -1197,6 +1200,7 @@ __all__ = (
     "UpdatePreviewOut",
     "UpstreamCheckIn",
     "UpstreamCheckOut",
+    "UrlSource",
     "UsageSummaryOut",
     "UsedConfigOut",
     "ValidationError",

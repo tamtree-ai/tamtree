@@ -2600,7 +2600,7 @@
         "type": "object"
       },
       "BinaryRef": {
-        "description": "Reference to binary payload in the object store \u2014 never inline bytes.",
+        "description": "Reference to binary payload in the object store \u2014 never inline bytes.\n\nWith `source` set the bytes start outside Tamtree (ADR 0010): `storage_key`\nis then where they are stored *if* a step reads them, in the run's scratch\nprefix, and `get_binary` fetches them from `source` the first time. Only\nplatform code that makes such a ref signs it (`source_sig`); a `source`\nwithout a valid signature is never read, so an item a Code node or a\nwebhook shaped cannot make Tamtree fetch on its behalf.",
         "properties": {
           "file_name": {
             "anyOf": [
@@ -2624,6 +2624,42 @@
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "s3": "#/components/schemas/S3Source",
+                    "url": "#/components/schemas/UrlSource"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UrlSource"
+                  },
+                  {
+                    "$ref": "#/components/schemas/S3Source"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_sig": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sig"
           },
           "storage_key": {
             "title": "Storage Key",
@@ -14985,6 +15021,53 @@
         "title": "RunPage",
         "type": "object"
       },
+      "S3Source": {
+        "additionalProperties": false,
+        "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace.",
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "const": "s3",
+            "title": "Kind",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "kind",
+          "bucket",
+          "key",
+          "region",
+          "credential_id"
+        ],
+        "title": "S3Source",
+        "type": "object"
+      },
       "ScaffoldFamilyOut": {
         "properties": {
           "family": {
@@ -18553,6 +18636,39 @@
           "state"
         ],
         "title": "UpstreamCheckOut",
+        "type": "object"
+      },
+      "UrlSource": {
+        "additionalProperties": false,
+        "description": "Where an external file can be fetched: a link, often signed and short-lived.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "kind": {
+            "const": "url",
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "UrlSource",
         "type": "object"
       },
       "UsageSummaryOut": {

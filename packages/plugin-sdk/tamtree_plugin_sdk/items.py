@@ -1,18 +1,88 @@
 """§17.1 Items — the unit of data flowing between nodes."""
 
-from typing import Any
+import hashlib
+import hmac
+import json
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class UrlSource(BaseModel):
+    """Where an external file can be fetched: a link, often signed and short-lived."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["url"]
+    url: str
+    expires_at: datetime | None = None
+
+
+class S3Source(BaseModel):
+    """Where an external file lives: an object in the customer's S3, read with
+    `credential_id`, a connection of the same workspace."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["s3"]
+    bucket: str
+    key: str
+    region: str
+    version_id: str | None = None
+    credential_id: str
+
+
+ExternalSource = Annotated[UrlSource | S3Source, Field(discriminator="kind")]
+
+
 class BinaryRef(BaseModel):
-    """Reference to binary payload in the object store — never inline bytes."""
+    """Reference to binary payload in the object store — never inline bytes.
+
+    With `source` set the bytes start outside Tamtree (ADR 0010): `storage_key`
+    is then where they are stored *if* a step reads them, in the run's scratch
+    prefix, and `get_binary` fetches them from `source` the first time. Only
+    platform code that makes such a ref signs it (`source_sig`); a `source`
+    without a valid signature is never read, so an item a Code node or a
+    webhook shaped cannot make Tamtree fetch on its behalf."""
 
     id: str  # uuid
     file_name: str | None = None
     mime_type: str
     size_bytes: int
     storage_key: str  # "ws/{workspace_id}/binary/{id}"
+    source: ExternalSource | None = None
+    source_sig: str | None = None
+
+
+def canonical_source(source: UrlSource | S3Source) -> bytes:
+    """The bytes a source signature covers: its fields as sorted, compact JSON.
+    Every field is included, so changing any of them — the key, the region, a
+    link's expiry — invalidates the signature."""
+    return json.dumps(
+        source.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def source_signature(
+    *, key: bytes, workspace_id: str, ref_id: str, source: UrlSource | S3Source
+) -> str:
+    """HMAC-SHA256 over (workspace, ref id, source), hex. Binding the workspace
+    and the ref id stops a signed source being replayed into another workspace
+    or onto another ref."""
+    message = b"\n".join((b"tamtree-binary-source-v1", workspace_id.encode(), ref_id.encode()))
+    return hmac.new(key, message + b"\n" + canonical_source(source), hashlib.sha256).hexdigest()
+
+
+def source_signature_valid(*, key: bytes, workspace_id: str, ref: BinaryRef) -> bool:
+    """Whether `ref.source_sig` is this workspace's signature over `ref.source`.
+    False for a ref with no source or no signature, and in constant time."""
+    if ref.source is None or not ref.source_sig:
+        return False
+    expected = source_signature(
+        key=key, workspace_id=workspace_id, ref_id=ref.id, source=ref.source
+    )
+    return hmac.compare_digest(expected, ref.source_sig)
 
 
 class Item(BaseModel):

@@ -74,6 +74,7 @@ from tamtree_plugin_sdk.functions import (
     EnvelopeRequest,
     EnvelopeResponse,
     EnvelopeRun,
+    EnvelopeS3Location,
     FunctionConnection,
     FunctionError,
     FunctionMisconfigured,
@@ -125,7 +126,16 @@ from tamtree_plugin_sdk.http_client import (
     request_bounded,
 )
 from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
-from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.items import (
+    BinaryRef,
+    ExternalSource,
+    Item,
+    S3Source,
+    UrlSource,
+    canonical_source,
+    source_signature,
+    source_signature_valid,
+)
 from tamtree_plugin_sdk.licensing import ManifestWarning, looks_like_spdx
 from tamtree_plugin_sdk.manifest import (
     MAX_PAGES_CAP,
@@ -252,10 +262,12 @@ __all__ = [
     "EnvelopeRequest",
     "EnvelopeResponse",
     "EnvelopeRun",
+    "EnvelopeS3Location",
     "EvalJudge",
     "ExecutionContext",
     "ExtensionManifest",
     "ExtensionTier",
+    "ExternalSource",
     "FunctionConnection",
     "FunctionError",
     "FunctionMisconfigured",
@@ -328,6 +340,7 @@ __all__ = [
     "RetrievalUsed",
     "RetrievedChunk",
     "Retriever",
+    "S3Source",
     "SafeHttpClient",
     "ScoredChunk",
     "SetupBlock",
@@ -347,6 +360,7 @@ __all__ = [
     "ToolResult",
     "ToolRuntime",
     "ToolSpec",
+    "UrlSource",
     "UsageEntry",
     "ValueBlock",
     "VectorStoreAdapter",
@@ -354,6 +368,7 @@ __all__ = [
     "WaitMode",
     "can_poll",
     "can_resume",
+    "canonical_source",
     "extension_manifest_of",
     "get_bounded",
     "looks_like_spdx",
@@ -361,6 +376,8 @@ __all__ = [
     "render_template",
     "request_bounded",
     "rrf_fuse",
+    "source_signature",
+    "source_signature_valid",
     "validate_schema",
     "validate_template",
 ]

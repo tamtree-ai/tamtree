@@ -64,6 +64,7 @@ import { cn } from '../../../lib/utils';
 import { StepUsage } from '../StepUsage';
 import { AgentTracePanel, hasAgentTrace } from '../AgentTracePanel';
 import type { Connection, PinnedItem } from '../../../editor/types';
+import { AttachmentChips } from './AttachmentChips';
 import { ItemRecords } from './ItemRecords';
 import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
 import { RunStatusBadge } from '../RunStatusBadge';
@@ -1162,23 +1163,33 @@ function Items({
   shape: ItemShape;
   label: string;
 }) {
+  /* The files ride beside the data rather than inside it: the JSON stays
+     exactly what `$json` reads, and the chips say what `$binary` holds. */
   if (shape === 'json') {
     return (
-      <pre
-        aria-label={label}
-        className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
-      >
-        {JSON.stringify(
-          items.map((item) => item.json),
-          null,
-          2,
-        )}
-      </pre>
+      <div className="flex flex-col gap-2">
+        <pre
+          aria-label={label}
+          className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
+        >
+          {JSON.stringify(
+            items.map((item) => item.json),
+            null,
+            2,
+          )}
+        </pre>
+        <AttachmentChips items={items} />
+      </div>
     );
   }
   /* The 50-item cap is `ItemRecords`', and the footer now has somewhere to
      point: the JSON above is every item the run wrote, uncapped. */
-  return <ItemRecords items={items} label={label} footerHint="the JSON view has them all" />;
+  return (
+    <div className="flex flex-col gap-2">
+      <ItemRecords items={items} label={label} footerHint="the JSON view has them all" />
+      <AttachmentChips items={items} />
+    </div>
+  );
 }
 
 /** P3.4's pin, carried over from the strip this pane replaced. Pinned data is

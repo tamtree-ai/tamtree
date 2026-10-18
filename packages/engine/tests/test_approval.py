@@ -543,6 +543,61 @@ def test_the_preview_offers_media_and_nothing_else() -> None:
     assert listed[0]["storage_key"] == "ws/ws-1/binary/v1"
 
 
+async def test_an_external_preview_is_fetched_at_park_and_a_failed_one_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR 0010 (C5): the server serves stored bytes only, so a preview still
+    outside Tamtree is fetched when the run parks. One that can't be fetched is
+    left out rather than listed as something the reviewer could not play."""
+    from types import SimpleNamespace
+
+    from tamtree_engine import InMemoryObjectStore
+    from tamtree_engine.activities import pipeline
+    from tamtree_plugin_sdk import NodeConfigurationError, UrlSource
+
+    def external(binary_id: str) -> BinaryRef:
+        return _ref(binary_id, "video/mp4").model_copy(
+            update={"source": UrlSource(kind="url", url=f"https://cdn.example/{binary_id}")}
+        )
+
+    items = [
+        Item.model_validate(
+            {
+                "json": {},
+                "binary": {
+                    "held": _ref("h1", "video/mp4"),
+                    "fine": external("e1"),
+                    "broken": external("e2"),
+                },
+            }
+        )
+    ]
+    attachments = PipelineActivities._approval_attachments(items, "")
+
+    async def materialize(ref: BinaryRef, **kwargs: Any) -> str:
+        if ref.id == "e2":
+            raise NodeConfigurationError("Tamtree did not make it")
+        return f"ws/ws-1/runs/r1/binary/{ref.id}"
+
+    monkeypatch.setattr(pipeline, "materialize_binary", materialize)
+    activities = SimpleNamespace(
+        _store=InMemoryObjectStore,
+        _credential_provider=lambda: None,
+        _ctx=SimpleNamespace(settings=SimpleNamespace(egress_block_private=True)),
+    )
+    run = SimpleNamespace(workspace_id="ws-1", run_id="r1")
+    shown = await PipelineActivities._materialize_previews(
+        activities,  # type: ignore[arg-type]
+        run,  # type: ignore[arg-type]
+        items,
+        attachments,
+    )
+    assert {entry["binary_id"]: entry["storage_key"] for entry in shown} == {
+        "h1": "ws/ws-1/binary/h1",
+        "e1": "ws/ws-1/runs/r1/binary/e1",
+    }
+
+
 def test_the_preview_can_be_narrowed_to_one_attachment() -> None:
     """A render's item also carries its sources — the gate names the one to
     watch rather than offering every clip."""

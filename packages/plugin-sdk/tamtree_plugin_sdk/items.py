@@ -7,6 +7,7 @@ import os
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
+from pydantic import VERSION as PYDANTIC_VERSION
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -42,6 +43,18 @@ class S3Source(BaseModel):
 ExternalSource = Annotated[UrlSource | S3Source, Field(discriminator="kind")]
 
 
+def _none_unless_set() -> Any:
+    """A `None`-default field that is left out when `None` (`exclude_if`), for
+    a field added in 2.6.0: a ref without a source serializes exactly as
+    before, with no `source: null` in every stored output, pinned item and
+    event. Runtime only, so the JSON schema is unchanged. `exclude_if` arrived
+    in pydantic 2.12; an older one serializes the nulls."""
+    major, minor = (int(part) for part in PYDANTIC_VERSION.split(".")[:2])
+    if (major, minor) >= (2, 12):
+        return Field(default=None, exclude_if=lambda value: value is None)
+    return Field(default=None)
+
+
 class BinaryRef(BaseModel):
     """Reference to binary payload in the object store — never inline bytes.
 
@@ -57,8 +70,8 @@ class BinaryRef(BaseModel):
     mime_type: str
     size_bytes: int
     storage_key: str  # "ws/{workspace_id}/binary/{id}"
-    source: ExternalSource | None = None
-    source_sig: str | None = None
+    source: ExternalSource | None = _none_unless_set()
+    source_sig: str | None = _none_unless_set()
 
 
 #: The server key that signs external sources. Unset, no source is signed and

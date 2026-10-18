@@ -114,6 +114,16 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   way. Set `TAMTREE_BINARY_SOURCE_KEY`, because without it these attachments
   are refused. `TAMTREE_EXTERNAL_BINARY_MAX_BYTES` caps them (default 512 MiB).
 
+- **A Cloud Function reply's files become attachments.** Each entry under an
+  item's `binary` becomes a file that a later step reads as `$binary.<name>`,
+  for example *S3 — Put object* or another Cloud Function. It isn't copied into
+  Tamtree until a step reads it. With the new *Files connection* (an AWS role
+  made for Storage, or AWS S3 keys), an entry that also names an `s3` location
+  is read from there, which lasts longer than its signed link. *Fetch reply
+  files: Right away* copies every file before the step finishes, for links
+  that expire quickly. `json._files` still carries the links for one more
+  minor version, then goes.
+
 - **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
   connection has a new purpose, *Storage (S3 buckets)*, with its own template,
   `tamtree-storage-role.yaml`. It grants read, or read-write, on up to five

@@ -113,7 +113,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 |---|---|
 | `TAMTREE_API_KEY` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
 | `TAMTREE_AWS_PRINCIPAL_ARN` | `nodes/tamtree_nodes/functions/aws_identity.py` |
-| `TAMTREE_BINARY_SOURCE_KEY` | `engine/tamtree_engine/external_binaries.py` |
+| `TAMTREE_BINARY_SOURCE_KEY` | `plugin-sdk/tamtree_plugin_sdk/items.py` |
 | `TAMTREE_CODE_INSTALL_TIMEOUT_S` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CODE_MATERIALIZE_FSIZE` | `nodes/tamtree_nodes/code.py` |
 | `TAMTREE_CODE_PKG_SET_MAX_MB` | `server/tamtree_server/code_package_store.py` |

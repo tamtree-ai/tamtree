@@ -442,6 +442,18 @@ def _s3_refusal(error: ClientError, operation: str, bucket: str, key: str = "") 
     return StepExecutionError(f"S3 refused {operation} on {where}: {code}{hint}")
 
 
+def _s3_credential_kind(fields: dict[str, str]) -> str:
+    """Which kind of connection `fields` are, for a source that names only the
+    connection's id: a role ARN is an `aws_role`, access keys an `aws_s3`."""
+    if fields.get("role_arn"):
+        return "aws_role"
+    if fields.get("access_key_id"):
+        return "aws_s3"
+    raise NodeConfigurationError(
+        "the Files connection is neither an AWS role nor AWS S3 keys; choose one of those"
+    )
+
+
 async def read_s3_source(
     source: S3Source, fields: dict[str, str], *, max_bytes: int, session_name: str
 ) -> bytes:
@@ -457,14 +469,14 @@ async def read_s3_source(
             f"s3://{source.bucket}/{source.key} was named through a connection with a custom "
             "S3 endpoint, which Tamtree does not read files from"
         )
-    if source.region not in S3_REGIONS:
-        raise NodeConfigurationError(f"{source.region!r} is not an AWS region")
-    keys = await _s3_keys(
-        source.credential_type, fields, region=source.region, session_name=session_name
-    )
+    credential_type = source.credential_type or _s3_credential_kind(fields)
+    region = source.region or fields.get("region", "").strip() or "us-east-1"
+    if region not in S3_REGIONS:
+        raise NodeConfigurationError(f"{region!r} is not an AWS region")
+    keys = await _s3_keys(credential_type, fields, region=region, session_name=session_name)
 
     def _read() -> bytes:
-        client = _s3_client(keys, source.region, None)
+        client = _s3_client(keys, region, None)
         extra = {"VersionId": source.version_id} if source.version_id else {}
         try:
             response = client.get_object(Bucket=source.bucket, Key=source.key, **extra)

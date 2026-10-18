@@ -32,7 +32,9 @@ long job is always one call with all the items.
 import asyncio
 import hashlib
 import json
-from collections.abc import Mapping
+import mimetypes
+import uuid
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 
 import httpx
@@ -41,7 +43,9 @@ from tamtree_plugin_sdk import (
     SYNC_CEILING_S,
     Accepted,
     AwsCredentials,
+    BinaryRef,
     CallbackWait,
+    EnvelopeBinary,
     EnvelopeCallback,
     EnvelopeItem,
     EnvelopeRequest,
@@ -64,7 +68,11 @@ from tamtree_plugin_sdk import (
     PollOutcome,
     PollWait,
     ResumeEvent,
+    S3Source,
     StepExecutionError,
+    UrlSource,
+    binary_source_key,
+    source_signature,
 )
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
@@ -176,6 +184,36 @@ class CloudFunctionNode:
                 "type": "json",
                 "default": {},
                 "display_options": {"show": {"mode": ["raw"]}},
+            },
+            {
+                # ADR 0010: a reply's `binary` becomes attachments a later step
+                # reads as files. With this set, an entry that names an `s3`
+                # location is read from there with this connection — a lasting
+                # reference — rather than through its link, which expires.
+                "name": "files_connection",
+                "label": "Files connection",
+                "type": "credential",
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "An AWS role made for Storage, or AWS S3 keys, that can read the "
+                    "files the function returns. Leave empty to download them by link."
+                ),
+            },
+            {
+                "name": "fetch_files",
+                "label": "Fetch reply files",
+                "type": "options",
+                "default": "when_read",
+                "options": [
+                    {"value": "when_read", "label": "When a step reads them"},
+                    {"value": "right_away", "label": "Right away"},
+                ],
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "With 'When a step reads them', a file is copied into Tamtree only "
+                    "if a later step uses it. With 'Right away', every file is copied "
+                    "before this step finishes, for links that expire quickly."
+                ),
             },
             {
                 "name": "wait_for",
@@ -343,7 +381,7 @@ class CloudFunctionNode:
                 result = await _invoke(provider, conn, ref, call)
             if isinstance(result, Accepted | PollHandle):
                 return batch  # started, not awaited: the items move on unchanged
-            return _items_from(ctx, result, mode, ref)
+            return await _fetch_now(ctx, _items_from(ctx, result, mode, ref))
 
         results = await asyncio.gather(*(one(i, batch) for i, batch in enumerate(batches)))
         return {"main": [item for chunk in results for item in chunk]}
@@ -353,15 +391,19 @@ class CloudFunctionNode:
         sync reply is — an `EnvelopeResponse`, leniently — so a function can
         answer the same way whichever mode it was called in."""
         state = ctx.state()
+        mode = str(state.get("mode") or "envelope")
         items, logs, error = parse_reply(
-            event.body, event.content_type, mode=str(state.get("mode") or "envelope")
+            event.body,
+            event.content_type,
+            mode=mode,
+            attach=_reply_files(ctx) if mode == "envelope" else None,
         )
         warnings = [f"Warning: {warning}" for warning in state.get("warnings") or []]
         if warnings or logs:
             ctx.report_logs([*warnings, *logs])
         if error is not None:
             raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
-        return {"main": items}
+        return {"main": await _fetch_now(ctx, items)}
 
     async def poll(self, ctx: ExecutionContext) -> PollOutcome:
         """§17.13: one look at the job's status URL."""
@@ -385,7 +427,9 @@ class CloudFunctionNode:
         if status.reply is None:
             raise StepExecutionError("Cloud Function: the job finished without a result.")
         ref = FunctionRef(name=str(state.get("function") or ""), region=state.get("region"))
-        items = _items_from(ctx, status.reply, str(state.get("mode") or "envelope"), ref)
+        items = await _fetch_now(
+            ctx, _items_from(ctx, status.reply, str(state.get("mode") or "envelope"), ref)
+        )
         return PollOutcome(done=True, output={"main": items})
 
 
@@ -435,7 +479,7 @@ async def _start_long_job(
     )
     result = await _invoke(provider, conn, ref, call)
     if isinstance(result, FunctionReply):
-        return {"main": _items_from(ctx, result, mode, ref)}
+        return {"main": await _fetch_now(ctx, _items_from(ctx, result, mode, ref))}
     state: dict[str, Any] = {
         "provider": provider_name,
         "mode": mode,
@@ -608,7 +652,12 @@ def _items_from(
         raise StepExecutionError(
             f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
         )
-    items, logs, error = parse_reply(reply.body, reply.content_type, mode=mode)
+    items, logs, error = parse_reply(
+        reply.body,
+        reply.content_type,
+        mode=mode,
+        attach=_reply_files(ctx) if mode == "envelope" else None,
+    )
     if logs or reply.logs:
         ctx.report_logs([*reply.logs, *logs])
     if reply.billed_ms is not None:
@@ -618,10 +667,17 @@ def _items_from(
     return items
 
 
+#: Turns one reply `binary` entry into an attachment: (name, entry) → ref.
+Attacher = Callable[[str, EnvelopeBinary], BinaryRef]
+
+
 def parse_reply(
-    body: bytes, content_type: str | None, *, mode: str
+    body: bytes, content_type: str | None, *, mode: str, attach: Attacher | None = None
 ) -> tuple[list[Item], list[str], str | None]:
     """A function's reply as `(items, logs, error)`.
+
+    `attach` makes each item's `binary` entries into attachments (ADR 0010);
+    without it they stay links under `json._files` only.
 
     Envelope mode reads an `EnvelopeResponse`, leniently: a bare JSON array is
     the items, and an item without a `json` key is wrapped in one. Raw mode
@@ -681,17 +737,82 @@ def parse_reply(
         raise StepExecutionError(
             f"Cloud Function: the reply's {where or 'shape'} is not valid: {first.get('msg')}"
         ) from error
-    items = [_envelope_item(item) for item in response.items]
+    items = [_envelope_item(item, attach) for item in response.items]
     return items, response.logs, response.error.message if response.error else None
 
 
-def _envelope_item(item: EnvelopeItem) -> Item:
-    # Reply attachments arrive as URLs; fetching them into storage lands with
-    # binary support. Until then the URLs stay visible on the item's JSON.
+def _envelope_item(item: EnvelopeItem, attach: Attacher | None = None) -> Item:
     json_ = dict(item.json_)
-    if item.binary:
-        json_.setdefault("_files", {name: ref.url for name, ref in item.binary.items()})
-    return Item.model_validate({"json": json_})
+    if not item.binary:
+        return Item.model_validate({"json": json_})
+    # O6: the links stay on the item's JSON for one minor version, so a flow
+    # built on `$json._files` keeps working while it moves to `$binary`.
+    json_.setdefault("_files", {name: ref.url for name, ref in item.binary.items()})
+    if attach is None:
+        return Item.model_validate({"json": json_})
+    binary = {name: attach(name, entry) for name, entry in item.binary.items()}
+    return Item.model_validate({"json": json_, "binary": binary})
+
+
+def _reply_files(ctx: ExecutionContext) -> Attacher | None:
+    """How this step makes a reply's files into attachments, or None when it
+    cannot sign them (no `TAMTREE_BINARY_SOURCE_KEY`): the links then stay on
+    `json._files` as before, and the step says why once."""
+    key = binary_source_key()
+    if key is None:
+        ctx.logger.warning(
+            "cloud function reply files stay links: this Tamtree has no "
+            "TAMTREE_BINARY_SOURCE_KEY to sign them with"
+        )
+        return None
+    files_connection = str(ctx.param("files_connection") or "").strip()
+
+    def attach(name: str, entry: EnvelopeBinary) -> BinaryRef:
+        ref_id = str(uuid.uuid4())
+        source: UrlSource | S3Source
+        if entry.s3 is not None and files_connection:
+            source = S3Source(
+                kind="s3",
+                bucket=entry.s3.bucket,
+                key=entry.s3.key,
+                region=entry.s3.region,
+                version_id=entry.s3.version_id,
+                credential_id=files_connection,
+            )
+        else:
+            source = UrlSource(kind="url", url=entry.url, expires_at=entry.expires_at)
+        file_name = entry.file_name or name
+        return BinaryRef(
+            id=ref_id,
+            file_name=file_name,
+            mime_type=entry.mime_type
+            or mimetypes.guess_type(file_name)[0]
+            or "application/octet-stream",
+            # The function's own figure, or 0 until a read stores the bytes.
+            size_bytes=entry.size_bytes or 0,
+            # Where the engine keeps the bytes once read (its run scratch), so
+            # a second read in the run is a store hit. The signature does not
+            # cover this, and the engine never writes anywhere it points.
+            storage_key=f"ws/{ctx.workspace_id}/runs/{ctx.run_id}/binary/{ref_id}",
+            source=source,
+            source_sig=source_signature(
+                key=key, workspace_id=ctx.workspace_id, ref_id=ref_id, source=source
+            ),
+        )
+
+    return attach
+
+
+async def _fetch_now(ctx: ExecutionContext, items: list[Item]) -> list[Item]:
+    """*Fetch reply files: Right away* — read every attachment before the step
+    finishes, so a link that expires in minutes is copied while it works."""
+    if str(ctx.param("fetch_files") or "when_read") != "right_away":
+        return items
+    for item in items:
+        for ref in (item.binary or {}).values():
+            if ref.source is not None:
+                await ctx.get_binary(ref)
+    return items
 
 
 def _raw_item(value: Any) -> Item:

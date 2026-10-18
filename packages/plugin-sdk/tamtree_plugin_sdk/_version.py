@@ -653,12 +653,13 @@ from typing import Final
 #
 # 2.6.0 (function-asset-handoff, C1; ADR 0010): additive. `BinaryRef` gains an
 # optional `source` (`UrlSource` | `S3Source`, keyed on `kind`; an S3 source
-# names its connection's `credential_id` and `credential_type`) and
+# names its connection's `credential_id`, and may name its `credential_type`
+# and `region`, else the reader takes them from the connection) and
 # `source_sig`: a file that starts outside Tamtree, fetched by `get_binary` the
 # first time a step reads it and stored at `storage_key` (run scratch). Only a
 # ref whose `source_sig` is `source_signature(...)` over (workspace, ref id,
-# canonical source) is read. `canonical_source`, `source_signature` and
-# `source_signature_valid` are exported for the code that makes and checks
+# canonical source) is read. `canonical_source`, `source_signature`,
+# `source_signature_valid` and `binary_source_key` (`BINARY_SOURCE_KEY_ENV`) are exported for the code that makes and checks
 # such refs. `EnvelopeBinary` gains an optional `s3` (`EnvelopeS3Location`),
 # so a function can name a lasting location beside its link. A plugin that
 # reads bytes through `get_binary` is unaffected; one that read `storage_key`

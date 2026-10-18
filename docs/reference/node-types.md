@@ -410,6 +410,8 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `mode` | `options` | no | `envelope` | Items, inputs and variables is the shape a Code step sees. Choose a body you build for a function written for something else. |
 | `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
 | `body` | `json` | no | `{}` |  |
+| `files_connection` | `credential` | no | — | An AWS role made for Storage, or AWS S3 keys, that can read the files the function returns. Leave empty to download them by link. |
+| `fetch_files` | `options` | no | `when_read` | With 'When a step reads them', a file is copied into Tamtree only if a later step uses it. With 'Right away', every file is copied before this step finishes, for links that expire quickly. |
 | `wait_for` | `options` | no | `result` |  |
 | `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). For a longer job, wait for a callback or poll instead. |
 | `max_wait_s` | `number` | no | `3600.0` | How long the step waits for the job to finish. Nothing runs on Tamtree while it waits. |

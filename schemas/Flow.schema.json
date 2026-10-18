@@ -271,7 +271,7 @@
     },
     "S3Source": {
       "additionalProperties": false,
-      "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace, of `credential_type`\n(a credential is stored as fields alone, so the ref says which kind).",
+      "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace.\n\n`credential_type` and `region` may be left out by code that knows only the\nconnection's id (a step param picks it): the reader then takes the kind\nfrom the connection's fields and the region from its default.",
       "properties": {
         "bucket": {
           "title": "Bucket",
@@ -282,12 +282,20 @@
           "type": "string"
         },
         "credential_type": {
-          "enum": [
-            "aws_s3",
-            "aws_role"
+          "anyOf": [
+            {
+              "enum": [
+                "aws_s3",
+                "aws_role"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Credential Type",
-          "type": "string"
+          "default": null,
+          "title": "Credential Type"
         },
         "key": {
           "title": "Key",
@@ -299,8 +307,16 @@
           "type": "string"
         },
         "region": {
-          "title": "Region",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region"
         },
         "version_id": {
           "anyOf": [
@@ -319,9 +335,7 @@
         "kind",
         "bucket",
         "key",
-        "region",
-        "credential_id",
-        "credential_type"
+        "credential_id"
       ],
       "title": "S3Source",
       "type": "object"

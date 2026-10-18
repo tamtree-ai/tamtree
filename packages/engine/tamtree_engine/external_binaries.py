@@ -26,11 +26,13 @@ from typing import Protocol
 
 import httpx
 from tamtree_plugin_sdk import (
+    BINARY_SOURCE_KEY_ENV,
     BinaryRef,
     NodeConfigurationError,
     S3Source,
     StepExecutionError,
     UrlSource,
+    binary_source_key,
     get_bounded,
     source_signature_valid,
 )
@@ -49,7 +51,6 @@ __all__ = [
     "resolve_binary",
 ]
 
-BINARY_SOURCE_KEY_ENV = "TAMTREE_BINARY_SOURCE_KEY"
 EXTERNAL_BINARY_MAX_BYTES_ENV = "TAMTREE_EXTERNAL_BINARY_MAX_BYTES"
 _MAX_BYTES_DEFAULT = 512 * 1024 * 1024
 
@@ -74,13 +75,6 @@ _s3_reader: S3SourceReader | None = None
 def register_s3_source_reader(reader: S3SourceReader | None) -> None:
     global _s3_reader
     _s3_reader = reader
-
-
-def binary_source_key() -> bytes | None:
-    """`TAMTREE_BINARY_SOURCE_KEY`, or None when unset. Read per call, like the
-    other worker settings a node consults."""
-    raw = os.environ.get(BINARY_SOURCE_KEY_ENV, "").strip()
-    return raw.encode() if raw else None
 
 
 def external_binary_max_bytes() -> int:

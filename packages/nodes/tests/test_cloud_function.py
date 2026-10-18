@@ -12,6 +12,7 @@ from tamtree_nodes.cloud_function import parse_reply
 from tamtree_nodes.functions import AwsLambdaProvider, HttpsFunctionProvider
 from tamtree_plugin_sdk import (
     AwsCredentials,
+    BinaryRef,
     FunctionTrustError,
     Item,
     NodeConfigurationError,
@@ -452,3 +453,92 @@ def test_the_manifest_refuses_both_combinations_at_save() -> None:
     whens = [constraint.when for constraint in CloudFunctionNode.manifest.constraints]
     assert {"batch": ["per_item"], "wait_for": ["callback", "polling"]} in whens
     assert {"mode": ["raw"], "wait_for": ["callback"]} in whens
+
+
+# -- C3: a reply's files become attachments (ADR 0010) --------------------------
+
+_SOURCE_KEY = "test-binary-source-key"
+_MP4 = {
+    "url": "https://renders.s3.amazonaws.com/jobs/1/out.mp4?X-Amz-Signature=abc",
+    "file_name": "out.mp4",
+    "size_bytes": 4200000,
+    "expires_at": "2026-10-19T12:00:00Z",
+}
+
+
+def _reply_with(binary: dict[str, object]) -> httpx.Response:
+    return httpx.Response(200, json={"items": [{"json": {"title": "Fine"}, "binary": binary}]})
+
+
+async def test_a_reply_file_becomes_a_signed_link_attachment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk import UrlSource, source_signature_valid
+
+    monkeypatch.setenv("TAMTREE_BINARY_SOURCE_KEY", _SOURCE_KEY)
+    kit = _kit(_reply_with({"mp4": _MP4}))
+    ctx = kit.context()
+    outputs = await CloudFunctionNode().execute(ctx)
+
+    (item,) = outputs["main"]
+    ref = (item.binary or {})["mp4"]
+    assert isinstance(ref.source, UrlSource)
+    assert ref.source.url == _MP4["url"]
+    assert ref.mime_type == "video/mp4"  # from the file name
+    assert ref.size_bytes == 4200000
+    assert ref.storage_key == f"ws/{ctx.workspace_id}/runs/{ctx.run_id}/binary/{ref.id}"
+    assert source_signature_valid(key=_SOURCE_KEY.encode(), workspace_id=ctx.workspace_id, ref=ref)
+    # O6: the link stays on the JSON for one minor version.
+    assert item.json_["_files"] == {"mp4": _MP4["url"]}
+    assert ctx._binaries == {}  # nothing fetched: no step has read it
+
+
+async def test_an_s3_location_with_a_files_connection_is_an_s3_attachment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk import S3Source
+
+    monkeypatch.setenv("TAMTREE_BINARY_SOURCE_KEY", _SOURCE_KEY)
+    s3 = {"bucket": "renders", "key": "jobs/1/out.mp4", "region": "ap-southeast-2"}
+    with_connection = await (
+        _kit(_reply_with({"mp4": {**_MP4, "s3": s3}})).params(files_connection="cred-9").run()
+    )
+    ref = (with_connection["main"][0].binary or {})["mp4"]
+    assert ref.source == S3Source(
+        kind="s3",
+        bucket="renders",
+        key="jobs/1/out.mp4",
+        region="ap-southeast-2",
+        credential_id="cred-9",
+    )
+
+    without = await _kit(_reply_with({"mp4": {**_MP4, "s3": s3}})).run()
+    assert (without["main"][0].binary or {})["mp4"].source.kind == "url"  # type: ignore[union-attr]
+
+
+async def test_without_a_source_key_reply_files_stay_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("TAMTREE_BINARY_SOURCE_KEY", raising=False)
+    outputs = await _kit(_reply_with({"mp4": _MP4})).run()
+    (item,) = outputs["main"]
+    assert item.binary is None
+    assert item.json_["_files"] == {"mp4": _MP4["url"]}
+
+
+async def test_fetch_right_away_reads_every_reply_file_before_the_step_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAMTREE_BINARY_SOURCE_KEY", _SOURCE_KEY)
+    kit = _kit(_reply_with({"mp4": _MP4, "srt": {**_MP4, "file_name": "out.srt"}}))
+    kit.params(fetch_files="right_away")
+    ctx = kit.context()
+    read: list[str] = []
+
+    async def get_binary(ref: BinaryRef) -> bytes:
+        read.append(ref.file_name or "")
+        return b""
+
+    monkeypatch.setattr(ctx, "get_binary", get_binary)
+    await CloudFunctionNode().execute(ctx)
+    assert sorted(read) == ["out.mp4", "out.srt"]

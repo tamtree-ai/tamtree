@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -21,18 +22,21 @@ class UrlSource(BaseModel):
 
 class S3Source(BaseModel):
     """Where an external file lives: an object in the customer's S3, read with
-    `credential_id`, a connection of the same workspace, of `credential_type`
-    (a credential is stored as fields alone, so the ref says which kind)."""
+    `credential_id`, a connection of the same workspace.
+
+    `credential_type` and `region` may be left out by code that knows only the
+    connection's id (a step param picks it): the reader then takes the kind
+    from the connection's fields and the region from its default."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["s3"]
     bucket: str
     key: str
-    region: str
+    region: str | None = None
     version_id: str | None = None
     credential_id: str
-    credential_type: Literal["aws_s3", "aws_role"]
+    credential_type: Literal["aws_s3", "aws_role"] | None = None
 
 
 ExternalSource = Annotated[UrlSource | S3Source, Field(discriminator="kind")]
@@ -55,6 +59,19 @@ class BinaryRef(BaseModel):
     storage_key: str  # "ws/{workspace_id}/binary/{id}"
     source: ExternalSource | None = None
     source_sig: str | None = None
+
+
+#: The server key that signs external sources. Unset, no source is signed and
+#: none is read: the feature fails closed.
+BINARY_SOURCE_KEY_ENV = "TAMTREE_BINARY_SOURCE_KEY"
+
+
+def binary_source_key() -> bytes | None:
+    """`TAMTREE_BINARY_SOURCE_KEY` as bytes, or None when unset. Read per call
+    and in one place, so the code that signs a source (a node) and the code
+    that checks it (the engine) cannot disagree on the key."""
+    raw = os.environ.get(BINARY_SOURCE_KEY_ENV, "").strip()
+    return raw.encode() if raw else None
 
 
 def canonical_source(source: UrlSource | S3Source) -> bytes:

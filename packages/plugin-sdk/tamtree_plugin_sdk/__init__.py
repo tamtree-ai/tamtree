@@ -127,11 +127,13 @@ from tamtree_plugin_sdk.http_client import (
 )
 from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import (
+    BINARY_SOURCE_KEY_ENV,
     BinaryRef,
     ExternalSource,
     Item,
     S3Source,
     UrlSource,
+    binary_source_key,
     canonical_source,
     source_signature,
     source_signature_valid,
@@ -203,6 +205,7 @@ from tamtree_plugin_sdk.vectorstore import (
 __version__ = CONTRACTS_VERSION
 
 __all__ = [
+    "BINARY_SOURCE_KEY_ENV",
     "CONTRACTS_VERSION",
     "DEFAULT_DISTANCE_METRIC",
     "DEFAULT_MAX_RESPONSE_BYTES",
@@ -366,6 +369,7 @@ __all__ = [
     "VectorStoreAdapter",
     "VectorStoreAdapterBase",
     "WaitMode",
+    "binary_source_key",
     "can_poll",
     "can_resume",
     "canonical_source",

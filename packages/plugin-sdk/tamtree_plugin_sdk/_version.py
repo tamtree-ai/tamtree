@@ -661,7 +661,10 @@ from typing import Final
 # canonical source) is read. `canonical_source`, `source_signature`,
 # `source_signature_valid` and `binary_source_key` (`BINARY_SOURCE_KEY_ENV`) are exported for the code that makes and checks
 # such refs. `EnvelopeBinary` gains an optional `s3` (`EnvelopeS3Location`),
-# so a function can name a lasting location beside its link. A plugin that
+# so a function can name a lasting location beside its link. `ExecutionContext`
+# gains `binary_url(ref, *, expires_s=900) -> EnvelopeBinary`, a link another
+# system can download an attachment from (the 1.15.0/2.5.0 precedent: a context
+# double adds the member to stay `isinstance`-true; `FakeExecutionContext` has it). A plugin that
 # reads bytes through `get_binary` is unaffected; one that read `storage_key`
 # from the store directly, never supported, finds nothing there until a read.
 # No field changed meaning, so `^2.0` pins load unchanged.

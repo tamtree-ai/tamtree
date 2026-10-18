@@ -44,6 +44,7 @@ __all__ = [
     "SlackPostMessageNode",
     "TelegramSendMessageNode",
     "read_s3_source",
+    "sign_s3_source",
 ]
 
 
@@ -395,7 +396,12 @@ class _S3Binding:
 
 
 async def _s3_keys(
-    credential_type: str, fields: dict[str, str], *, region: str, session_name: str
+    credential_type: str,
+    fields: dict[str, str],
+    *,
+    region: str,
+    session_name: str,
+    duration_s: int | None = None,
 ) -> AwsCredentials:
     """Keys from an S3 connection: the stored ones on `aws_s3`, an assumed
     storage-purpose session on `aws_role`."""
@@ -409,7 +415,12 @@ async def _s3_keys(
         return AwsCredentials(access_key_id=key_id, secret_access_key=secret)
     try:
         return await aws_credentials_for(
-            credential_type, fields, region=region, session_name=session_name, purpose="storage"
+            credential_type,
+            fields,
+            region=region,
+            session_name=session_name,
+            purpose="storage",
+            duration_s=duration_s,
         )
     except FunctionTrustError as error:
         raise NodeConfigurationError(f"{error} Add {error.missing}.") from error
@@ -494,6 +505,56 @@ async def read_s3_source(
         return data
 
     return await asyncio.to_thread(_read)
+
+
+#: How long a link signed with a role can last: the role's session, which the
+#: storage template caps at an hour (`MaxSessionDuration`).
+ROLE_LINK_MAX_S = 3600
+#: SigV4's own ceiling for a link signed with stored keys: seven days.
+KEYS_LINK_MAX_S = 7 * 24 * 3600
+
+
+async def sign_s3_source(
+    source: S3Source, fields: dict[str, str], *, expires_s: int, session_name: str
+) -> str:
+    """A download link for one S3 source, valid for `expires_s` (ADR 0010, C4).
+
+    With a role, the link is signed from a fresh session of at least that
+    length, never the cached one: a link stops working when the session that
+    signed it ends. Refuses a lifetime the connection cannot give rather than
+    handing out a link that dies early."""
+    if fields.get("endpoint_url"):
+        raise NodeConfigurationError(
+            f"s3://{source.bucket}/{source.key} was named through a connection with a custom "
+            "S3 endpoint, which Tamtree does not sign links for"
+        )
+    credential_type = source.credential_type or _s3_credential_kind(fields)
+    region = source.region or fields.get("region", "").strip() or "us-east-1"
+    if region not in S3_REGIONS:
+        raise NodeConfigurationError(f"{region!r} is not an AWS region")
+    ceiling = ROLE_LINK_MAX_S if credential_type == "aws_role" else KEYS_LINK_MAX_S
+    if not 0 < expires_s <= ceiling:
+        raise NodeConfigurationError(
+            f"a link from this connection can last at most {ceiling // 60} minutes"
+            + (" (an AWS role's session is an hour at most)" if ceiling == ROLE_LINK_MAX_S else "")
+        )
+    keys = await _s3_keys(
+        credential_type,
+        fields,
+        region=region,
+        session_name=session_name,
+        duration_s=expires_s if credential_type == "aws_role" else None,
+    )
+
+    def _sign() -> str:
+        client = _s3_client(keys, region, None)
+        params: dict[str, Any] = {"Bucket": source.bucket, "Key": source.key}
+        if source.version_id:
+            params["VersionId"] = source.version_id
+        url: str = client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_s)
+        return url
+
+    return await asyncio.to_thread(_sign)
 
 
 #: A `list_objects_v2` page is 1000 keys; the paginator walks pages, so this is

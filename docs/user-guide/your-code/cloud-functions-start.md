@@ -299,7 +299,7 @@ JSON object, the same shape a Code step sees:
 
 | Field | What it holds |
 |---|---|
-| `items` | The items that reached the step, each with its data under `json`. A file arrives under `binary`, as a short-lived download `url`. |
+| `items` | The items that reached the step, each with its data under `json`. A file arrives under `binary`, as a download `url` that lasts for the step's **File links last** setting (15 minutes by default). See [Files in and out](#files-in-and-out). |
 | `inputs` | The step's **Inputs** rows, with any expressions already worked out. |
 | `variables` | The flow's variables, read-only. |
 | `run` | Which run and step this is. `attempt` counts retries; `mode` is `"test"` or `"live"`. |
@@ -320,6 +320,40 @@ The function returns:
 - **`error`** fails the step on purpose:
   `{"message": "customer not found", "retryable": false}`. With
   `"retryable": true`, the step's retry setting applies.
+
+### Files in and out
+
+A file attached to an item reaches the function under that item's `binary`,
+by name:
+
+```json
+{"json": {"title": "Fine"},
+ "binary": {"mp4": {"url": "https://…", "file_name": "out.mp4",
+                    "mime_type": "video/mp4", "size_bytes": 4200000,
+                    "expires_at": "2026-10-19T12:15:00Z",
+                    "s3": {"bucket": "renders", "key": "jobs/1/out.mp4"}}}}
+```
+
+Download it from `url` before `expires_at`. When the file is in S3, `s3`
+also names its bucket and key, so a function in the same AWS account can read
+it with its own role instead. Files can be sent only when Tamtree keeps its
+files in S3; a self-hosted Tamtree that keeps them on disk refuses the step.
+
+A function returns files the same way: put them under an item's `binary`, each
+with at least a `url`. They become attachments that later steps read as
+`$binary.<name>`, for example in an S3 **Put object** step or another Cloud Function.
+Nothing is copied into Tamtree until a step reads the file. Two settings on the
+step help with links that expire:
+
+- **Files connection:** an [AWS role made for Storage](../workspace/credentials/aws-role.md#what-the-role-can-do),
+  or AWS S3 keys, that can read your bucket. A returned file that also has
+  `s3: {"bucket": …, "key": …}` is then read from there whenever a later step
+  needs it, however long after the link has expired.
+- **Fetch reply files:** *Right away* copies every returned file before the
+  step finishes, while its link still works.
+
+Returned links also stay under the item's `json._files` for now. That copy will
+be removed in a later version, so read files from `$binary`.
 
 To call a function written for something else, set **Send** to **A body I
 build**. The function then gets exactly the **Body** you write, and its reply

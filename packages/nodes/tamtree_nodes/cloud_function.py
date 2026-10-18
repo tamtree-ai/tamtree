@@ -200,6 +200,18 @@ class CloudFunctionNode:
                 ),
             },
             {
+                "name": "files_link_minutes",
+                "label": "File links last (minutes)",
+                "type": "number",
+                "default": 15,
+                "max_value": 7 * 24 * 60,
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "How long the function can download each attached file. Up to 60 "
+                    "minutes for a file read through an AWS role."
+                ),
+            },
+            {
                 "name": "fetch_files",
                 "label": "Fetch reply files",
                 "type": "options",
@@ -367,7 +379,7 @@ class CloudFunctionNode:
                 key = _idempotency_key(ctx, index, body)
             else:
                 key = _idempotency_key(ctx, index, _items_content(batch))
-                body = _envelope_body(ctx, batch, key)
+                body = await _envelope_body(ctx, batch, key)
             call = Invocation(
                 body=body,
                 idempotency_key=key,
@@ -469,7 +481,7 @@ async def _start_long_job(
             if handle is None
             else EnvelopeCallback(url=handle.url, expires_at=handle.expires_at)
         )
-        body = _envelope_body(ctx, items, key, callback=callback)
+        body = await _envelope_body(ctx, items, key, callback=callback)
     call = Invocation(
         body=body,
         idempotency_key=key,
@@ -591,27 +603,55 @@ def _raw_body(ctx: ExecutionContext, batch: list[Item]) -> bytes:
 
 
 def _items_content(batch: list[Item]) -> bytes:
-    return json.dumps([item.json_ for item in batch], sort_keys=True, default=str).encode()
+    content: list[Any] = [item.json_ for item in batch]
+    if any(item.binary for item in batch):
+        # Which files ride along is part of the call: the same JSON with a
+        # different video is a different call. Only when there are files, so
+        # an item without any keeps the key it always had.
+        content = [
+            [item.json_, {name: ref.id for name, ref in (item.binary or {}).items()}]
+            for item in batch
+        ]
+    return json.dumps(content, sort_keys=True, default=str).encode()
 
 
-def _envelope_body(
+async def _envelope_items(ctx: ExecutionContext, batch: list[Item]) -> list[EnvelopeItem]:
+    """The items as the envelope carries them: JSON, and each attachment as a
+    link the function can download (C4), never its bytes or storage key."""
+    if not any(item.binary for item in batch):
+        return [EnvelopeItem.model_validate({"json": item.json_}) for item in batch]
+    minutes = _number(ctx, "files_link_minutes", default=15)
+    if not 1 <= minutes <= 7 * 24 * 60:
+        raise NodeConfigurationError(
+            f"Cloud Function: 'File links last' is {minutes:g} minutes; it must be between 1 "
+            "minute and 7 days."
+        )
+    expires_s = int(minutes * 60)
+    out: list[EnvelopeItem] = []
+    for item in batch:
+        binary: dict[str, EnvelopeBinary] = {}
+        for name, ref in (item.binary or {}).items():
+            try:
+                binary[name] = await ctx.binary_url(ref, expires_s=expires_s)
+            except NodeConfigurationError as error:
+                raise NodeConfigurationError(f"Cloud Function: {error}") from error
+        out.append(EnvelopeItem.model_validate({"json": item.json_, "binary": binary}))
+    return out
+
+
+async def _envelope_body(
     ctx: ExecutionContext,
     batch: list[Item],
     key: str,
     *,
     callback: EnvelopeCallback | None = None,
 ) -> bytes:
-    if any(item.binary for item in batch):
-        raise NodeConfigurationError(
-            "Cloud Function: these items carry file attachments, which Cloud Function "
-            "steps do not send yet. Remove them first, or pass a link instead."
-        )
     try:
         inputs = build_inputs(ctx.param("input_data"))
     except ValueError as error:
         raise NodeConfigurationError(f"Cloud Function: {error}") from error
     request = EnvelopeRequest(
-        items=[EnvelopeItem.model_validate({"json": item.json_}) for item in batch],
+        items=await _envelope_items(ctx, batch),
         inputs=inputs,
         variables=ctx.variables(),
         run=EnvelopeRun(

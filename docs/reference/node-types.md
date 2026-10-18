@@ -411,6 +411,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
 | `body` | `json` | no | `{}` |  |
 | `files_connection` | `credential` | no | — | An AWS role made for Storage, or AWS S3 keys, that can read the files the function returns. Leave empty to download them by link. |
+| `files_link_minutes` | `number` | no | `15` | How long the function can download each attached file. Up to 60 minutes for a file read through an AWS role. |
 | `fetch_files` | `options` | no | `when_read` | With 'When a step reads them', a file is copied into Tamtree only if a later step uses it. With 'Right away', every file is copied before this step finishes, for links that expire quickly. |
 | `wait_for` | `options` | no | `result` |  |
 | `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). For a longer job, wait for a callback or poll instead. |

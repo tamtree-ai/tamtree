@@ -256,3 +256,75 @@ async def test_saving_an_external_ref_as_an_asset_reads_it_first() -> None:
     assert saved == [b"fetched", plain]
     assert read == [external]
     assert assets.list_assets() == "passed through"
+
+
+# -- C4: a link a function can download ---------------------------------------
+
+
+async def _link(ref: BinaryRef, store: Any, credential: Any = _no_credential) -> Any:
+    from tamtree_engine.external_binaries import binary_link
+
+    return await binary_link(
+        ref, workspace_id=WS, run_id=RUN, store=store, credential=credential, expires_s=900
+    )
+
+
+async def test_a_forged_source_is_never_signed_or_passed_on() -> None:
+    with pytest.raises(NodeConfigurationError, match="will not be sent on"):
+        await _link(_ref(UrlSource(kind="url", url=URL), signed=False), _store())
+
+
+async def test_a_valid_link_source_is_passed_on_and_an_expired_one_is_refused() -> None:
+    soon = datetime.now(UTC) + timedelta(minutes=5)
+    sent = await _link(_ref(UrlSource(kind="url", url=URL, expires_at=soon)), _store())
+    assert sent.url == URL and sent.expires_at == soon and sent.s3 is None
+    gone = datetime.now(UTC) - timedelta(minutes=1)
+    with pytest.raises(StepExecutionError, match="expired"):
+        await _link(_ref(UrlSource(kind="url", url=URL, expires_at=gone)), _store())
+
+
+async def test_an_s3_source_is_signed_from_its_connection_with_its_location() -> None:
+    signed: list[int] = []
+
+    async def signer(
+        source: S3Source, fields: dict[str, str], *, expires_s: int, session_name: str
+    ) -> str:
+        signed.append(expires_s)
+        return "https://renders.s3.amazonaws.com/jobs/1/out.mp4?X-Amz-Signature=new"
+
+    async def credential(credential_id: str) -> dict[str, str]:
+        return {"role_arn": "arn:aws:iam::123456789012:role/tamtree-storage-x"}
+
+    external_binaries.register_s3_source_signer(signer)
+    try:
+        sent = await _link(_ref(_S3), _store(), credential)
+    finally:
+        external_binaries.register_s3_source_signer(None)
+    assert signed == [900]
+    assert sent.url.endswith("X-Amz-Signature=new")
+    assert sent.s3 is not None and (sent.s3.bucket, sent.s3.key) == ("renders", "jobs/1/out.mp4")
+
+
+async def test_bytes_on_a_store_that_cannot_presign_are_refused() -> None:
+    # O5: an in-memory or file:// store has no link to give.
+    plain = BinaryRef(
+        id="b9", mime_type="video/mp4", size_bytes=3, storage_key=f"ws/{WS}/binary/b9"
+    )
+    store = _store()
+    await store.put_bytes(plain.storage_key, b"abc")
+    with pytest.raises(NodeConfigurationError, match="on its own disk"):
+        await _link(plain, store)
+
+
+async def test_bytes_on_an_s3_store_get_a_presigned_link() -> None:
+    plain = BinaryRef(
+        id="b9", file_name="a.mp4", mime_type="video/mp4", size_bytes=3, storage_key="k"
+    )
+
+    class _Presigning:
+        async def presign_get(self, key: str, *, expires_s: int, download_name: str) -> str:
+            return f"https://assets.example/{key}?e={expires_s}&n={download_name}"
+
+    sent = await _link(plain, _Presigning())
+    assert sent.url == "https://assets.example/k?e=900&n=a.mp4"
+    assert sent.file_name == "a.mp4" and sent.expires_at is not None

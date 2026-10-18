@@ -54,8 +54,25 @@ def clear_cache() -> None:
 
 
 async def assume_role(
-    *, role_arn: str, external_id: str, region: str, session_name: str, purpose: str = "functions"
+    *,
+    role_arn: str,
+    external_id: str,
+    region: str,
+    session_name: str,
+    purpose: str = "functions",
+    duration_s: int | None = None,
 ) -> AwsCredentials:
+    """Keys for the role, cached as the module docstring says.
+
+    `duration_s` asks for a fresh session of that length instead, never cached:
+    a presigned link dies with the session that signed it, so a link meant to
+    last an hour cannot be signed with cached keys that have three minutes
+    left. Clamped to STS's 900 s floor; the role's MaxSessionDuration is the
+    ceiling, and AWS refuses anything past it."""
+    if duration_s is not None:
+        return await asyncio.to_thread(
+            _assume, role_arn, external_id, region, session_name[:64], max(_SESSION_S, duration_s)
+        )
     key = (role_arn, external_id, region, purpose)
     now = time.monotonic()
     with _lock:
@@ -97,7 +114,11 @@ def _sts(region: str, keys: AwsCredentials | None = None) -> Any:
 
 
 def _assume_response(
-    role_arn: str, external_id: str, region: str, session_name: str
+    role_arn: str,
+    external_id: str,
+    region: str,
+    session_name: str,
+    duration_s: int = _SESSION_S,
 ) -> dict[str, Any]:
     sts = _sts(region)
     try:
@@ -106,7 +127,7 @@ def _assume_response(
                 RoleArn=role_arn,
                 RoleSessionName=session_name,
                 ExternalId=external_id,
-                DurationSeconds=_SESSION_S,
+                DurationSeconds=duration_s,
             )
         )
     except ClientError as error:
@@ -134,8 +155,16 @@ def _assume_response(
         ) from error
 
 
-def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> AwsCredentials:
-    issued = _assume_response(role_arn, external_id, region, session_name)["Credentials"]
+def _assume(
+    role_arn: str,
+    external_id: str,
+    region: str,
+    session_name: str,
+    duration_s: int = _SESSION_S,
+) -> AwsCredentials:
+    issued = _assume_response(role_arn, external_id, region, session_name, duration_s)[
+        "Credentials"
+    ]
     expires = issued.get("Expiration")
     return AwsCredentials(
         access_key_id=issued["AccessKeyId"],
@@ -159,6 +188,7 @@ async def aws_credentials_for(
     region: str,
     session_name: str,
     purpose: str = "functions",
+    duration_s: int | None = None,
 ) -> AwsCredentials:
     """Keys for one region from one connection — the node's and the server's
     single answer: an assumed role on `aws_role`, the stored keys on
@@ -178,6 +208,7 @@ async def aws_credentials_for(
             region=region,
             session_name=session_name,
             purpose=purpose,
+            duration_s=duration_s,
         )
     if credential_type == "aws_sigv4":
         key_id = fields.get("aws_access_key_id", "").strip()

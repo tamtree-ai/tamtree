@@ -914,3 +914,63 @@ async def test_the_s3_source_reader_names_its_own_cap(monkeypatch: pytest.Monkey
     with pytest.raises(NodeConfigurationError, match="TAMTREE_EXTERNAL_BINARY_MAX_BYTES"):
         await read_s3_source(_s3_source(), dict(_ROLE), max_bytes=10, session_name="s")
     assert fake.body.reads == []
+
+
+# -- C4: signing a link for an S3 source ---------------------------------------
+
+
+class _FakeSigner:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def generate_presigned_url(self, operation: str, **kwargs: object) -> str:
+        self.calls.append({"operation": operation, **kwargs})
+        return "https://renders.s3.amazonaws.com/jobs/1/out.mp4?X-Amz-Signature=x"
+
+
+async def test_a_role_link_is_signed_from_a_fresh_session_as_long_as_the_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes.connectors.launch import sign_s3_source
+
+    asked = _assumed(monkeypatch)
+    fake = _FakeSigner()
+    _capture_client(monkeypatch, fake)
+    url = await sign_s3_source(_s3_source(), dict(_ROLE), expires_s=1800, session_name="s")
+    assert url.endswith("X-Amz-Signature=x")
+    assert asked[0]["duration_s"] == 1800
+    assert fake.calls == [
+        {
+            "operation": "get_object",
+            "Params": {"Bucket": "renders", "Key": "jobs/1/out.mp4"},
+            "ExpiresIn": 1800,
+        }
+    ]
+
+
+async def test_a_role_link_longer_than_an_hour_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tamtree_nodes.connectors.launch import sign_s3_source
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    asked = _assumed(monkeypatch)
+    with pytest.raises(NodeConfigurationError, match="at most 60 minutes"):
+        await sign_s3_source(_s3_source(), dict(_ROLE), expires_s=3601, session_name="s")
+    assert asked == []
+
+
+async def test_a_keys_link_may_last_a_week_and_uses_no_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes.connectors.launch import sign_s3_source
+
+    asked = _assumed(monkeypatch)
+    fake = _FakeSigner()
+    created = _capture_client(monkeypatch, fake)
+    await sign_s3_source(
+        _s3_source(credential_type=None, region=None),
+        {"access_key_id": "AK", "secret_access_key": "SK", "region": "eu-west-1"},
+        expires_s=7 * 24 * 3600,
+        session_name="s",
+    )
+    assert asked == []
+    assert created["region_name"] == "eu-west-1"

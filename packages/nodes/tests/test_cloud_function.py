@@ -197,7 +197,7 @@ async def test_a_timeout_past_the_ceiling_is_refused() -> None:
     assert kit.requests == []
 
 
-async def test_attachments_are_refused_rather_than_dropped() -> None:
+async def test_attachments_are_sent_as_links_the_function_can_download() -> None:
     item = Item.model_validate(
         {
             "json": {},
@@ -211,9 +211,57 @@ async def test_attachments_are_refused_rather_than_dropped() -> None:
             },
         }
     )
-    kit = _kit().inputs("main", [item])
-    with pytest.raises(NodeConfigurationError, match="attachments"):
+    kit = _kit(httpx.Response(200, json=[])).inputs("main", [item]).params(files_link_minutes=30)
+    await kit.run()
+    (request,) = kit.requests
+    sent = json.loads(request.content)["items"][0]["binary"]["f"]
+    # C4: a link, never the bytes or the storage key on its own.
+    assert sent["url"] == "https://binaries.test/ws/ws_test/binary/b1?expires=1800"
+    assert sent["mime_type"] == "text/plain"
+    assert "storage_key" not in sent
+
+
+async def test_the_files_sent_are_part_of_the_calls_identity() -> None:
+    def with_file(binary_id: str) -> Item:
+        return Item.model_validate(
+            {
+                "json": {"same": True},
+                "binary": {
+                    "f": {
+                        "id": binary_id,
+                        "mime_type": "video/mp4",
+                        "size_bytes": 1,
+                        "storage_key": f"ws/ws_test/binary/{binary_id}",
+                    }
+                },
+            }
+        )
+
+    keys = []
+    for binary_id in ("b1", "b2"):
+        kit = _kit(httpx.Response(200, json=[])).inputs("main", [with_file(binary_id)])
         await kit.run()
+        keys.append(json.loads(kit.requests[0].content)["idempotency_key"])
+    assert keys[0] != keys[1]
+
+
+async def test_a_link_that_cannot_be_made_names_the_step() -> None:
+    item = Item.model_validate(
+        {
+            "json": {},
+            "binary": {"f": {"id": "b1", "mime_type": "a/b", "size_bytes": 1, "storage_key": "k"}},
+        }
+    )
+    kit = _kit().inputs("main", [item])
+    ctx = kit.context()
+
+    async def refuse(ref: BinaryRef, *, expires_s: int = 900) -> object:
+        raise NodeConfigurationError("this Tamtree keeps files on its own disk")
+
+    ctx.binary_url = refuse  # type: ignore[method-assign]
+    with pytest.raises(NodeConfigurationError, match="Cloud Function: this Tamtree keeps files"):
+        await CloudFunctionNode().execute(ctx)
+    assert kit.requests == []
 
 
 # -- parse_reply ---------------------------------------------------------------

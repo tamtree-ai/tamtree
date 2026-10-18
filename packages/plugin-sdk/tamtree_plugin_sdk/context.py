@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol, ru
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetStore
-from tamtree_plugin_sdk.functions import FunctionProvider
+from tamtree_plugin_sdk.functions import EnvelopeBinary, FunctionProvider
 from tamtree_plugin_sdk.indexing import Indexer
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
@@ -59,6 +59,14 @@ class ExecutionContext(Protocol):
     ) -> BinaryRef: ...
 
     async def get_binary(self, ref: BinaryRef) -> bytes: ...
+
+    # 2.6.0 (ADR 0010): a link another system can download `ref` from for
+    # `expires_s`, as the envelope carries it. An S3 source is signed from its
+    # own connection (and its `s3` location rides along); a link source is
+    # passed on while it is valid; bytes Tamtree holds are presigned from the
+    # object store. Raises `NodeConfigurationError` where no link can be made:
+    # an unsigned source, an expired link, a store on local disk.
+    async def binary_url(self, ref: BinaryRef, *, expires_s: int = 900) -> EnvelopeBinary: ...
 
     @property
     def assets(self) -> AssetStore: ...

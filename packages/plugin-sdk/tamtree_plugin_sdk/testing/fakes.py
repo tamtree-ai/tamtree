@@ -14,7 +14,13 @@ import httpx
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_plugin_sdk.credential_setup import SetupContext
 from tamtree_plugin_sdk.extensions import SourceDocument
-from tamtree_plugin_sdk.functions import AwsCredentials, FunctionProvider, IdentityUnavailable
+from tamtree_plugin_sdk.functions import (
+    AwsCredentials,
+    EnvelopeBinary,
+    EnvelopeS3Location,
+    FunctionProvider,
+    IdentityUnavailable,
+)
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
@@ -530,6 +536,37 @@ class FakeExecutionContext:
 
     async def get_binary(self, ref: BinaryRef) -> bytes:
         return self._binaries[ref.storage_key]
+
+    async def binary_url(self, ref: BinaryRef, *, expires_s: int = 900) -> EnvelopeBinary:
+        """A stand-in link: `https://binaries.test/<storage_key>`, or a link
+        source's own URL. No signing and no store; enough for a node that
+        hands attachments on to see what it sent."""
+        from datetime import UTC, datetime, timedelta
+
+        from tamtree_plugin_sdk.items import S3Source, UrlSource
+
+        expires_at = datetime.now(UTC) + timedelta(seconds=expires_s)
+        base = EnvelopeBinary(
+            url=f"https://binaries.test/{ref.storage_key}?expires={expires_s}",
+            expires_at=expires_at,
+            file_name=ref.file_name,
+            mime_type=ref.mime_type,
+            size_bytes=ref.size_bytes or None,
+        )
+        if isinstance(ref.source, UrlSource):
+            return base.model_copy(
+                update={"url": ref.source.url, "expires_at": ref.source.expires_at}
+            )
+        if isinstance(ref.source, S3Source):
+            location = EnvelopeS3Location(
+                bucket=ref.source.bucket,
+                key=ref.source.key,
+                region=ref.source.region,
+                version_id=ref.source.version_id,
+            )
+            url = f"https://{ref.source.bucket}.s3.test/{ref.source.key}?expires={expires_s}"
+            return base.model_copy(update={"url": url, "s3": location})
+        return base
 
     def report_usage(
         self,

@@ -124,6 +124,13 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   that expire quickly. `json._files` still carries the links for one more
   minor version, then goes.
 
+- **Cloud Function steps send attachments.** An item's files reach the
+  function under `binary`, each as a download `url` that lasts for *File links
+  last* (default 15 minutes; up to 60 for a file read through an AWS role),
+  plus its `s3` location when it has one. They used to refuse the step. A
+  Tamtree that keeps its files on disk (`file://`) still refuses, because a
+  function can't download from it. Plugin SDK: `ExecutionContext.binary_url`.
+
 - **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
   connection has a new purpose, *Storage (S3 buckets)*, with its own template,
   `tamtree-storage-role.yaml`. It grants read, or read-write, on up to five

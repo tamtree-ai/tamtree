@@ -39,6 +39,7 @@ from tamtree_kernel.tools import accepts_binary_store
 from tamtree_plugin_sdk import (
     AssetStore,
     BinaryRef,
+    EnvelopeBinary,
     Item,
     NodeConfigurationError,
     NodeManifest,
@@ -80,7 +81,7 @@ from tamtree_engine.assets import (
 )
 from tamtree_engine.digest import DigestHandle, DigestSignaller
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
-from tamtree_engine.external_binaries import materialize_binary, resolve_binary
+from tamtree_engine.external_binaries import binary_link, materialize_binary, resolve_binary
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
@@ -3884,6 +3885,16 @@ class _NodeExecutionContext:
             store=self._store,
             http=self.http,
             credential=self._credential_by_id,
+        )
+
+    async def binary_url(self, ref: BinaryRef, *, expires_s: int = 900) -> EnvelopeBinary:
+        return await binary_link(
+            ref,
+            workspace_id=self.workspace_id,
+            run_id=self.run_id,
+            store=self._store,
+            credential=self._credential_by_id,
+            expires_s=expires_s,
         )
 
     async def _credential_by_id(self, credential_id: str) -> dict[str, str]:

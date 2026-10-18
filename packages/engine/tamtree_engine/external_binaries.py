@@ -21,13 +21,15 @@ is refused, never read some other way.
 
 import os
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import httpx
 from tamtree_plugin_sdk import (
     BINARY_SOURCE_KEY_ENV,
     BinaryRef,
+    EnvelopeBinary,
+    EnvelopeS3Location,
     NodeConfigurationError,
     S3Source,
     StepExecutionError,
@@ -44,10 +46,13 @@ __all__ = [
     "BINARY_SOURCE_KEY_ENV",
     "EXTERNAL_BINARY_MAX_BYTES_ENV",
     "S3SourceReader",
+    "S3SourceSigner",
+    "binary_link",
     "binary_source_key",
     "external_binary_max_bytes",
     "materialize_binary",
     "register_s3_source_reader",
+    "register_s3_source_signer",
     "resolve_binary",
 ]
 
@@ -75,6 +80,28 @@ _s3_reader: S3SourceReader | None = None
 def register_s3_source_reader(reader: S3SourceReader | None) -> None:
     global _s3_reader
     _s3_reader = reader
+
+
+class S3SourceSigner(Protocol):
+    """Signs a download link for one S3 source with its connection's fields,
+    valid for `expires_s`. Registered by the worker beside the reader."""
+
+    async def __call__(
+        self,
+        source: S3Source,
+        fields: dict[str, str],
+        *,
+        expires_s: int,
+        session_name: str,
+    ) -> str: ...
+
+
+_s3_signer: S3SourceSigner | None = None
+
+
+def register_s3_source_signer(signer: S3SourceSigner | None) -> None:
+    global _s3_signer
+    _s3_signer = signer
 
 
 def external_binary_max_bytes() -> int:
@@ -247,3 +274,91 @@ async def _fetch_s3(
             "connection it was read with no longer exists in this workspace"
         ) from error
     return await _s3_reader(source, fields, max_bytes=cap, session_name=f"tamtree-{run_id}")
+
+
+async def binary_link(
+    ref: BinaryRef,
+    *,
+    workspace_id: str,
+    run_id: str,
+    store: ObjectStore,
+    credential: Callable[[str], Awaitable[dict[str, str]]],
+    expires_s: int,
+) -> EnvelopeBinary:
+    """`ctx.binary_url`: a link another system can download `ref` from (C4).
+
+    The same boundary as a read: a `source` is used only with a valid
+    signature, so Tamtree never signs a link for an object an item named on
+    its own. Bytes Tamtree holds are presigned from the object store, which
+    only an S3-compatible store can do (O5: a `file://` store is refused)."""
+    described = EnvelopeBinary(
+        url="",
+        file_name=ref.file_name,
+        mime_type=ref.mime_type,
+        size_bytes=ref.size_bytes or None,
+    )
+    if ref.source is not None:
+        key = binary_source_key()
+        if key is None or not source_signature_valid(key=key, workspace_id=workspace_id, ref=ref):
+            raise NodeConfigurationError(
+                f"attachment {_name(ref)} points outside Tamtree, but Tamtree did not make it, "
+                "so it will not be sent on"
+            )
+        if isinstance(ref.source, UrlSource):
+            expires_at = ref.source.expires_at
+            if expires_at is not None:
+                aware = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=UTC)
+                if aware <= datetime.now(UTC):
+                    raise StepExecutionError(_expired(ref, aware))
+            return described.model_copy(
+                update={"url": ref.source.url, "expires_at": ref.source.expires_at}
+            )
+        return await _sign_s3(ref, ref.source, described, credential, expires_s, run_id)
+    url = await store.presign_get(
+        ref.storage_key, expires_s=expires_s, download_name=ref.file_name or ref.id
+    )
+    if url is None:
+        raise NodeConfigurationError(
+            f"attachment {_name(ref)} cannot be sent to a function: this Tamtree keeps files "
+            "on its own disk, which a function cannot download from. Its operator can move "
+            "the object store to S3"
+        )
+    return described.model_copy(
+        update={"url": url, "expires_at": datetime.now(UTC) + timedelta(seconds=expires_s)}
+    )
+
+
+async def _sign_s3(
+    ref: BinaryRef,
+    source: S3Source,
+    described: EnvelopeBinary,
+    credential: Callable[[str], Awaitable[dict[str, str]]],
+    expires_s: int,
+    run_id: str,
+) -> EnvelopeBinary:
+    if _s3_signer is None:
+        raise NodeConfigurationError(
+            f"attachment {_name(ref)} is in S3, and this worker cannot sign links for it"
+        )
+    try:
+        fields = await credential(source.credential_id)
+    except KeyError as error:
+        raise NodeConfigurationError(
+            f"attachment {_name(ref)} is in s3://{source.bucket}/{source.key}, but the "
+            "connection it was read with no longer exists in this workspace"
+        ) from error
+    url = await _s3_signer(source, fields, expires_s=expires_s, session_name=f"tamtree-{run_id}")
+    return described.model_copy(
+        update={
+            "url": url,
+            "expires_at": datetime.now(UTC) + timedelta(seconds=expires_s),
+            # The lasting location rides beside the link, so a function in the
+            # same account can read it with its own role.
+            "s3": EnvelopeS3Location(
+                bucket=source.bucket,
+                key=source.key,
+                region=source.region,
+                version_id=source.version_id,
+            ),
+        }
+    )

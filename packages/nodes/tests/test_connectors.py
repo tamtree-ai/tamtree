@@ -338,6 +338,7 @@ async def test_s3_get_object_on_a_role_signs_with_assumed_keys(
             "region": "ap-southeast-2",
             "session_name": asked[0]["session_name"],
             "purpose": "storage",
+            "duration_s": None,  # a read uses the cached session
         }
     ]
     assert created["aws_access_key_id"] == "ASIA"

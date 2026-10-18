@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import os
 from email.message import EmailMessage
 from typing import Any, ClassVar
@@ -38,6 +39,7 @@ __all__ = [
     "GoogleSheetsAppendNode",
     "NotionCreatePageNode",
     "PostgresQueryNode",
+    "S3CreateSignedUrlNode",
     "S3GetObjectNode",
     "S3ListObjectsNode",
     "S3PutObjectNode",
@@ -381,6 +383,10 @@ class _S3Binding:
                 )
             return cls(credential_type, fields, None)
         return cls(credential_type, fields, await _s3_endpoint(ctx, fields))
+
+    @property
+    def fields(self) -> dict[str, str]:
+        return self._fields
 
     def region(self, asked: Any) -> str:
         """The step's `region` param, else the connection's, else us-east-1."""
@@ -850,6 +856,187 @@ class S3ListObjectsNode(ProgrammaticNode):
                     )
                 )
         return {"main": outputs}
+
+
+class S3CreateSignedUrlNode(ProgrammaticNode):
+    """B1: a link that downloads, or uploads, one object without a connection.
+
+    **A link is a capability (B2).** Whoever holds it can use it until it
+    expires, so this node never logs it. It is in the step's output, where
+    workspace members can already reach the bucket through the node itself
+    (O4). With an AWS role the link dies with the session that signed it, so
+    the session is fresh and exactly as long as the link, never the cached one;
+    that caps a role's link at an hour, the storage role's MaxSessionDuration."""
+
+    name: ClassVar[str] = "tamtree.s3_create_signed_url"
+    manifest: ClassVar = connector_manifest(
+        name="tamtree.s3_create_signed_url",
+        outputs=[
+            {
+                "name": "main",
+                "output_schema": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "method": {"type": "string", "examples": ["GET", "PUT"]},
+                        "expires_at": {"type": "string"},
+                        "bucket": {"type": "string"},
+                        "key": {"type": "string"},
+                    },
+                    "required": ["url", "method", "expires_at", "bucket", "key"],
+                },
+            }
+        ],
+        display_name="S3 — Create signed URL",
+        description=(
+            "Make a time-limited link that downloads or uploads one S3 object, for a "
+            "service that cannot use your connection. Connect with AWS S3 keys, or with "
+            "an AWS role made for Storage."
+        ),
+        credentials=[{"type": t, "required": False} for t in _S3_CREDENTIALS],
+        params=[
+            {
+                "name": "binary_property",
+                "label": "Sign file from attachment",
+                "type": "string",
+                "description": (
+                    "Sign an attachment that is in S3 (such as a Cloud Function's reply "
+                    "file) instead of typing its bucket and key. Download only."
+                ),
+            },
+            {"name": "bucket", "label": "Bucket", "type": "string"},
+            {"name": "key", "label": "Object key", "type": "string"},
+            _S3_REGION_PARAM,
+            {
+                "name": "allow",
+                "label": "Allow",
+                "type": "options",
+                "default": "download",
+                "options": [
+                    {"value": "download", "label": "Download"},
+                    {"value": "upload", "label": "Upload"},
+                ],
+            },
+            {
+                "name": "valid_for",
+                "label": "Valid for (minutes)",
+                "type": "number",
+                "default": 15,
+                "description": (
+                    "At least 1. Up to 60 minutes with a role connection, 7 days with access keys."
+                ),
+            },
+            {
+                "name": "content_type",
+                "label": "Content type",
+                "type": "string",
+                "description": "Optional. The upload must then send this Content-Type.",
+                "display_options": {"show": {"allow": ["upload"]}},
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        outputs: list[Item] = []
+        conn: _S3Binding | None = None
+        for item in ctx.input_items() or [Item()]:
+            valid_for = ctx.param("valid_for", item=item)
+            try:
+                minutes = float(15 if valid_for in (None, "") else valid_for)
+            except (TypeError, ValueError) as error:
+                raise ValueError("'Valid for' must be a number of minutes") from error
+            if minutes < 1:
+                raise ValueError("'Valid for' must be at least 1 minute")
+            expires_s = int(minutes * 60)
+            allow = str(ctx.param("allow", item=item) or "download")
+            if allow not in ("download", "upload"):
+                raise ValueError(f"unsupported 'Allow' {allow!r}")
+            prop = str(ctx.param("binary_property", item=item) or "").strip()
+            if prop:
+                outputs.append(await _sign_attachment(ctx, item, prop, allow, expires_s))
+                continue
+            bucket = str(ctx.param("bucket", item=item) or "").strip()
+            key = str(ctx.param("key", item=item) or "").strip()
+            if not bucket or not key:
+                raise ValueError("set 'Bucket' and 'Object key', or 'Sign file from attachment'")
+            if conn is None:
+                conn = await _S3Binding.bind(ctx)
+            region = conn.region(ctx.param("region", item=item))
+            ceiling = ROLE_LINK_MAX_S if conn.credential_type == "aws_role" else KEYS_LINK_MAX_S
+            if expires_s > ceiling:
+                raise NodeConfigurationError(
+                    f"'Valid for' is {minutes:g} minutes; a link from this connection can "
+                    f"last at most {ceiling // 60} minutes"
+                    + (
+                        " (an AWS role's session is an hour at most)"
+                        if ceiling == ROLE_LINK_MAX_S
+                        else ""
+                    )
+                )
+            keys = await _s3_keys(
+                conn.credential_type,
+                conn.fields,
+                region=region,
+                session_name=f"tamtree-{ctx.run_id}",
+                duration_s=expires_s if conn.credential_type == "aws_role" else None,
+            )
+            content_type = str(ctx.param("content_type", item=item) or "").strip()
+
+            def _sign(
+                bucket_name: str = bucket,
+                object_key: str = key,
+                signing: AwsCredentials = keys,
+                region_name: str = region,
+                operation: str = "put_object" if allow == "upload" else "get_object",
+                ctype: str = content_type,
+                lifetime: int = expires_s,
+                endpoint_url: str | None = conn.endpoint_url,
+            ) -> str:
+                client = _s3_client(signing, region_name, endpoint_url)
+                params: dict[str, Any] = {"Bucket": bucket_name, "Key": object_key}
+                if operation == "put_object" and ctype:
+                    params["ContentType"] = ctype
+                url: str = client.generate_presigned_url(
+                    operation, Params=params, ExpiresIn=lifetime
+                )
+                return url
+
+            url = await asyncio.to_thread(_sign)
+            outputs.append(
+                _signed_item(url, "PUT" if allow == "upload" else "GET", expires_s, bucket, key)
+            )
+        return {"main": outputs}
+
+
+def _signed_item(url: str, method: str, expires_s: int, bucket: str, key: str) -> Item:
+    expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=expires_s)
+    return Item.model_validate(
+        {
+            "json": {
+                "url": url,
+                "method": method,
+                "expires_at": expires_at.isoformat(),
+                "bucket": bucket,
+                "key": key,
+            }
+        }
+    )
+
+
+async def _sign_attachment(
+    ctx: ExecutionContext, item: Item, prop: str, allow: str, expires_s: int
+) -> Item:
+    """An attachment already in S3, signed from the connection it was read
+    with (`ctx.binary_url` checks it is one Tamtree made)."""
+    if allow != "download":
+        raise ValueError("'Sign file from attachment' makes download links only")
+    ref = (item.binary or {}).get(prop)
+    if ref is None:
+        raise ValueError(f"no binary attachment {prop!r} on the input item")
+    if not isinstance(ref.source, S3Source):
+        raise ValueError(f"attachment {prop!r} is not in S3; set 'Bucket' and 'Object key' instead")
+    link = await ctx.binary_url(ref, expires_s=expires_s)
+    return _signed_item(link.url, "GET", expires_s, ref.source.bucket, ref.source.key)
 
 
 class PostgresQueryNode(ProgrammaticNode):

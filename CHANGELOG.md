@@ -131,6 +131,14 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   Tamtree that keeps its files on disk (`file://`) still refuses, because a
   function can't download from it. Plugin SDK: `ExecutionContext.binary_url`.
 
+- **New step: *S3 — Create signed URL*.** It makes a time-limited link that
+  downloads, or uploads, one S3 object, for a service that can't use your
+  connection. Give it a bucket and key, or an attachment that is already in
+  S3. Links last 1 minute to 60 minutes with an AWS role (signed from a
+  session exactly as long as the link), or up to 7 days with access keys.
+  Tamtree never logs the link. It shows in the step's output, so treat it as
+  a password while it's valid.
+
 - **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
   connection has a new purpose, *Storage (S3 buckets)*, with its own template,
   `tamtree-storage-role.yaml`. It grants read, or read-write, on up to five

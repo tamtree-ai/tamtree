@@ -100,6 +100,7 @@ NODE_TYPE_INTEGRATION: dict[str, TemplateIntegration] = {
     "tamtree.s3_put_object": "s3",
     "tamtree.s3_get_object": "s3",
     "tamtree.s3_list_objects": "s3",
+    "tamtree.s3_create_signed_url": "s3",
     "tamtree.http_request": "http",
     "tamtree.respond_to_webhook": "webhook",
     "tamtree.webhook_trigger": "webhook",

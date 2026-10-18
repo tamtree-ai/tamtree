@@ -5,12 +5,12 @@
 
 Every node type a stock Tamtree instance ships with, generated from each type's `NodeManifest`. The editor builds its palette and settings panels from the same manifests, so they always match this list. Plugins you install add more types in the app; they are not listed here.
 
-**56 node types** in 9 palette categories.
+**57 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
-| Connectors | 12 |
+| Connectors | 13 |
 | Data | 6 |
 | Files & media | 4 |
 | Flow | 9 |
@@ -186,6 +186,22 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `query` | `string` | yes | — |  |
+
+### `tamtree.s3_create_signed_url`
+
+**S3 — Create signed URL** — Make a time-limited link that downloads or uploads one S3 object, for a service that cannot use your connection. Connect with AWS S3 keys, or with an AWS role made for Storage.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3` (optional), `aws_role` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `binary_property` | `string` | no | — | Sign an attachment that is in S3 (such as a Cloud Function's reply file) instead of typing its bucket and key. Download only. |
+| `bucket` | `string` | no | — |  |
+| `key` | `string` | no | — |  |
+| `region` | `string` | no | — | The bucket's AWS region. Leave empty to use the connection's region. |
+| `allow` | `options` | no | `download` |  |
+| `valid_for` | `number` | no | `15` | At least 1. Up to 60 minutes with a role connection, 7 days with access keys. |
+| `content_type` | `string` | no | — | Optional. The upload must then send this Content-Type. |
 
 ### `tamtree.s3_get_object`
 

@@ -975,3 +975,89 @@ async def test_a_keys_link_may_last_a_week_and_uses_no_session(
     )
     assert asked == []
     assert created["region_name"] == "eu-west-1"
+
+
+# -- B1/B2: S3 — Create signed URL ----------------------------------------------
+
+
+async def test_a_download_link_is_signed_with_a_fresh_role_session(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from tamtree_nodes.connectors.launch import S3CreateSignedUrlNode
+
+    asked = _assumed(monkeypatch)
+    fake = _FakeSigner()
+    _capture_client(monkeypatch, fake)
+    outputs = await (
+        NodeTestKit(S3CreateSignedUrlNode())
+        .params(bucket="renders", key="jobs/1/out.mp4", valid_for=14)
+        .credentials({"aws_role": dict(_ROLE)})
+        .run()
+    )
+    out = outputs["main"][0].json_
+    assert out["method"] == "GET" and out["bucket"] == "renders"
+    assert out["url"].endswith("X-Amz-Signature=x")
+    # 14 minutes of link from a 14-minute session, never the cached one.
+    assert asked[0]["duration_s"] == 14 * 60
+    assert fake.calls[0]["ExpiresIn"] == 14 * 60
+    assert_matches_declaration(S3CreateSignedUrlNode, outputs)
+    # B2: a link is a capability; it never reaches a log.
+    assert "X-Amz-Signature" not in caplog.text
+
+
+async def test_an_upload_link_signs_put_with_the_content_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes.connectors.launch import S3CreateSignedUrlNode
+
+    _assumed(monkeypatch)
+    fake = _FakeSigner()
+    _capture_client(monkeypatch, fake)
+    outputs = await (
+        NodeTestKit(S3CreateSignedUrlNode())
+        .params(bucket="b", key="in/x.mp4", allow="upload", content_type="video/mp4")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+        .run()
+    )
+    assert outputs["main"][0].json_["method"] == "PUT"
+    assert fake.calls[0]["operation"] == "put_object"
+    assert fake.calls[0]["Params"] == {"Bucket": "b", "Key": "in/x.mp4", "ContentType": "video/mp4"}
+
+
+async def test_a_role_refuses_a_link_longer_than_an_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tamtree_nodes.connectors.launch import S3CreateSignedUrlNode
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    asked = _assumed(monkeypatch)
+    kit = (
+        NodeTestKit(S3CreateSignedUrlNode())
+        .params(bucket="b", key="k", valid_for=61)
+        .credentials({"aws_role": dict(_ROLE)})
+    )
+    with pytest.raises(NodeConfigurationError, match="at most 60 minutes"):
+        await kit.run()
+    assert asked == []
+
+
+async def test_an_s3_attachment_is_signed_from_its_own_connection() -> None:
+    from tamtree_nodes.connectors.launch import S3CreateSignedUrlNode
+
+    ref = BinaryRef(
+        id="b1",
+        file_name="out.mp4",
+        mime_type="video/mp4",
+        size_bytes=1,
+        storage_key="ws/ws_test/runs/r/binary/b1",
+        source=_s3_source(),
+        source_sig="sig",
+    )
+    item = Item.model_validate({"json": {}, "binary": {"mp4": ref}})
+    outputs = await (
+        NodeTestKit(S3CreateSignedUrlNode())
+        .inputs("main", [item])
+        .params(binary_property="mp4", valid_for=10)
+        .run()
+    )
+    out = outputs["main"][0].json_
+    assert out["url"] == "https://renders.s3.test/jobs/1/out.mp4?expires=600"
+    assert (out["bucket"], out["key"]) == ("renders", "jobs/1/out.mp4")

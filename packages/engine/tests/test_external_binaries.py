@@ -328,3 +328,32 @@ async def test_bytes_on_an_s3_store_get_a_presigned_link() -> None:
     sent = await _link(plain, _Presigning())
     assert sent.url == "https://assets.example/k?e=900&n=a.mp4"
     assert sent.file_name == "a.mp4" and sent.expires_at is not None
+
+
+# -- C6: a copy made on read is the run's scratch, swept and erased with it ----
+
+
+async def test_a_copy_made_on_read_is_reclaimed_with_the_run_and_the_source_is_untouched() -> None:
+    from tamtree_engine.stores import gc_orphan_objects
+
+    inner = InMemoryObjectStore()
+    store = WorkspaceObjectStore(inner, WS)
+    http = _Http(httpx.Response(200, content=b"mp4data"))
+    await _resolve(_ref(UrlSource(kind="url", url=URL)), store, http)
+
+    copy = run_scratch_key(WS, RUN, "b1")
+    # Under the run's folder: the prefix privacy erase deletes for the run.
+    assert copy.startswith(f"ws/{WS}/runs/{RUN}/")
+    now = datetime.now(UTC)
+    inner.set_mtime(copy, now - timedelta(days=90))
+
+    async def finished(workspace_id: str, run_ids: Any, before: Any) -> set[str]:
+        return set(run_ids) & {RUN}
+
+    counts = await gc_orphan_objects(
+        inner, now=now, ttl=timedelta(days=30), finished_run_ids=finished
+    )
+    assert counts.run_binaries == 1
+    assert await inner.get_bytes(copy) is None
+    # Tamtree only ever GETs the source; it never writes or deletes it.
+    assert [request.method for request in http.requests] == ["GET"]

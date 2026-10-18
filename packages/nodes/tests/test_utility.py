@@ -178,6 +178,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.s3_put_object",
         "tamtree.s3_get_object",
         "tamtree.s3_list_objects",
+        "tamtree.s3_create_signed_url",
         "tamtree.postgres_query",
         "tamtree.save_asset",
         "tamtree.load_asset",

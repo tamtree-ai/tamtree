@@ -145,6 +145,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.s3_put_object': HardDrive,
   'tamtree.s3_get_object': HardDrive,
   'tamtree.s3_list_objects': HardDrive,
+  'tamtree.s3_create_signed_url': HardDrive,
   // Files & media
   'tamtree.media': Film,
   'tamtree.save_asset': Save,
@@ -178,6 +179,7 @@ const BRAND_ICON_TYPE: Record<string, BrandSlug> = {
   'tamtree.s3_put_object': 'aws',
   'tamtree.s3_get_object': 'aws',
   'tamtree.s3_list_objects': 'aws',
+  'tamtree.s3_create_signed_url': 'aws',
 };
 
 /** Category → lucide icon, for a node type this module has never heard of.

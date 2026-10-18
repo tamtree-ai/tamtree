@@ -443,6 +443,90 @@ async def test_an_s3_refusal_is_a_step_error_naming_the_object(
     )
 
 
+class _SizedBody(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.reads: list[int | None] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.reads.append(size)
+        return super().read(size)
+
+
+class _SizedDownloader:
+    def __init__(self, data: bytes, *, stated: int | None) -> None:
+        self.body = _SizedBody(data)
+        self.stated = stated
+
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        response: dict[str, object] = {"Body": self.body}
+        if self.stated is not None:
+            response["ContentLength"] = self.stated
+        return response
+
+
+async def test_an_object_over_the_cap_fails_before_its_body_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    monkeypatch.setenv("TAMTREE_S3_GET_MAX_BYTES", "10")
+    fake = _SizedDownloader(b"x" * 11, stated=11)
+    _capture_client(monkeypatch, fake)
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="big.mp4")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    ctx = kit.context()
+    with pytest.raises(NodeConfigurationError) as caught:
+        await S3GetObjectNode().execute(ctx)
+    assert "s3://b/big.mp4 is 11 bytes" in str(caught.value)
+    assert "TAMTREE_S3_GET_MAX_BYTES" in str(caught.value)
+    assert fake.body.reads == []
+    assert ctx._binaries == {}
+
+
+async def test_an_object_with_no_stated_size_is_bounded_while_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    monkeypatch.setenv("TAMTREE_S3_GET_MAX_BYTES", "10")
+    fake = _SizedDownloader(b"x" * 50, stated=None)
+    _capture_client(monkeypatch, fake)
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    with pytest.raises(NodeConfigurationError, match="over the S3 Get limit"):
+        await kit.run()
+    assert fake.body.reads == [11]
+
+
+async def test_an_object_at_the_cap_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAMTREE_S3_GET_MAX_BYTES", "10")
+    _capture_client(monkeypatch, _SizedDownloader(b"x" * 10, stated=10))
+    outputs = await (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+        .run()
+    )
+    assert outputs["main"][0].json_["size_bytes"] == 10
+
+
+@pytest.mark.parametrize("raw", ["", "lots", "0", "-5"])
+def test_an_unusable_cap_setting_keeps_the_default(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    from tamtree_nodes.connectors.launch import s3_get_max_bytes
+
+    monkeypatch.setenv("TAMTREE_S3_GET_MAX_BYTES", raw)
+    assert s3_get_max_bytes() == 512 * 1024 * 1024
+
+
 def test_the_s3_nodes_take_either_connection() -> None:
     for node in (S3GetObjectNode, S3PutObjectNode, S3ListObjectsNode):
         declared = {(c.type, c.required) for c in node.manifest.credentials}

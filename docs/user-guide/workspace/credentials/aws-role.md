@@ -67,6 +67,7 @@ The connection's page shows its setup as three numbered steps. In the first,
 | *Lambda functions* | Call the Lambda functions a Cloud Function step may call |
 | *Bedrock models* | Call Bedrock models, and nothing else |
 | *Both* | Both of the above, as one new role with its own stack. |
+| *Storage (S3 buckets)* | Read, and optionally write, objects in buckets you name, for the S3 steps. Use a separate connection for Lambda or Bedrock. |
 
 Coming from the model form, *Bedrock models* is already chosen. Tamtree saves
 the choice with the connection as soon as you pick one, so the page shows the
@@ -93,6 +94,7 @@ choice:
 | *Lambda functions* | `tamtree-lambda-role.yaml` |
 | *Bedrock models* | `tamtree-bedrock-role.yaml` |
 | *Both* | `tamtree-lambda-bedrock-role.yaml` |
+| *Storage (S3 buckets)* | `tamtree-storage-role.yaml` |
 
 The command ends with `--region` and `--profile`. The
 region is the connection's **Default region**; if you left it empty, the command
@@ -134,6 +136,23 @@ the region only decides where the stack lives.
       --region <region> --profile <profile>
     ```
 
+=== "Storage (S3 buckets)"
+
+    ```sh
+    aws cloudformation deploy --stack-name tamtree-storage-1a2b3c4d \
+      --template-file tamtree-storage-role.yaml --capabilities CAPABILITY_NAMED_IAM \
+      --parameter-overrides TamtreePrincipalArn=<shown on the page> \
+        ExternalId=<shown on the page> RoleName=tamtree-storage-1a2b3c4d \
+        'BucketNames=<bucket names>' 'Access=read' \
+      --region <region> --profile <profile>
+    ```
+
+    Replace `<bucket names>` with up to five bucket names, separated by commas
+    with no spaces, such as `'BucketNames=renders,exports'`. If you list the
+    buckets on the connection first (step 2's **S3 buckets** field), the
+    command already has them. With **Launch in AWS**, type them into the
+    stack's *BucketNames* parameter.
+
 Keep the quotes around `'BedrockModels=*'`, so your shell does not treat the
 `*` as a file pattern.
 
@@ -152,6 +171,7 @@ characters of the External ID:
 | *Lambda functions* | `tamtree-functions-1a2b3c4d` |
 | *Bedrock models* | `tamtree-bedrock-1a2b3c4d` |
 | *Both* | `tamtree-functions-bedrock-1a2b3c4d` |
+| *Storage (S3 buckets)* | `tamtree-storage-1a2b3c4d` |
 
 Each connection gets its own, because each role trusts a different External
 ID.
@@ -195,6 +215,28 @@ example `'BedrockModels=anthropic.*'`. It narrows the foundation models the
 role may call. Keep the region open: an inference profile may serve a call from
 any region in its geography.
 
+For *Storage (S3 buckets)*, the stack's parameters decide what the role can do:
+
+| Parameter | Default | What it does |
+|---|---|---|
+| `BucketNames` | none, required | Up to five buckets, separated by commas with no spaces. |
+| `KeyPrefix` | empty | Only keys that start with this, such as `jobs/`. Empty means every key. |
+| `Access` | `read` | `read` lets S3 steps download and list. `read-write` lets the S3 **Put object** step upload too. |
+| `KmsKeyArn` | empty | The customer-managed KMS key the buckets encrypt with, if any. |
+
+| Permission | On | Used for |
+|---|---|---|
+| `s3:GetObject`, `s3:GetObjectVersion` | Keys under `KeyPrefix` in each bucket | The S3 **Get object** step |
+| `s3:PutObject` | The same keys, only with `Access=read-write` | The S3 **Put object** step |
+| `s3:ListBucket` | Each bucket, for names under `KeyPrefix` only | The S3 **List objects** step |
+| `s3:GetBucketLocation` | Each bucket | The connection's **Test** |
+| `kms:Decrypt`, `kms:GenerateDataKey` | `KmsKeyArn`, only when set | Encrypted buckets |
+
+A key outside `KeyPrefix`, or a bucket that isn't listed, fails the step with
+*S3 refused GetObject on s3://…: AccessDenied*. To change the buckets, the
+prefix or the access, deploy the stack again with new values. The role keeps
+its name and ARN.
+
 ## 3. Paste the role ARN and test
 
 The page's step **2 · Connect the role** asks for the **Role ARN**, and opens with *Where
@@ -217,6 +259,10 @@ to find the Role ARN*:
   role. Its ARN is at the top of the summary. The role must trust Tamtree's
   principal with this connection's External ID, from the page's step 1.
 
+For a storage role, also fill in **S3 buckets (storage roles only)** with the
+buckets you passed as `BucketNames`, separated by commas. **Test** checks each
+one. Leave it empty for any other kind of role.
+
 Paste it into **Role ARN** and click **Save changes**. The page stays where it
 is, and step 2 is marked *Done*. From then on the page shows what is saved: the
 region as itself, and the Role ARN masked, as dots and its last four
@@ -227,6 +273,9 @@ In **3 · Test the connection**, click **Test connection**. A passing test names
 the role session it reached:
 
 > connected as arn:aws:sts::123456789012:assumed-role/tamtree-functions-1a2b3c4d/tamtree-connection-test — the role requires this connection's External ID <!-- docs-lint: quote -->
+
+For a storage role, the result goes on to name the buckets it reached:
+*…the role reaches renders, exports*.
 
 Check that the account and role are the ones you meant. The test checks two
 things: that Tamtree can assume the role **with** the External ID, and that the
@@ -240,6 +289,8 @@ it fails:
 | *…lets Tamtree in without an External ID…* | The role's trust policy is missing the `sts:ExternalId` condition. Use the template, or add the condition. |
 | *…not authorized to perform sts:AssumeRole…* | Check that the stack was deployed into the right account with this connection's External ID. On a self-host, also check Tamtree's own permission (see [the last section](#for-whoever-runs-tamtree)). |
 | *this role is in Tamtree's own AWS account…* | Hosted Tamtree does not assume roles in its own account. Create the role in your account. |
+| *…The role was refused by exports (AccessDenied)…* | Storage roles only. The bucket isn't in the stack's `BucketNames`, or its name is misspelled on the connection. Deploy the stack again with the bucket added, or fix the name. |
+| *…list its buckets on the connection…* | Storage roles only. The role works, but the connection lists no buckets, so Test couldn't check them. Fill in **S3 buckets**. |
 
 If you started from the model form, saving the role ARN takes you back to it,
 with the connection chosen. Test the model there.
@@ -276,7 +327,7 @@ connection.
 
 ## For whoever runs Tamtree
 
-On a self-hosted Tamtree, role connections only work once the operator has given Tamtree an AWS identity of its own, allowed to assume `tamtree-functions-*` and `tamtree-bedrock-*` roles. [Cloud Functions: setting up Tamtree's AWS identity](../../../self-hosting/advanced/cloud-functions-setup.md) shows how. If you use hosted Tamtree, its operator has done this.
+On a self-hosted Tamtree, role connections only work once the operator has given Tamtree an AWS identity of its own, allowed to assume `tamtree-functions-*`, `tamtree-bedrock-*` and `tamtree-storage-*` roles. [Cloud Functions: setting up Tamtree's AWS identity](../../../self-hosting/advanced/cloud-functions-setup.md) shows how. If you use hosted Tamtree, its operator has done this.
 
 ## Next
 
@@ -293,5 +344,13 @@ On a self-hosted Tamtree, role connections only work once the operator has given
     Add a model that signs in with the connection, and test it.
 
     [Bedrock with an AWS role](../../models/bedrock-role.md#2-add-the-model-in-tamtree)
+
+- **Use it in an S3 step**
+
+    In an S3 **Get object**, **Put object** or **List objects** step, pick a storage role
+    connection instead of AWS S3 keys. Leave *Region* empty to use the
+    connection's default region.
+
+    [Storage roles](#what-the-role-can-do)
 
 </div>

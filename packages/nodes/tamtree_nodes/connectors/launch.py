@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 from email.message import EmailMessage
 from typing import Any, ClassVar
 from urllib.parse import urlparse
@@ -294,6 +295,33 @@ _S3_CREDENTIALS = ("aws_s3", "aws_role")
 #: so an unchecked `attacker.example/` would send a signed request there.
 S3_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("s3"))
 
+#: The largest object one S3 Get step downloads. The whole object is held in
+#: worker memory on its way into the store, so this is a memory bound as much
+#: as a size limit; streaming into the store is a separate piece of work.
+_S3_GET_MAX_BYTES_ENV = "TAMTREE_S3_GET_MAX_BYTES"
+_S3_GET_MAX_BYTES_DEFAULT = 512 * 1024 * 1024
+
+
+def s3_get_max_bytes() -> int:
+    """`TAMTREE_S3_GET_MAX_BYTES`, read per call; a value that is not a positive
+    whole number falls back to the default rather than lifting the cap."""
+    raw = os.environ.get(_S3_GET_MAX_BYTES_ENV, "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return _S3_GET_MAX_BYTES_DEFAULT
+    return value if value > 0 else _S3_GET_MAX_BYTES_DEFAULT
+
+
+def _over_cap(where: str, size: int | None, cap: int) -> NodeConfigurationError:
+    stated = f" is {size:,} bytes, which" if size is not None else ""
+    return NodeConfigurationError(
+        f"{where}{stated} is over the S3 Get limit of {cap:,} bytes "
+        f"({_S3_GET_MAX_BYTES_ENV}). Ask whoever runs Tamtree to raise it, or pass the "
+        "object on by its bucket and key instead of downloading it"
+    )
+
+
 _S3_REGION_PARAM = {
     "name": "region",
     "label": "Region",
@@ -545,19 +573,31 @@ class S3GetObjectNode(ProgrammaticNode):
             out_prop = str(ctx.param("output_binary_property", item=item) or "data")
             region = conn.region(ctx.param("region", item=item))
             keys = await conn.keys(ctx, region)
+            cap = s3_get_max_bytes()
 
             def _download(
                 bucket_name: str = bucket,
                 object_key: str = key,
                 signing: AwsCredentials = keys,
                 region_name: str = region,
+                limit: int = cap,
             ) -> tuple[bytes, str]:
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 try:
                     response = client.get_object(Bucket=bucket_name, Key=object_key)
                 except ClientError as error:
                     raise _s3_refusal(error, "GetObject", bucket_name, object_key) from error
-                data: bytes = response["Body"].read()
+                # Refused on the size S3 states, before a byte of the body is
+                # read; and bounded while reading, for a store that states none.
+                where = f"s3://{bucket_name}/{object_key}"
+                stated = response.get("ContentLength")
+                if isinstance(stated, int) and stated > limit:
+                    response["Body"].close()
+                    raise _over_cap(where, stated, limit)
+                data: bytes = response["Body"].read(limit + 1)
+                if len(data) > limit:
+                    response["Body"].close()
+                    raise _over_cap(where, None, limit)
                 ctype = response.get("ContentType") or "application/octet-stream"
                 return data, ctype
 

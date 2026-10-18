@@ -132,6 +132,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_PKG_CACHE` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_QDRANT_API_KEY` | `server/tamtree_server/host_services.py` |
 | `TAMTREE_QDRANT_URL` | `server/tamtree_server/host_services.py` |
+| `TAMTREE_S3_GET_MAX_BYTES` | `nodes/tamtree_nodes/connectors/launch.py` |
 | `TAMTREE_SANDBOX_GID` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_UID` | `exec/tamtree_exec/sandbox.py` |

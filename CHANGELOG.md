@@ -104,7 +104,9 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   connection or an *AWS role* connection (exactly one) and gain a *Region*
   setting. A role connection never takes a custom endpoint. **Test** on a
   storage role also checks each bucket listed on the connection. S3's own
-  refusals now name the operation and the object. The role is named
+  refusals now name the operation and the object. *S3 — Get object* refuses
+  an object larger than `TAMTREE_S3_GET_MAX_BYTES` (default 512 MiB) before
+  downloading it. The role is named
   `tamtree-storage-…`, so a self-host whose Tamtree assumes roles by name
   prefix must add `arn:aws:iam::*:role/tamtree-storage-*` to that policy.
   `CONTRACTS_VERSION` is unchanged.

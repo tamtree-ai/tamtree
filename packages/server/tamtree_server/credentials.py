@@ -356,11 +356,22 @@ async def test_connection(
         from tamtree_nodes.functions.aws_identity import probe_role
 
         started = time.monotonic()
-        ok, message = await probe_role(
-            role_arn=data.get("role_arn", "").strip(),
-            external_id=data.get("external_id", "").strip(),
-            region=data.get("region", "").strip() or "us-east-1",
-        )
+        role = {
+            "role_arn": data.get("role_arn", "").strip(),
+            "external_id": data.get("external_id", "").strip(),
+            "region": data.get("region", "").strip() or "us-east-1",
+        }
+        ok, message = await probe_role(**role)
+        if ok and data.get("purpose") == "storage":
+            # A storage role also has buckets to reach, which the trust
+            # check above says nothing about.
+            from tamtree_nodes.functions.aws_identity import probe_buckets
+
+            from tamtree_server.credential_setup_aws import storage_buckets
+
+            buckets = [name for name in storage_buckets(data).split(",") if name]
+            ok, reached = await probe_buckets(**role, buckets=buckets)
+            message = f"{message}. {reached[0].upper()}{reached[1:]}"
         return ok, message, int((time.monotonic() - started) * 1000)
     if type_ == "aws_sigv4":
         # Access keys have no URL either: ask AWS whose keys they are.

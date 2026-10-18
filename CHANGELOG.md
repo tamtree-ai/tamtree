@@ -96,6 +96,19 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
+  connection has a new purpose, *Storage (S3 buckets)*, with its own template,
+  `tamtree-storage-role.yaml`. It grants read, or read-write, on up to five
+  buckets, optionally under one key prefix, plus a KMS key if you name one.
+  *S3 — Get object*, *Put object* and *List objects* take either an *AWS S3*
+  connection or an *AWS role* connection (exactly one) and gain a *Region*
+  setting. A role connection never takes a custom endpoint. **Test** on a
+  storage role also checks each bucket listed on the connection. S3's own
+  refusals now name the operation and the object. The role is named
+  `tamtree-storage-…`, so a self-host whose Tamtree assumes roles by name
+  prefix must add `arn:aws:iam::*:role/tamtree-storage-*` to that policy.
+  `CONTRACTS_VERSION` is unchanged.
+
 - **YouTube and TikTok uploads refresh a refused token and retry.** When the
   platform turns down an access token the core still thought was valid
   (revoked, cut short, a clock disagreeing), the step refreshes it once and

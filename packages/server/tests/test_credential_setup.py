@@ -178,7 +178,7 @@ class TestAwsRoleSetupProvider(CredentialSetupProviderContract):
         )
 
     def steps(self) -> list[tuple[str, str | None]]:
-        choices = (None, "functions", "bedrock", "both")
+        choices = (None, "functions", "bedrock", "both", "storage")
         return [(step, choice) for step in ("create-role", "connect") for choice in choices]
 
 
@@ -206,6 +206,7 @@ async def test_the_cli_command_carries_region_and_profile_placeholders() -> None
         ("functions", "tamtree-lambda-role.yaml", "lambda:InvokeFunction", "bedrock"),
         ("bedrock", "tamtree-bedrock-role.yaml", "bedrock:InvokeModel", "ambda"),
         ("both", "tamtree-lambda-bedrock-role.yaml", "bedrock:InvokeModel", "LambdaFunctions"),
+        ("storage", "tamtree-storage-role.yaml", "s3:GetObject", "ambda"),
     ],
 )
 async def test_the_download_and_the_command_are_the_chosen_purposes_template(
@@ -222,6 +223,67 @@ async def test_the_download_and_the_command_are_the_chosen_purposes_template(
     assert f"--template-file {filename} " in command.value
     assert lacks not in command.value
     assert any(isinstance(block, TextBlock) and f"`{filename}`" in block.body for block in blocks)
+
+
+@pytest.mark.usefixtures("principal")
+async def test_a_storage_command_asks_for_the_buckets_until_the_connection_lists_them() -> None:
+    blank = _command(
+        await AwsRoleSetupProvider().render(
+            _ctx(external_id=_EXTERNAL_ID, region=""), "create-role", "storage"
+        )
+    )
+    assert "'BucketNames=<bucket names>'" in blank.value
+    assert "'Access=read'" in blank.value
+    assert blank.placeholders == ["<bucket names>", "<region>", "<profile>"]
+
+    listed = _command(
+        await AwsRoleSetupProvider().render(
+            _ctx(external_id=_EXTERNAL_ID, region="", buckets=" renders, ,exports "),
+            "create-role",
+            "storage",
+        )
+    )
+    assert "'BucketNames=renders,exports'" in listed.value
+    assert "<bucket names>" not in listed.placeholders
+
+
+async def test_a_storage_quick_create_link_leaves_the_buckets_to_the_console(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", _PRINCIPAL)
+    monkeypatch.setenv(
+        "TAMTREE_AWS_TEMPLATE_URL", "https://bucket.example/tamtree-lambda-role.yaml"
+    )
+    blocks = await AwsRoleSetupProvider().render(
+        _ctx(external_id=_EXTERNAL_ID), "create-role", "storage"
+    )
+    (link,) = [block for block in blocks if isinstance(block, LinkBlock)]
+    assert "tamtree-storage-role.yaml" in link.url
+    assert "param_BucketNames" not in link.url
+    assert "param_Access=read" in link.url
+
+
+def test_the_storage_template_grants_nothing_but_s3_and_its_key() -> None:
+    import yaml
+    from tamtree_server.credential_setup_aws import role_template
+
+    template = yaml.safe_load(role_template("storage"))
+    policy = template["Resources"]["TamtreeFunctionsRole"]["Properties"]["Policies"][0]
+    actions: set[str] = set()
+    for statement in policy["PolicyDocument"]["Statement"]:
+        body = statement["Fn::If"][1] if "Fn::If" in statement else statement
+        listed = body["Action"]
+        actions.update([listed] if isinstance(listed, str) else listed)
+    assert actions == {
+        "s3:GetObject",
+        "s3:GetObjectVersion",
+        "s3:PutObject",
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "kms:Decrypt",
+        "kms:GenerateDataKey",
+    }
+    assert template["Resources"]["TamtreeFunctionsRole"]["Properties"]["MaxSessionDuration"] == 3600
 
 
 @pytest.mark.usefixtures("principal")
@@ -299,6 +361,7 @@ async def test_connect_says_where_the_role_arn_is() -> None:
         ("functions", "functions"),
         ("bedrock", "bedrock"),
         ("both", "functions-bedrock"),
+        ("storage", "storage"),
     ],
 )
 async def test_connect_looks_in_the_stack_the_chosen_purpose_made(

@@ -16,6 +16,11 @@ are switched off. A connection holds one role ARN, so a connection used for
 both needs "Both" — not the two single-purpose stacks, whose second role could
 never be pasted in.
 
+Storage (S3 buckets) is a purpose of its own and is never combined with the
+others: one more combined purpose would mean four templates, and a workspace
+that needs both makes two connections. Its role is named `tamtree-storage-…`,
+so a broker that assumes roles by name prefix needs that pattern too.
+
 `/api/credentials/{id}/aws-setup` and `/api/functions/aws/setup` predate setup
 steps and stay, answering from the same `aws_role_setup` facts.
 """
@@ -49,9 +54,10 @@ __all__ = [
     "AwsRoleSetupProvider",
     "aws_role_setup",
     "role_template",
+    "storage_buckets",
 ]
 
-AwsPurpose = Literal["functions", "bedrock", "both"]
+AwsPurpose = Literal["functions", "bedrock", "both", "storage"]
 
 # Each purpose's template, as shipped in `assets/aws` and as an operator
 # publishes it for quick-create.
@@ -59,6 +65,7 @@ _PURPOSE_TEMPLATE: dict[str, str] = {
     "functions": "tamtree-lambda-role.yaml",
     "bedrock": "tamtree-bedrock-role.yaml",
     "both": "tamtree-lambda-bedrock-role.yaml",
+    "storage": "tamtree-storage-role.yaml",
 }
 # The parameters a purpose's command names beyond the three every role has.
 # `BedrockModels` is spelled out although `*` is its default: it is the one a
@@ -68,6 +75,9 @@ _PURPOSE_PARAMS: dict[str, dict[str, str]] = {
     "functions": {},
     "bedrock": {"BedrockModels": "*"},
     "both": {"BedrockModels": "*"},
+    # The buckets come from the connection's `buckets` field when it has
+    # been filled in, else the user types them (`_BUCKETS`).
+    "storage": {"BucketNames": "", "Access": "read"},
 }
 # A connection holds one role ARN, so `both` is one role, with a name of its
 # own that says what it is for. The name still starts `tamtree-functions-`, so
@@ -78,6 +88,7 @@ _PURPOSE_ROLE_NAME = {
     "functions": "functions",
     "bedrock": "bedrock",
     "both": "functions-bedrock",
+    "storage": "storage",
 }
 
 AWS_PURPOSE_CHOICE = SetupChoice(
@@ -108,6 +119,14 @@ AWS_PURPOSE_CHOICE = SetupChoice(
                 "in step 2, in place of any role this connection had."
             ),
         ),
+        SetupChoiceOption(
+            value="storage",
+            label="Storage (S3 buckets)",
+            description=(
+                "S3 steps read, and optionally write, objects in the buckets you name. "
+                "Use a separate connection for Lambda or Bedrock."
+            ),
+        ),
     ],
 )
 
@@ -116,6 +135,7 @@ AWS_PURPOSE_CHOICE = SetupChoice(
 # the user's machine's business, so it is always a placeholder.
 _REGION = "<region>"
 _PROFILE = "<profile>"
+_BUCKETS = "<bucket names>"
 
 
 def role_template(purpose: AwsPurpose = "functions") -> str:
@@ -126,7 +146,7 @@ def role_template(purpose: AwsPurpose = "functions") -> str:
 
 def _published_template(url: str, purpose: AwsPurpose) -> str:
     """Where a purpose's template is published. `TAMTREE_AWS_TEMPLATE_URL` is
-    the Lambda functions template's URL, used as given; the other two are
+    the Lambda functions template's URL, used as given; the others are
     published beside it under their own file names."""
     if purpose == "functions":
         return url
@@ -181,7 +201,9 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
     # `tamtree-*` name prefix, and each connection's role trusts a different
     # External ID, so two connections in one account cannot share a name.
     name = f"tamtree-{_PURPOSE_ROLE_NAME[purpose]}-{external_id.removeprefix('tamtree-')[:8]}"
-    extra = _PURPOSE_PARAMS[purpose]
+    extra = dict(_PURPOSE_PARAMS[purpose])
+    if "BucketNames" in extra:
+        extra["BucketNames"] = storage_buckets(fields) or _BUCKETS
     quick_create = None
     if template_url and principal:
         quick_create = (
@@ -191,13 +213,20 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
             f"&param_TamtreePrincipalArn={quote(principal, safe='')}"
             f"&param_ExternalId={quote(external_id, safe='')}"
             f"&param_RoleName={name}"
-        ) + "".join(f"&param_{key}={quote(value, safe='')}" for key, value in extra.items())
+        ) + "".join(
+            # A placeholder is left out: the console asks for it.
+            f"&param_{key}={quote(value, safe='')}"
+            for key, value in extra.items()
+            if value != _BUCKETS
+        )
     # Quoted, so a shell does not glob `BedrockModels=*`.
     overrides = "".join(f" '{key}={value}'" for key, value in extra.items())
     target, target_placeholders = _cli_target(fields.get("region", ""))
     placeholders = target_placeholders
+    if extra.get("BucketNames") == _BUCKETS:
+        placeholders = (_BUCKETS, *placeholders)
     if principal is None:
-        placeholders = ("<Tamtree principal ARN>", *target_placeholders)
+        placeholders = ("<Tamtree principal ARN>", *placeholders)
     return AwsRoleSetup(
         purpose=purpose,
         template_file=template_file,
@@ -220,6 +249,13 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
         placeholders=placeholders,
         target_placeholders=target_placeholders,
     )
+
+
+def storage_buckets(fields: dict[str, str]) -> str:
+    """A storage connection's `buckets` field as the template's `BucketNames`:
+    comma-separated, with no spaces or empty entries."""
+    names = [name.strip() for name in fields.get("buckets", "").split(",")]
+    return ",".join(name for name in names if name)
 
 
 def _purpose(choice: str | None, stored: str | None = None) -> AwsPurpose:

@@ -283,6 +283,173 @@ async def test_s3_get_object_downloads_as_binary_ref(monkeypatch: pytest.MonkeyP
     assert await ctx.get_binary(ref) == b"JPEGbytes"
 
 
+# -- A2: S3 through an AWS role connection --------------------------------------
+
+_ROLE = {
+    "role_arn": "arn:aws:iam::123456789012:role/tamtree-storage-abc",
+    "external_id": "tamtree-abc",
+    "region": "ap-southeast-2",
+}
+
+
+def _assumed(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """Stub the role exchange; returns what each call asked for."""
+    from tamtree_plugin_sdk import AwsCredentials
+
+    asked: list[dict[str, object]] = []
+
+    async def credentials_for(
+        credential_type: str, fields: dict[str, str], **kwargs: object
+    ) -> AwsCredentials:
+        asked.append({"type": credential_type, **kwargs})
+        return AwsCredentials(access_key_id="ASIA", secret_access_key="s", session_token="t")
+
+    monkeypatch.setattr("tamtree_nodes.connectors.launch.aws_credentials_for", credentials_for)
+    return asked
+
+
+def _capture_client(monkeypatch: pytest.MonkeyPatch, fake: object) -> dict[str, object]:
+    created: dict[str, object] = {}
+
+    def fake_client(service: str, **kwargs: object) -> object:
+        created.update(kwargs)
+        return fake
+
+    monkeypatch.setattr("tamtree_nodes.connectors.launch.boto3.client", fake_client)
+    return created
+
+
+async def test_s3_get_object_on_a_role_signs_with_assumed_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"mp4", "video/mp4"))
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="renders", key="jobs/1/out.mp4")
+        .credentials({"aws_role": dict(_ROLE)})
+    )
+    outputs = await kit.run()
+
+    assert asked == [
+        {
+            "type": "aws_role",
+            "region": "ap-southeast-2",
+            "session_name": asked[0]["session_name"],
+            "purpose": "storage",
+        }
+    ]
+    assert created["aws_access_key_id"] == "ASIA"
+    assert created["aws_session_token"] == "t"
+    assert created["region_name"] == "ap-southeast-2"
+    assert created["endpoint_url"] is None
+    assert outputs["main"][0].json_["size_bytes"] == 3
+
+
+async def test_the_region_param_wins_over_the_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"x", None))
+    await (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k", region="eu-west-1")
+        .credentials({"aws_role": dict(_ROLE)})
+        .run()
+    )
+    assert created["region_name"] == "eu-west-1"
+    assert asked[0]["region"] == "eu-west-1"
+
+
+async def test_a_region_that_is_not_aws_never_becomes_a_hostname(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"x", None))
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k", region="attacker.example/")
+        .credentials({"aws_role": dict(_ROLE)})
+    )
+    with pytest.raises(ValueError, match="not an AWS region"):
+        await kit.run()
+    assert created == {}
+
+
+async def test_a_role_connection_with_a_custom_endpoint_is_refused_before_any_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    asked = _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"x", None))
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="b", key="k")
+        .credentials({"aws_role": {**_ROLE, "endpoint_url": "https://minio.internal"}})
+    )
+    with pytest.raises(NodeConfigurationError, match="custom S3 endpoint"):
+        await kit.run()
+    assert asked == [] and created == {}
+
+
+@pytest.mark.parametrize(
+    ("credentials", "match"),
+    [
+        ({}, "choose a connection"),
+        (
+            {"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}, "aws_role": _ROLE},
+            "keep one of them",
+        ),
+        ({"aws_s3": {"access_key_id": "", "secret_access_key": ""}}, "no access keys"),
+    ],
+)
+async def test_an_s3_step_needs_exactly_one_usable_connection(
+    monkeypatch: pytest.MonkeyPatch, credentials: dict[str, dict[str, str]], match: str
+) -> None:
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"x", None))
+    kit = NodeTestKit(S3ListObjectsNode()).params(bucket="b").credentials(credentials)
+    with pytest.raises(NodeConfigurationError, match=match):
+        await kit.run()
+    assert created == {}
+
+
+async def test_an_s3_refusal_is_a_step_error_naming_the_object(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from botocore.exceptions import ClientError
+    from tamtree_plugin_sdk import StepExecutionError
+
+    class _Refusing(_FakeS3Downloader):
+        def get_object(self, **kwargs: object) -> dict[str, object]:
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "GetObject"
+            )
+
+    _assumed(monkeypatch)
+    _capture_client(monkeypatch, _Refusing(b"", None))
+    kit = (
+        NodeTestKit(S3GetObjectNode())
+        .params(bucket="renders", key="private/secret.txt")
+        .credentials({"aws_role": dict(_ROLE)})
+    )
+    with pytest.raises(StepExecutionError) as caught:
+        await kit.run()
+    assert str(caught.value) == (
+        "S3 refused GetObject on s3://renders/private/secret.txt: AccessDenied (Access Denied)"
+    )
+
+
+def test_the_s3_nodes_take_either_connection() -> None:
+    for node in (S3GetObjectNode, S3PutObjectNode, S3ListObjectsNode):
+        declared = {(c.type, c.required) for c in node.manifest.credentials}
+        assert declared == {("aws_s3", False), ("aws_role", False)}
+        assert "region" in {param.name for param in node.manifest.params}
+
+
 async def test_s3_get_object_defaults_octet_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeS3Downloader(b"raw", None)  # no ContentType from S3
     monkeypatch.setattr(

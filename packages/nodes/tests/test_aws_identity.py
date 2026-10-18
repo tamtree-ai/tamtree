@@ -329,3 +329,63 @@ async def test_a_self_host_may_use_a_role_in_its_own_account(
     monkeypatch.setenv("TAMTREE_DEPLOYMENT_PROFILE", "self_host")
     monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::111122223333:role/tamtree-worker")
     await aws_identity.refuse_own_account(OWN)  # the one-account shape F1 ran on
+
+
+# -- A3: a storage role's Test reaches each bucket it lists -------------------
+
+
+def _buckets_answer(monkeypatch: pytest.MonkeyPatch, refused: dict[str, str]) -> list[str]:
+    """Stub the assume and the per-bucket call; `refused` maps bucket → S3 code."""
+    from botocore.exceptions import ClientError
+
+    async def assume(**kwargs: Any) -> AwsCredentials:
+        assert kwargs["purpose"] == "storage"
+        return KEYS
+
+    asked: list[str] = []
+
+    def locate(keys: AwsCredentials, region: str, bucket: str) -> None:
+        assert keys is KEYS
+        asked.append(bucket)
+        if bucket in refused:
+            raise ClientError({"Error": {"Code": refused[bucket]}}, "GetBucketLocation")
+
+    monkeypatch.setattr(aws_identity, "assume_role", assume)
+    monkeypatch.setattr(aws_identity, "_locate_bucket", locate)
+    return asked
+
+
+async def test_a_storage_role_that_reaches_every_bucket_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _buckets_answer(monkeypatch, refused={})
+    ok, message = await aws_identity.probe_buckets(
+        role_arn=ROLE, external_id="x", region="us-east-1", buckets=["renders", "exports"]
+    )
+    assert ok
+    assert asked == ["renders", "exports"]
+    assert "renders, exports" in message
+
+
+async def test_a_refused_bucket_is_named_beside_the_ones_that_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _buckets_answer(monkeypatch, refused={"exports": "AccessDenied"})
+    ok, message = await aws_identity.probe_buckets(
+        role_arn=ROLE, external_id="x", region="us-east-1", buckets=["renders", "exports"]
+    )
+    assert not ok
+    assert "exports (AccessDenied)" in message
+    assert "it reaches renders" in message
+    assert "BucketNames" in message
+
+
+async def test_a_storage_role_with_no_buckets_listed_passes_and_says_to_list_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _buckets_answer(monkeypatch, refused={})
+    ok, message = await aws_identity.probe_buckets(
+        role_arn=ROLE, external_id="x", region="us-east-1", buckets=[]
+    )
+    assert ok and asked == []
+    assert "list its buckets" in message

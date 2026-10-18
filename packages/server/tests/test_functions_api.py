@@ -467,3 +467,30 @@ async def test_an_aws_role_connection_test_runs_the_trust_probe(
     assert probed[0]["role_arn"] == ROLE
     assert probed[0]["region"] == "eu-west-1"
     assert probed[0]["external_id"].startswith("tamtree-")
+
+
+async def test_a_storage_role_connection_test_also_reaches_its_buckets(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked: list[list[str]] = []
+
+    async def probe(**kwargs: str) -> tuple[bool, str]:
+        return True, "connected as the role"
+
+    async def probe_buckets(*, buckets: list[str], **kwargs: str) -> tuple[bool, str]:
+        checked.append(buckets)
+        return False, "the role was refused by exports (AccessDenied)"
+
+    monkeypatch.setattr("tamtree_nodes.functions.aws_identity.probe_role", probe)
+    monkeypatch.setattr("tamtree_nodes.functions.aws_identity.probe_buckets", probe_buckets)
+    cid = await _credential(
+        client,
+        "aws_role",
+        {"role_arn": ROLE, "purpose": "storage", "buckets": "renders, exports"},
+    )
+    result = (await client.post(f"/api/credentials/{cid}/test", headers=CSRF)).json()
+    assert result["ok"] is False
+    assert result["message"] == (
+        "connected as the role. The role was refused by exports (AccessDenied)"
+    )
+    assert checked == [["renders", "exports"]]

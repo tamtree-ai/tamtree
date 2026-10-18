@@ -32,6 +32,7 @@ __all__ = [
     "aws_credentials_for",
     "caller_principal_arn",
     "clear_cache",
+    "probe_buckets",
     "probe_keys",
     "probe_role",
     "refuse_own_account",
@@ -258,6 +259,67 @@ async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[b
         f"{role_arn} lets Tamtree in without an External ID, so any Tamtree workspace that "
         "learns its ARN could use it. Add the condition sts:ExternalId to its trust policy."
     )
+
+
+async def probe_buckets(
+    *, role_arn: str, external_id: str, region: str, buckets: list[str]
+) -> tuple[bool, str]:
+    """The rest of a storage role's Test, once `probe_role` has passed: the role
+    must reach each bucket the connection lists.
+
+    GetBucketLocation, which the storage template grants on every listed bucket
+    whatever its key prefix, so a role held to `jobs/` still answers. It proves
+    the bucket is in the role's policy and exists, not that a given key can be
+    read."""
+    if not buckets:
+        return True, (
+            "the role works; list its buckets on the connection so Test can check that "
+            "it reaches them"
+        )
+    try:
+        keys = await assume_role(
+            role_arn=role_arn,
+            external_id=external_id,
+            region=region,
+            session_name="tamtree-connection-test",
+            purpose="storage",
+        )
+    except (FunctionTrustError, IdentityUnavailable) as error:
+        return False, str(error)
+    answered: list[str] = []
+    refused: list[str] = []
+    for bucket in buckets:
+        try:
+            await asyncio.to_thread(_locate_bucket, keys, region, bucket)
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code", "") or "unknown error"
+            refused.append(f"{bucket} ({code})")
+        except BotoCoreError as error:
+            return False, f"could not reach S3 ({type(error).__name__})"
+        else:
+            answered.append(bucket)
+    if not refused:
+        return True, f"the role reaches {', '.join(answered)}"
+    trust = FunctionTrustError(
+        f"The role was refused by {', '.join(refused)}"
+        + (f"; it reaches {', '.join(answered)}." if answered else "."),
+        missing=(
+            "each bucket to the storage stack's BucketNames (redeploy it), and check the "
+            "names on this connection"
+        ),
+    )
+    return False, f"{trust} Add {trust.missing}."
+
+
+def _locate_bucket(keys: AwsCredentials, region: str, bucket: str) -> None:
+    s3 = boto3.client(
+        "s3",
+        region_name=region,
+        aws_access_key_id=keys.access_key_id,
+        aws_secret_access_key=keys.secret_access_key,
+        aws_session_token=keys.session_token,
+    )
+    s3.get_bucket_location(Bucket=bucket)
 
 
 def _assume_without_external_id(role_arn: str, region: str) -> None:

@@ -189,38 +189,41 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.s3_get_object`
 
-**S3 — Get object** — Download an object from an AWS S3 bucket as a binary attachment.
+**S3 — Get object** — Download an object from an AWS S3 bucket as a binary attachment. Connect with AWS S3 keys, or with an AWS role made for Storage.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3` (optional), `aws_role` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `bucket` | `string` | yes | — |  |
 | `key` | `string` | yes | — |  |
+| `region` | `string` | no | — | The bucket's AWS region. Leave empty to use the connection's region. |
 | `output_binary_property` | `string` | no | `data` | Attachment name to store the downloaded object under. |
 
 ### `tamtree.s3_list_objects`
 
-**S3 — List objects** — List objects in an AWS S3 bucket, optionally under a key prefix.
+**S3 — List objects** — List objects in an AWS S3 bucket, optionally under a key prefix. Connect with AWS S3 keys, or with an AWS role made for Storage.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3` (optional), `aws_role` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `bucket` | `string` | yes | — |  |
 | `prefix` | `string` | no | — |  |
+| `region` | `string` | no | — | The bucket's AWS region. Leave empty to use the connection's region. |
 | `max_keys` | `number` | no | `1000` | Stop after this many objects (hard cap 10,000). Pages are followed automatically, so this is a total, not a page size. |
 
 ### `tamtree.s3_put_object`
 
-**S3 — Put object** — Upload an object to an AWS S3 bucket.
+**S3 — Put object** — Upload an object to an AWS S3 bucket. Connect with AWS S3 keys, or with an AWS role made for Storage (read-write).
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `aws_s3` (optional), `aws_role` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `bucket` | `string` | yes | — |  |
 | `key` | `string` | yes | — |  |
+| `region` | `string` | no | — | The bucket's AWS region. Leave empty to use the connection's region. |
 | `body` | `string` | no | — |  |
 | `binary_property` | `string` | no | — | Upload an input item's binary attachment as the object body (for generated media / BYO-bucket). Overrides the text body when set. |
 

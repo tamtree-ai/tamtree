@@ -30,12 +30,14 @@ The rules:
 - **It must be an IAM user or role.** AWS refuses `AssumeRole` from an
   account's root credentials, including a root `aws login` profile.
 - **It needs permission to assume the roles:** `sts:AssumeRole` on
-  `arn:aws:iam::*:role/tamtree-functions-*` and
-  `arn:aws:iam::*:role/tamtree-bedrock-*`, or on the accounts you expect. The
+  `arn:aws:iam::*:role/tamtree-functions-*`,
+  `arn:aws:iam::*:role/tamtree-bedrock-*` and
+  `arn:aws:iam::*:role/tamtree-storage-*`, or on the accounts you expect. The
   role names are fixed for this reason, so the policy can match them by prefix.
   A role made for Lambda functions is named `tamtree-functions-…`, and one made
   for both `tamtree-functions-bedrock-…`, which the first pattern also matches.
-  A role made only for Bedrock models is named `tamtree-bedrock-…`.
+  A role made only for Bedrock models is named `tamtree-bedrock-…`, and one made
+  for storage (S3 buckets) `tamtree-storage-…`.
 - **Both the api and the worker use it.** The api runs **Test** and shows the
   principal on the setup screen; the worker makes the calls.
 - **`TAMTREE_AWS_PRINCIPAL_ARN` is optional.** When it is blank, Tamtree asks
@@ -68,7 +70,7 @@ aws iam create-user --profile my-aws --user-name tamtree-server
 
 aws iam put-user-policy --profile my-aws --user-name tamtree-server \
   --policy-name tamtree-assume-function-roles \
-  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Resource":["arn:aws:iam::*:role/tamtree-functions-*","arn:aws:iam::*:role/tamtree-bedrock-*"]}]}'
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"sts:AssumeRole","Resource":["arn:aws:iam::*:role/tamtree-functions-*","arn:aws:iam::*:role/tamtree-bedrock-*","arn:aws:iam::*:role/tamtree-storage-*"]}]}'
 
 aws iam create-access-key --profile my-aws --user-name tamtree-server
 ```
@@ -242,7 +244,7 @@ that holds `tamtree-server`.
     cat > broker-permissions.json <<EOF
     {"Version":"2012-10-17","Statement":[
       {"Effect":"Allow","Action":"sts:AssumeRole",
-       "Resource":["arn:aws:iam::*:role/tamtree-functions-*","arn:aws:iam::*:role/tamtree-bedrock-*"]},
+       "Resource":["arn:aws:iam::*:role/tamtree-functions-*","arn:aws:iam::*:role/tamtree-bedrock-*","arn:aws:iam::*:role/tamtree-storage-*"]},
       {"Effect":"Deny","Action":"sts:AssumeRole",
        "Resource":"arn:aws:iam::${ACCOUNT}:role/*"}]}
     EOF
@@ -462,10 +464,11 @@ template in S3, and each purpose on the setup screen has its own template:
 | Lambda functions | `tamtree-lambda-role.yaml` |
 | Bedrock models | `tamtree-bedrock-role.yaml` |
 | Both | `tamtree-lambda-bedrock-role.yaml` |
+| Storage (S3 buckets) | `tamtree-storage-role.yaml` |
 
-Publish all three in one S3 folder, under these names, and set
+Publish all four in one S3 folder, under these names, and set
 `TAMTREE_AWS_TEMPLATE_URL` to the URL of `tamtree-lambda-role.yaml`. Tamtree
-reads the other two from the same folder. If one is missing, its **Launch in
+reads the other three from the same folder. If one is missing, its **Launch in
 AWS** button opens a CloudFormation page that cannot load the template. The
 files ship in the server package, under `tamtree_server/assets/aws/`, and the
 setup screen's **Download template** button hands out the same ones. On Docker

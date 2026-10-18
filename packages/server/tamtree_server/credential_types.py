@@ -339,7 +339,8 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
         display_name="AWS role",
         description=(
             "A role in your AWS account that Tamtree assumes to call your Lambda "
-            "functions or Bedrock models. No access keys are stored."
+            "functions or Bedrock models, or to use your S3 buckets. No access keys "
+            "are stored."
         ),
         auth_kind="api_key",
         fields=[
@@ -367,6 +368,16 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="us-east-1",
+            ),
+            # Storage roles only: the buckets the role was made for. The Test
+            # checks each, and the setup command fills `BucketNames` from it.
+            # Like `purpose`, it grants nothing; the role's own policy does.
+            CredentialFieldSpec(
+                name="buckets",
+                label="S3 buckets (storage roles only)",
+                secret=False,
+                required=False,
+                placeholder="renders,exports",
             ),
             # What `create-role` was last set to (`AWS_PURPOSE_CHOICE.field`):
             # which template and stack the connection's page names. It records
@@ -398,9 +409,9 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 id="create-role",
                 title="Create the role in AWS",
                 description=(
-                    "Tamtree calls your Lambda functions or Bedrock models through a role "
-                    "in your account. The role trusts Tamtree only together with this "
-                    "connection's External ID."
+                    "Tamtree calls your Lambda functions or Bedrock models, or uses your S3 "
+                    "buckets, through a role in your account. The role trusts Tamtree only "
+                    "together with this connection's External ID."
                 ),
                 provider="aws_role",
                 choice=AWS_PURPOSE_CHOICE,
@@ -408,8 +419,11 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             CredentialSetupStep(
                 id="connect",
                 title="Connect the role",
-                description="Paste the ARN of the role you created.",
-                fields=["role_arn"],
+                description=(
+                    "Paste the ARN of the role you created. For a storage role, also list "
+                    "its buckets, separated by commas."
+                ),
+                fields=["role_arn", "buckets"],
                 provider="aws_role",
             ),
             CredentialSetupStep(

@@ -10,7 +10,17 @@ from urllib.parse import urlparse
 
 import boto3  # type: ignore[import-untyped]
 import psycopg
-from tamtree_plugin_sdk import ExecutionContext, Item, ProgrammaticNode
+from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+from tamtree_plugin_sdk import (
+    AwsCredentials,
+    ExecutionContext,
+    FunctionTrustError,
+    IdentityUnavailable,
+    Item,
+    NodeConfigurationError,
+    ProgrammaticNode,
+    StepExecutionError,
+)
 
 from tamtree_nodes.connectors._helpers import (
     bearer_token,
@@ -18,6 +28,7 @@ from tamtree_nodes.connectors._helpers import (
     response_item,
     response_port,
 )
+from tamtree_nodes.functions.aws_identity import aws_credentials_for
 
 __all__ = [
     "GitHubCreateIssueNode",
@@ -273,6 +284,120 @@ async def _s3_endpoint(ctx: ExecutionContext, cred: Any) -> str | None:
     return endpoint_url
 
 
+#: The connections an S3 step takes. Exactly one is bound: stored keys
+#: (`aws_s3`, which also reaches S3-compatible stores), or a role Tamtree
+#: assumes (`aws_role`, made with the Storage purpose), which stores none.
+_S3_CREDENTIALS = ("aws_s3", "aws_role")
+
+#: The regions botocore knows S3 in. Without a custom endpoint the region
+#: becomes the endpoint's hostname, and the `region` param is an expression,
+#: so an unchecked `attacker.example/` would send a signed request there.
+S3_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("s3"))
+
+_S3_REGION_PARAM = {
+    "name": "region",
+    "label": "Region",
+    "type": "string",
+    "description": "The bucket's AWS region. Leave empty to use the connection's region.",
+}
+
+
+class _S3Binding:
+    """The step's one S3 connection, read once per step (each read writes a
+    decrypt-audit row), and the keys it gives for a region."""
+
+    def __init__(
+        self, credential_type: str, fields: dict[str, str], endpoint_url: str | None
+    ) -> None:
+        self.credential_type = credential_type
+        self._fields = fields
+        self.endpoint_url = endpoint_url
+
+    @classmethod
+    async def bind(cls, ctx: ExecutionContext) -> _S3Binding:
+        bound: list[tuple[str, dict[str, str]]] = []
+        for credential_type in _S3_CREDENTIALS:
+            try:
+                bound.append((credential_type, dict(await ctx.credential(credential_type))))
+            except KeyError:
+                continue
+        if not bound:
+            raise NodeConfigurationError(
+                "choose a connection for this step: AWS S3 keys, or an AWS role made for "
+                "Storage (S3 buckets)"
+            )
+        if len(bound) > 1:
+            raise NodeConfigurationError(
+                "this step has both an AWS S3 connection and an AWS role connection; "
+                "keep one of them"
+            )
+        credential_type, fields = bound[0]
+        if credential_type == "aws_role":
+            # A role means AWS itself: there is no S3-compatible store to
+            # point it at, and its keys must not be sent anywhere else.
+            if fields.get("endpoint_url"):
+                raise NodeConfigurationError(
+                    "an AWS role connection cannot use a custom S3 endpoint; use an AWS S3 "
+                    "connection with access keys for an S3-compatible store"
+                )
+            return cls(credential_type, fields, None)
+        return cls(credential_type, fields, await _s3_endpoint(ctx, fields))
+
+    def region(self, asked: Any) -> str:
+        """The step's `region` param, else the connection's, else us-east-1."""
+        region = str(asked or "").strip() or self._fields.get("region", "").strip() or "us-east-1"
+        if self.endpoint_url is None and region not in S3_REGIONS:
+            raise ValueError(f"{region!r} is not an AWS region")
+        return region
+
+    async def keys(self, ctx: ExecutionContext, region: str) -> AwsCredentials:
+        if self.credential_type == "aws_s3":
+            key_id = self._fields.get("access_key_id", "").strip()
+            secret = self._fields.get("secret_access_key", "").strip()
+            if not key_id or not secret:
+                # Never fall through to boto3's own lookup, which would sign
+                # with whatever identity the worker itself runs as.
+                raise NodeConfigurationError("this AWS S3 connection has no access keys")
+            return AwsCredentials(access_key_id=key_id, secret_access_key=secret)
+        try:
+            return await aws_credentials_for(
+                self.credential_type,
+                self._fields,
+                region=region,
+                session_name=f"tamtree-{ctx.run_id}",
+                purpose="storage",
+            )
+        except FunctionTrustError as error:
+            raise NodeConfigurationError(f"{error} Add {error.missing}.") from error
+        except IdentityUnavailable as error:
+            raise NodeConfigurationError(str(error)) from error
+
+
+def _s3_client(keys: AwsCredentials, region: str, endpoint_url: str | None) -> Any:
+    """Build a boto3 S3 client from keys, stored or assumed. Constructed inside
+    the worker thread by every S3 node (boto3 is sync) so the three nodes share
+    one credential-handling path (Gap D)."""
+    return boto3.client(
+        "s3",
+        aws_access_key_id=keys.access_key_id,
+        aws_secret_access_key=keys.secret_access_key,
+        aws_session_token=keys.session_token,
+        region_name=region,
+        endpoint_url=endpoint_url,
+    )
+
+
+def _s3_refusal(error: ClientError, operation: str, bucket: str, key: str = "") -> Exception:
+    """S3's own refusal as a step error the author can act on: what was refused,
+    where, and S3's code. Retryable, like any failed call."""
+    detail = error.response.get("Error", {})
+    code = detail.get("Code") or "unknown error"
+    message = detail.get("Message") or ""
+    where = f"s3://{bucket}/{key}" if key else f"s3://{bucket}"
+    hint = f" ({message})" if message and message != code else ""
+    return StepExecutionError(f"S3 refused {operation} on {where}: {code}{hint}")
+
+
 #: A `list_objects_v2` page is 1000 keys; the paginator walks pages, so this is
 #: only the per-request size.
 _S3_PAGE_SIZE = 1000
@@ -281,19 +406,6 @@ _S3_PAGE_SIZE = 1000
 #: bucket meets it, low enough that a mistyped prefix cannot produce a
 #: million-item step output.
 MAX_LIST_OBJECTS = 10_000
-
-
-def _s3_client(cred: Any, endpoint_url: str | None) -> Any:
-    """Build a boto3 S3 client from an `aws_s3` credential. Constructed inside
-    the worker thread by every S3 node (boto3 is sync) so the three nodes share
-    one credential-handling path (Gap D)."""
-    return boto3.client(
-        "s3",
-        aws_access_key_id=cred.get("access_key_id"),
-        aws_secret_access_key=cred.get("secret_access_key"),
-        region_name=cred.get("region") or "us-east-1",
-        endpoint_url=endpoint_url,
-    )
 
 
 class S3PutObjectNode(ProgrammaticNode):
@@ -317,11 +429,15 @@ class S3PutObjectNode(ProgrammaticNode):
             }
         ],
         display_name="S3 — Put object",
-        description="Upload an object to an AWS S3 bucket.",
-        credentials=[{"type": "aws_s3", "required": True}],
+        description=(
+            "Upload an object to an AWS S3 bucket. Connect with AWS S3 keys, or with an "
+            "AWS role made for Storage (read-write)."
+        ),
+        credentials=[{"type": t, "required": False} for t in _S3_CREDENTIALS],
         params=[
             {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
             {"name": "key", "label": "Object key", "type": "string", "required": True},
+            _S3_REGION_PARAM,
             {"name": "body", "label": "Body", "type": "string"},
             {
                 "name": "binary_property",
@@ -336,12 +452,13 @@ class S3PutObjectNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        cred = await ctx.credential("aws_s3")
-        endpoint_url = await _s3_endpoint(ctx, cred)
+        conn = await _S3Binding.bind(ctx)
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             key = ctx.param("key", item=item)
+            region = conn.region(ctx.param("region", item=item))
+            keys = await conn.keys(ctx, region)
             # Egress: a binary attachment becomes the object body (Gap D upload
             # path); its MIME rides ContentType. Otherwise the text `body` param.
             binary_prop = ctx.param("binary_property", item=item)
@@ -363,10 +480,15 @@ class S3PutObjectNode(ProgrammaticNode):
                 object_key: str = key,
                 data: bytes = payload,
                 ctype: str | None = content_type,
+                signing: AwsCredentials = keys,
+                region_name: str = region,
             ) -> dict[str, Any]:
-                client = _s3_client(cred, endpoint_url)
+                client = _s3_client(signing, region_name, conn.endpoint_url)
                 extra = {"ContentType": ctype} if ctype else {}
-                client.put_object(Bucket=bucket_name, Key=object_key, Body=data, **extra)
+                try:
+                    client.put_object(Bucket=bucket_name, Key=object_key, Body=data, **extra)
+                except ClientError as error:
+                    raise _s3_refusal(error, "PutObject", bucket_name, object_key) from error
                 return {"bucket": bucket_name, "key": object_key, "ok": True}
 
             result = await asyncio.to_thread(_upload)
@@ -395,11 +517,15 @@ class S3GetObjectNode(ProgrammaticNode):
             }
         ],
         display_name="S3 — Get object",
-        description="Download an object from an AWS S3 bucket as a binary attachment.",
-        credentials=[{"type": "aws_s3", "required": True}],
+        description=(
+            "Download an object from an AWS S3 bucket as a binary attachment. Connect "
+            "with AWS S3 keys, or with an AWS role made for Storage."
+        ),
+        credentials=[{"type": t, "required": False} for t in _S3_CREDENTIALS],
         params=[
             {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
             {"name": "key", "label": "Object key", "type": "string", "required": True},
+            _S3_REGION_PARAM,
             {
                 "name": "output_binary_property",
                 "label": "Save file as",
@@ -411,17 +537,26 @@ class S3GetObjectNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        cred = await ctx.credential("aws_s3")
-        endpoint_url = await _s3_endpoint(ctx, cred)
+        conn = await _S3Binding.bind(ctx)
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             key = ctx.param("key", item=item)
             out_prop = str(ctx.param("output_binary_property", item=item) or "data")
+            region = conn.region(ctx.param("region", item=item))
+            keys = await conn.keys(ctx, region)
 
-            def _download(bucket_name: str = bucket, object_key: str = key) -> tuple[bytes, str]:
-                client = _s3_client(cred, endpoint_url)
-                response = client.get_object(Bucket=bucket_name, Key=object_key)
+            def _download(
+                bucket_name: str = bucket,
+                object_key: str = key,
+                signing: AwsCredentials = keys,
+                region_name: str = region,
+            ) -> tuple[bytes, str]:
+                client = _s3_client(signing, region_name, conn.endpoint_url)
+                try:
+                    response = client.get_object(Bucket=bucket_name, Key=object_key)
+                except ClientError as error:
+                    raise _s3_refusal(error, "GetObject", bucket_name, object_key) from error
                 data: bytes = response["Body"].read()
                 ctype = response.get("ContentType") or "application/octet-stream"
                 return data, ctype
@@ -465,11 +600,15 @@ class S3ListObjectsNode(ProgrammaticNode):
             }
         ],
         display_name="S3 — List objects",
-        description="List objects in an AWS S3 bucket, optionally under a key prefix.",
-        credentials=[{"type": "aws_s3", "required": True}],
+        description=(
+            "List objects in an AWS S3 bucket, optionally under a key prefix. Connect "
+            "with AWS S3 keys, or with an AWS role made for Storage."
+        ),
+        credentials=[{"type": t, "required": False} for t in _S3_CREDENTIALS],
         params=[
             {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
             {"name": "prefix", "label": "Key prefix", "type": "string", "default": ""},
+            _S3_REGION_PARAM,
             {
                 "name": "max_keys",
                 "label": "Max objects",
@@ -484,12 +623,13 @@ class S3ListObjectsNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        cred = await ctx.credential("aws_s3")
-        endpoint_url = await _s3_endpoint(ctx, cred)
+        conn = await _S3Binding.bind(ctx)
         outputs: list[Item] = []
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             prefix = str(ctx.param("prefix", item=item) or "")
+            region = conn.region(ctx.param("region", item=item))
+            keys = await conn.keys(ctx, region)
             # A total across pages, not a page size. `list_objects_v2` returns at
             # most 1000 keys per call, and this node used to clamp to that and
             # stop — so a bucket of 1001 documents listed 1000 of them and
@@ -498,20 +638,27 @@ class S3ListObjectsNode(ProgrammaticNode):
             max_keys = max(1, min(int(ctx.param("max_keys", item=item) or 1000), MAX_LIST_OBJECTS))
 
             def _list(
-                bucket_name: str = bucket, key_prefix: str = prefix, limit: int = max_keys
+                bucket_name: str = bucket,
+                key_prefix: str = prefix,
+                limit: int = max_keys,
+                signing: AwsCredentials = keys,
+                region_name: str = region,
             ) -> list[dict[str, Any]]:
-                client = _s3_client(cred, endpoint_url)
+                client = _s3_client(signing, region_name, conn.endpoint_url)
                 paginator = client.get_paginator("list_objects_v2")
                 found: list[dict[str, Any]] = []
-                for page in paginator.paginate(
-                    Bucket=bucket_name,
-                    Prefix=key_prefix,
-                    PaginationConfig={"PageSize": _S3_PAGE_SIZE},
-                ):
-                    for obj in page.get("Contents", []):
-                        found.append(obj)
-                        if len(found) >= limit:
-                            return found
+                try:
+                    for page in paginator.paginate(
+                        Bucket=bucket_name,
+                        Prefix=key_prefix,
+                        PaginationConfig={"PageSize": _S3_PAGE_SIZE},
+                    ):
+                        for obj in page.get("Contents", []):
+                            found.append(obj)
+                            if len(found) >= limit:
+                                return found
+                except ClientError as error:
+                    raise _s3_refusal(error, "ListObjectsV2", bucket_name) from error
                 return found
 
             for obj in await asyncio.to_thread(_list):

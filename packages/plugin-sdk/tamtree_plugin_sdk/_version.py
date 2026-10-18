@@ -652,7 +652,8 @@ from typing import Final
 # changed, so `^2.0` pins load unchanged.
 #
 # 2.6.0 (function-asset-handoff, C1; ADR 0010): additive. `BinaryRef` gains an
-# optional `source` (`UrlSource` | `S3Source`, keyed on `kind`) and
+# optional `source` (`UrlSource` | `S3Source`, keyed on `kind`; an S3 source
+# names its connection's `credential_id` and `credential_type`) and
 # `source_sig`: a file that starts outside Tamtree, fetched by `get_binary` the
 # first time a step reads it and stored at `storage_key` (run scratch). Only a
 # ref whose `source_sig` is `source_signature(...)` over (workspace, ref id,

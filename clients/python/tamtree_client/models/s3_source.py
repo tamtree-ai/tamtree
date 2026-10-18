@@ -3,6 +3,7 @@ from typing import Any, Literal, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 
+from ..models.s3_source_credential_type import S3SourceCredentialType
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="S3Source")
@@ -11,11 +12,13 @@ T = TypeVar("T", bound="S3Source")
 @_attrs_define
 class S3Source:
     """Where an external file lives: an object in the customer's S3, read with
-    `credential_id`, a connection of the same workspace.
+    `credential_id`, a connection of the same workspace, of `credential_type`
+    (a credential is stored as fields alone, so the ref says which kind).
 
         Attributes:
             bucket (str):
             credential_id (str):
+            credential_type (S3SourceCredentialType):
             key (str):
             kind (Literal['s3']):
             region (str):
@@ -24,6 +27,7 @@ class S3Source:
 
     bucket: str
     credential_id: str
+    credential_type: S3SourceCredentialType
     key: str
     kind: Literal["s3"]
     region: str
@@ -33,6 +37,8 @@ class S3Source:
         bucket = self.bucket
 
         credential_id = self.credential_id
+
+        credential_type = self.credential_type.value
 
         key = self.key
 
@@ -52,6 +58,7 @@ class S3Source:
             {
                 "bucket": bucket,
                 "credential_id": credential_id,
+                "credential_type": credential_type,
                 "key": key,
                 "kind": kind,
                 "region": region,
@@ -68,6 +75,8 @@ class S3Source:
         bucket = d.pop("bucket")
 
         credential_id = d.pop("credential_id")
+
+        credential_type = S3SourceCredentialType(d.pop("credential_type"))
 
         key = d.pop("key")
 
@@ -89,6 +98,7 @@ class S3Source:
         s3_source = cls(
             bucket=bucket,
             credential_id=credential_id,
+            credential_type=credential_type,
             key=key,
             kind=kind,
             region=region,

@@ -24,6 +24,7 @@ S3 = S3Source(
     key="jobs/1/out.mp4",
     region="ap-southeast-2",
     credential_id="cred-1",
+    credential_type="aws_role",
 )
 URL = UrlSource(
     kind="url",
@@ -106,6 +107,7 @@ def test_a_platform_signed_source_is_valid(source: UrlSource | S3Source) -> None
         S3.model_copy(update={"key": "jobs/2/out.mp4"}),
         S3.model_copy(update={"region": "us-east-1"}),
         S3.model_copy(update={"credential_id": "cred-2"}),
+        S3.model_copy(update={"credential_type": "aws_s3"}),
         S3.model_copy(update={"version_id": "v9"}),
     ],
 )
@@ -134,6 +136,7 @@ def test_a_ref_with_no_source_has_nothing_to_verify() -> None:
 def test_the_canonical_form_ignores_construction_order() -> None:
     reordered = S3Source.model_validate(
         {
+            "credential_type": "aws_role",
             "credential_id": "cred-1",
             "region": "ap-southeast-2",
             "key": "jobs/1/out.mp4",

@@ -20,6 +20,7 @@ from tamtree_plugin_sdk import (
     Item,
     NodeConfigurationError,
     ProgrammaticNode,
+    S3Source,
     StepExecutionError,
 )
 
@@ -42,6 +43,7 @@ __all__ = [
     "S3PutObjectNode",
     "SlackPostMessageNode",
     "TelegramSendMessageNode",
+    "read_s3_source",
 ]
 
 
@@ -313,12 +315,20 @@ def s3_get_max_bytes() -> int:
     return value if value > 0 else _S3_GET_MAX_BYTES_DEFAULT
 
 
-def _over_cap(where: str, size: int | None, cap: int) -> NodeConfigurationError:
+#: The engine's cap on a file fetched from outside Tamtree. Named, not
+#: imported: the engine is a sibling layer (§20.2 rule 1).
+_EXTERNAL_MAX_BYTES_ENV = "TAMTREE_EXTERNAL_BINARY_MAX_BYTES"
+
+
+def _over_cap(
+    where: str, size: int | None, cap: int, setting: str = _S3_GET_MAX_BYTES_ENV
+) -> NodeConfigurationError:
     stated = f" is {size:,} bytes, which" if size is not None else ""
+    limit = "S3 Get limit" if setting == _S3_GET_MAX_BYTES_ENV else "limit for fetched files"
     return NodeConfigurationError(
-        f"{where}{stated} is over the S3 Get limit of {cap:,} bytes "
-        f"({_S3_GET_MAX_BYTES_ENV}). Ask whoever runs Tamtree to raise it, or pass the "
-        "object on by its bucket and key instead of downloading it"
+        f"{where}{stated} is over the {limit} of {cap:,} bytes ({setting}). Ask whoever "
+        "runs Tamtree to raise it, or pass the object on by its bucket and key instead of "
+        "downloading it"
     )
 
 
@@ -379,26 +389,32 @@ class _S3Binding:
         return region
 
     async def keys(self, ctx: ExecutionContext, region: str) -> AwsCredentials:
-        if self.credential_type == "aws_s3":
-            key_id = self._fields.get("access_key_id", "").strip()
-            secret = self._fields.get("secret_access_key", "").strip()
-            if not key_id or not secret:
-                # Never fall through to boto3's own lookup, which would sign
-                # with whatever identity the worker itself runs as.
-                raise NodeConfigurationError("this AWS S3 connection has no access keys")
-            return AwsCredentials(access_key_id=key_id, secret_access_key=secret)
-        try:
-            return await aws_credentials_for(
-                self.credential_type,
-                self._fields,
-                region=region,
-                session_name=f"tamtree-{ctx.run_id}",
-                purpose="storage",
-            )
-        except FunctionTrustError as error:
-            raise NodeConfigurationError(f"{error} Add {error.missing}.") from error
-        except IdentityUnavailable as error:
-            raise NodeConfigurationError(str(error)) from error
+        return await _s3_keys(
+            self.credential_type, self._fields, region=region, session_name=f"tamtree-{ctx.run_id}"
+        )
+
+
+async def _s3_keys(
+    credential_type: str, fields: dict[str, str], *, region: str, session_name: str
+) -> AwsCredentials:
+    """Keys from an S3 connection: the stored ones on `aws_s3`, an assumed
+    storage-purpose session on `aws_role`."""
+    if credential_type == "aws_s3":
+        key_id = fields.get("access_key_id", "").strip()
+        secret = fields.get("secret_access_key", "").strip()
+        if not key_id or not secret:
+            # Never fall through to boto3's own lookup, which would sign
+            # with whatever identity the worker itself runs as.
+            raise NodeConfigurationError("this AWS S3 connection has no access keys")
+        return AwsCredentials(access_key_id=key_id, secret_access_key=secret)
+    try:
+        return await aws_credentials_for(
+            credential_type, fields, region=region, session_name=session_name, purpose="storage"
+        )
+    except FunctionTrustError as error:
+        raise NodeConfigurationError(f"{error} Add {error.missing}.") from error
+    except IdentityUnavailable as error:
+        raise NodeConfigurationError(str(error)) from error
 
 
 def _s3_client(keys: AwsCredentials, region: str, endpoint_url: str | None) -> Any:
@@ -424,6 +440,48 @@ def _s3_refusal(error: ClientError, operation: str, bucket: str, key: str = "") 
     where = f"s3://{bucket}/{key}" if key else f"s3://{bucket}"
     hint = f" ({message})" if message and message != code else ""
     return StepExecutionError(f"S3 refused {operation} on {where}: {code}{hint}")
+
+
+async def read_s3_source(
+    source: S3Source, fields: dict[str, str], *, max_bytes: int, session_name: str
+) -> bytes:
+    """The engine's S3 source reader (ADR 0010), registered at worker boot:
+    one object, with the connection the source names, refused over
+    `max_bytes` before its body is read.
+
+    AWS only. A custom endpoint is refused rather than dialled: this runs
+    outside any step context, so the egress check `_s3_endpoint` applies to an
+    S3 step's endpoint has nothing to check it against."""
+    if fields.get("endpoint_url"):
+        raise NodeConfigurationError(
+            f"s3://{source.bucket}/{source.key} was named through a connection with a custom "
+            "S3 endpoint, which Tamtree does not read files from"
+        )
+    if source.region not in S3_REGIONS:
+        raise NodeConfigurationError(f"{source.region!r} is not an AWS region")
+    keys = await _s3_keys(
+        source.credential_type, fields, region=source.region, session_name=session_name
+    )
+
+    def _read() -> bytes:
+        client = _s3_client(keys, source.region, None)
+        extra = {"VersionId": source.version_id} if source.version_id else {}
+        try:
+            response = client.get_object(Bucket=source.bucket, Key=source.key, **extra)
+        except ClientError as error:
+            raise _s3_refusal(error, "GetObject", source.bucket, source.key) from error
+        where = f"s3://{source.bucket}/{source.key}"
+        stated = response.get("ContentLength")
+        if isinstance(stated, int) and stated > max_bytes:
+            response["Body"].close()
+            raise _over_cap(where, stated, max_bytes, _EXTERNAL_MAX_BYTES_ENV)
+        data: bytes = response["Body"].read(max_bytes + 1)
+        if len(data) > max_bytes:
+            response["Body"].close()
+            raise _over_cap(where, None, max_bytes, _EXTERNAL_MAX_BYTES_ENV)
+        return data
+
+    return await asyncio.to_thread(_read)
 
 
 #: A `list_objects_v2` page is 1000 keys; the paginator walks pages, so this is

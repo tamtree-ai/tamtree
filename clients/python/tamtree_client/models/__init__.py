@@ -469,6 +469,7 @@ from .run_output_out_ports import RunOutputOutPorts
 from .run_output_out_ports_additional_property_item import RunOutputOutPortsAdditionalPropertyItem
 from .run_page import RunPage
 from .s3_source import S3Source
+from .s3_source_credential_type import S3SourceCredentialType
 from .scaffold_family_out import ScaffoldFamilyOut
 from .scaffold_family_page import ScaffoldFamilyPage
 from .scaffold_tier_out import ScaffoldTierOut
@@ -1086,6 +1087,7 @@ __all__ = (
     "RunOutputOutPortsAdditionalPropertyItem",
     "RunPage",
     "S3Source",
+    "S3SourceCredentialType",
     "ScaffoldFamilyOut",
     "ScaffoldFamilyPage",
     "ScaffoldTierOut",

@@ -15023,7 +15023,7 @@
       },
       "S3Source": {
         "additionalProperties": false,
-        "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace.",
+        "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace, of `credential_type`\n(a credential is stored as fields alone, so the ref says which kind).",
         "properties": {
           "bucket": {
             "title": "Bucket",
@@ -15031,6 +15031,14 @@
           },
           "credential_id": {
             "title": "Credential Id",
+            "type": "string"
+          },
+          "credential_type": {
+            "enum": [
+              "aws_s3",
+              "aws_role"
+            ],
+            "title": "Credential Type",
             "type": "string"
           },
           "key": {
@@ -15063,7 +15071,8 @@
           "bucket",
           "key",
           "region",
-          "credential_id"
+          "credential_id",
+          "credential_type"
         ],
         "title": "S3Source",
         "type": "object"

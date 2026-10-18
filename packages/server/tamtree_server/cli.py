@@ -368,6 +368,12 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         db_engine, crypto, block_private=settings.egress_block_private_effective()
     )
     runs = PostgresRunStore(db_engine)
+    # ADR 0010: an attachment that names an S3 object is read with the AWS
+    # code in `tamtree_nodes`, which the engine may not import; boot has both.
+    from tamtree_engine.external_binaries import register_s3_source_reader
+    from tamtree_nodes.connectors.launch import read_s3_source
+
+    register_s3_source_reader(read_s3_source)
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(

@@ -5,6 +5,7 @@ import datetime
 import io
 import json
 from collections.abc import Iterator
+from typing import Any
 
 import httpx
 import pytest
@@ -420,7 +421,7 @@ async def test_an_s3_step_needs_exactly_one_usable_connection(
 async def test_an_s3_refusal_is_a_step_error_naming_the_object(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from botocore.exceptions import ClientError
+    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
     from tamtree_plugin_sdk import StepExecutionError
 
     class _Refusing(_FakeS3Downloader):
@@ -843,3 +844,73 @@ async def test_s3_put_object_rejects_internal_endpoint() -> None:
     )
     with pytest.raises(EgressPolicyError, match="blocked"):
         await kit.run()
+
+
+# -- C2: the engine's S3 source reader -----------------------------------------
+
+
+def _s3_source(**overrides: object) -> Any:
+    from tamtree_plugin_sdk import S3Source
+
+    return S3Source.model_validate(
+        {
+            "kind": "s3",
+            "bucket": "renders",
+            "key": "jobs/1/out.mp4",
+            "region": "ap-southeast-2",
+            "credential_id": "cred-1",
+            "credential_type": "aws_role",
+            **overrides,
+        }
+    )
+
+
+async def test_the_s3_source_reader_reads_the_version_with_assumed_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes.connectors.launch import read_s3_source
+
+    asked = _assumed(monkeypatch)
+    fake = _FakeS3Downloader(b"mp4", "video/mp4")
+    created = _capture_client(monkeypatch, fake)
+    data = await read_s3_source(
+        _s3_source(version_id="v2"), dict(_ROLE), max_bytes=100, session_name="tamtree-run-1"
+    )
+    assert data == b"mp4"
+    assert fake.get_calls == [{"Bucket": "renders", "Key": "jobs/1/out.mp4", "VersionId": "v2"}]
+    assert created["region_name"] == "ap-southeast-2"
+    assert asked[0]["purpose"] == "storage" and asked[0]["session_name"] == "tamtree-run-1"
+
+
+async def test_the_s3_source_reader_refuses_a_custom_endpoint_and_a_bad_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes.connectors.launch import read_s3_source
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    _assumed(monkeypatch)
+    created = _capture_client(monkeypatch, _FakeS3Downloader(b"x", None))
+    with pytest.raises(NodeConfigurationError, match="custom S3 endpoint"):
+        await read_s3_source(
+            _s3_source(credential_type="aws_s3"),
+            {"access_key_id": "AK", "secret_access_key": "SK", "endpoint_url": "https://m"},
+            max_bytes=100,
+            session_name="s",
+        )
+    with pytest.raises(NodeConfigurationError, match="not an AWS region"):
+        await read_s3_source(
+            _s3_source(region="attacker.example/"), dict(_ROLE), max_bytes=100, session_name="s"
+        )
+    assert created == {}
+
+
+async def test_the_s3_source_reader_names_its_own_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tamtree_nodes.connectors.launch import read_s3_source
+    from tamtree_plugin_sdk import NodeConfigurationError
+
+    _assumed(monkeypatch)
+    fake = _SizedDownloader(b"x" * 11, stated=11)
+    _capture_client(monkeypatch, fake)
+    with pytest.raises(NodeConfigurationError, match="TAMTREE_EXTERNAL_BINARY_MAX_BYTES"):
+        await read_s3_source(_s3_source(), dict(_ROLE), max_bytes=10, session_name="s")
+    assert fake.body.reads == []

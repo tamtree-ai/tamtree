@@ -107,6 +107,12 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   supported, finds nothing for such a ref until a step has read it. The
   `/v1` schema, the generated clients and `schemas/Flow.schema.json` carry the
   new fields. `CONTRACTS_VERSION` 2.5.0 → 2.6.0. ADR 0010.
+  The first step that reads such an attachment fetches it, through the egress
+  policy for a link or the named connection for S3, and keeps it in the run's
+  scratch, so later reads cost nothing and the orphan sweep reclaims it.
+  Saving one as an asset and showing one at an approval gate fetch it the same
+  way. Set `TAMTREE_BINARY_SOURCE_KEY`, because without it these attachments
+  are refused. `TAMTREE_EXTERNAL_BINARY_MAX_BYTES` caps them (default 512 MiB).
 
 - **S3 steps can use an AWS role, so no access keys are stored.** An *AWS role*
   connection has a new purpose, *Storage (S3 buckets)*, with its own template,

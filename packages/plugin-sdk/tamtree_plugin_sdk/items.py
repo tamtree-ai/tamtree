@@ -21,7 +21,8 @@ class UrlSource(BaseModel):
 
 class S3Source(BaseModel):
     """Where an external file lives: an object in the customer's S3, read with
-    `credential_id`, a connection of the same workspace."""
+    `credential_id`, a connection of the same workspace, of `credential_type`
+    (a credential is stored as fields alone, so the ref says which kind)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -31,6 +32,7 @@ class S3Source(BaseModel):
     region: str
     version_id: str | None = None
     credential_id: str
+    credential_type: Literal["aws_s3", "aws_role"]
 
 
 ExternalSource = Annotated[UrlSource | S3Source, Field(discriminator="kind")]

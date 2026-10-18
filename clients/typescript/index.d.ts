@@ -6739,13 +6739,19 @@ export interface components {
         /**
          * S3Source
          * @description Where an external file lives: an object in the customer's S3, read with
-         *     `credential_id`, a connection of the same workspace.
+         *     `credential_id`, a connection of the same workspace, of `credential_type`
+         *     (a credential is stored as fields alone, so the ref says which kind).
          */
         S3Source: {
             /** Bucket */
             bucket: string;
             /** Credential Id */
             credential_id: string;
+            /**
+             * Credential Type
+             * @enum {string}
+             */
+            credential_type: "aws_s3" | "aws_role";
             /** Key */
             key: string;
             /**

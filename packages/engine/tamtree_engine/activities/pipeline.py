@@ -80,6 +80,7 @@ from tamtree_engine.assets import (
 )
 from tamtree_engine.digest import DigestHandle, DigestSignaller
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve, resolve_string
+from tamtree_engine.external_binaries import materialize_binary, resolve_binary
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
@@ -3182,6 +3183,55 @@ class PipelineActivities:
                     return found
         return found
 
+    async def _materialize_previews(
+        self, run: RunInput, items: list[Item], attachments: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """ADR 0010: a listed attachment still outside Tamtree is fetched now,
+        so the reviewer's player reads stored bytes as it does for any other
+        (the server serves `storage_key` and nothing else). A reviewer about to
+        watch it is a read; the rest of the run reuses the copy.
+
+        One that cannot be fetched (an expired link, an unsigned source) is
+        left out of the list rather than failing the gate: the decision's audit
+        records what was shown, and a preview nobody could play was not."""
+        refs = {ref.id: ref for item in items for ref in (item.binary or {}).values()}
+        if not any(refs[entry["binary_id"]].source for entry in attachments):
+            return attachments
+        ws_store = WorkspaceObjectStore(self._store(), run.workspace_id)
+        provider = self._credential_provider()
+        client = SafeHttpClient(block_private=self._ctx.settings.egress_block_private)
+
+        async def credential(credential_id: str) -> dict[str, str]:
+            if provider is None:
+                raise RuntimeError("credential provider is not configured on this worker")
+            return await provider.get(run.workspace_id, credential_id, run_id=run.run_id)
+
+        shown: list[dict[str, Any]] = []
+        try:
+            for entry in attachments:
+                ref = refs[entry["binary_id"]]
+                if ref.source is None:
+                    shown.append(entry)
+                    continue
+                try:
+                    stored = await materialize_binary(
+                        ref,
+                        workspace_id=run.workspace_id,
+                        run_id=run.run_id,
+                        store=ws_store,
+                        http=lambda: cast(httpx.AsyncClient, client),
+                        credential=credential,
+                    )
+                except Exception as error:  # a preview is best-effort
+                    activity.logger.warning(
+                        "approval preview %s not shown: %s", entry["binary_id"], error
+                    )
+                    continue
+                shown.append({**entry, "storage_key": stored})
+        finally:
+            await client.aclose()
+        return shown
+
     @activity.defn
     @run_error_boundary
     async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
@@ -3222,6 +3272,7 @@ class PipelineActivities:
         attachments = self._approval_attachments(
             items, self._approval_text(node, "preview", "", scope).strip()
         )
+        attachments = await self._materialize_previews(inp.run, items, attachments)
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, "awaiting_human"
@@ -3607,6 +3658,27 @@ class _DeclarativeNode:
             return None
 
 
+class _ResolvingAssetStore:
+    """The node's `ctx.assets`, which reads a `BinaryRef` through `get_binary`.
+
+    The asset store reads a ref's `storage_key` itself, which finds nothing for
+    a ref whose bytes are still outside Tamtree (ADR 0010). Saving one fetches
+    it the way any other read does, then hands the store the bytes. Everything
+    else is the store's own."""
+
+    def __init__(self, inner: AssetStore, read: Callable[[BinaryRef], Awaitable[bytes]]) -> None:
+        self._inner = inner
+        self._read = read
+
+    async def save(self, *, data: bytes | BinaryRef, **kwargs: Any) -> Any:
+        if isinstance(data, BinaryRef) and data.source is not None:
+            data = await self._read(data)
+        return await self._inner.save(data=data, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 class _NodeExecutionContext:
     """§17.3 context bound to one `run_node` invocation. `ctx.param` resolves
     `{{ }}` expressions (§6.7) against the first input item, or per-item when
@@ -3803,10 +3875,26 @@ class _NodeExecutionContext:
         )
 
     async def get_binary(self, ref: BinaryRef) -> bytes:
-        data = await self._store.get_bytes(ref.storage_key)
-        if data is None:
-            raise KeyError(f"no binary at {ref.storage_key!r}")
-        return data
+        # ADR 0010: a ref with a signed `source` is fetched on its first read
+        # and kept in this run's scratch; any other ref reads as it always has.
+        return await resolve_binary(
+            ref,
+            workspace_id=self.workspace_id,
+            run_id=self.run_id,
+            store=self._store,
+            http=self.http,
+            credential=self._credential_by_id,
+        )
+
+    async def _credential_by_id(self, credential_id: str) -> dict[str, str]:
+        """A connection of this run's workspace, by id: what an S3 source names.
+        The provider scopes the read to the workspace, and `run_id` keys the
+        SEC-H1 decrypt-audit row as `credential()` does."""
+        if self._credential_provider is None:
+            raise RuntimeError("credential provider is not configured on this worker")
+        return await self._credential_provider.get(
+            self.workspace_id, credential_id, run_id=self.run_id
+        )
 
     @property
     def assets(self) -> AssetStore:
@@ -3815,7 +3903,7 @@ class _NodeExecutionContext:
         fail loudly rather than silently drop writes."""
         if self._assets is None:
             raise RuntimeError("asset store is not configured on this worker")
-        return self._assets
+        return cast(AssetStore, _ResolvingAssetStore(self._assets, self.get_binary))
 
     @property
     def digests(self) -> DigestHandle:

@@ -26,6 +26,12 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Fixed
 
+- **OAuth steps on the worker can store a refreshed token.** A YouTube or
+  TikTok step whose token had expired, or was refused, refreshed it and then
+  failed with *permission denied for table credentials*: the worker's database
+  role could read credentials but not update them. Migration `1791100000`
+  grants it `UPDATE` on the sealed blob (`data_enc`, `updated_at`) only.
+
 - **HTTP Request keeps the query string in its URL.** With *Query parameters*
   empty, the step sent the URL without its `?…`, so a presigned S3 link reached
   S3 unsigned and was refused. A query in the URL and the *Query parameters*

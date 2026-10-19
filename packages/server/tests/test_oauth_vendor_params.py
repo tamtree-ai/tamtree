@@ -351,6 +351,27 @@ async def test_a_refused_token_is_refreshed_though_the_clock_calls_it_good(
     assert stored["refresh_token"] == idp.current_refresh
 
 
+async def test_the_worker_role_can_store_a_refreshed_token(
+    connected: tuple[httpx.AsyncClient, str, str],
+    idp: RotatingIdp,
+    engine_role_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    registry: PluginRegistry,
+) -> None:
+    """Steps read credentials on the worker, as `tamtree_engine`, and a refresh
+    writes the new tokens back from there. As the app role this always worked;
+    as the worker's it failed with "permission denied for table credentials"
+    until 1791100000."""
+    _, workspace_id, credential_id = connected
+    provider = EnvelopeEncryptionProvider(engine_role_engine, crypto, registry=registry)
+    rejected = await provider.get(workspace_id, credential_id)
+
+    fresh = await provider.refresh(workspace_id, credential_id, rejected=rejected)
+
+    assert fresh is not None and fresh["access_token"] == "access-1"
+    assert (await provider.get(workspace_id, credential_id))["access_token"] == "access-1"
+
+
 async def test_steps_refused_together_refresh_once(
     connected: tuple[httpx.AsyncClient, str, str],
     idp: RotatingIdp,

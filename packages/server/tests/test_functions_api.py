@@ -262,35 +262,38 @@ async def test_functions_setup_under_the_credential_matches_the_old_route(
         assert "bedrock" not in new.json()[handed_out].lower()
 
 
-async def test_both_is_one_role_under_a_name_of_its_own(
+async def test_all_is_one_role_under_a_name_of_its_own(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One connection holds one role ARN, so a connection used for both is one
-    role. It is named for both, and still under the Lambda role's prefix, which
-    is what an operator's AssumeRole policy lists."""
+    """One connection holds one role ARN, so a connection used for everything
+    is one role. It is named for that, and still under the Lambda role's
+    prefix, which is what an operator's AssumeRole policy lists."""
     monkeypatch.setenv("TAMTREE_AWS_PRINCIPAL_ARN", "arn:aws:iam::999999999999:role/tamtree")
     monkeypatch.setenv("TAMTREE_AWS_TEMPLATE_URL", "https://s3.amazonaws.com/b/role.yaml")
     cid = await _credential(client, "aws_role", {"role_arn": ROLE})
-    both = (
-        await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "both"})
+    every = (
+        await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "all"})
     ).json()
     functions = (
         await client.get(f"/api/credentials/{cid}/aws-setup", params={"purpose": "functions"})
     ).json()
-    short = both["external_id"].removeprefix("tamtree-")[:8]
-    name = f"tamtree-functions-bedrock-{short}"
-    assert f"--stack-name {name} " in both["cli_command"]
-    assert f" RoleName={name} " in both["cli_command"]
-    assert f"stackName={name}&" in both["quick_create_url"]
-    assert f"param_RoleName={name}&" in both["quick_create_url"]
-    # Not the Lambda role's stack: deploying "Both" leaves that one alone.
+    short = every["external_id"].removeprefix("tamtree-")[:8]
+    name = f"tamtree-functions-all-{short}"
+    assert f"--stack-name {name} " in every["cli_command"]
+    assert f" RoleName={name} " in every["cli_command"]
+    assert f"stackName={name}&" in every["quick_create_url"]
+    assert f"param_RoleName={name}&" in every["quick_create_url"]
+    # Not the Lambda role's stack: deploying "All" leaves that one alone.
     assert f"--stack-name tamtree-functions-{short} " in functions["cli_command"]
-    assert "'BedrockModels=*'" in both["cli_command"]
-    assert "param_BedrockModels=%2A" in both["quick_create_url"]
-    assert "--template-file tamtree-lambda-bedrock-role.yaml " in both["cli_command"]
-    assert both["template_url"] == "https://s3.amazonaws.com/b/tamtree-lambda-bedrock-role.yaml"
-    assert "lambda:InvokeFunction" in both["template_body"]
-    assert "bedrock:InvokeModel" in both["template_body"]
+    assert "'BedrockModels=*'" in every["cli_command"]
+    assert "param_BedrockModels=%2A" in every["quick_create_url"]
+    # Generic: with no buckets on the connection it names none, and S3 stays off.
+    assert "BucketNames" not in every["cli_command"]
+    assert "param_BucketNames" not in every["quick_create_url"]
+    assert "--template-file tamtree-all-role.yaml " in every["cli_command"]
+    assert every["template_url"] == "https://s3.amazonaws.com/b/tamtree-all-role.yaml"
+    for action in ("lambda:InvokeFunction", "bedrock:InvokeModel", "s3:GetObject"):
+        assert action in every["template_body"]
 
 
 @pytest.mark.parametrize("params", [{}, {"purpose": "s3"}])
@@ -311,7 +314,7 @@ async def test_setup_is_only_for_aws_role_connections(client: httpx.AsyncClient)
 # -- the template and the connection test --------------------------------------
 
 
-_PURPOSES: tuple[credential_setup_aws.AwsPurpose, ...] = ("functions", "bedrock", "both")
+_PURPOSES: tuple[credential_setup_aws.AwsPurpose, ...] = ("functions", "bedrock", "storage", "all")
 _LAMBDA_ACTIONS = {
     "lambda:ListFunctions",
     "lambda:InvokeFunction",
@@ -323,6 +326,20 @@ _BEDROCK_ACTIONS = {
     "bedrock:InvokeModelWithResponseStream",
     "bedrock:Rerank",
 }
+_STORAGE_ACTIONS = {
+    "s3:GetObject",
+    "s3:GetObjectVersion",
+    "s3:PutObject",
+    "s3:ListBucket",
+    "s3:GetBucketLocation",
+    "kms:Decrypt",
+    "kms:GenerateDataKey",
+}
+
+
+def _unless(node: dict[str, Any]) -> dict[str, Any]:
+    """A conditional policy or statement (`Fn::If`) as what it grants when on."""
+    return node["Fn::If"][1] if "Fn::If" in node else node
 
 
 def _template(purpose: credential_setup_aws.AwsPurpose = "functions") -> dict[str, Any]:
@@ -337,7 +354,7 @@ def _actions(role: dict[str, Any]) -> set[str]:
     return {
         action
         for policy in role["Policies"]
-        for stmt in policy["PolicyDocument"]["Statement"]
+        for stmt in map(_unless, _unless(policy)["PolicyDocument"]["Statement"])
         for action in ([stmt["Action"]] if isinstance(stmt["Action"], str) else stmt["Action"])
     }
 
@@ -359,13 +376,14 @@ def test_every_template_trusts_only_the_principal_with_the_external_id(
     [
         ("functions", _LAMBDA_ACTIONS),
         ("bedrock", _BEDROCK_ACTIONS),
-        ("both", _LAMBDA_ACTIONS | _BEDROCK_ACTIONS),
+        ("storage", _STORAGE_ACTIONS),
+        ("all", _LAMBDA_ACTIONS | _BEDROCK_ACTIONS | _STORAGE_ACTIONS),
     ],
 )
 def test_a_template_grants_only_its_purposes_calls_and_lists(
     purpose: credential_setup_aws.AwsPurpose, actions: set[str]
 ) -> None:
-    # Call and list — nothing that writes, no iam:*, no aws-marketplace:*.
+    # Call and list (and S3's own objects) — no iam:*, no aws-marketplace:*.
     assert _actions(_role(purpose)) == actions
 
 
@@ -383,7 +401,7 @@ def test_a_single_purpose_template_says_nothing_of_the_other(
         assert word.lower() not in body
 
 
-@pytest.mark.parametrize("purpose", ["bedrock", "both"])
+@pytest.mark.parametrize("purpose", ["bedrock", "all"])
 def test_the_bedrock_statement_names_the_models_parameter(
     purpose: credential_setup_aws.AwsPurpose,
 ) -> None:
@@ -400,22 +418,27 @@ def test_the_bedrock_statement_names_the_models_parameter(
 
 
 def test_the_templates_differ_only_in_what_the_role_may_do() -> None:
-    """One trust policy, one logical ID and one output in all three: a stack
+    """One trust policy, one logical ID and one output in all four: a stack
     made from an earlier template updates in place, which a renamed resource
     would turn into a second role of the same name."""
-    functions, bedrock, both = (_template(purpose) for purpose in _PURPOSES)
-    for template in (functions, bedrock, both):
+    functions = _template("functions")
+    for purpose in _PURPOSES:
+        template = _template(purpose)
         assert list(template["Resources"]) == ["TamtreeFunctionsRole"]
         assert template["Outputs"] == functions["Outputs"]
         for name in ("TamtreePrincipalArn", "ExternalId"):
             assert template["Parameters"][name] == functions["Parameters"][name]
-    trust = _role("functions")["AssumeRolePolicyDocument"]
-    assert _role("bedrock")["AssumeRolePolicyDocument"] == trust
-    assert _role("both")["AssumeRolePolicyDocument"] == trust
-    # "Both" is the two single-purpose roles' policies, unchanged.
-    assert (
-        _role("both")["Policies"] == _role("functions")["Policies"] + _role("bedrock")["Policies"]
-    )
+        assert (
+            _role(purpose)["AssumeRolePolicyDocument"]
+            == (_role("functions")["AssumeRolePolicyDocument"])
+        )
+    # "All" is the single-purpose roles' policies, unchanged; S3's only when
+    # buckets are named.
+    every = _role("all")["Policies"]
+    assert every[:2] == _role("functions")["Policies"] + _role("bedrock")["Policies"]
+    assert every[2]["Fn::If"][0] == "HasBucket1"
+    assert every[2]["Fn::If"][1] == _role("storage")["Policies"][0]
+    assert _template("all")["Parameters"]["BucketNames"]["Default"] == ""
 
 
 def test_the_lambda_template_leaves_an_existing_cloud_functions_role_as_it_was() -> None:
@@ -430,7 +453,7 @@ def test_the_lambda_template_leaves_an_existing_cloud_functions_role_as_it_was()
     )
 
 
-@pytest.mark.parametrize("purpose", ["bedrock", "both"])
+@pytest.mark.parametrize("purpose", ["bedrock", "all"])
 @pytest.mark.parametrize(
     ("value", "allowed"),
     [

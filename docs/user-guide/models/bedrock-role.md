@@ -31,8 +31,8 @@ brings you back to the form, with the connection chosen, once it is saved with
 its role ARN.
 
 Under *What the role is for*, keep *Bedrock models*, which the model form
-chooses for you, or choose *Both* if Cloud Function steps should use this
-connection too.
+chooses for you, or choose *All* if Cloud Function steps or S3 steps should
+use this connection too.
 
 Set the connection's **Default region** to the region from
 [step 1 of the start page](bedrock.md#1-choose-the-model-id-and-region), for
@@ -72,7 +72,7 @@ Tamtree shows your AWS account number as `[account]`.
 | *Bedrock: Tamtree could not assume arn:aws:iam::[account]:role/… It needs a trust policy …* | The role does not trust Tamtree with this connection's External ID. Check that the stack was deployed with the External ID shown on the connection's page. On a self-host, also check that Tamtree's own AWS identity may assume `tamtree-bedrock-*` roles (see [the last section](#for-whoever-runs-tamtree)). |
 | *Bedrock: the AWS role connection cannot be used: this Tamtree has no AWS identity to assume … from …* | The server has no AWS identity of its own. See [the last section](#for-whoever-runs-tamtree). |
 | *… this role is in Tamtree's own AWS account …* | Hosted Tamtree does not assume roles in its own account. Create the role in your account. |
-| *… is not authorized to perform: bedrock:InvokeModel …* | The role does not allow this model. It was made for Lambda functions only, or `BedrockModels` leaves the model out. Deploy the stack again with *Bedrock models* or *Both* ([how](../workspace/credentials/aws-role.md#2-create-the-role-in-your-aws-account)). |
+| *… is not authorized to perform: bedrock:InvokeModel …* | The role does not allow this model. It was made for Lambda functions only, or `BedrockModels` leaves the model out. Deploy the stack again with *Bedrock models* or *All* ([how](../workspace/credentials/aws-role.md#2-create-the-role-in-your-aws-account)). |
 | *You don't have access to the model with the specified model ID* | The account has not been given the model yet. Do [step 2 of the start page](bedrock.md#2-enable-the-model-once). |
 | *… has no AWS access key or AWS role …* | The model's connection was deleted. Choose another AWS role connection and save. |
 

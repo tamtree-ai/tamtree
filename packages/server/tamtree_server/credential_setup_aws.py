@@ -9,17 +9,22 @@ template is published, otherwise the template and a CLI command — and, for the
 step that asks for the ARN, the ways to find it.
 
 The step's `choice` (the role's purpose) picks the template, the stack and the
-role's name. Lambda functions, Bedrock models and both each have a template of
-their own, holding that purpose's permissions and nothing else: whoever reviews
-a Bedrock role before creating it should not read past Lambda statements that
-are switched off. A connection holds one role ARN, so a connection used for
-both needs "Both" — not the two single-purpose stacks, whose second role could
-never be pasted in.
+role's name. Lambda functions, Bedrock models and Storage (S3 buckets) each
+have a template of their own, holding that purpose's permissions and nothing
+else: whoever reviews a Bedrock role before creating it should not read past
+Lambda statements that are switched off. A connection holds one role ARN, so a
+connection used for more than one needs "All", one role with every purpose's
+permissions — not several single-purpose stacks, whose second role could never
+be pasted in. All's S3 part is optional: with no `BucketNames` it grants none.
 
-Storage (S3 buckets) is a purpose of its own and is never combined with the
-others: one more combined purpose would mean four templates, and a workspace
-that needs both makes two connections. Its role is named `tamtree-storage-…`,
-so a broker that assumes roles by name prefix needs that pattern too.
+The storage role is named `tamtree-storage-…`, so a broker that assumes roles by
+name prefix needs that pattern too. "All" keeps the `tamtree-functions-` prefix
+(`tamtree-functions-all-…`), so it needs nothing new.
+
+"Both" (Lambda and Bedrock, `tamtree-functions-bedrock-…`) was the combined
+choice until "All" replaced it. A role made from it keeps working: the stored
+purpose only decides what this page shows, and a value no longer offered shows
+the default.
 
 `/api/credentials/{id}/aws-setup` and `/api/functions/aws/setup` predate setup
 steps and stay, answering from the same `aws_role_setup` facts.
@@ -57,15 +62,15 @@ __all__ = [
     "storage_buckets",
 ]
 
-AwsPurpose = Literal["functions", "bedrock", "both", "storage"]
+AwsPurpose = Literal["functions", "bedrock", "storage", "all"]
 
 # Each purpose's template, as shipped in `assets/aws` and as an operator
 # publishes it for quick-create.
 _PURPOSE_TEMPLATE: dict[str, str] = {
     "functions": "tamtree-lambda-role.yaml",
     "bedrock": "tamtree-bedrock-role.yaml",
-    "both": "tamtree-lambda-bedrock-role.yaml",
     "storage": "tamtree-storage-role.yaml",
+    "all": "tamtree-all-role.yaml",
 }
 # The parameters a purpose's command names beyond the three every role has.
 # `BedrockModels` is spelled out although `*` is its default: it is the one a
@@ -74,21 +79,23 @@ _PURPOSE_TEMPLATE: dict[str, str] = {
 _PURPOSE_PARAMS: dict[str, dict[str, str]] = {
     "functions": {},
     "bedrock": {"BedrockModels": "*"},
-    "both": {"BedrockModels": "*"},
     # The buckets come from the connection's `buckets` field when it has
     # been filled in, else the user types them (`_BUCKETS`).
     "storage": {"BucketNames": "", "Access": "read"},
+    # All names its buckets only when the connection lists them: its S3 part
+    # is optional, so the command stays generic rather than asking for any.
+    "all": {"BedrockModels": "*", "BucketNames": "", "Access": "read"},
 }
-# A connection holds one role ARN, so `both` is one role, with a name of its
-# own that says what it is for. The name still starts `tamtree-functions-`, so
-# an operator's AssumeRole policy written for the Lambda role's prefix matches
-# it. It is a different stack from a connection's Lambda one: that role is not
+# A connection holds one role ARN, so `all` is one role, with a name of its own
+# that says what it is for. The name still starts `tamtree-functions-`, so an
+# operator's AssumeRole policy written for the Lambda role's prefix matches it.
+# It is a different stack from a connection's Lambda one: that role is not
 # changed, and the new role's ARN replaces it on the connection.
 _PURPOSE_ROLE_NAME = {
     "functions": "functions",
     "bedrock": "bedrock",
-    "both": "functions-bedrock",
     "storage": "storage",
+    "all": "functions-all",
 }
 
 AWS_PURPOSE_CHOICE = SetupChoice(
@@ -112,19 +119,17 @@ AWS_PURPOSE_CHOICE = SetupChoice(
             ),
         ),
         SetupChoiceOption(
-            value="both",
-            label="Both",
-            description=(
-                "One role for both. It is a new role with its own stack: paste its ARN "
-                "in step 2, in place of any role this connection had."
-            ),
-        ),
-        SetupChoiceOption(
             value="storage",
             label="Storage (S3 buckets)",
+            description="S3 steps read, and optionally write, objects in the buckets you name.",
+        ),
+        SetupChoiceOption(
+            value="all",
+            label="All",
             description=(
-                "S3 steps read, and optionally write, objects in the buckets you name. "
-                "Use a separate connection for Lambda or Bedrock."
+                "One role for Lambda functions, Bedrock models and, if you name buckets, S3. "
+                "It is a new role with its own stack: paste its ARN in step 2, in place of "
+                "any role this connection had."
             ),
         ),
     ],
@@ -203,7 +208,15 @@ async def aws_role_setup(fields: dict[str, str], purpose: AwsPurpose) -> AwsRole
     name = f"tamtree-{_PURPOSE_ROLE_NAME[purpose]}-{external_id.removeprefix('tamtree-')[:8]}"
     extra = dict(_PURPOSE_PARAMS[purpose])
     if "BucketNames" in extra:
-        extra["BucketNames"] = storage_buckets(fields) or _BUCKETS
+        listed = storage_buckets(fields)
+        if listed:
+            extra["BucketNames"] = listed
+        elif purpose == "storage":
+            extra["BucketNames"] = _BUCKETS  # required: the user types them in
+        else:
+            # Optional: leave S3 out of the command (and the bucket settings
+            # with it); the template's empty default grants no S3 access.
+            extra = {key: value for key, value in extra.items() if key in ("BedrockModels",)}
     quick_create = None
     if template_url and principal:
         quick_create = (

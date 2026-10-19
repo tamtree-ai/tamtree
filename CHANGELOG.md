@@ -33,6 +33,18 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **AWS role: *All* replaces *Both*.** *What the role is for* now offers
+  *Lambda functions*, *Bedrock models*, *Storage (S3 buckets)* and *All*, in
+  that order. *All* is one role with every purpose's permissions, from the new
+  `tamtree-all-role.yaml`. Its S3 part is added only when you name buckets, so
+  its command names none unless the connection lists them. The role is named
+  `tamtree-functions-all-…`, under the existing `tamtree-functions-*` prefix, so
+  `sts:AssumeRole` policies need no change. *Both* and its template,
+  `tamtree-lambda-bedrock-role.yaml`, are gone. A role made from them keeps
+  working, but its connection's setup page now opens on *Lambda functions*.
+  Choose *All* to replace it. Operators who publish the templates for
+  **Launch in AWS** should publish `tamtree-all-role.yaml` beside the others.
+
 - **A Python Code step connects to an address, never to a name.** With
   network access on (*Full* or *Allowlist*), `sock.connect(("example.com", 80))`
   and `sendto` with a name are refused: the name resolved inside the call,

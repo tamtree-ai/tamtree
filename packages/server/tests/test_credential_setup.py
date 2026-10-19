@@ -178,7 +178,7 @@ class TestAwsRoleSetupProvider(CredentialSetupProviderContract):
         )
 
     def steps(self) -> list[tuple[str, str | None]]:
-        choices = (None, "functions", "bedrock", "both", "storage")
+        choices = (None, "functions", "bedrock", "storage", "all")
         return [(step, choice) for step in ("create-role", "connect") for choice in choices]
 
 
@@ -205,7 +205,7 @@ async def test_the_cli_command_carries_region_and_profile_placeholders() -> None
     [
         ("functions", "tamtree-lambda-role.yaml", "lambda:InvokeFunction", "bedrock"),
         ("bedrock", "tamtree-bedrock-role.yaml", "bedrock:InvokeModel", "ambda"),
-        ("both", "tamtree-lambda-bedrock-role.yaml", "bedrock:InvokeModel", "LambdaFunctions"),
+        ("all", "tamtree-all-role.yaml", "bedrock:InvokeModel", "LambdaFunctions"),
         ("storage", "tamtree-storage-role.yaml", "s3:GetObject", "ambda"),
     ],
 )
@@ -223,6 +223,40 @@ async def test_the_download_and_the_command_are_the_chosen_purposes_template(
     assert f"--template-file {filename} " in command.value
     assert lacks not in command.value
     assert any(isinstance(block, TextBlock) and f"`{filename}`" in block.body for block in blocks)
+
+
+def test_the_purposes_are_offered_singles_first_then_all() -> None:
+    from tamtree_server.credential_setup_aws import AWS_PURPOSE_CHOICE
+
+    assert [option.value for option in AWS_PURPOSE_CHOICE.options] == [
+        "functions",
+        "bedrock",
+        "storage",
+        "all",
+    ]
+    assert AWS_PURPOSE_CHOICE.default == "functions"
+
+
+@pytest.mark.usefixtures("principal")
+async def test_all_names_buckets_only_when_the_connection_lists_them() -> None:
+    generic = _command(
+        await AwsRoleSetupProvider().render(
+            _ctx(external_id=_EXTERNAL_ID, region=""), "create-role", "all"
+        )
+    )
+    assert "'BedrockModels=*'" in generic.value
+    assert "BucketNames" not in generic.value and "Access=" not in generic.value
+    assert generic.placeholders == ["<region>", "<profile>"]
+
+    listed = _command(
+        await AwsRoleSetupProvider().render(
+            _ctx(external_id=_EXTERNAL_ID, region="", buckets="renders,exports"),
+            "create-role",
+            "all",
+        )
+    )
+    assert "'BucketNames=renders,exports'" in listed.value
+    assert "'Access=read'" in listed.value
 
 
 @pytest.mark.usefixtures("principal")
@@ -360,7 +394,7 @@ async def test_connect_says_where_the_role_arn_is() -> None:
         (None, "functions"),
         ("functions", "functions"),
         ("bedrock", "bedrock"),
-        ("both", "functions-bedrock"),
+        ("all", "functions-all"),
         ("storage", "storage"),
     ],
 )

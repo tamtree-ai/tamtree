@@ -24,7 +24,7 @@ Tamtree's AWS identity ──AssumeRole + External ID──▶ role in your acco
 
 Follow [Connecting to AWS with an AWS role](../workspace/credentials/aws-role.md)
 up to and including **Test**. Under *What the role is for*, keep *Lambda
-functions*, or choose *Both* if Bedrock models should sign in with this
+functions*, or choose *All* if Bedrock models or S3 steps should use this
 connection too.
 
 The role it creates can call only **functions whose names start with

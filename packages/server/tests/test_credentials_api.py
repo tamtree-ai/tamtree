@@ -463,8 +463,8 @@ async def test_a_roles_purpose_is_stored_and_the_steps_open_on_it(
     connect = (await client.get(f"{base}/setup/connect")).json()
     assert "describe-stacks --stack-name tamtree-bedrock-" in str(connect)
     # A choice that is sent still wins: the page is ahead of the save.
-    both = (await client.get(f"{base}/setup/create-role", params={"choice": "both"})).json()
-    assert "--stack-name tamtree-functions-bedrock-" in str(both)
+    every = (await client.get(f"{base}/setup/create-role", params={"choice": "all"})).json()
+    assert "--stack-name tamtree-functions-all-" in str(every)
 
 
 async def test_a_purpose_tamtree_does_not_offer_is_refused_on_create(

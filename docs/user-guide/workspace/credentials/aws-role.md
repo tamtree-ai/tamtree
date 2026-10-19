@@ -66,8 +66,8 @@ The connection's page shows its setup as three numbered steps. In the first,
 |---|---|
 | *Lambda functions* | Call the Lambda functions a Cloud Function step may call |
 | *Bedrock models* | Call Bedrock models, and nothing else |
-| *Both* | Both of the above, as one new role with its own stack. |
-| *Storage (S3 buckets)* | Read, and optionally write, objects in buckets you name, for the S3 steps. Use a separate connection for Lambda or Bedrock. |
+| *Storage (S3 buckets)* | Read, and optionally write, objects in buckets you name, for the S3 steps |
+| *All* | All of the above, as one new role with its own stack. S3 access is added only if you name buckets. |
 
 Coming from the model form, *Bedrock models* is already chosen. Tamtree saves
 the choice with the connection as soon as you pick one, so the page shows the
@@ -93,8 +93,8 @@ choice:
 |---|---|
 | *Lambda functions* | `tamtree-lambda-role.yaml` |
 | *Bedrock models* | `tamtree-bedrock-role.yaml` |
-| *Both* | `tamtree-lambda-bedrock-role.yaml` |
 | *Storage (S3 buckets)* | `tamtree-storage-role.yaml` |
+| *All* | `tamtree-all-role.yaml` |
 
 The command ends with `--region` and `--profile`. The
 region is the connection's **Default region**; if you left it empty, the command
@@ -125,17 +125,6 @@ the region only decides where the stack lives.
       --region <region> --profile <profile>
     ```
 
-=== "Both"
-
-    ```sh
-    aws cloudformation deploy --stack-name tamtree-functions-bedrock-1a2b3c4d \
-      --template-file tamtree-lambda-bedrock-role.yaml --capabilities CAPABILITY_NAMED_IAM \
-      --parameter-overrides TamtreePrincipalArn=<shown on the page> \
-        ExternalId=<shown on the page> RoleName=tamtree-functions-bedrock-1a2b3c4d \
-        'BedrockModels=*' \
-      --region <region> --profile <profile>
-    ```
-
 === "Storage (S3 buckets)"
 
     ```sh
@@ -152,6 +141,24 @@ the region only decides where the stack lives.
     buckets on the connection first (step 2's **S3 buckets** field), the
     command already has them. With **Launch in AWS**, type them into the
     stack's *BucketNames* parameter.
+
+=== "All"
+
+    ```sh
+    aws cloudformation deploy --stack-name tamtree-functions-all-1a2b3c4d \
+      --template-file tamtree-all-role.yaml --capabilities CAPABILITY_NAMED_IAM \
+      --parameter-overrides TamtreePrincipalArn=<shown on the page> \
+        ExternalId=<shown on the page> RoleName=tamtree-functions-all-1a2b3c4d \
+        'BedrockModels=*' \
+      --region <region> --profile <profile>
+    ```
+
+    As shown, the role can call your Lambda functions and Bedrock models, but
+    has no S3 access. To add S3, list the buckets on the connection first
+    (step 2's **S3 buckets** field): the command then also carries
+    `'BucketNames=renders,exports' 'Access=read'`. You can also add those to
+    the command yourself, or type them into **Launch in AWS**. The S3 settings
+    are the same as for *Storage (S3 buckets)*.
 
 Keep the quotes around `'BedrockModels=*'`, so your shell does not treat the
 `*` as a file pattern.
@@ -170,8 +177,8 @@ characters of the External ID:
 |---|---|
 | *Lambda functions* | `tamtree-functions-1a2b3c4d` |
 | *Bedrock models* | `tamtree-bedrock-1a2b3c4d` |
-| *Both* | `tamtree-functions-bedrock-1a2b3c4d` |
 | *Storage (S3 buckets)* | `tamtree-storage-1a2b3c4d` |
+| *All* | `tamtree-functions-all-1a2b3c4d` |
 
 Each connection gets its own, because each role trusts a different External
 ID.

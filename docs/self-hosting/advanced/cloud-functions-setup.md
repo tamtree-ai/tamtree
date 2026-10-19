@@ -35,7 +35,9 @@ The rules:
   `arn:aws:iam::*:role/tamtree-storage-*`, or on the accounts you expect. The
   role names are fixed for this reason, so the policy can match them by prefix.
   A role made for Lambda functions is named `tamtree-functions-…`, and one made
-  for both `tamtree-functions-bedrock-…`, which the first pattern also matches.
+  for all purposes `tamtree-functions-all-…`, which the first pattern also
+  matches. (Roles made from the former *Both* choice are named
+  `tamtree-functions-bedrock-…` and keep working.)
   A role made only for Bedrock models is named `tamtree-bedrock-…`, and one made
   for storage (S3 buckets) `tamtree-storage-…`.
 - **Both the api and the worker use it.** The api runs **Test** and shows the
@@ -463,8 +465,8 @@ template in S3, and each purpose on the setup screen has its own template:
 |---|---|
 | Lambda functions | `tamtree-lambda-role.yaml` |
 | Bedrock models | `tamtree-bedrock-role.yaml` |
-| Both | `tamtree-lambda-bedrock-role.yaml` |
 | Storage (S3 buckets) | `tamtree-storage-role.yaml` |
+| All | `tamtree-all-role.yaml` |
 
 Publish all four in one S3 folder, under these names, and set
 `TAMTREE_AWS_TEMPLATE_URL` to the URL of `tamtree-lambda-role.yaml`. Tamtree

@@ -1,0 +1,537 @@
+# Tamtree AWS role for everything — one role Tamtree assumes to call your
+# Lambda functions and Bedrock models, and to use your S3 buckets.
+#
+# Creates one IAM role in your account that:
+#   - trusts only Tamtree's AWS principal, and only with this connection's
+#     External ID (AWS's guard against the "confused deputy");
+#   - may list your functions and invoke the ones whose names start with
+#     FunctionNamePrefix;
+#   - may invoke the foundation models BedrockModels names (directly or
+#     through an inference profile) and rerank — nothing else. No Marketplace
+#     permissions: enable each model once in the Bedrock console;
+#   - when BucketNames lists any, may read (and with Access=read-write, write)
+#     objects under KeyPrefix in those buckets, as tamtree-storage-role.yaml
+#     does. Empty BucketNames grants no S3 access at all.
+#
+# Long-form intrinsics (Fn::Sub, Ref) rather than the !Sub shorthand, so this
+# file is plain YAML any parser can check.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lets Tamtree call your Lambda functions and Bedrock models, and use your S3 buckets.
+
+Parameters:
+  TamtreePrincipalArn:
+    Type: String
+    Description: Tamtree's AWS principal, shown on the connection's setup screen.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user|root).*$"
+  ExternalId:
+    Type: String
+    Description: This connection's External ID, shown on the connection's setup screen.
+    MinLength: 2
+    MaxLength: 1224
+    AllowedPattern: "^[A-Za-z0-9+=,.@:/_-]+$"
+  RoleName:
+    Type: String
+    Default: tamtree-functions-all
+    Description: >-
+      The role's name. Fixed rather than derived from the stack, so a policy
+      that lets Tamtree assume roles by name prefix (tamtree-*) matches it. The
+      setup screen fills in one per connection; each connection needs its own.
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+  FunctionNamePrefix:
+    Type: String
+    Default: tamtree-
+    Description: Tamtree may invoke only functions whose names start with this.
+    AllowedPattern: "^[A-Za-z0-9_-]*$"
+  BedrockModels:
+    Type: String
+    Default: "*"
+    Description: >-
+      The Bedrock foundation models Tamtree may invoke: "*" for all, or a model
+      ID prefix such as "anthropic.*".
+    AllowedPattern: "^([A-Za-z0-9.:_-]+\\*?|\\*)$"
+  BucketNames:
+    Type: String
+    Description: >-
+      The buckets S3 steps may use, separated by commas with no spaces, such as
+      "renders,exports". Up to five. Leave it empty for no S3 access.
+    Default: ""
+    AllowedPattern: "^([a-z0-9][a-z0-9.-]{1,62}(,[a-z0-9][a-z0-9.-]{1,62}){0,4})?$"
+    ConstraintDescription: up to five bucket names, separated by commas with no spaces
+  KeyPrefix:
+    Type: String
+    Default: ""
+    Description: >-
+      Only keys that start with this, such as "jobs/". Leave it empty for every
+      key in the buckets.
+    AllowedPattern: "^[^*?]*$"
+    ConstraintDescription: a plain prefix, without * or ?
+  Access:
+    Type: String
+    Default: read
+    AllowedValues:
+      - read
+      - read-write
+    Description: read lets Tamtree download objects; read-write lets it upload them too.
+  KmsKeyArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The customer-managed KMS key the buckets encrypt with, if any. Leave it
+      empty for S3-managed encryption.
+    AllowedPattern: "^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+)?$"
+
+Conditions:
+  HasBucket1:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: BucketNames
+          - ""
+  HasBucket2:
+    Fn::Not:
+      - Fn::Equals:
+          - ""
+          - Fn::Select:
+              - 1
+              - Fn::Split:
+                  - ","
+                  - Fn::Join:
+                      - ""
+                      - - Ref: BucketNames
+                        - ",,,,"
+  HasBucket3:
+    Fn::Not:
+      - Fn::Equals:
+          - ""
+          - Fn::Select:
+              - 2
+              - Fn::Split:
+                  - ","
+                  - Fn::Join:
+                      - ""
+                      - - Ref: BucketNames
+                        - ",,,,"
+  HasBucket4:
+    Fn::Not:
+      - Fn::Equals:
+          - ""
+          - Fn::Select:
+              - 3
+              - Fn::Split:
+                  - ","
+                  - Fn::Join:
+                      - ""
+                      - - Ref: BucketNames
+                        - ",,,,"
+  HasBucket5:
+    Fn::Not:
+      - Fn::Equals:
+          - ""
+          - Fn::Select:
+              - 4
+              - Fn::Split:
+                  - ","
+                  - Fn::Join:
+                      - ""
+                      - - Ref: BucketNames
+                        - ",,,,"
+  CanWrite:
+    Fn::Equals:
+      - Ref: Access
+      - read-write
+  HasKeyPrefix:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: KeyPrefix
+          - ""
+  HasKmsKey:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: KmsKeyArn
+          - ""
+
+Resources:
+  # The logical ID every Tamtree role template uses. A stack made from an
+  # earlier template updates its role in place; under a new ID CloudFormation
+  # would try to create a second role with the same name, and fail.
+  TamtreeFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName:
+        Ref: RoleName
+      Description: Assumed by Tamtree to call Lambda functions and Bedrock models, and use S3 buckets.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                Ref: TamtreePrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId:
+                  Ref: ExternalId
+      Policies:
+        - PolicyName: tamtree-cloud-functions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListFunctions
+                Effect: Allow
+                Action: lambda:ListFunctions
+                Resource: "*"
+              - Sid: CallPrefixedFunctions
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionEventInvokeConfig
+                Resource:
+                  - Fn::Sub: "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${FunctionNamePrefix}*"
+        - PolicyName: tamtree-bedrock-models
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # A cross-region inference profile needs the profile and the
+              # foundation model in every region it routes to, hence `*`.
+              - Sid: InvokeModels
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - Fn::Sub: "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
+                  - Fn::Sub: "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModels}"
+              # Rerank authorizes on `*`; the rerank model itself is covered
+              # by InvokeModels.
+              - Sid: Rerank
+                Effect: Allow
+                Action: bedrock:Rerank
+                Resource: "*"
+        - Fn::If:
+            - HasBucket1
+            - PolicyName: tamtree-storage
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: ReadObjects
+                    Effect: Allow
+                    Action:
+                      - s3:GetObject
+                      - s3:GetObjectVersion
+                    Resource:
+                      - Fn::Sub:
+                          - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                          - Bucket:
+                              Fn::Select:
+                                - 0
+                                - Fn::Split:
+                                    - ","
+                                    - Fn::Join:
+                                        - ""
+                                        - - Ref: BucketNames
+                                          - ",,,,"
+                      - Fn::If:
+                            - HasBucket2
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 1
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket3
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 2
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket4
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 3
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket5
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 4
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                  - Fn::If:
+                      - CanWrite
+                      - Sid: WriteObjects
+                        Effect: Allow
+                        Action: s3:PutObject
+                        Resource:
+                          - Fn::Sub:
+                              - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                              - Bucket:
+                                  Fn::Select:
+                                    - 0
+                                    - Fn::Split:
+                                        - ","
+                                        - Fn::Join:
+                                            - ""
+                                            - - Ref: BucketNames
+                                              - ",,,,"
+                          - Fn::If:
+                                - HasBucket2
+                                - Fn::Sub:
+                                                            - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                            - Bucket:
+                                                                Fn::Select:
+                                                                  - 1
+                                                                  - Fn::Split:
+                                                                      - ","
+                                                                      - Fn::Join:
+                                                                          - ""
+                                                                          - - Ref: BucketNames
+                                                                            - ",,,,"
+                                - Ref: AWS::NoValue
+                          - Fn::If:
+                                - HasBucket3
+                                - Fn::Sub:
+                                                            - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                            - Bucket:
+                                                                Fn::Select:
+                                                                  - 2
+                                                                  - Fn::Split:
+                                                                      - ","
+                                                                      - Fn::Join:
+                                                                          - ""
+                                                                          - - Ref: BucketNames
+                                                                            - ",,,,"
+                                - Ref: AWS::NoValue
+                          - Fn::If:
+                                - HasBucket4
+                                - Fn::Sub:
+                                                            - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                            - Bucket:
+                                                                Fn::Select:
+                                                                  - 3
+                                                                  - Fn::Split:
+                                                                      - ","
+                                                                      - Fn::Join:
+                                                                          - ""
+                                                                          - - Ref: BucketNames
+                                                                            - ",,,,"
+                                - Ref: AWS::NoValue
+                          - Fn::If:
+                                - HasBucket5
+                                - Fn::Sub:
+                                                            - "arn:${AWS::Partition}:s3:::${Bucket}/${KeyPrefix}*"
+                                                            - Bucket:
+                                                                Fn::Select:
+                                                                  - 4
+                                                                  - Fn::Split:
+                                                                      - ","
+                                                                      - Fn::Join:
+                                                                          - ""
+                                                                          - - Ref: BucketNames
+                                                                            - ",,,,"
+                                - Ref: AWS::NoValue
+                      - Ref: AWS::NoValue
+                  # Listing is held to KeyPrefix too, so the role cannot read the
+                  # names of keys it cannot read.
+                  - Sid: ListBuckets
+                    Effect: Allow
+                    Action: s3:ListBucket
+                    Resource:
+                      - Fn::Sub:
+                          - "arn:${AWS::Partition}:s3:::${Bucket}"
+                          - Bucket:
+                              Fn::Select:
+                                - 0
+                                - Fn::Split:
+                                    - ","
+                                    - Fn::Join:
+                                        - ""
+                                        - - Ref: BucketNames
+                                          - ",,,,"
+                      - Fn::If:
+                            - HasBucket2
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 1
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket3
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 2
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket4
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 3
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket5
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 4
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                    Condition:
+                      Fn::If:
+                        - HasKeyPrefix
+                        - StringLike:
+                            s3:prefix:
+                              Fn::Sub: "${KeyPrefix}*"
+                        - Ref: AWS::NoValue
+                  # What the connection's Test calls. It answers whatever the
+                  # prefix, and tells Tamtree nothing but the bucket's region.
+                  - Sid: LocateBuckets
+                    Effect: Allow
+                    Action: s3:GetBucketLocation
+                    Resource:
+                      - Fn::Sub:
+                          - "arn:${AWS::Partition}:s3:::${Bucket}"
+                          - Bucket:
+                              Fn::Select:
+                                - 0
+                                - Fn::Split:
+                                    - ","
+                                    - Fn::Join:
+                                        - ""
+                                        - - Ref: BucketNames
+                                          - ",,,,"
+                      - Fn::If:
+                            - HasBucket2
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 1
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket3
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 2
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket4
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 3
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                      - Fn::If:
+                            - HasBucket5
+                            - Fn::Sub:
+                                                    - "arn:${AWS::Partition}:s3:::${Bucket}"
+                                                    - Bucket:
+                                                        Fn::Select:
+                                                          - 4
+                                                          - Fn::Split:
+                                                              - ","
+                                                              - Fn::Join:
+                                                                  - ""
+                                                                  - - Ref: BucketNames
+                                                                    - ",,,,"
+                            - Ref: AWS::NoValue
+                  - Fn::If:
+                      - HasKmsKey
+                      - Sid: UseKmsKey
+                        Effect: Allow
+                        Action:
+                          - kms:Decrypt
+                          - kms:GenerateDataKey
+                        Resource:
+                          Ref: KmsKeyArn
+                      - Ref: AWS::NoValue
+
+            - Ref: AWS::NoValue
+
+Outputs:
+  RoleArn:
+    Description: Paste this into the Tamtree connection's Role ARN.
+    Value:
+      Fn::GetAtt:
+        - TamtreeFunctionsRole
+        - Arn

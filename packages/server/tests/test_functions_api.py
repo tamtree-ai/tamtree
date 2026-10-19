@@ -408,7 +408,7 @@ def test_the_bedrock_statement_names_the_models_parameter(
     (invoke,) = [
         stmt
         for policy in _role(purpose)["Policies"]
-        for stmt in policy["PolicyDocument"]["Statement"]
+        for stmt in map(_unless, _unless(policy)["PolicyDocument"]["Statement"])
         if stmt.get("Sid") == "InvokeModels"
     ]
     assert {"Fn::Sub": "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModels}"} in (

@@ -474,13 +474,14 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 |---|---|---|---|---|
 | `method` | `options` | no | `GET` |  |
 | `url` | `string` | yes | — |  |
-| `query` | `json` | no | `{}` |  |
+| `query` | `json` | no | `{}` | Added to any query string already in the URL. A name in both takes the value set here. |
 | `headers` | `json` | no | `{}` |  |
 | `auth` | `options` | no | `none` | Pick 'Use a saved API key' to attach a key from your saved credentials instead of typing it into Headers. The key is never stored in the flow and never appears in run history. |
 | `body` | `json` | no | — |  |
 | `binary_property` | `string` | no | — | Send an input item's binary attachment as the request body (for upload/generation APIs). Overrides the JSON body when set. |
 | `response_format` | `options` | no | `auto` |  |
 | `output_binary_property` | `string` | no | `data` | Attachment name to store the downloaded file under. |
+| `on_error_status` | `options` | no | `fail` | Fail the step stops the run with the status and the start of the response. Continue outputs the error response like any other, for flows that branch on the status. |
 
 ### `tamtree.loop`
 

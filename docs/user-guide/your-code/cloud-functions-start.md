@@ -352,6 +352,10 @@ step help with links that expire:
 - **Fetch reply files:** *Right away* copies every returned file before the
   step finishes, while its link still works.
 
+If returned files show up only under `json._files` and never as attachments,
+the Tamtree you use can't sign them yet. Ask whoever runs it to set
+`TAMTREE_BINARY_SOURCE_KEY` ([Files that functions return](../../self-hosting/advanced/cloud-functions-setup.md#files-that-functions-return)).
+
 Returned links also stay under the item's `json._files` for now. That copy will
 be removed in a later version, so read files from `$binary`.
 

@@ -475,6 +475,72 @@ setup screen's **Download template** button hands out the same ones. On Docker
 Compose, set the variable in `deploy/docker/.env`, as you would
 `TAMTREE_AWS_PRINCIPAL_ARN`.
 
+## Files that functions return
+
+A Cloud Function can return files, such as a rendered video in its own S3
+bucket. Tamtree turns each one into an attachment that later steps read as a
+file, and it fetches the file only when a step needs it. Tamtree signs these
+attachments with a key of its own, **`TAMTREE_BINARY_SOURCE_KEY`**, and fetches
+only files that carry its signature. This stops a workflow from building an
+attachment that points at a URL or bucket of its choosing and making Tamtree
+fetch it.
+
+Without the key, returned files stay plain links under the item's
+`json._files`, and steps can't read them as files.
+
+1. Generate a key once:
+
+    ```sh
+    openssl rand -hex 32
+    ```
+
+2. Give it to the api and the workers.
+
+    === "Docker Compose"
+
+        Add it to the host's `deploy/docker/.env`. `scripts/deploy_remote.sh`
+        never copies `.env`, so edit the host's copy:
+
+        ```sh
+        TAMTREE_BINARY_SOURCE_KEY=<the key>
+        ```
+
+        Then run `docker compose up -d --force-recreate tamtree`. The shared
+        `x-app-env` block passes it to the api and the workers. To check that
+        it arrived:
+
+        ```sh
+        docker compose exec tamtree python -c "import os; print(len(os.environ.get('TAMTREE_BINARY_SOURCE_KEY', '')))"
+        ```
+
+        It should print `64`.
+
+    === "Kubernetes (Helm)"
+
+        It's a secret, so keep it out of `values.yaml`. Add it to a Secret
+        and pass that Secret through `extraEnvFrom`, the same way as other
+        credentials ([Kubernetes](../choose-a-setup/kubernetes.md)).
+
+3. Keep the same key from then on. A new key makes the attachments of runs
+   still in progress unreadable, and those steps fail. Change it only when no
+   run is waiting on a returned file. Finished runs aren't affected, because
+   their files were already fetched or are no longer needed.
+
+Two related settings, both 512 MiB by default:
+
+| Setting | What it limits |
+|---|---|
+| `TAMTREE_EXTERNAL_BINARY_MAX_BYTES` | The largest returned file Tamtree fetches |
+| `TAMTREE_S3_GET_MAX_BYTES` | The largest object an S3 **Get object** step downloads |
+
+Both hold the whole file in the worker's memory while it's stored, so size the
+worker for them.
+
+To let users read returned files from S3 after their links expire, their
+Tamtree must also be able to assume storage roles: add
+`arn:aws:iam::*:role/tamtree-storage-*` to the AssumeRole policy (step 1, or
+the broker role's policy).
+
 ## Roles in Tamtree's own account
 
 A self-host may use a role in its own account. Hosted Tamtree refuses one, at
@@ -497,4 +563,4 @@ condition.
 ## Next
 
 - [Connecting to AWS with an AWS role](../../user-guide/workspace/credentials/aws-role.md) is what your users do next.
-- [Environment variables](../../reference/env-vars.md) lists `TAMTREE_AWS_PRINCIPAL_ARN` and the related settings.
+- [Environment variables](../../reference/env-vars.md) lists `TAMTREE_AWS_PRINCIPAL_ARN`, `TAMTREE_BINARY_SOURCE_KEY` and the related settings.

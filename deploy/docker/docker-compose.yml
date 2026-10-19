@@ -60,6 +60,13 @@ x-app-env: &app-env
   # the worker, so .env alone would not reach them.
   TAMTREE_AWS_PRINCIPAL_ARN: ${TAMTREE_AWS_PRINCIPAL_ARN:-}
   TAMTREE_AWS_TEMPLATE_URL: ${TAMTREE_AWS_TEMPLATE_URL:-}
+  # ADR 0010: signs attachments that point outside Tamtree (a Cloud Function's
+  # reply files), so the worker fetches only those Tamtree made. Unset, such
+  # files stay plain links. Both api and worker read it; .env alone would not
+  # reach them. The two caps default to 512 MiB in code.
+  TAMTREE_BINARY_SOURCE_KEY: ${TAMTREE_BINARY_SOURCE_KEY:-}
+  TAMTREE_EXTERNAL_BINARY_MAX_BYTES: ${TAMTREE_EXTERNAL_BINARY_MAX_BYTES:-}
+  TAMTREE_S3_GET_MAX_BYTES: ${TAMTREE_S3_GET_MAX_BYTES:-}
   # OpenRouter ranking attribution, read by LiteLLM on every openrouter/… call.
   # LiteLLM defaults these to its OWN project (HTTP-Referer: https://litellm.ai,
   # X-Title: liteLLM), which credits litellm.ai for your traffic on OpenRouter's

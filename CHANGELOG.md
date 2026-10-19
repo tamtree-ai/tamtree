@@ -143,6 +143,12 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   that expire quickly. `json._files` still carries the links for one more
   minor version, then goes.
 
+- **Docker Compose passes `TAMTREE_BINARY_SOURCE_KEY` to the containers.**
+  The compose file now lists it, along with `TAMTREE_EXTERNAL_BINARY_MAX_BYTES`
+  and `TAMTREE_S3_GET_MAX_BYTES`, in `x-app-env`. Before this, setting them in
+  `.env` had no effect. See *Files that functions return* in the Cloud
+  Functions setup page.
+
 - **Cloud Function steps send attachments.** An item's files reach the
   function under `binary`, each as a download `url` that lasts for *File links
   last* (default 15 minutes; up to 60 for a file read through an AWS role),

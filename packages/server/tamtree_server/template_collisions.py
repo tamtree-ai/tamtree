@@ -19,6 +19,17 @@ already auto-suffix through `_unique_display_name`, and a flow is the thing
 the install exists to produce — offering to reuse one would mean not
 installing the template.
 
+**Promote mode** (workflow-promote W2.1) is the one exception. Re-deploying a
+tested workflow into the workspace it was deployed to before should give the
+flow there a new draft, not install "Support triage (2)" beside it. With
+`mode="promote"` a Flow *does* collide, matched first by provenance (the flow
+the latest earlier install of a package exported from the same source flow
+created) and then by exact or normalized name (D2), and the collision offers
+`update`. Dependent resources that came from that same earlier install match
+by provenance too and offer `update`; a resource that only shares a *name*
+keeps the ordinary reuse-or-rename choice. Gallery and catalog installs never
+pass the mode, so for them flows still do not collide.
+
 `mcp_tool` appears in `07 §2.2`'s reuse table but not here, for the opposite
 reason: `mcp_tools` has the unique constraint, but the install path never
 creates one (tools are environment-bound and the importer reconnects them),
@@ -49,7 +60,14 @@ COLLIDING_KINDS: dict[str, str] = {
     "Skill": "skills",
     "KnowledgeBase": "knowledge_bases",
     "Agent": "agents",
+    # workflow-promote W3.1: `eval_suites` carries the same unique, and a
+    # package that brings its gate suites can meet a same-named one.
+    "EvalSuite": "eval_suites",
 }
+
+# Promote mode adds flows (W2.1). Kept out of `COLLIDING_KINDS` because outside
+# promote mode a flow must not collide at all (`07 §2.2`).
+PROMOTE_KINDS: dict[str, str] = {**COLLIDING_KINDS, "Flow": "flows"}
 
 # `07 §2.2`. The value is what the *server* is willing to allow, before the
 # per-collision delta gate narrows `agent` further; the UI's recommendation
@@ -66,7 +84,13 @@ REUSE_POLICY: dict[str, str] = {
     "Persona": "offered",  # coherent — it is voice — but it does change output
     "Agent": "gated",  # §2.3
     "Skill": "unavailable",  # versioned content; same name != same behaviour
+    "EvalSuite": "offered",  # gate on the suite you already keep
+    "Flow": "unavailable",  # promote mode only: a flow is updated or copied
 }
+
+_FLOW_REUSE_REASON = (
+    "a workflow is updated with a new draft or installed as a copy, never left as it is"
+)
 
 _SKILL_REUSE_REASON = (
     "skills are versioned content — reusing a same-named skill with different "
@@ -120,6 +144,9 @@ class Collision:
     reuse_blocked_reason: str | None
     delta: AgentDelta | None
     suggested_name: str
+    # W2.1/W2.3: promote mode offers to write the package's version onto the
+    # existing resource (a new draft for a flow, a new version for the rest).
+    update: bool = False
 
     @property
     def key(self) -> str:
@@ -294,22 +321,53 @@ def _agent_delta(
     return delta
 
 
-async def detect_collisions(
+async def prior_install_resources(
     conn: AsyncConnection, workspace_id: str, package: TemplatePackage
+) -> dict[tuple[str, str], str]:
+    """`(kind, package slug) -> resource id` for what the latest earlier install
+    of a package exported from the same source flow created or updated here
+    (D2's provenance match). Empty for a package without `metadata.source`.
+    `reused` rows are left out: the workspace owned those first, and an update
+    must never be offered on something an install merely bound to."""
+    source = package.manifest.metadata.source
+    if source is None:
+        return {}
+    rows = await conn.execute(
+        text(
+            "SELECT r.kind, r.slug, r.resource_id FROM template_install_resources r"
+            " WHERE r.install_id = ("
+            "   SELECT id FROM template_installs"
+            "   WHERE workspace_id = :ws AND source_flow_id = :flow_id"
+            "   ORDER BY created_at DESC LIMIT 1)"
+            " AND r.disposition IN ('created', 'updated')"
+        ),
+        {"ws": workspace_id, "flow_id": source.flow_id},
+    )
+    return {(str(row.kind), str(row.slug)): str(row.resource_id) for row in rows}
+
+
+async def detect_collisions(
+    conn: AsyncConnection, workspace_id: str, package: TemplatePackage, *, mode: str = "install"
 ) -> list[Collision]:
     """Every package resource whose install name is already taken in this
-    workspace, in install order. Read-only — safe to call from `inspect`."""
+    workspace, in install order. Read-only — safe to call from `inspect`.
+
+    `mode="promote"` (W2.1) adds flows and the provenance match — see the
+    module docstring."""
+    promote = mode == "promote"
+    kinds = PROMOTE_KINDS if promote else COLLIDING_KINDS
+    prior = await prior_install_resources(conn, workspace_id, package) if promote else {}
     package_names = {
-        kind: {r.metadata.name: install_name_of(r) for r in package.by_kind(kind)}
-        for kind in COLLIDING_KINDS
+        kind: {r.metadata.name: install_name_of(r) for r in package.by_kind(kind)} for kind in kinds
     }
     collisions: list[Collision] = []
 
-    for kind, table in COLLIDING_KINDS.items():
+    for kind, table in kinds.items():
         resources = package.by_kind(kind)
         if not resources:
             continue
         rows = await _existing_names(conn, workspace_id, table)
+        by_id = {str(row.id): row for row in rows}
         by_exact = {str(row.name): row for row in rows}
         # An exact match wins over a normalized one, and among several
         # normalized matches the first by name is chosen so the answer is
@@ -321,16 +379,30 @@ async def detect_collisions(
 
         for resource in resources:
             install_name = package_names[kind][resource.metadata.name]
-            row = by_exact.get(install_name)
-            match = "exact"
+            # D2: provenance first — the resource the last promotion of this
+            # source flow produced, even if someone has renamed it since.
+            prior_id = prior.get((kind, resource.metadata.name))
+            row = by_id.get(prior_id) if prior_id else None
+            match = "provenance"
+            update = row is not None
             if row is None:
-                row = by_normalized.get(normalize_name(install_name))
-                match = "normalized"
-            if row is None:
-                continue
+                row = by_exact.get(install_name)
+                match = "exact"
+                if row is None:
+                    row = by_normalized.get(normalize_name(install_name))
+                    match = "normalized"
+                if row is None:
+                    continue
+                # A flow that merely shares the name is still the one to
+                # update (D2's fallback); anything else only sharing a name
+                # was not made by this workflow, so it keeps reuse-or-rename.
+                update = promote and kind == "Flow"
 
             reuse = REUSE_POLICY[kind]
-            blocked_reason = _SKILL_REUSE_REASON if kind == "Skill" else None
+            blocked_reason = {
+                "Skill": _SKILL_REUSE_REASON,
+                "Flow": _FLOW_REUSE_REASON,
+            }.get(kind)
             delta: AgentDelta | None = None
             if kind == "Agent":
                 delta = _agent_delta(
@@ -361,6 +433,7 @@ async def detect_collisions(
                     reuse_blocked_reason=blocked_reason,
                     delta=delta,
                     suggested_name=duplicate_name(install_name, taken),
+                    update=update,
                 )
             )
             # Two package resources of one kind colliding with the same
@@ -378,9 +451,9 @@ async def detect_collisions(
 class ResourcePlan:
     """What the install path should do with one package resource."""
 
-    action: str  # "create" | "reuse"
+    action: str  # "create" | "reuse" | "update"
     name: str  # the workspace name to create under (unchanged unless renamed)
-    target_id: str | None = None  # the resource to bind to, for "reuse"
+    target_id: str | None = None  # the resource to bind to or update
     apply_delta: bool = False  # agents only — mutate the reused agent (§2.3)
     delta: AgentDelta | None = None
 
@@ -393,6 +466,8 @@ async def resolve_dispositions(
     workspace_id: str,
     package: TemplatePackage,
     dispositions: dict[str, dict[str, Any]],
+    *,
+    mode: str = "install",
 ) -> InstallPlan:
     """Turn the caller's `dispositions` map into a per-resource plan, filling
     in the ones they did not answer.
@@ -407,7 +482,8 @@ async def resolve_dispositions(
     wizard: `inspect` and `import` are two separate requests, and the
     workspace can change between them.
     """
-    collisions = await detect_collisions(conn, workspace_id, package)
+    collisions = await detect_collisions(conn, workspace_id, package, mode=mode)
+    kinds = PROMOTE_KINDS if mode == "promote" else COLLIDING_KINDS
     by_key = {c.key: c for c in collisions}
 
     for key in dispositions:
@@ -428,21 +504,40 @@ async def resolve_dispositions(
 
     for collision in collisions:
         chosen = dispositions.get(collision.key) or {}
-        action = str(chosen.get("action") or "rename")
-        if action not in ("rename", "reuse"):
+        # W2.1: in promote mode an unanswered update-able collision updates —
+        # that is what promoting means. Everywhere else it still renames.
+        action = str(chosen.get("action") or ("update" if collision.update else "rename"))
+        if action not in ("rename", "reuse", "update"):
             raise TemplateError(
                 "disposition_invalid",
-                f"{collision.key!r}: action must be 'rename' or 'reuse', got {action!r}",
+                f"{collision.key!r}: action must be 'rename', 'reuse' or 'update', got {action!r}",
             )
+
+        if action == "update":
+            if not collision.update:
+                raise TemplateError(
+                    "disposition_invalid",
+                    f"{collision.key!r}: update is offered only when promoting, and only"
+                    " for what an earlier promotion of this workflow created",
+                )
+            target_id = str(chosen.get("target_id") or collision.existing_id)
+            if target_id != collision.existing_id:
+                raise TemplateError(
+                    "disposition_invalid",
+                    f"{collision.key!r}: target_id must be the matched "
+                    f"{_wire_kind(collision.kind)} {collision.existing_id}",
+                )
+            plan[(collision.kind, collision.package_name)] = ResourcePlan(
+                action="update", name=collision.existing_name, target_id=collision.existing_id
+            )
+            continue
 
         if action == "rename":
             taken = taken_by_kind.setdefault(
                 collision.kind,
                 {
                     str(row.name)
-                    for row in await _existing_names(
-                        conn, workspace_id, COLLIDING_KINDS[collision.kind]
-                    )
+                    for row in await _existing_names(conn, workspace_id, kinds[collision.kind])
                 },
             )
             name = str(chosen.get("name") or "").strip() or collision.suggested_name

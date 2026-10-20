@@ -19,6 +19,7 @@ authz matrix (editor; gallery viewer).
 import base64
 import binascii
 import io
+import json
 import logging
 import zipfile
 from collections.abc import AsyncIterator, Sequence
@@ -26,7 +27,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 import yaml
 from fastapi import APIRouter, Depends, Request, Response
@@ -144,15 +146,17 @@ class PackageSource(BaseModel):
 
 
 class InspectRequest(PackageSource):
-    pass
+    # workflow-promote W2.1: "promote" re-deploys a workflow — flows collide
+    # and offer `update`, and earlier slot bindings come back pre-filled.
+    mode: Literal["install", "promote"] = "install"
 
 
 class DispositionIn(BaseModel):
     """A12: what to do about one collision `inspect` reported (`07 §2.4`)."""
 
-    action: str = "rename"  # "rename" | "reuse"
+    action: str = "rename"  # "rename" | "reuse" | "update" (promote mode)
     name: str | None = None  # rename only; defaults to the suggested name
-    target_id: str | None = None  # reuse only; must be the colliding resource
+    target_id: str | None = None  # reuse/update; must be the colliding resource
     apply_delta: bool = False  # agents only — also attach what it is missing
 
 
@@ -169,6 +173,9 @@ class ImportRequest(PackageSource):
     # before — but one that will call a vendor with your credential does not
     # install without someone saying so.
     acknowledged_grants: bool = False
+    # workflow-promote W2.1: see `InspectRequest.mode`. An unanswered collision
+    # that offers `update` updates in this mode, and only in this mode.
+    mode: Literal["install", "promote"] = "install"
 
 
 class ResourceSummary(BaseModel):
@@ -260,6 +267,32 @@ class CollisionOut(BaseModel):
     reuse_blocked_reason: str | None = None
     delta: AgentDeltaOut | None = None  # agents only
     suggested_name: str
+    # workflow-promote W2.1: true when promote mode offers to write the
+    # package's version onto this resource; it is then the default answer.
+    update: bool = False
+
+
+class SourceOut(BaseModel):
+    """`metadata.source` as the wizard shows it (W1.2)."""
+
+    instance: str | None
+    flow_id: str
+    version: int | None
+    content_sha: str
+
+
+class BindingsOut(BaseModel):
+    """The slot bindings the latest earlier install of this package chose
+    (W2.4), filtered to targets that still exist with the right type."""
+
+    credentials: dict[str, str] = Field(default_factory=dict)
+    models: dict[str, str] = Field(default_factory=dict)
+
+
+class AppRequirementOut(BaseModel):
+    slug: str
+    versions: list[int]
+    present: bool  # deployed here at every pinned version
 
 
 class InspectResponse(BaseModel):
@@ -278,6 +311,9 @@ class InspectResponse(BaseModel):
             "pure-content package, which then needs no confirmation step."
         ),
     )
+    source: SourceOut | None = None
+    previous_bindings: BindingsOut = Field(default_factory=BindingsOut)
+    apps: list[AppRequirementOut] = Field(default_factory=list)
     collisions: list[CollisionOut] = Field(
         default_factory=list,
         description=(
@@ -288,6 +324,20 @@ class InspectResponse(BaseModel):
     )
 
 
+class ChecklistItemOut(BaseModel):
+    """One line of the post-import checklist (W5.3): what is still left to do
+    before the imported workflow works here. `done` items are reassurance —
+    the thing the user would otherwise go and check."""
+
+    kind: (
+        str  # slots | publish | triggers | webhook | knowledge | tools | packages | evals | assets
+    )
+    title: str
+    detail: str = ""
+    done: bool = False
+    flow_id: str | None = None
+
+
 class ImportResponse(BaseModel):
     install_id: str
     flows: dict[str, str]
@@ -296,6 +346,12 @@ class ImportResponse(BaseModel):
     personas: dict[str, str]
     knowledge_bases: dict[str, str]
     policies: dict[str, str]
+    # workflow-promote: `"{kind}:{slug}"` for each resource this install wrote
+    # a new draft or version onto rather than creating (W2.2/W2.3).
+    updated: list[str] = Field(default_factory=list)
+    eval_suites: dict[str, str] = Field(default_factory=dict)
+    assets: dict[str, str] = Field(default_factory=dict)
+    checklist: list[ChecklistItemOut] = Field(default_factory=list)
 
 
 class InstallSummaryOut(BaseModel):
@@ -1089,6 +1145,8 @@ _RESOURCE_KIND_FIELDS: tuple[tuple[str, str], ...] = (
     ("policies", "Policy"),
     ("knowledge_sources", "KnowledgeSource"),
     ("nodes", "Node"),
+    ("eval_suites", "EvalSuite"),
+    ("assets", "Asset"),
 )
 
 
@@ -1125,14 +1183,17 @@ async def _record_install(
     caller's install transaction, so a mid-install failure leaves no orphan
     provenance rows (the `0035` guarantee)."""
     source_kind, source_ref = _install_source(body)
+    source = package.manifest.metadata.source
     install_id = (
         await conn.execute(
             text(
                 "INSERT INTO template_installs"
                 " (workspace_id, package_name, package_version, source_kind,"
-                "  source_ref, acknowledged_grants, imported_by)"
+                "  source_ref, acknowledged_grants, imported_by,"
+                "  source_instance, source_flow_id, bindings)"
                 " VALUES (:ws, :name, :version, CAST(:source_kind AS template_source_kind),"
-                "  :source_ref, :acknowledged, :imported_by)"
+                "  :source_ref, :acknowledged, :imported_by,"
+                "  :source_instance, :source_flow_id, CAST(:bindings AS jsonb))"
                 " RETURNING id"
             ),
             {
@@ -1143,6 +1204,13 @@ async def _record_install(
                 "source_ref": source_ref,
                 "acknowledged": bool(body.acknowledged_grants),
                 "imported_by": _actor_user_id(ctx.principal),
+                # workflow-promote W2.1/W2.4: what the next promotion of this
+                # workflow matches on, and the bindings it pre-fills from.
+                "source_instance": source.instance if source else None,
+                "source_flow_id": source.flow_id if source else None,
+                "bindings": json.dumps(
+                    {"credentials": dict(body.credentials), "models": dict(body.models)}
+                ),
             },
         )
     ).scalar_one()
@@ -1167,7 +1235,15 @@ async def _record_install(
                     # before this install, so no lifecycle operation may delete
                     # it. Recorded at write time because it cannot be inferred
                     # later — the row looks identical either way.
-                    "disposition": ("reused" if (kind, slug) in result.reused else "created"),
+                    # workflow-promote: `updated` — a new draft or version
+                    # written onto something the workspace already had.
+                    "disposition": (
+                        "updated"
+                        if (kind, slug) in result.updated
+                        else "reused"
+                        if (kind, slug) in result.reused
+                        else "created"
+                    ),
                 },
             )
             resource_count += 1
@@ -1184,6 +1260,8 @@ _DIRECT_KIND_TABLES: dict[str, str] = {
     "Persona": "personas",
     "KnowledgeBase": "knowledge_bases",
     "Policy": "policies",
+    "EvalSuite": "eval_suites",
+    "Asset": "assets",
 }
 
 # KnowledgeSource and Node are declarative extensions (0051): both kinds
@@ -1263,24 +1341,307 @@ class RegistryConfigIn(BaseModel):
     url: str | None = None
 
 
+def _parse_export_version(version: str) -> str | int:
+    if version in ("published", "draft"):
+        return version
+    if version.isdigit() and int(version) > 0:
+        return int(version)
+    raise ApiError(
+        422, "validation_error", "version must be 'published', 'draft' or a version number"
+    )
+
+
 @templates_router.get("/flows/{flow_id}/export")
-async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
-    """The flow + its dependency closure as a downloadable template zip."""
+async def export_flow(
+    flow_id: str,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    version: str = "published",
+    include_evals: bool = False,
+) -> Response:
+    """The flow + its dependency closure as a downloadable template zip.
+
+    workflow-promote W1.1: `version` defaults to the **published** version —
+    what was tested, gated and is running — and falls back to the draft with a
+    warning when the flow was never published. The package is stamped with
+    `metadata.source` (W1.2), so importing it again updates the flow the first
+    import created. `include_evals` carries the gate suites (W3.1, D4).
+
+    Warnings travel in `X-Tamtree-Export-Warnings` (a percent-encoded JSON
+    list) and the exported version in `X-Tamtree-Export-Version`, because the
+    body is the zip."""
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    store = (
+        WorkspaceObjectStore(deps.object_store, ctx.workspace_id)
+        if deps.object_store is not None
+        else None
+    )
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
-            package = await export_flow_package(conn, deps.registry, flow_id)
+            package = await export_flow_package(
+                conn,
+                deps.registry,
+                flow_id,
+                version=_parse_export_version(version),
+                provenance=True,
+                instance=settings.public_url,
+                include_evals=include_evals,
+                store=store,
+            )
         except TemplateError as error:
             raise _api_error(error) from error
+        source = package.manifest.metadata.source
         await record_audit(
-            conn, ctx, action="template.export", target_type="flow", target_id=flow_id
+            conn,
+            ctx,
+            action="template.export",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "version": source.version if source else None,
+                "include_evals": include_evals,
+            },
         )
     data = package_to_zip(package)
     filename = f"{package.manifest.metadata.name}-template.zip"
+    source = package.manifest.metadata.source
     return Response(
         content=data,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Tamtree-Export-Version": str(source.version)
+            if source and source.version
+            else "draft",
+            "X-Tamtree-Export-Warnings": quote(json.dumps(package.warnings)),
+        },
     )
+
+
+async def _previous_bindings(
+    conn: AsyncConnection, workspace_id: str, package: TemplatePackage
+) -> BindingsOut:
+    """W2.4 (G3): the bindings the latest earlier install of this workflow — by
+    provenance, else by package name — chose here, keeping only targets that
+    still exist with the type the slot needs. A stale id pre-filled into the
+    wizard would fail the install with `mapping_invalid`; an empty select the
+    user fills in is the better failure."""
+    source = package.manifest.metadata.source
+    row = (
+        await conn.execute(
+            text(
+                "SELECT bindings FROM template_installs WHERE workspace_id = :ws"
+                " AND (source_flow_id = :flow_id OR (CAST(:flow_id AS text) IS NULL"
+                "      AND package_name = :name))"
+                " ORDER BY created_at DESC LIMIT 1"
+            ),
+            {
+                "ws": workspace_id,
+                "flow_id": source.flow_id if source else None,
+                "name": package.manifest.metadata.name,
+            },
+        )
+    ).first()
+    if row is None or not isinstance(row.bindings, dict):
+        return BindingsOut()
+    requires = package.manifest.spec.requires
+    out = BindingsOut()
+    saved_credentials = row.bindings.get("credentials") or {}
+    for slot in requires.credentials:
+        credential_id = saved_credentials.get(slot.slot)
+        if not credential_id:
+            continue
+        found = (
+            await conn.execute(
+                text("SELECT 1 FROM credentials WHERE id = CAST(:id AS uuid) AND type = :type"),
+                {"id": str(credential_id), "type": slot.type},
+            )
+        ).first()
+        if found is not None:
+            out.credentials[slot.slot] = str(credential_id)
+    saved_models = row.bindings.get("models") or {}
+    for model_slot in requires.models:
+        profile_id = saved_models.get(model_slot.slot)
+        if not profile_id:
+            continue
+        found = (
+            await conn.execute(
+                text("SELECT 1 FROM model_profiles WHERE id = CAST(:id AS uuid)"),
+                {"id": str(profile_id)},
+            )
+        ).first()
+        if found is not None:
+            out.models[model_slot.slot] = str(profile_id)
+    return out
+
+
+async def _app_requirements(
+    conn: AsyncConnection, package: TemplatePackage
+) -> list[AppRequirementOut]:
+    """W4.3: each App the package's App steps run, and whether this workspace
+    has it at every pinned version — the inspect-time half of install's
+    `app_missing` refusal, so the wizard can say so before anyone clicks."""
+    out: list[AppRequirementOut] = []
+    for app in package.manifest.spec.requires.apps:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT a.id, COALESCE(array_agg(v.version)"
+                    "   FILTER (WHERE v.version IS NOT NULL), '{}') AS versions"
+                    " FROM apps a LEFT JOIN app_versions v ON v.app_id = a.id"
+                    " WHERE a.slug = :slug GROUP BY a.id"
+                ),
+                {"slug": app.slug},
+            )
+        ).first()
+        present = row is not None and set(app.versions) <= {int(v) for v in row.versions}
+        out.append(AppRequirementOut(slug=app.slug, versions=app.versions, present=present))
+    return out
+
+
+def _source_out(package: TemplatePackage) -> SourceOut | None:
+    source = package.manifest.metadata.source
+    if source is None:
+        return None
+    return SourceOut(
+        instance=source.instance,
+        flow_id=source.flow_id,
+        version=source.version,
+        content_sha=source.content_sha,
+    )
+
+
+def _post_import_checklist(
+    package: TemplatePackage, result: InstallResult, deps: V1Deps
+) -> list[ChecklistItemOut]:
+    """W5.3 (G7/G9): what is still left to do before the imported workflow
+    works here, worked out from what the install actually did. Ordered the way
+    the user does it: connections, then content, then publish, then turn on."""
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    requires = package.manifest.spec.requires
+    items: list[ChecklistItemOut] = []
+    root_slug = package.manifest.metadata.name
+    root_flow = result.flows.get(root_slug) or next(iter(result.flows.values()), None)
+
+    slot_count = len(requires.credentials) + len(requires.models)
+    if slot_count:
+        items.append(
+            ChecklistItemOut(
+                kind="slots",
+                title="Credentials and models connected",
+                detail=f"{slot_count} connection(s) mapped to this workspace's own.",
+                done=True,
+            )
+        )
+    if result.assets:
+        items.append(
+            ChecklistItemOut(
+                kind="assets",
+                title="Files added to the Asset Library",
+                detail=", ".join(sorted(result.assets)),
+                done=True,
+            )
+        )
+    if result.package_sets:
+        items.append(
+            ChecklistItemOut(
+                kind="packages",
+                title="Code step packages are installing",
+                detail="They resolve in the background; a test run waits for them.",
+                done=True,
+            )
+        )
+    if requires.tools:
+        items.append(
+            ChecklistItemOut(
+                kind="tools",
+                title="Reconnect tools",
+                detail=(
+                    "The original agents used "
+                    + ", ".join(t.name for t in requires.tools)
+                    + ". Tools never travel — attach this workspace's equivalents."
+                ),
+            )
+        )
+    new_kbs = [
+        slug
+        for slug in result.knowledge_bases
+        if ("KnowledgeBase", slug) not in result.reused
+        and ("KnowledgeBase", slug) not in result.updated
+    ]
+    if new_kbs:
+        items.append(
+            ChecklistItemOut(
+                kind="knowledge",
+                title="Add documents to the new knowledge bases",
+                detail=(
+                    ", ".join(new_kbs)
+                    + " arrived empty — documents and data-table rows never travel."
+                ),
+            )
+        )
+
+    trigger_flows: list[tuple[str, bool]] = []  # (slug, has a webhook trigger)
+    for flow in package.by_kind("Flow"):
+        nodes = flow.spec.get("nodes") or []
+        types = [str(node.get("type", "")) for node in nodes if isinstance(node, dict)]
+        triggers = [t for t in types if getattr(manifests.get(t), "kind", None) == "trigger"]
+        if triggers:
+            trigger_flows.append((flow.metadata.name, any("webhook" in t for t in triggers)))
+    for slug, has_webhook in trigger_flows:
+        updated = ("Flow", slug) in result.updated
+        if has_webhook and not updated:
+            items.append(
+                ChecklistItemOut(
+                    kind="webhook",
+                    title=f"Point callers at the new webhook URL for “{slug}”",
+                    detail="A new workflow gets a new URL. Copy it from the trigger step.",
+                    flow_id=result.flows.get(slug),
+                )
+            )
+
+    gated = {
+        str(gate.get("flow"))
+        for suite in package.by_kind("EvalSuite")
+        for gate in suite.spec.get("gates") or []
+    }
+    if root_flow is not None:
+        is_update = ("Flow", root_slug) in result.updated
+        items.append(
+            ChecklistItemOut(
+                kind="publish",
+                title="Publish the new draft" if is_update else "Publish the workflow",
+                detail=(
+                    "Publishing runs the evaluation gate first and activates the version"
+                    " only if it passes."
+                    if root_slug in gated
+                    else "No evaluation gate came with it, so publishing activates the"
+                    " version straight away."
+                ),
+                flow_id=root_flow,
+            )
+        )
+    for slug, _ in trigger_flows:
+        updated = ("Flow", slug) in result.updated
+        items.append(
+            ChecklistItemOut(
+                kind="triggers",
+                title=(
+                    f"Triggers on “{slug}” keep running the published version"
+                    if updated
+                    else f"Turn on “{slug}” after publishing"
+                ),
+                detail=(
+                    "They pick up the new version when you publish."
+                    if updated
+                    else "Imported workflows arrive off, so nothing fires until you say so."
+                ),
+                done=updated,
+                flow_id=result.flows.get(slug),
+            )
+        )
+    return items
 
 
 def _inspect_response(
@@ -1357,6 +1718,7 @@ def _collision_out(collision: Collision) -> CollisionOut:
             else None
         ),
         suggested_name=collision.suggested_name,
+        update=collision.update,
     )
 
 
@@ -1391,8 +1753,14 @@ async def inspect_template(
         # Read-only, in the caller's workspace scope: what the wizard's Names
         # step (A13) is built from, and what it skips itself when empty.
         async with _tx(deps, ctx.workspace_id) as conn:
-            collisions = await detect_collisions(conn, ctx.workspace_id, package)
-        return _inspect_response(package, deps, collisions)
+            collisions = await detect_collisions(conn, ctx.workspace_id, package, mode=body.mode)
+            bindings = await _previous_bindings(conn, ctx.workspace_id, package)
+            apps = await _app_requirements(conn, package)
+        response = _inspect_response(package, deps, collisions)
+        response.source = _source_out(package)
+        response.previous_bindings = bindings
+        response.apps = apps
+        return response
     except TemplateError as error:
         raise _api_error(error) from error
 
@@ -1426,6 +1794,7 @@ async def import_template(
                 ctx.workspace_id,
                 package,
                 {key: value.model_dump() for key, value in body.dispositions.items()},
+                mode=body.mode,
             )
             result = await install_template_package(
                 conn,
@@ -1435,6 +1804,11 @@ async def import_template(
                 credential_map=dict(body.credentials),
                 model_map=dict(body.models),
                 plan=plan,
+                store=(
+                    WorkspaceObjectStore(deps.object_store, ctx.workspace_id)
+                    if deps.object_store is not None
+                    else None
+                ),
             )
         except TemplateError as error:
             raise _api_error(error) from error
@@ -1450,6 +1824,8 @@ async def import_template(
                 "version": package.manifest.metadata.version,
                 "flows": len(result.flows),
                 "resource_count": resource_count,
+                "mode": body.mode,
+                "updated": sorted(f"{kind}:{slug}" for kind, slug in result.updated),
                 # SEC-H1's pattern: record *what* was consented to, not merely
                 # that consent happened. An audit row saying "they agreed" is
                 # unanswerable six months later; one carrying the summary is not.
@@ -1461,6 +1837,12 @@ async def import_template(
     # injection re-scan dispatches after the install commits (P7.8)
     for version_id in result.skill_versions.values():
         await _dispatch_skill_scan(deps, ctx.workspace_id, version_id)
+    # W4.2: the package sets the install created, resolved the way a studio
+    # save resolves them — after the commit, so the workflow finds the row.
+    if result.package_sets:
+        from tamtree_server.code_packages import dispatch_resolution
+
+        await dispatch_resolution(deps, ctx.workspace_id, result.package_sets)
     return ImportResponse(
         install_id=install_id,
         flows=result.flows,
@@ -1469,6 +1851,10 @@ async def import_template(
         personas=result.personas,
         knowledge_bases=result.knowledge_bases,
         policies=result.policies,
+        updated=sorted(f"{kind}:{slug}" for kind, slug in result.updated),
+        eval_suites=result.eval_suites,
+        assets=result.assets,
+        checklist=_post_import_checklist(package, result, deps),
     )
 
 

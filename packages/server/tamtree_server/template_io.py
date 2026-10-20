@@ -16,12 +16,15 @@ policies always install as `advisory` — promoting to mandatory is the
 importer's RBAC-gated decision (P7.2), never the package author's.
 """
 
+import contextlib
+import hashlib
 import io
 import json
 import posixpath
 import re
 import zipfile
 from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -34,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import scan_skill_markdown
 from tamtree_kernel import (
+    AppRequirement,
     CredentialSlot,
     FlowDefinition,
     LoadedPlugin,
@@ -45,6 +49,7 @@ from tamtree_kernel import (
     TemplateManifest,
     TemplateMeta,
     TemplateRequires,
+    TemplateSource,
     TemplateSpec,
     ToolRequirement,
     spec_errors,
@@ -80,6 +85,10 @@ _KIND_DIRS = {
     "KnowledgeBase": "knowledge",
     "KnowledgeSource": "knowledge-sources",
     "Node": "nodes",
+    # workflow-promote. An Asset's YAML sits at `assets/<slug>.yaml` and its
+    # bytes at `assets/<slug>/<file>` — one directory, no clash.
+    "EvalSuite": "evals",
+    "Asset": "assets",
 }
 
 # The kb columns a template carries — config only, never documents (§17.9).
@@ -108,6 +117,15 @@ class TemplateError(Exception):
 class TemplatePackage:
     manifest: TemplateManifest
     resources: list[tuple[str, ResourceEnvelope]]  # (package path, resource)
+    # workflow-promote W4.1: the binary members an `Asset` resource points at,
+    # by package path. Never YAML and never listed in `spec.resources`; the
+    # parser admits a member here only when an Asset names it and its sha256
+    # matches, so a package cannot smuggle arbitrary files past the manifest.
+    files: dict[str, bytes] = field(default_factory=dict)
+    # Export-time notes for the person downloading (W1.1): the draft went
+    # because nothing was published, a sub-workflow was never published, an
+    # asset id was an expression. Not part of the package.
+    warnings: list[str] = field(default_factory=list)
 
     def by_kind(self, kind: str) -> list[ResourceEnvelope]:
         return [resource for _, resource in self.resources if resource.kind == kind]
@@ -132,6 +150,15 @@ class InstallResult:
     # A reused resource is never deleted by a lifecycle operation (`07 §1`):
     # the workspace owned it first.
     reused: set[tuple[str, str]] = field(default_factory=set)
+    # workflow-promote W2.2/W2.3: the `(kind, slug)` pairs this install wrote a
+    # new draft or version onto an existing resource for (`disposition =
+    # 'updated'`). Like `reused`, the workspace owned them first.
+    updated: set[tuple[str, str]] = field(default_factory=set)
+    eval_suites: dict[str, str] = field(default_factory=dict)  # W3.2
+    assets: dict[str, str] = field(default_factory=dict)  # W4.1
+    # W4.2: package sets the imported Code steps declare that are now
+    # `resolving` — the API dispatches their resolution after commit.
+    package_sets: list[str] = field(default_factory=list)
 
 
 # -- slugs / serialization -----------------------------------------------------
@@ -182,6 +209,8 @@ def package_to_zip(package: TemplatePackage) -> bytes:
         archive.writestr(MANIFEST_PATH, manifest_yaml)
         for path, resource in package.resources:
             archive.writestr(path, _resource_yaml(resource))
+        for path, data in sorted(package.files.items()):
+            archive.writestr(path, data)
     return buffer.getvalue()
 
 
@@ -269,7 +298,39 @@ def _package_from_files(files: dict[str, bytes]) -> TemplatePackage:
         resources.append((safe, resource))
     if not any(resource.kind == "Flow" for _, resource in resources):
         raise TemplateError("template_invalid", "a template must contain at least one Flow")
-    return TemplatePackage(manifest=manifest, resources=resources)
+    return TemplatePackage(
+        manifest=manifest, resources=resources, files=_asset_members(resources, files)
+    )
+
+
+ASSET_DIR = "assets"
+
+
+def _asset_members(
+    resources: list[tuple[str, ResourceEnvelope]], files: dict[str, bytes]
+) -> dict[str, bytes]:
+    """The binary members the package's `Asset` resources name (W4.1), each
+    checked against the digest its resource declares. A member no Asset names
+    is ignored rather than carried — the manifest stays the only list of what
+    a package contains."""
+    members: dict[str, bytes] = {}
+    for path, resource in resources:
+        if resource.kind != "Asset":
+            continue
+        file_path = _safe_member_path(str(resource.spec.get("file", "")))
+        if not file_path.startswith(f"{ASSET_DIR}/"):
+            raise TemplateError(
+                "template_invalid", f"{path}: an asset's file must live under {ASSET_DIR}/"
+            )
+        data = files.get(file_path)
+        if data is None:
+            raise TemplateError("template_invalid", f"{path}: names missing file {file_path}")
+        if hashlib.sha256(data).hexdigest() != resource.spec.get("sha256"):
+            raise TemplateError(
+                "template_invalid", f"{path}: {file_path} does not match its sha256"
+            )
+        members[file_path] = data
+    return members
 
 
 # -- secret scan (§17.9: at export AND import) ---------------------------------
@@ -291,6 +352,17 @@ def scan_package_for_secrets(package: TemplatePackage) -> None:
             if finding.rule == "size" and resource.kind != "Skill":
                 continue
             findings.append(f"{path}: {finding.rule} — {finding.detail}")
+    # W4.1: a carried asset that is text (a prompt file, a JSON lookup table)
+    # can hold a key as easily as a flow can, so it is scanned like one. Binary
+    # members are not text and the rules would only produce noise on them.
+    for path, data in sorted(package.files.items()):
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        for finding in scan_skill_markdown(content).findings:
+            if finding.severity == "block" and finding.rule != "size":
+                findings.append(f"{path}: {finding.rule} — {finding.detail}")
     if findings:
         raise TemplateError(
             "secret_material_found",
@@ -529,12 +601,15 @@ def referenced_model_slots(package: TemplatePackage) -> set[str]:
     bindings at all) failed on the declaration alone, and
     `test_every_packaged_example_imports_cleanly` went down with it.
 
-    Two places reference a slot: an Agent's `spec.model_slot`, and a flow node's
-    `params.model_profile` — the same two the installer rewrites."""
+    Three places reference a slot: an Agent's `spec.model_slot`, a flow node's
+    `params.model_profile`, and an EvalSuite's `spec.judge_model_slot` (W3.1) —
+    the same three the installer rewrites."""
     referenced: set[str] = set()
     for _, resource in package.resources:
-        if resource.kind == "Agent":
-            slot = resource.spec.get("model_slot")
+        if resource.kind in ("Agent", "EvalSuite"):
+            slot = resource.spec.get(
+                "model_slot" if resource.kind == "Agent" else "judge_model_slot"
+            )
             if slot:
                 referenced.add(str(slot))
         elif resource.kind == "Flow":
@@ -567,40 +642,125 @@ def _node_manifests(registry: PluginRegistry) -> dict[str, Any]:
     return {name: impl.manifest for name, impl in registry.nodes().items()}
 
 
-async def _load_flow_row(conn: AsyncConnection, flow_id: str) -> Any:
-    return (
+@dataclass
+class _ExportedFlow:
+    """One flow of the closure, with the definition that is actually exported
+    and which version it came from (`None` for the draft)."""
+
+    id: str
+    name: str
+    definition: dict[str, Any]
+    version: int | None
+
+
+ExportVersion = str | int  # "published" | "draft" | a flow_versions.version
+
+
+async def _load_flow_for_export(
+    conn: AsyncConnection, flow_id: str, version: ExportVersion, warnings: list[str]
+) -> _ExportedFlow | None:
+    """The definition to export for one flow (W1.1).
+
+    `published` reads the active `flow_versions` row — what triggers and
+    production chat actually run, and so what was tested and gated — falling
+    back to the draft with a warning when nothing was ever published. A number
+    reads exactly that version. `draft` is the pre-promotion behaviour, kept
+    for catalog publishing, which shares this exporter."""
+    row = (
         await conn.execute(
-            text("SELECT id, name, draft_definition FROM flows WHERE id = :id"),
+            text(
+                "SELECT f.id, f.name, f.draft_definition, v.definition AS published_definition,"
+                " v.version AS published_version"
+                " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+                " WHERE f.id = :id"
+            ),
             {"id": flow_id},
         )
     ).first()
+    if row is None:
+        return None
+    if version == "draft":
+        return _ExportedFlow(str(row.id), str(row.name), dict(row.draft_definition or {}), None)
+    if version == "published":
+        if row.published_definition is None:
+            warnings.append(
+                f"“{row.name}” has never been published, so its current draft was exported"
+                " instead — publish it first to export exactly what you tested"
+            )
+            return _ExportedFlow(str(row.id), str(row.name), dict(row.draft_definition or {}), None)
+        return _ExportedFlow(
+            str(row.id),
+            str(row.name),
+            dict(row.published_definition),
+            int(row.published_version),
+        )
+    pinned = (
+        await conn.execute(
+            text("SELECT definition FROM flow_versions WHERE flow_id = :id AND version = :v"),
+            {"id": flow_id, "v": int(version)},
+        )
+    ).first()
+    if pinned is None:
+        raise TemplateError("not_found", f"“{row.name}” has no version {version}")
+    return _ExportedFlow(str(row.id), str(row.name), dict(pinned.definition), int(version))
+
+
+def definition_sha(definition: dict[str, Any]) -> str:
+    """`metadata.source.content_sha`: the sha256 of a definition's canonical
+    JSON, so the same version exported twice stamps the same digest."""
+    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _is_expression(value: object) -> bool:
+    return isinstance(value, str) and "{{" in value
 
 
 async def export_flow_package(
-    conn: AsyncConnection, registry: PluginRegistry, flow_id: str
+    conn: AsyncConnection,
+    registry: PluginRegistry,
+    flow_id: str,
+    *,
+    version: ExportVersion = "draft",
+    provenance: bool = False,
+    instance: str | None = None,
+    include_evals: bool = False,
+    store: Any = None,
 ) -> TemplatePackage:
     """Build the template package for one flow + its dependency closure.
     Runs inside a workspace-scoped transaction — RLS keeps foreign rows
-    invisible, so a cross-workspace reference simply fails as not-found."""
+    invisible, so a cross-workspace reference simply fails as not-found.
+
+    workflow-promote: `version` picks which definition of the *root* flow is
+    exported (W1.1); every sub-workflow in the closure exports its published
+    definition whenever the root does not ask for the draft, for the same
+    reason. `provenance` stamps `metadata.source` (W1.2). `include_evals`
+    carries the gate suites (W3.1, opt-in per D4). `store` is the workspace
+    object store a carried asset's bytes are read from (W4.1); a flow with a
+    Load Asset step cannot be exported without one."""
     manifests = _node_manifests(registry)
+    warnings: list[str] = []
 
     # 1. flows: BFS over sub-workflow params + error-handler settings
-    flow_rows: dict[str, Any] = {}
+    flow_rows: dict[str, _ExportedFlow] = {}
     queue = [flow_id]
     while queue:
         current = queue.pop(0)
         if current in flow_rows:
             continue
-        row = await _load_flow_row(conn, current)
-        if row is None:
+        child_version: ExportVersion = (
+            version if current == flow_id else ("draft" if version == "draft" else "published")
+        )
+        exported = await _load_flow_for_export(conn, current, child_version, warnings)
+        if exported is None:
             raise TemplateError(
                 "not_found" if current == flow_id else "template_invalid",
                 f"flow {current} not found"
                 if current == flow_id
                 else f"referenced flow {current} not found in this workspace",
             )
-        flow_rows[current] = row
-        definition = FlowDefinition.model_validate(row.draft_definition)
+        flow_rows[current] = exported
+        definition = FlowDefinition.model_validate(exported.definition)
         if definition.settings.error_flow_id:
             queue.append(definition.settings.error_flow_id)
         for node in definition.nodes:
@@ -616,7 +776,7 @@ async def export_flow_package(
                 queue.append(str(node.params["crew_flow_id"]))
 
     definitions = {
-        fid: FlowDefinition.model_validate(row.draft_definition) for fid, row in flow_rows.items()
+        fid: FlowDefinition.model_validate(row.definition) for fid, row in flow_rows.items()
     }
 
     # 2. agents referenced from Agent-root nodes
@@ -828,6 +988,94 @@ async def export_flow_package(
         credential_slots.append(CredentialSlot(type=cred_type, slot=slot))
         return slot
 
+    # 6b. W4.1: Asset Library files a Load Asset step reads travel with the
+    # package, by the library name the node already resolves; W4.3: an App
+    # step's App is *required* by slug, never carried (D6).
+    asset_resources: list[tuple[str, str, dict[str, Any]]] = []  # (slug, name, spec)
+    asset_files: dict[str, bytes] = {}
+    carried_assets: dict[str, str] = {}  # source asset id -> library name
+    asset_slug_taken: set[str] = set()
+    app_versions: dict[str, set[int]] = {}  # slug -> pinned versions
+
+    async def _carry_asset(params: dict[str, Any]) -> None:
+        from tamtree_engine.assets import resolve_asset
+
+        asset_id, name = params.get("asset_id"), params.get("name")
+        if _is_expression(asset_id) or (not asset_id and _is_expression(name)):
+            warnings.append(
+                "a Load Asset step picks its file with an expression, so no file"
+                " was carried — make sure the target workspace has it"
+            )
+            return
+        if not asset_id and not name:
+            return
+        record = await resolve_asset(
+            conn, "", asset_id=str(asset_id) if asset_id else None, name=str(name or "") or None
+        )
+        if record is None:
+            raise TemplateError(
+                "template_invalid",
+                f"a Load Asset step names asset {asset_id or name!r}, which is not in"
+                " this workspace's Asset Library",
+            )
+        # The rewritten step loads by name: the importing workspace's copy has
+        # a new id, and `name` is what the node resolves when no id is given.
+        params["asset_id"] = ""
+        params["name"] = record.name
+        if record.id in carried_assets:
+            return
+        if store is None:
+            raise TemplateError(
+                "template_invalid", "this flow loads assets, which needs the object store"
+            )
+        data = await store.get_bytes(record.content_storage_key)
+        if data is None:
+            raise TemplateError(
+                "template_invalid", f"asset {record.name!r} has no stored bytes to export"
+            )
+        if len(data) > MAX_PACKAGE_BYTES:
+            raise TemplateError(
+                "package_too_large",
+                f"asset {record.name!r} is {len(data) // 1024} KB — a package carries"
+                f" files up to {MAX_PACKAGE_BYTES // (1024 * 1024)} MB in all; upload it"
+                " to the target workspace's Asset Library instead",
+            )
+        carried_assets[record.id] = record.name
+        slug = _unique_slug(record.name, asset_slug_taken)
+        file_name = posixpath.basename(record.name) or "file"
+        path = f"{ASSET_DIR}/{slug}/{_slugify(file_name)}"
+        asset_files[path] = data
+        asset_resources.append(
+            (
+                slug,
+                record.name,
+                {
+                    "file": path,
+                    "asset_kind": record.kind,
+                    "mime_type": record.mime_type,
+                    "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                },
+            )
+        )
+
+    async def _require_app(params: dict[str, Any]) -> None:
+        app_id = params.get("app_id")
+        if not app_id or _is_expression(app_id):
+            return
+        app = (
+            await conn.execute(text("SELECT slug FROM apps WHERE id = :id"), {"id": str(app_id)})
+        ).first()
+        if app is None:
+            raise TemplateError(
+                "template_invalid",
+                f"an App step names App {app_id}, which is not in this workspace",
+            )
+        params["app_id"] = str(app.slug)
+        pinned = app_versions.setdefault(str(app.slug), set())
+        with contextlib.suppress(TypeError, ValueError):
+            pinned.add(int(params.get("app_version")))  # type: ignore[arg-type]
+
     # 7. rewrite flow definitions into package-local form
     plugin_names: set[str] = set()
     node_plugins = registry.node_plugins()
@@ -872,6 +1120,10 @@ async def export_flow_package(
             profile_param = node["params"].get("model_profile")
             if isinstance(profile_param, str) and profile_param in known_profile_names:
                 node["params"]["model_profile"] = _model_slot(profile_param, capability="chat")
+            if node["type"] == "tamtree.load_asset":
+                await _carry_asset(node["params"])
+            if node["type"] == "tamtree.app":
+                await _require_app(node["params"])
             for cred_type, credential_id in list(node.get("credentials", {}).items()):
                 node["credentials"][cred_type] = await _credential_slot(
                     cred_type, str(credential_id)
@@ -947,9 +1199,69 @@ async def export_flow_package(
                 "policies": [policy_slugs[pid] for pid in _ids(agent.policy_ids)],
             },
         )
-    for fid, row in flow_rows.items():
+    for fid, exported_flow in flow_rows.items():
         rewritten = await _rewrite_definition(definitions[fid])
-        _add("Flow", flow_slugs[fid], row.name, rewritten.model_dump())
+        _add("Flow", flow_slugs[fid], exported_flow.name, rewritten.model_dump())
+
+    for asset_slug, asset_name, asset_spec in asset_resources:
+        _add("Asset", asset_slug, asset_name, asset_spec)
+    if sum(len(data) for data in asset_files.values()) > MAX_PACKAGE_BYTES:
+        raise TemplateError(
+            "package_too_large",
+            "the files this flow loads come to more than the 5 MB a package can carry"
+            " — upload them to the target workspace's Asset Library instead",
+            detail=sorted(carried_assets.values()),
+        )
+
+    # 7b. W3.1: the evaluation suites gating these flows, when asked for (D4 —
+    # opt-in, because cases can hold real data; the secret scan below covers
+    # them like every other spec).
+    if include_evals:
+        gate_rows = await _rows(
+            "SELECT g.flow_id, g.threshold, s.id, s.name, s.description, s.kind,"
+            " s.judge_profile_name FROM promotion_gates g"
+            " JOIN eval_suites s ON s.id = g.suite_id"
+            " WHERE g.flow_id = ANY(CAST(:ids AS uuid[])) ORDER BY s.name",
+            list(flow_rows),
+        )
+        suites: dict[str, dict[str, Any]] = {}
+        suite_names: dict[str, str] = {}
+        for gate in gate_rows:
+            suite_id = str(gate.id)
+            if suite_id not in suites:
+                judge = gate.judge_profile_name
+                suite_names[suite_id] = str(gate.name)
+                suites[suite_id] = {
+                    "description": gate.description or "",
+                    "suite_kind": str(gate.kind or "standard"),
+                    "judge_model_slot": (
+                        _model_slot(str(judge), capability="chat")
+                        if judge and str(judge) in known_profile_names
+                        else None
+                    ),
+                    "gates": [],
+                    "cases": [],
+                }
+            suites[suite_id]["gates"].append(
+                {"flow": flow_slugs[str(gate.flow_id)], "threshold": float(gate.threshold)}
+            )
+        for case in await _rows(
+            "SELECT suite_id, name, input, assertions, weight FROM eval_cases"
+            " WHERE suite_id = ANY(CAST(:ids AS uuid[])) ORDER BY created_at, id",
+            list(suites),
+        ):
+            suites[str(case.suite_id)]["cases"].append(
+                {
+                    "name": case.name or "",
+                    "input": case.input if isinstance(case.input, dict) else {},
+                    "assertions": list(case.assertions or []),
+                    "weight": float(case.weight),
+                }
+            )
+        suite_slug_taken: set[str] = set()
+        for suite_id, spec in suites.items():
+            name = suite_names[suite_id]
+            _add("EvalSuite", _unique_slug(name, suite_slug_taken), name, spec)
 
     # 8. plugin requirements from the node types actually used
     plugins = registry.plugins()
@@ -964,12 +1276,28 @@ async def export_flow_package(
         )
 
     root = flow_rows[flow_id]
+    stamped_source = (
+        TemplateSource(
+            instance=instance,
+            flow_id=root.id,
+            version=root.version,
+            content_sha=definition_sha(root.definition),
+        )
+        if provenance
+        else None
+    )
     package = TemplatePackage(
         manifest=TemplateManifest(
             metadata=TemplateMeta(
                 name=flow_slugs[flow_id],
-                version="1.0.0",
-                description=f"Exported from the flow {root.name!r}",
+                # A promoted package carries the flow's own version number, so
+                # the wizard can say "v7" about the thing the user published.
+                version=f"{root.version}.0.0" if provenance and root.version else "1.0.0",
+                description=(
+                    f"Exported from the flow {root.name!r}"
+                    + (f", version {root.version}" if provenance and root.version else "")
+                ),
+                source=stamped_source,
             ),
             spec=TemplateSpec(
                 requires=TemplateRequires(
@@ -980,11 +1308,17 @@ async def export_flow_package(
                         ToolRequirement(name=t.name, description=t.description or "")
                         for t in tool_rows
                     ],
+                    apps=[
+                        AppRequirement(slug=slug, versions=sorted(pinned))
+                        for slug, pinned in sorted(app_versions.items())
+                    ],
                 ),
                 resources=[path for path, _ in resources],
             ),
         ),
         resources=resources,
+        files=asset_files,
+        warnings=warnings,
     )
     scan_package_for_secrets(package)  # §17.9: export refuses secret material
     lint_external_slot_refs(package)  # §17.9 v2: external deps as slots, not URLs
@@ -1093,6 +1427,7 @@ async def install_template_package(
     credential_map: dict[str, str],
     model_map: dict[str, str],
     plan: "InstallPlan | None" = None,
+    store: Any = None,
 ) -> InstallResult:
     """Install every resource as a draft inside the caller's workspace-scoped
     transaction. Fail-closed: any invalid resource (or a skill whose inline
@@ -1103,6 +1438,11 @@ async def install_template_package(
     collides with something already in the workspace: rename to a free name,
     or bind to the existing resource. Absent, nothing collides — or the caller
     is a pre-A12 one, and the `IntegrityError` guard below still catches it.
+    In promote mode (W2.2) the plan can also say `update`: write the package's
+    version onto the existing resource as a new draft or version.
+
+    `store` is the workspace object store a package's carried assets are
+    written to (W4.1); only a package that carries files needs one.
     """
     try:
         return await _install_template_package(
@@ -1113,6 +1453,7 @@ async def install_template_package(
             credential_map=credential_map,
             model_map=model_map,
             plan=plan or {},
+            store=store,
         )
     except IntegrityError as error:
         # A12 resolves collisions before the insert, so reaching here now means
@@ -1138,6 +1479,7 @@ async def _install_template_package(
     credential_map: dict[str, str],
     model_map: dict[str, str],
     plan: "InstallPlan",
+    store: Any = None,
 ) -> InstallResult:
     check_plugin_requirements(package, registry)
     scan_package_for_secrets(package)  # §17.9: import re-verifies
@@ -1207,7 +1549,63 @@ async def _install_template_package(
             return None
         return entry.name
 
+    def update_target(kind: str, resource: ResourceEnvelope) -> str | None:
+        """W2.2/W2.3: the existing resource the plan says to write a new draft
+        or version onto, or `None`. Asked before `planned_name`, which would
+        otherwise read an update as a create under the existing name."""
+        entry = plan.get((kind, resource.metadata.name))
+        if entry is None or entry.action != "update":
+            return None
+        result.updated.add((kind, resource.metadata.name))
+        return str(entry.target_id)
+
+    async def next_version(table: str, column: str, owner_id: str) -> int:
+        # `table`/`column` are literals at every call site, never input.
+        return int(
+            (
+                await conn.execute(
+                    text(f"SELECT COALESCE(MAX(version), 0) + 1 FROM {table} WHERE {column} = :id"),
+                    {"id": owner_id},
+                )
+            ).scalar_one()
+        )
+
+    async def add_content_version(
+        kind: str, owner_id: str, content_md: str, extra: dict[str, Any] | None = None
+    ) -> str:
+        """A new active version of a persona or policy — how promote updates
+        versioned content without touching its history."""
+        table, versions, column = {
+            "Persona": ("personas", "persona_versions", "persona_id"),
+            "Policy": ("policies", "policy_versions", "policy_id"),
+        }[kind]
+        version_id = str(uuid7())
+        await conn.execute(
+            text(
+                f"INSERT INTO {versions} (id, workspace_id, {column}, version, content_md)"
+                " VALUES (:id, :ws, :owner, :version, :content_md)"
+            ),
+            {
+                "id": version_id,
+                "ws": workspace_id,
+                "owner": owner_id,
+                "version": await next_version(versions, column, owner_id),
+                "content_md": content_md,
+                **(extra or {}),
+            },
+        )
+        await conn.execute(
+            text(f"UPDATE {table} SET active_version_id = :vid WHERE id = :id"),
+            {"vid": version_id, "id": owner_id},
+        )
+        return version_id
+
     for persona in package.by_kind("Persona"):
+        target = update_target("Persona", persona)
+        if target is not None:
+            await add_content_version("Persona", target, _spec_str(persona, "content_md"))
+            result.personas[persona.metadata.name] = target
+            continue
         name = planned_name("Persona", persona)
         if name is None:
             result.personas[persona.metadata.name] = str(
@@ -1238,6 +1636,13 @@ async def _install_template_package(
         result.personas[persona.metadata.name] = persona_id
 
     for policy in package.by_kind("Policy"):
+        target = update_target("Policy", policy)
+        if target is not None:
+            # Content only: enforcement stays whatever the importer chose for
+            # it (P7.2) — a promotion never makes a policy mandatory.
+            await add_content_version("Policy", target, _spec_str(policy, "content_md"))
+            result.policies[policy.metadata.name] = target
+            continue
         name = planned_name("Policy", policy)
         if name is None:
             result.policies[policy.metadata.name] = str(
@@ -1289,25 +1694,36 @@ async def _install_template_package(
                 f"skill {skill.metadata.name!r} failed the security scan",
                 detail=[f"{f.rule} — {f.detail}" for f in scan.findings],
             )
-        # Reuse is never offered for skills (`07 §2.2`) and `resolve_dispositions`
-        # rejects it, so this is always a name — renamed or as authored.
-        skill_name = planned_name("Skill", skill, parsed.name) or parsed.name
-        skill_id, version_id = str(uuid7()), str(uuid7())
-        await conn.execute(
-            text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": skill_id, "ws": workspace_id, "name": skill_name},
-        )
+        # W2.3: promote writes a new version onto the skill the last promotion
+        # created — scanned inline above and re-scanned async after commit like
+        # any imported skill, never a silent swap.
+        update_skill_id = update_target("Skill", skill)
+        if update_skill_id is not None:
+            skill_id, version_id = update_skill_id, str(uuid7())
+            skill_version = await next_version("skill_versions", "skill_id", skill_id)
+        else:
+            # Reuse is never offered for skills (`07 §2.2`) and
+            # `resolve_dispositions` rejects it, so this is always a name —
+            # renamed or as authored.
+            skill_name = planned_name("Skill", skill, parsed.name) or parsed.name
+            skill_id, version_id = str(uuid7()), str(uuid7())
+            skill_version = 1
+            await conn.execute(
+                text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+                {"id": skill_id, "ws": workspace_id, "name": skill_name},
+            )
         await conn.execute(
             text(
                 "INSERT INTO skill_versions (id, workspace_id, skill_id, version, content_md,"
                 " description, scan_status, scan_findings)"
-                " VALUES (:id, :ws, :skill_id, 1, :content_md, :description, :status,"
+                " VALUES (:id, :ws, :skill_id, :version, :content_md, :description, :status,"
                 " CAST('[]' AS jsonb))"
             ),
             {
                 "id": version_id,
                 "ws": workspace_id,
                 "skill_id": skill_id,
+                "version": skill_version,
                 "content_md": content_md,
                 "description": parsed.description,
                 "status": scan.status,
@@ -1332,6 +1748,33 @@ async def _install_template_package(
         result.skill_versions[skill.metadata.name] = version_id
 
     for kb in package.by_kind("KnowledgeBase"):
+        update_kb_id = update_target("KnowledgeBase", kb)
+        if update_kb_id is not None:
+            # Config only, as on create (§17.9): the documents prod ingested
+            # stay exactly where they are.
+            spec = {name: kb.spec.get(name) for name in _KB_FIELDS}
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_bases SET description = :description,"
+                    " chunk_target_tokens = :chunk_target_tokens,"
+                    " chunk_overlap_pct = :chunk_overlap_pct, retriever_mode = :retriever_mode,"
+                    " retriever_top_k = :retriever_top_k,"
+                    " retriever_min_score = :retriever_min_score,"
+                    " retriever_filters = CAST(:retriever_filters AS jsonb) WHERE id = :id"
+                ),
+                {
+                    "id": update_kb_id,
+                    "description": spec.get("description") or "",
+                    "chunk_target_tokens": spec.get("chunk_target_tokens") or 800,
+                    "chunk_overlap_pct": spec.get("chunk_overlap_pct") or 15,
+                    "retriever_mode": spec.get("retriever_mode") or "hybrid",
+                    "retriever_top_k": spec.get("retriever_top_k") or 5,
+                    "retriever_min_score": spec.get("retriever_min_score"),
+                    "retriever_filters": json.dumps(spec.get("retriever_filters") or {}),
+                },
+            )
+            result.knowledge_bases[kb.metadata.name] = update_kb_id
+            continue
         kb_name = planned_name("KnowledgeBase", kb)
         if kb_name is None:
             result.knowledge_bases[kb.metadata.name] = str(
@@ -1461,6 +1904,41 @@ async def _install_template_package(
                 "knowledge base",
             ),
         )
+        update_agent_id = update_target("Agent", agent)
+        if update_agent_id is not None:
+            # W2.3: a new active version carrying the package's config. Tools
+            # are environment-bound, so the agent keeps the ones prod attached
+            # (and their autonomy flags) rather than losing them to a package
+            # that never carries any.
+            from tamtree_server.agents_api import _SELECT as _AGENT_SELECT
+            from tamtree_server.agents_api import _tool_flag_map
+
+            base = (
+                await conn.execute(
+                    text(f"{_AGENT_SELECT} WHERE a.id = :id"), {"id": update_agent_id}
+                )
+            ).first()
+            if base is not None:
+                fields = dataclass_replace(
+                    fields,
+                    tool_ids=[str(tid) for tid in base.tool_ids or []],
+                    tool_allow_autonomous=_tool_flag_map(base.tool_ids, base.tool_allow_autonomous),
+                )
+            version_id = await _insert_version(
+                conn,
+                workspace_id=workspace_id,
+                agent_id=update_agent_id,
+                version=await next_version("agent_versions", "agent_id", update_agent_id),
+                fields=fields,
+            )
+            await conn.execute(
+                text(
+                    "UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"
+                ),
+                {"vid": version_id, "id": update_agent_id},
+            )
+            result.agents[agent.metadata.name] = update_agent_id
+            continue
         agent_name = planned_name("Agent", agent)
         if agent_name is None:
             entry = plan[("Agent", agent.metadata.name)]
@@ -1512,9 +1990,79 @@ async def _install_template_package(
     from tamtree_server.studio import _flow_routing
     from tamtree_server.v1 import _check_skill_attachments, _validate_definition
 
+    # W4.3 (D6): an App step needs its App deployed here first, at every
+    # version the package's steps pin. Refused before any flow is written, with
+    # the App named, rather than installing a step that fails on its first run.
+    app_ids: dict[str, str] = {}
+    for app_req in requires.apps:
+        app_row = (
+            await conn.execute(
+                text("SELECT id FROM apps WHERE slug = :slug"), {"slug": app_req.slug}
+            )
+        ).first()
+        if app_row is None:
+            raise TemplateError(
+                "app_missing",
+                f"this workflow runs the App {app_req.slug!r}, which this workspace does"
+                " not have — deploy it here first, then import again",
+            )
+        for pinned in app_req.versions:
+            has_version = (
+                await conn.execute(
+                    text("SELECT 1 FROM app_versions WHERE app_id = :id AND version = :v"),
+                    {"id": app_row.id, "v": pinned},
+                )
+            ).first()
+            if has_version is None:
+                raise TemplateError(
+                    "app_missing",
+                    f"this workflow runs version {pinned} of the App {app_req.slug!r},"
+                    " which this workspace has not published",
+                )
+        app_ids[app_req.slug] = str(app_row.id)
+
+    # W4.1: carried files go into the Asset Library before the flows that load
+    # them. Content-addressed, so an identical file already here is reused —
+    # which is why the step is pointed at the resulting *id* below rather than
+    # the name it travelled under: a dedupe hit keeps its own name.
+    asset_ids_by_name: dict[str, str] = {}
+    for asset in package.by_kind("Asset"):
+        if store is None:
+            raise TemplateError(
+                "template_invalid", "this package carries files, which needs the object store"
+            )
+        from tamtree_engine.assets import create_asset
+
+        asset_spec = asset.spec
+        try:
+            record = await create_asset(
+                conn,
+                store,
+                workspace_id,
+                data=package.files[str(asset_spec["file"])],
+                name=_display_name(asset),
+                kind=str(asset_spec["asset_kind"]),
+                mime_type=str(asset_spec["mime_type"]),
+                metadata={"template": package.manifest.metadata.name},
+            )
+        except ValueError as error:
+            raise TemplateError(
+                "template_invalid", f"asset {asset.metadata.name!r}: {error}"
+            ) from error
+        if record.deduped:
+            result.reused.add(("Asset", asset.metadata.name))
+        result.assets[asset.metadata.name] = record.id
+        asset_ids_by_name[_display_name(asset)] = record.id
+
     flow_resources = package.by_kind("Flow")
+    update_flow_ids: dict[str, str] = {}
     for flow in flow_resources:
-        result.flows[flow.metadata.name] = str(uuid7())
+        # W2.2: an updated flow keeps its id, so triggers, callbacks, webhook
+        # URLs and run history all stay with it — the whole point of promoting.
+        target = update_target("Flow", flow)
+        if target is not None:
+            update_flow_ids[flow.metadata.name] = target
+        result.flows[flow.metadata.name] = target or str(uuid7())
 
     taken_flow_names = {
         str(row.name)
@@ -1593,6 +2141,15 @@ async def _install_template_package(
             profile_param = node["params"].get("model_profile")
             if isinstance(profile_param, str) and profile_param in profile_names:
                 node["params"]["model_profile"] = profile_names[profile_param]
+            if node["type"] == "tamtree.app":
+                app_ref = node["params"].get("app_id")
+                if isinstance(app_ref, str) and app_ref in app_ids:
+                    node["params"]["app_id"] = app_ids[app_ref]
+            if node["type"] == "tamtree.load_asset" and not node["params"].get("asset_id"):
+                asset_name = node["params"].get("name")
+                if isinstance(asset_name, str) and asset_name in asset_ids_by_name:
+                    node["params"]["asset_id"] = asset_ids_by_name[asset_name]
+                    node["params"]["name"] = ""
             for cred_type, cred_slot in list(node.get("credentials", {}).items()):
                 mapped_credential_id = credential_map.get(str(cred_slot))
                 if mapped_credential_id is None:
@@ -1611,23 +2168,152 @@ async def _install_template_package(
         )
         await _check_skill_attachments(conn, rewritten, registry)
         flow_type, task_queue = _flow_routing(rewritten)
-        await conn.execute(
-            text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition) VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb))"
-            ),
-            {
-                "id": result.flows[flow.metadata.name],
-                "ws": workspace_id,
-                "name": _unique_display_name(_display_name(flow), taken_flow_names),
-                "flow_type": flow_type,
-                "task_queue": task_queue,
-                "definition": json.dumps(rewritten.model_dump()),
-            },
-        )
+        if flow.metadata.name in update_flow_ids:
+            # The same write `git_sync._upsert_flow` makes for a push: the draft
+            # is replaced and nothing else moves. The published version keeps
+            # running until someone publishes this draft (D5 — never automatic),
+            # and that publish is what runs the eval gate.
+            await conn.execute(
+                text(
+                    "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+                    " flow_type = :flow_type, task_queue = :task_queue, updated_at = now()"
+                    " WHERE id = :id"
+                ),
+                {
+                    "id": update_flow_ids[flow.metadata.name],
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
+                    "definition": json.dumps(rewritten.model_dump()),
+                },
+            )
+        else:
+            flow_plan = plan.get(("Flow", flow.metadata.name))
+            await conn.execute(
+                text(
+                    "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                    " draft_definition) VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                    " CAST(:definition AS jsonb))"
+                ),
+                {
+                    "id": result.flows[flow.metadata.name],
+                    "ws": workspace_id,
+                    "name": _unique_display_name(
+                        flow_plan.name if flow_plan is not None else _display_name(flow),
+                        taken_flow_names,
+                    ),
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
+                    "definition": json.dumps(rewritten.model_dump()),
+                },
+            )
+        # W4.2 (G5): the package-set rows a studio save would have created, so
+        # an imported Code step resolves its packages without anyone having to
+        # open and re-save the flow. Dispatch waits for the commit (API layer).
+        from tamtree_server.code_packages import ensure_package_sets, node_package_sets
 
+        for set_id in await ensure_package_sets(conn, workspace_id, node_package_sets(rewritten)):
+            if set_id not in result.package_sets:
+                result.package_sets.append(set_id)
+
+    await _install_eval_suites(conn, workspace_id, package, plan, result, profile_names)
     return result
+
+
+async def _install_eval_suites(
+    conn: AsyncConnection,
+    workspace_id: str,
+    package: TemplatePackage,
+    plan: "InstallPlan",
+    result: InstallResult,
+    profile_names: dict[str, str],
+) -> None:
+    """W3.2: the package's evaluation suites, attached as promotion gates on
+    the flows they gated where they were exported — so publishing in the
+    target workspace runs the same `PromotionWorkflow` gate (G4).
+
+    Reuse binds the gate to a suite already here and leaves its cases alone;
+    update (promote mode) replaces the suite's cases with the package's, which
+    is what re-promoting a workflow with an edited dataset should do."""
+    for suite in package.by_kind("EvalSuite"):
+        spec = suite.spec
+        judge_slot = spec.get("judge_model_slot")
+        judge = profile_names.get(str(judge_slot)) if judge_slot else None
+        entry = plan.get(("EvalSuite", suite.metadata.name))
+        write_cases = True
+        if entry is not None and entry.action == "reuse":
+            suite_id = str(entry.target_id)
+            result.reused.add(("EvalSuite", suite.metadata.name))
+            write_cases = False
+        elif entry is not None and entry.action == "update":
+            suite_id = str(entry.target_id)
+            result.updated.add(("EvalSuite", suite.metadata.name))
+            await conn.execute(
+                text(
+                    "UPDATE eval_suites SET description = :description, kind = :kind,"
+                    " judge_profile_name = :judge, updated_at = now() WHERE id = :id"
+                ),
+                {
+                    "id": suite_id,
+                    "description": str(spec.get("description") or ""),
+                    "kind": str(spec.get("suite_kind") or "standard"),
+                    "judge": judge,
+                },
+            )
+            await conn.execute(
+                text("DELETE FROM eval_cases WHERE suite_id = :id"), {"id": suite_id}
+            )
+        else:
+            suite_id = str(uuid7())
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_suites"
+                    " (id, workspace_id, name, description, judge_profile_name, kind)"
+                    " VALUES (:id, :ws, :name, :description, :judge, :kind)"
+                ),
+                {
+                    "id": suite_id,
+                    "ws": workspace_id,
+                    "name": entry.name if entry is not None else _display_name(suite),
+                    "description": str(spec.get("description") or ""),
+                    "judge": judge,
+                    "kind": str(spec.get("suite_kind") or "standard"),
+                },
+            )
+        if write_cases:
+            for case in spec.get("cases") or []:
+                await conn.execute(
+                    text(
+                        "INSERT INTO eval_cases"
+                        " (id, workspace_id, suite_id, name, input, assertions, weight, source)"
+                        " VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
+                        " CAST(:assertions AS jsonb), :weight, 'manual')"
+                    ),
+                    {
+                        "id": str(uuid7()),
+                        "ws": workspace_id,
+                        "suite_id": suite_id,
+                        "name": str(case.get("name") or ""),
+                        "input": json.dumps(case.get("input") or {}),
+                        "assertions": json.dumps(case.get("assertions") or []),
+                        "weight": float(case.get("weight") or 1),
+                    },
+                )
+        for gate in spec.get("gates") or []:
+            flow_id = _resolve_ref(suite.metadata.name, str(gate.get("flow")), result.flows, "flow")
+            await conn.execute(
+                text(
+                    "INSERT INTO promotion_gates (workspace_id, flow_id, suite_id, threshold)"
+                    " VALUES (:ws, :flow_id, :suite_id, :threshold)"
+                    " ON CONFLICT (flow_id, suite_id) DO UPDATE SET threshold = EXCLUDED.threshold"
+                ),
+                {
+                    "ws": workspace_id,
+                    "flow_id": flow_id,
+                    "suite_id": suite_id,
+                    "threshold": float(gate.get("threshold", 0.9)),
+                },
+            )
+        result.eval_suites[suite.metadata.name] = suite_id
 
 
 def _resolve_flow_ref(owner: str, ref: str, flows: dict[str, str]) -> str:

@@ -9,7 +9,17 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Button, Checkbox, Choice, Modal, fieldClass } from '../ui';
+import {
+  Button,
+  Checkbox,
+  Choice,
+  Modal,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui';
 import { ApiError } from '../../lib/api';
 import { listFlowVersions } from '../../lib/flows';
 import {
@@ -165,21 +175,21 @@ export function ExportWorkflowDialog({
               />
               {choice === 'earlier' && (
                 <div className="mt-1 pl-6">
-                  <select
-                    aria-label="Earlier version"
-                    className={fieldClass}
-                    value={earlierVersion ?? ''}
-                    onChange={(event) =>
-                      setEarlierVersion(event.target.value ? Number(event.target.value) : null)
-                    }
+                  <Select
+                    value={earlierVersion !== null ? String(earlierVersion) : undefined}
+                    onValueChange={(next) => setEarlierVersion(Number(next))}
                   >
-                    <option value="">Choose a version…</option>
-                    {earlier.map((item) => (
-                      <option key={item.version} value={item.version}>
-                        v{item.version}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger aria-label="Earlier version">
+                      <SelectValue placeholder="Choose a version…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {earlier.map((item) => (
+                        <SelectItem key={item.version} value={String(item.version)}>
+                          v{item.version}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
             </div>

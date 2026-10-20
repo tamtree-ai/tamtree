@@ -262,7 +262,7 @@ async def test_export_of_a_missing_version_is_not_found(api: httpx.AsyncClient) 
 
 
 async def test_second_promote_import_updates_the_same_flow_with_a_new_draft(
-    api: httpx.AsyncClient, app_engine: AsyncEngine
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     source = str(uuid.uuid4())
     first = await _import(api, _package({}, source_flow_id=source))
@@ -292,7 +292,7 @@ async def test_second_promote_import_updates_the_same_flow_with_a_new_draft(
     assert flow["name"] == "Triage (prod)"
     assert flow["definition"]["nodes"][0].get("note") == "v2"
 
-    async with app_engine.connect() as conn:
+    async with admin_engine.connect() as conn:
         disposition = (
             await conn.execute(
                 text(
@@ -361,7 +361,7 @@ async def test_promote_can_still_install_a_copy(api: httpx.AsyncClient) -> None:
 
 
 async def test_dependent_agent_from_the_last_promotion_gets_a_new_version(
-    api: httpx.AsyncClient, app_engine: AsyncEngine
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     source = str(uuid.uuid4())
 
@@ -382,7 +382,7 @@ async def test_dependent_agent_from_the_last_promotion_gets_a_new_version(
     assert second.status_code == 201, second.text
     assert second.json()["agents"]["helper"] == agent_id
     assert "Agent:helper" in second.json()["updated"]
-    async with app_engine.connect() as conn:
+    async with admin_engine.connect() as conn:
         versions = (
             await conn.execute(
                 text("SELECT max(version) FROM agent_versions WHERE agent_id = :id"),
@@ -393,12 +393,12 @@ async def test_dependent_agent_from_the_last_promotion_gets_a_new_version(
 
 
 async def test_remembered_bindings_drop_targets_that_no_longer_exist(
-    api: httpx.AsyncClient, app_engine: AsyncEngine
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     source = str(uuid.uuid4())
     first = await _import(api, _package({}, source_flow_id=source))
     assert first.status_code == 201, first.text
-    async with app_engine.begin() as conn:
+    async with admin_engine.begin() as conn:
         await conn.execute(
             text("UPDATE template_installs SET bindings = CAST(:b AS jsonb) WHERE id = :id"),
             {
@@ -421,7 +421,7 @@ async def test_remembered_bindings_drop_targets_that_no_longer_exist(
 
 
 async def test_eval_suite_arrives_attached_as_a_gate(
-    api: httpx.AsyncClient, app_engine: AsyncEngine
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     suite = _resource(
         "EvalSuite",
@@ -440,7 +440,7 @@ async def test_eval_suite_arrives_attached_as_a_gate(
     assert resp.status_code == 201, resp.text
     flow_id = resp.json()["flows"]["entry"]
     suite_id = resp.json()["eval_suites"]["triage-quality"]
-    async with app_engine.connect() as conn:
+    async with admin_engine.connect() as conn:
         threshold = (
             await conn.execute(
                 text("SELECT threshold FROM promotion_gates WHERE flow_id = :f AND suite_id = :s"),

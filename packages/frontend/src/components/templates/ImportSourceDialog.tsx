@@ -13,9 +13,13 @@ import { fileToBase64, type TemplateSource } from '../../lib/templates';
 export function ImportSourceDialog({
   onPick,
   onClose,
+  title = 'Import a template',
+  description = 'From a package file someone shared, or a link to one.',
 }: {
   onPick: (source: TemplateSource) => void;
   onClose: () => void;
+  title?: string;
+  description?: string;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState('');
@@ -34,8 +38,8 @@ export function ImportSourceDialog({
     <Modal
       isOpen
       onClose={onClose}
-      title="Import a template"
-      description="From a package file someone shared, or a link to one."
+      title={title}
+      description={description}
     >
       <div className="space-y-4">
         <div>

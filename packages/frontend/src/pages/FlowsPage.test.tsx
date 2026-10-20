@@ -538,6 +538,8 @@ function stubExportApi(exportResponse: () => Response) {
 
 describe('FlowsPage export', () => {
   it('downloads the template zip under the server-chosen filename', async () => {
+    // workflow-promote W5.1: the row action opens the export dialog (version,
+    // evaluations); Download is what fetches the zip.
     stubExportApi(
       () =>
         new Response('zipbytes', {
@@ -577,13 +579,16 @@ describe('FlowsPage export', () => {
 
       openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
 
       await waitFor(() => expect(downloads).toEqual(['support-triage-template.zip']));
       expect(objectUrls.revokeObjectURL).toHaveBeenCalledWith('blob:mock');
-      // the row action settles back from its pending state — reopening the
-      // menu and exporting again must not be blocked by a stuck disabled item.
+      // Closing the dialog and exporting again must not be blocked by a stuck
+      // pending state.
+      fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
       openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
       await waitFor(() => expect(downloads).toHaveLength(2));
     } finally {
       click.mockRestore();
@@ -621,6 +626,7 @@ describe('FlowsPage export', () => {
 
     openMenu(await screen.findByRole('button', { name: 'Actions for Support triage' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
 
     expect(
       await screen.findByText(

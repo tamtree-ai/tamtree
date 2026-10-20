@@ -133,6 +133,22 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Move a tested workflow to production, and update it there.** *Export…*
+  (editor menu, or a Workflows row) now downloads the **published** version by
+  default — or the draft, or any earlier version — and can bring the
+  evaluation suites that gate it. **Workflows → Import workflow** recognises a
+  workflow it imported before and adds a new draft to it instead of a copy, so
+  its triggers, webhook URL and run history stay; agents, skills, personas,
+  policies and knowledge base settings from that import get a new version.
+  The credentials and models chosen last time are filled in, files a *Load
+  Asset* step reads travel with the workflow, Code step packages resolve
+  without a re-save, and the import ends on a checklist with **Publish** one
+  click away. An App step's App is required, not carried. CLI: `tamtree
+  template package --version/--include-evals`, `tamtree template install
+  --update`. Plugin SDK `CONTRACTS_VERSION` 2.6.0 → 2.7.0 (additive:
+  `metadata.source`, `EvalSuite` and `Asset` kinds, `requires.apps`).
+  Migration `1791200000`.
+
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and
   `EnvelopeBinary` an optional `s3` location (`EnvelopeS3Location`). Tamtree

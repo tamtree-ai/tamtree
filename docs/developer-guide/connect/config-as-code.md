@@ -33,6 +33,7 @@ flowchart LR
 
 - Review workflow changes in a pull request.
 - Promote changes from development to staging to production by pushing the same folder to a different context.
+- Move **one** tested workflow to production without Git or an `admin` key? Use **Export** and **Import workflow** instead ([Move a workflow to production](../../user-guide/workflows/move-to-production.md)): it carries the published version, its evaluations and the files it loads, and updates the same workflow on every import.
 - Rebuild a workspace's setup. A fresh instance plus one `push` brings back the workflows, agents, skills, policies, model profiles, personas and knowledge base settings, as drafts. Credentials, documents and published state do not come back; see below.
 
 ## Walk through it

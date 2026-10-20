@@ -1,0 +1,94 @@
+{
+  "$id": "https://tamtree.dev/schemas/Asset.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "Asset"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "description": "An Asset resource's `spec` (workflow-promote W4.1): an Asset Library file\na `Load Asset` step reads, carried as a binary member of the package.\n\n`file` is the package-relative path of the bytes and `sha256` their digest;\nthe parser refuses a package whose bytes do not match. The flow names the\nasset by its library `name`, which is what the node resolves at run time.",
+      "properties": {
+        "asset_kind": {
+          "title": "Asset Kind",
+          "type": "string"
+        },
+        "file": {
+          "title": "File",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "asset_kind",
+        "mime_type",
+        "size_bytes",
+        "sha256"
+      ],
+      "title": "AssetSpec",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree Asset resource (\u00a717.10)",
+  "type": "object"
+}

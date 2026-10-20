@@ -23,7 +23,9 @@ from pydantic import BaseModel
 from tamtree_kernel import (
     RESOURCE_API_VERSION,
     AgentSpec,
+    AssetSpec,
     DeclarativeNodeSpec,
+    EvalSuiteSpec,
     FlowDefinition,
     KnowledgeBaseSpec,
     KnowledgeSourceSpec,
@@ -56,6 +58,8 @@ _SPEC_MODELS: dict[str, type[BaseModel]] = {
     "Persona": PersonaSpec,
     "Policy": PolicySpec,
     "KnowledgeBase": KnowledgeBaseSpec,
+    "EvalSuite": EvalSuiteSpec,
+    "Asset": AssetSpec,
 }
 
 

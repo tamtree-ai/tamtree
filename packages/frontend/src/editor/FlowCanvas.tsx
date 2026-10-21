@@ -69,6 +69,7 @@ import {
   createFlow,
   getFlow,
   getRun,
+  getRunDefinition,
   getRunEvents,
   getRunSteps,
   listFlows,
@@ -240,6 +241,7 @@ import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
+import { changedSince, staleDownstream } from './staleness';
 import { type Rail, railFor } from './steppanel/step-rail';
 import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
@@ -521,6 +523,11 @@ export interface EditorSidePanelProps {
   rail?: Rail;
   /** Step Workbench 4.4: put a whole config back, as one undo entry. */
   onRestoreConfig?: (params: Record<string, unknown>) => void;
+  /** Step Workbench 6.1: the selected step changed since the open run, or a
+   *  step feeding it did; and how to refresh its input. */
+  changedSinceRun?: boolean;
+  inputStale?: boolean;
+  onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
    *  the code and the run, but what it covers is the whole editor, and an
@@ -855,6 +862,8 @@ function PanelTabButton({
  *  below 1100 px. */
 const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[max(960px,88%)]';
 const WORKBENCH_RIGHT = 'min(100%, max(960px, 88%))';
+/** Step Workbench 6.1: the stable "nothing changed" answer. */
+const NO_CHANGES: ReadonlySet<string> = new Set<string>();
 
 function useInspectorWidth(onChange?: (width: number | null) => void) {
   const [width, setWidth] = useState<number | null>(() => {
@@ -1178,6 +1187,9 @@ export function EditorSidePanel({
   onContinueFrom,
   rail,
   onRestoreConfig,
+  changedSinceRun: selectedChanged,
+  inputStale,
+  onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1484,6 +1496,9 @@ export function EditorSidePanel({
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
                   onPinChange={onPinnedChange ? (items) => onPinnedChange(items) : undefined}
+                  changedSinceRun={selectedChanged}
+                  inputStale={inputStale}
+                  onRefreshInput={onRefreshInput}
                 >
                   {inspector}
                 </StepWorkbench>
@@ -1566,6 +1581,9 @@ export interface FlowCanvasProps {
   /** Step Workbench 4.2: the draft as edited, for Test step. */
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
+  /** Step Workbench 6.1: re-run one upstream step (`scope=step`) on the open
+   *  run's data, so a stale input is refreshed and nothing downstream runs. */
+  onRefreshInput?: (sourceNodeId: string, runId: string) => void;
   onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
@@ -1626,6 +1644,7 @@ function FlowCanvasInner({
   onRunFrom,
   getDefinition,
   onContinueFrom,
+  onRefreshInput,
   runPending,
   onStopAndRun,
   onTestRun,
@@ -2347,6 +2366,46 @@ function FlowCanvasInner({
      because the drawer's opening mode needs the answer at mount. */
   const editorRun = useEditorRun(run);
   const pinnedRunId = editorRun.runId;
+  /* Step Workbench 6.1 (G10): which steps were edited since the run on screen.
+     From the run's own definition snapshot, so a draft that has moved on is
+     compared with what actually ran. Set as a tile flag only when it changes,
+     the same guard the run-scope effect uses. */
+  const ranDefinition = useQuery({
+    queryKey: ['run-definition', pinnedRunId],
+    queryFn: () => getRunDefinition(pinnedRunId!),
+    enabled: Boolean(pinnedRunId),
+    staleTime: Infinity,
+  });
+  const changedSinceRun = useMemo(() => {
+    const ran = ranDefinition.data?.definition;
+    if (!pinnedRunId || !ran) return NO_CHANGES;
+    return changedSince(ran, {
+      ...ran,
+      nodes: nodes.map((node) => node.data.instance).filter(Boolean),
+    } as FlowDefinition);
+  }, [ranDefinition.data, pinnedRunId, nodes]);
+  const staleInputs = useMemo(
+    () =>
+      staleDownstream(
+        changedSinceRun,
+        edges.map((edge) => ({ from_node: edge.source, to_node: edge.target })),
+      ),
+    [changedSinceRun, edges],
+  );
+  useEffect(() => {
+    setNodes((current) => {
+      // The same array when no flag moves: a new one would re-run the memo
+      // above, which reads `nodes`, and loop.
+      if (current.every((node) => node.data.changedSinceRun === (changedSinceRun.has(node.id) || undefined))) {
+        return current;
+      }
+      return current.map((node) => {
+        const flag = changedSinceRun.has(node.id) || undefined;
+        if (node.data.changedSinceRun === flag) return node;
+        return { ...node, data: { ...node.data, changedSinceRun: flag } };
+      });
+    });
+  }, [changedSinceRun, setNodes]);
   const live = editorRun.live;
 
   /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
@@ -7007,6 +7066,13 @@ function FlowCanvasInner({
         onContinueFrom={selectedChild ? undefined : onContinueFrom}
         rail={selectedId && !selectedChild ? railFor(selectedId, edges) : undefined}
         onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
+        changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}
+        inputStale={selectedId ? staleInputs.has(selectedId) : false}
+        onRefreshInput={
+          onRunFrom && pinnedRunId
+            ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)
+            : undefined
+        }
         otherRunningStep={otherRunningStep}
         onStopAndRun={
           onStopAndRun && panelId ? () => onStopAndRun(panelId) : undefined

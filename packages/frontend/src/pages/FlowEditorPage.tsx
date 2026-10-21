@@ -1349,6 +1349,17 @@ export function FlowEditorPage() {
              from here is a real run of the step and everything after it, on
              the Test with source, dry-run unless sent for real (D8, D11). */
           getDefinition={() => draft.current ?? flowQuery.data?.definition}
+          /* 6.1: re-run only the step feeding a stale input, on the open run's
+             data for everything before it; nothing downstream executes. */
+          onRefreshInput={
+            affordance.kind === 'test_run'
+              ? (sourceId, sourceRunId) =>
+                  run.mutate({
+                    startNodeId: sourceId,
+                    options: { scope: 'step', sourceRunId, dryRun: true },
+                  })
+              : undefined
+          }
           onContinueFrom={
             affordance.kind === 'test_run'
               ? (nodeId, mode) => {

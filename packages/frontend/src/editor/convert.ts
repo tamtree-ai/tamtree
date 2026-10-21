@@ -49,6 +49,8 @@ export interface TamtreeNodeData {
   runState?: TileRunState;
   /** This step's output is pinned (P3.4): test runs reuse the pinned items. */
   pinned?: boolean;
+  /** Step Workbench 6.1: edited since the run on screen (⟳). */
+  changedSinceRun?: boolean;
   /** P12.2 TR10e: this trigger's registration health, once the flow is active.
    *  Undefined on every non-trigger node and on unregistered triggers. */
   health?: TriggerHealth;

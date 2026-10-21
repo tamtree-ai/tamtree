@@ -66,7 +66,10 @@ export function NewCaseDialog({ suite, onClose }: { suite: EvalSuite; onClose: (
       footer={
         <>
           <p className="mr-auto self-center text-sm text-ink-3">
-            Tests run in pretend mode — no real emails, refunds or messages.
+            {/* True since Step Workbench 1.5: a test run guards every step that
+                sends, charges or posts, not only an agent's tools. */}
+            Tests run in pretend mode: steps that send, charge or post do a dry run, or are
+            stopped, so no real emails, refunds or messages go out.
           </p>
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel

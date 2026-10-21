@@ -77,6 +77,10 @@ export interface StepWorkbenchProps {
   onRestoreConfig?: (params: Record<string, unknown>) => void;
   /** 5.1: write the draft's pin for this step (no test case selected). */
   onPinChange?: (items: PinnedItem[] | null) => void;
+  /** 6.1: edited since the open run; a step feeding it was. */
+  changedSinceRun?: boolean;
+  inputStale?: boolean;
+  onRefreshInput?: (sourceNodeId: string) => void;
 }
 
 export function StepWorkbench({
@@ -97,6 +101,9 @@ export function StepWorkbench({
   onMoveTo,
   onRestoreConfig,
   onPinChange,
+  changedSinceRun = false,
+  inputStale = false,
+  onRefreshInput,
 }: StepWorkbenchProps) {
   const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
   const toggle = useCallback((pane: PaneId) => {
@@ -261,6 +268,21 @@ export function StepWorkbench({
           grow={pane === 'settings' ? 1.2 : 1}
         >
           {pane === 'input' ? (
+            <>
+            {inputStale && !carried && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded bg-warning-soft px-2 py-1.5 text-xs text-warning-ink" data-testid="input-stale">
+                <span>⟳ A step before this one changed since this run.</span>
+                {onRefreshInput && input.source && (
+                  <button
+                    type="button"
+                    className="font-[650] underline"
+                    onClick={() => onRefreshInput(input.source!.id)}
+                  >
+                    Refresh input
+                  </button>
+                )}
+              </div>
+            )}
             <InputPane
               items={input.items}
               sourceName={
@@ -272,10 +294,12 @@ export function StepWorkbench({
               isFirstStep={isFirstStep}
               pinned={input.hasPin}
             />
+            </>
           ) : pane === 'settings' ? (
             children
           ) : (
             <OutputPane
+              changedSinceRun={changedSinceRun && !shown}
               controls={
                 flowId ? (
                   <CaseControls
@@ -602,12 +626,14 @@ function OutputPane({
   attempt,
   nextStep,
   controls,
+  changedSinceRun,
 }: {
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
   nextStep?: () => void;
   controls?: ReactNode;
+  changedSinceRun?: boolean;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
@@ -626,6 +652,11 @@ function OutputPane({
   return (
     <div className="flex flex-col gap-2 text-sm">
       {controls}
+      {changedSinceRun && (
+        <p className="rounded bg-warning-soft px-2 py-1 text-xs text-warning-ink" data-testid="changed-since-run">
+          ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
+        </p>
+      )}
       <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
       {attempt && (
         <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">

@@ -180,7 +180,7 @@ test('B9: install a template with tests, open on its first case, run all green',
   await login(page);
 
   await page.goto('/templates/official/invoice-reminders');
-  await expect(page.getByText('Comes with tests')).toBeVisible();
+  await expect(page.getByText(/^·?\s*Comes with tests$/)).toBeVisible();
   await expect(page.getByText(/Tests:.*Invoice reminders tests · 3 cases/)).toBeVisible();
   await shot(page, 'b9-1-detail');
 

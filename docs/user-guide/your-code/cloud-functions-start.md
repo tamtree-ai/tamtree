@@ -372,6 +372,36 @@ An older Tamtree ignores `findings`. If your function also has to work with
 one, send each finding as a JSON line in `logs` as well. A Tamtree that reads
 `findings` doesn't show those lines twice.
 
+### Check first
+
+If your function does slow or costly work, it can also offer a quick check.
+Set the step's *Check first* to **Check, then run** and Tamtree makes two
+calls. The first is the usual request plus `"check_only": true`. Your function
+validates the input, skips the real work, and answers with its findings and
+`"checked": true`:
+
+```python
+def handler(event, context):
+    problems = validate(event["items"])          # your own rules
+    if event.get("check_only"):
+        return {"checked": True, "findings": problems}
+    ...                                          # the real work
+```
+
+If any finding has `"level": "error"`, the step fails there. A retry won't
+help, so it doesn't retry. Otherwise Tamtree makes the real call. A finding the
+real call reports again shows only once. **Only check** makes the check call
+and passes the items on unchanged, which is useful as a separate step ahead of
+an expensive one.
+
+A reply to a check call that doesn't say `"checked": true` fails the step. The
+function ignored `check_only`, which means it has just done the full work.
+Turn *Check first* on only for a function that supports it.
+
+A check sees only what the request has. A rule that depends on something the
+real work produces can't be checked early. For example, timing that depends
+on generated audio has to wait for the real call.
+
 ### Files in and out
 
 A file attached to an item reaches the function under that item's `binary`,

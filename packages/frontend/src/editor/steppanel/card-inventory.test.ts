@@ -91,6 +91,17 @@ describe('claimCardFields — a gated field a card names is the card\'s', () => 
     expect(card('Waiting & limits')).toEqual(['wait_for', 'timeout_s']);
   });
 
+  it("says on the collapsed What it sends card when the step checks first", () => {
+    const sends = CARD_INVENTORY['tamtree.cloud_function'].find((c) => c.title === 'What it sends');
+    expect(sends?.summary?.({ mode: 'envelope', check_first: 'before' })).toBe(
+      'Items, inputs and variables · checked first',
+    );
+    expect(sends?.summary?.({ mode: 'envelope', check_first: 'only' })).toBe(
+      'Items, inputs and variables · check only',
+    );
+    expect(sends?.summary?.({ mode: 'raw', check_first: 'only' })).toBe('A body you build');
+  });
+
   it('leaves Advanced alone for a step with no entry, and honours an explicit group', () => {
     const plugin = { setup: [field('a')], advanced: [gated('b', { a: ['x'] })] };
     expect(claimCardFields('acme.whatever', plugin)).toEqual(plugin);

@@ -88,6 +88,7 @@ __all__ = ["CloudFunctionNode", "parse_reply"]
 #: What a step may wait for (§1.1). A provider may offer fewer (`limits()`).
 _WAIT_MODES = ("result", "callback", "polling", "nothing")
 _LONG_JOB = ("callback", "polling")
+_CHECK_MODES = ("off", "before", "only")
 _MAX_WAIT_DEFAULT_S = 3600.0
 _MAX_WAIT_CAP_S = 7 * 24 * 3600
 _MAX_CONCURRENCY = 32
@@ -186,6 +187,25 @@ class CloudFunctionNode:
                 "type": "json",
                 "default": {},
                 "display_options": {"show": {"mode": ["raw"]}},
+            },
+            {
+                # C2: the check-only call. Envelope only — a body you build
+                # has nowhere to carry the flag.
+                "name": "check_first",
+                "label": "Check first",
+                "type": "options",
+                "default": "off",
+                "options": [
+                    {"value": "off", "label": "No"},
+                    {"value": "before", "label": "Check, then run"},
+                    {"value": "only", "label": "Only check"},
+                ],
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "Ask the function to check its input before the real work, "
+                    "and stop at the first error it finds. Only check passes the "
+                    "items on unchanged. The function must support it."
+                ),
             },
             {
                 # ADR 0010: a reply's `binary` becomes attachments a later step
@@ -368,14 +388,28 @@ class CloudFunctionNode:
             name=str(ctx.param("function") or "").strip(),
             region=str(ctx.param("region") or "").strip() or None,
         )
+        check = str(ctx.param("check_first") or "off") if mode == "envelope" else "off"
+        if check not in _CHECK_MODES:
+            raise NodeConfigurationError(f"Cloud Function: 'Check first' is {check!r}.")
         if wait in _LONG_JOB:
+            checked: list[dict[str, Any]] = []
+            if check != "off":
+                checked = await _check(ctx, provider, conn, ref, items, 0, timeout_s)
+            if check == "only":
+                return {"main": items}
             return await _start_long_job(
-                ctx, provider_name, provider, conn, ref, items, mode, wait, timeout_s
+                ctx, provider_name, provider, conn, ref, items, mode, wait, timeout_s, checked
             )
         concurrency = max(1, min(int(_number(ctx, "max_concurrency", default=4)), _MAX_CONCURRENCY))
         gate = asyncio.Semaphore(concurrency if per_item else 1)
 
         async def one(index: int, batch: list[Item]) -> list[Item]:
+            checked: list[dict[str, Any]] = []
+            if check != "off":
+                async with gate:
+                    checked = await _check(ctx, provider, conn, ref, batch, index, timeout_s)
+                if check == "only":
+                    return batch
             if mode == "raw":
                 body = _raw_body(ctx, batch)
                 key = _idempotency_key(ctx, index, body)
@@ -395,7 +429,7 @@ class CloudFunctionNode:
                 result = await _invoke(provider, conn, ref, call)
             if isinstance(result, Accepted | PollHandle):
                 return batch  # started, not awaited: the items move on unchanged
-            return await _fetch_now(ctx, _items_from(ctx, result, mode, ref))
+            return await _fetch_now(ctx, _items_from(ctx, result, mode, ref, already=checked))
 
         results = await asyncio.gather(*(one(i, batch) for i, batch in enumerate(batches)))
         return {"main": [item for chunk in results for item in chunk]}
@@ -459,6 +493,7 @@ async def _start_long_job(
     mode: str,
     wait: str,
     timeout_s: float,
+    checked: list[dict[str, Any]],
 ) -> dict[str, list[Item]]:
     """§17.13: start a long job with one call, then suspend the step. A
     function that answers at once anyway (a 200 with a body) simply finishes
@@ -495,7 +530,8 @@ async def _start_long_job(
     )
     result = await _invoke(provider, conn, ref, call)
     if isinstance(result, FunctionReply):
-        return {"main": await _fetch_now(ctx, _items_from(ctx, result, mode, ref))}
+        items = _items_from(ctx, result, mode, ref, already=checked)
+        return {"main": await _fetch_now(ctx, items)}
     state: dict[str, Any] = {
         "provider": provider_name,
         "mode": mode,
@@ -649,6 +685,7 @@ async def _envelope_body(
     key: str,
     *,
     callback: EnvelopeCallback | None = None,
+    check_only: bool = False,
 ) -> bytes:
     try:
         inputs = build_inputs(ctx.param("input_data"))
@@ -667,6 +704,7 @@ async def _envelope_body(
         ),
         idempotency_key=key,
         callback=callback,
+        check_only=True if check_only else None,
     )
     return request.model_dump_json(by_alias=True, exclude_none=True).encode()
 
@@ -686,16 +724,30 @@ def _idempotency_key(ctx: ExecutionContext, index: int, content: bytes) -> str:
 # -- the reply -----------------------------------------------------------------
 
 
+def _crashed(ctx: ExecutionContext, reply: FunctionReply) -> StepExecutionError:
+    """The function itself failed (a Lambda unhandled error), as opposed to
+    answering with an envelope `error`."""
+    if reply.logs:
+        ctx.report_logs(reply.logs)
+    detail = (reply.function_error or "").strip()[:_EXCERPT]
+    return StepExecutionError(
+        f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
+    )
+
+
 def _items_from(
-    ctx: ExecutionContext, reply: FunctionReply, mode: str, ref: FunctionRef
+    ctx: ExecutionContext,
+    reply: FunctionReply,
+    mode: str,
+    ref: FunctionRef,
+    *,
+    already: list[dict[str, Any]] | None = None,
 ) -> list[Item]:
+    """`already` is what this call's check reported (C2). A function that runs
+    the same rules again in the real call would otherwise show each finding
+    twice."""
     if reply.status == "function_error":
-        if reply.logs:
-            ctx.report_logs(reply.logs)
-        detail = (reply.function_error or "").strip()[:_EXCERPT]
-        raise StepExecutionError(
-            f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
-        )
+        raise _crashed(ctx, reply)
     items, logs, error, findings = parse_reply(
         reply.body,
         reply.content_type,
@@ -705,12 +757,80 @@ def _items_from(
     if logs or reply.logs:
         ctx.report_logs([*reply.logs, *logs])
     if findings is not None:
-        ctx.report_findings(findings)
+        ctx.report_findings([f for f in findings if f not in (already or [])])
     if reply.billed_ms is not None:
         ctx.logger.info("cloud function %s billed %d ms", ref.name, reply.billed_ms)
     if error is not None:
         raise _reported_error(error, logged=bool(logs or reply.logs))
     return items
+
+
+async def _check(
+    ctx: ExecutionContext,
+    provider: FunctionProvider,
+    conn: "_StepConnection",
+    ref: FunctionRef,
+    batch: list[Item],
+    index: int,
+    timeout_s: float,
+) -> list[dict[str, Any]]:
+    """C2: ask the function to check `batch` without doing the work, and stop
+    the step at the first error it finds. Returns what it found, so the real
+    call doesn't report the same findings again.
+
+    Always waits for the result, whatever *Wait for* says: a check is meant to
+    be quick, and its answer decides whether the real call happens. A reply
+    without `"checked": true` fails the step. The function ignored the flag,
+    so it has just done the full work, and running it again would do it twice.
+    """
+    key = _idempotency_key(ctx, index, b"check\0" + _items_content(batch))
+    call = Invocation(
+        body=await _envelope_body(ctx, batch, key, check_only=True),
+        idempotency_key=key,
+        wait="result",
+        timeout_s=timeout_s,
+        test=ctx.run_mode() == "test",
+    )
+    reply = await _invoke(provider, conn, ref, call)
+    if not isinstance(reply, FunctionReply):
+        raise StepExecutionError(
+            f"Cloud Function: the check call to {ref.name or 'the function'} did not "
+            f"return a result ({type(reply).__name__})."
+        )
+    if reply.status == "function_error":
+        raise _crashed(ctx, reply)
+    _, logs, error, findings = parse_reply(reply.body, reply.content_type, mode="envelope")
+    if logs or reply.logs:
+        ctx.report_logs([*reply.logs, *logs])
+    found = findings or []
+    if findings is not None:
+        ctx.report_findings(found)
+    if error is not None:
+        raise _reported_error(error, logged=bool(logs or reply.logs))
+    if not _confirms_check(reply.body):
+        raise NodeConfigurationError(
+            "Cloud Function: the function did not confirm the check (its reply has no "
+            '"checked": true), so it may have done the full work. Add check-only '
+            "support to the function, or set 'Check first' to No."
+        )
+    errors = [f for f in found if f.get("level") == "error"]
+    if errors:
+        more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+        raise StepExecutionError(
+            f"Cloud Function: the check found a problem [check-failed]: "
+            f"{errors[0].get('message')}{more}",
+            retryable=False,
+            code="check-failed",
+        )
+    return found
+
+
+def _confirms_check(body: bytes) -> bool:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and parsed.get("checked") is True
 
 
 def _reported_error(error: EnvelopeError, *, logged: bool) -> StepExecutionError:

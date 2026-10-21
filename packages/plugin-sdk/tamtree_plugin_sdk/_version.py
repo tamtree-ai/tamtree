@@ -683,4 +683,6 @@ from typing import Final
 # context double adds the member to stay `isinstance`-true (the 1.15.0/2.5.0
 # precedent; `FakeExecutionContext` has it). A reply without `findings` reads
 # as before, so `^2.0` pins load unchanged.
+# C2: `EnvelopeRequest.check_only` (sent only when a step asks for a check) and
+# `EnvelopeResponse.checked`, the function's confirmation that it honoured it.
 CONTRACTS_VERSION: Final = "2.7.0"

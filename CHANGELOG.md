@@ -144,7 +144,10 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   keyword-only `retryable` and `code`, and the engine reads `retryable=False`
   as non-retryable. A step whose failure is routed on (`continue` or
   `error_output`) puts the findings it reported on the error item, beside
-  `error`. `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
+  `error`. A Cloud Function step's new *Check first* (**Check, then run** or
+  **Only check**) sends `"check_only": true` first and stops at an error-level
+  finding; the function confirms with `"checked": true`.
+  `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
 
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and

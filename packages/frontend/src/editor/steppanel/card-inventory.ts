@@ -159,9 +159,17 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
     {
       title: 'What it sends',
       icon: Braces,
-      fields: ['mode', 'input_data', 'body'],
-      summary: (values) =>
-        values.mode === 'raw' ? 'A body you build' : 'Items, inputs and variables',
+      fields: ['mode', 'input_data', 'body', 'check_first'],
+      summary: (values) => {
+        if (values.mode === 'raw') return 'A body you build';
+        const check =
+          values.check_first === 'before'
+            ? ' · checked first'
+            : values.check_first === 'only'
+              ? ' · check only'
+              : '';
+        return `Items, inputs and variables${check}`;
+      },
     },
     {
       title: 'Waiting & limits',

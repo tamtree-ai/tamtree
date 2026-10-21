@@ -422,6 +422,10 @@ class EnvelopeRequest(BaseModel):
     idempotency_key: str
     callback: EnvelopeCallback | None = None
     data_urls: dict[str, EnvelopeBinary] | None = None
+    # 2.7.0 (C2): validate the items and answer with `findings` and
+    # `"checked": true`, without doing the expensive work. Absent on a normal
+    # call, so an older function never sees the key unless a step asks for it.
+    check_only: bool | None = None
 
 
 class EnvelopeError(BaseModel):
@@ -466,3 +470,7 @@ class EnvelopeResponse(BaseModel):
     logs: list[str] = Field(default_factory=list)
     error: EnvelopeError | None = None
     findings: list[Any] = Field(default_factory=list)
+    # 2.7.0 (C2): the function's confirmation that it honoured `check_only`.
+    # Tamtree refuses a check reply without it: a function that ignored the
+    # flag has just done the full work, and the step should say so.
+    checked: bool = False

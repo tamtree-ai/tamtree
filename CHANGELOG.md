@@ -133,6 +133,19 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Step Workbench: build and test a workflow one verified step at a time.**
+  A step opens in a drawer over the canvas with its input, settings and
+  output side by side. **Test step** runs that one step and leaves no run
+  behind; **Continue from here** runs it and everything after it. *Test with*
+  chooses the data (a test case or a past run) for all of them. Steps that
+  send, charge or post dry-run in tests unless you allow them, and every step
+  shows what it sent. Test cases are saved per workflow (with mocks, checks on
+  any step, and a run-all against the draft), and step pins move into the
+  workflow's *Default* test case. `CONTRACTS_VERSION` 2.6.0 → 2.8.0
+  (additive: `side_effecting`, `supports_dry_run`, `safe_when` on the
+  manifest; `dry_run()`, `report_sent()` on the execution context).
+  Migrations `1791200000`, `1791210000`, `1791300000`.
+
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and
   `EnvelopeBinary` an optional `s3` location (`EnvelopeS3Location`). Tamtree

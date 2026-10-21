@@ -51,6 +51,8 @@ export interface TamtreeNodeData {
   pinned?: boolean;
   /** Step Workbench 6.1: edited since the run on screen (⟳). */
   changedSinceRun?: boolean;
+  /** Step Workbench 8.4: tested / stale / untested / failed. */
+  buildState?: 'tested' | 'stale' | 'untested' | 'failed';
   /** P12.2 TR10e: this trigger's registration health, once the flow is active.
    *  Undefined on every non-trigger node and on unregistered triggers. */
   health?: TriggerHealth;

@@ -242,6 +242,9 @@ import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
 import { changedSince, staleDownstream } from './staleness';
+import { type BuildProgress, buildProgress } from './build-progress';
+import { BuildProgressPill } from './BuildProgressPill';
+import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { effectiveSelection, useDefaultCase } from './use-default-case';
 import { useTestWith } from './use-test-with';
 import { flowSuitesKey, getFlowSuites } from '../lib/evals';
@@ -1588,6 +1591,9 @@ export interface FlowCanvasProps {
    *  run's data, so a stale input is refreshed and nothing downstream runs. */
   /** Step Workbench 6.2 (D12): move step pins into the flow's Default test
    *  case. Resolves once stored; the canvas then drops them from the draft. */
+  /** Step Workbench 8.4: told whenever build progress changes, for the
+   *  publish preflight. */
+  onBuildProgress?: (progress: BuildProgress) => void;
   onMigratePins?: (body: {
     pins: Record<string, PinnedItem[]>;
     ports: Record<string, string>;
@@ -1655,6 +1661,7 @@ function FlowCanvasInner({
   onContinueFrom,
   onRefreshInput,
   onMigratePins,
+  onBuildProgress,
   runPending,
   onStopAndRun,
   onTestRun,
@@ -2634,6 +2641,38 @@ function FlowCanvasInner({
   }, []);
 
   /* Pin state → node badges. */
+  /* Step Workbench 8.4 (G11): build progress — tested, stale, untested,
+     failed — from this session's attempts and the run on screen. */
+  const attemptsRevision = useAttemptsRevision();
+  const progress = useMemo(() => {
+    void attemptsRevision;
+    const steps = nodes
+      .filter((node) => node.data.manifest?.kind !== 'trigger' && node.type === 'tamtree')
+      .map((node) => ({
+        id: node.id,
+        attempts: flowId ? attemptsFor(flowId, node.id) : [],
+        runStatus: node.data.runStatus,
+        changed: Boolean(node.data.changedSinceRun),
+        sideEffecting: node.data.manifest
+          ? isSideEffecting(node.data.manifest, node.data.instance.params)
+          : false,
+      }));
+    return buildProgress(steps);
+  }, [nodes, flowId, attemptsRevision]);
+  useEffect(() => {
+    onBuildProgress?.(progress);
+  }, [progress, onBuildProgress]);
+  useEffect(() => {
+    setNodes((current) => {
+      if (current.every((node) => node.data.buildState === progress.states[node.id])) return current;
+      return current.map((node) =>
+        node.data.buildState === progress.states[node.id]
+          ? node
+          : { ...node, data: { ...node.data, buildState: progress.states[node.id] } },
+      );
+    });
+  }, [progress, setNodes]);
+
   /* 6.2 (D12): the steps the case in use mocks — the Test with case, or the
      flow's Default case when nothing is chosen. */
   const { selection: testWithSelection } = useTestWith();
@@ -6529,6 +6568,11 @@ function FlowCanvasInner({
           }}
         >
           {canvasOverlay}
+          {!showCrewChat && (
+            <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+              <BuildProgressPill progress={progress} onOpenStep={openNodePanel} />
+            </div>
+          )}
         </div>
         {/* T4.7: focus mode floats the identity pill at top-left, which is
             where this cluster lives. It moves to the bottom-left rather than

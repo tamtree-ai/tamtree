@@ -58,3 +58,13 @@ export function clearAttempts(): void {
   store.clear();
   for (const listener of listeners) listener();
 }
+
+let revision = 0;
+listeners.add(() => {
+  revision += 1;
+});
+
+/** Re-render when any step's attempts change (8.4 build progress). */
+export function useAttemptsRevision(): number {
+  return useSyncExternalStore(subscribe, () => revision);
+}

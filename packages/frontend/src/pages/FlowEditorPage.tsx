@@ -296,6 +296,10 @@ export function FlowEditorPage() {
       (policy) => policy.enforcement === 'mandatory' && policy.enabled,
     ) && judgeUnusable(judgeQuery.data?.profile_name, modelsQuery.data?.items ?? []);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  /* Step Workbench 8.4: steps that touch the outside world but were only ever
+     dry-run in this session — the publish preflight names them. */
+  const [onlyDryRun, setOnlyDryRun] = useState<string[]>([]);
+  const [confirmDryRunOpen, setConfirmDryRunOpen] = useState(false);
   /* Digest (A12): turning off a flow whose digests hold items keeps them —
      they go out on the next activation — and that is worth saying first. */
   const [confirmDeactivate, setConfirmDeactivate] = useState<{
@@ -1082,7 +1086,11 @@ export function FlowEditorPage() {
           publishStatus={flow!.publish_status}
           publishBlockedReason={publishBlockedReason}
           onPublish={() =>
-            mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
+            onlyDryRun.length > 0
+              ? setConfirmDryRunOpen(true)
+              : mandatoryDependsOnUnusableJudge
+                ? setConfirmPublishOpen(true)
+                : publish.mutate()
           }
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
@@ -1370,6 +1378,11 @@ export function FlowEditorPage() {
              from here is a real run of the step and everything after it, on
              the Test with source, dry-run unless sent for real (D8, D11). */
           getDefinition={() => draft.current ?? flowQuery.data?.definition}
+          onBuildProgress={(progress) =>
+            setOnlyDryRun((current) =>
+              current.join() === progress.onlyDryRun.join() ? current : progress.onlyDryRun,
+            )
+          }
           onMigratePins={async (body) => {
             await pinsToDefaultCase(id, {
               ports: body.ports,
@@ -1515,6 +1528,30 @@ export function FlowEditorPage() {
               }}
             >
               Turn off
+            </Button>
+          </>
+        }
+      />
+      <Modal
+        isOpen={confirmDryRunOpen}
+        onClose={() => setConfirmDryRunOpen(false)}
+        title="Publish steps that were only ever dry-run?"
+        description={`${onlyDryRun.join(', ')} ${onlyDryRun.length === 1 ? 'sends' : 'send'}, charges or writes, and in this session ${onlyDryRun.length === 1 ? 'it was' : 'they were'} only ever tested as a dry run. Once published, ${onlyDryRun.length === 1 ? 'it runs' : 'they run'} for real.`}
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDryRunOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirmDryRunOpen(false);
+                if (mandatoryDependsOnUnusableJudge) setConfirmPublishOpen(true);
+                else publish.mutate();
+              }}
+            >
+              Publish anyway
             </Button>
           </>
         }

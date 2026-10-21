@@ -667,7 +667,14 @@ export const TamtreeNode = memo(function TamtreeNode({
             of markers. W2.6's "Ready" dot survives as `idle`'s. */}
         {/* B1: never on a ghost — a step that is not there yet has no run to
             report, and "Ready" on a proposal claims it is part of the flow. */}
-        {proposed !== 'added' && badgeFor(runState)}
+        {proposed !== 'added' &&
+          /* Step Workbench 8.4: with no run on screen, the step's last
+             attempt is what the corner reports — tested or not. */
+          (runState === 'idle' && data.buildState === 'tested'
+            ? badgeFor('succeeded', { label: 'Tested' })
+            : runState === 'idle' && data.buildState === 'failed'
+              ? badgeFor('failed', { label: 'Test failed' })
+              : badgeFor(runState))}
         {lintMessage && (
           <Badge
             placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"

@@ -125,6 +125,7 @@ from .credential_type_spec import CredentialTypeSpec
 from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
+from .describe_in import DescribeIn
 from .digest_key_out import DigestKeyOut
 from .digest_option_out import DigestOptionOut
 from .digest_option_page import DigestOptionPage
@@ -199,6 +200,9 @@ from .flow_version_page import FlowVersionPage
 from .folder_in import FolderIn
 from .folder_list import FolderList
 from .folder_out import FolderOut
+from .function_description_out import FunctionDescriptionOut
+from .function_description_out_input_schema_type_0 import FunctionDescriptionOutInputSchemaType0
+from .function_description_out_output_schema_type_0 import FunctionDescriptionOutOutputSchemaType0
 from .function_option import FunctionOption
 from .function_options import FunctionOptions
 from .gallery_entry import GalleryEntry
@@ -745,6 +749,7 @@ __all__ = (
     "CredentialUpdate",
     "CredentialUpdateDataType0",
     "DailyPoint",
+    "DescribeIn",
     "DigestKeyOut",
     "DigestOptionOut",
     "DigestOptionPage",
@@ -819,6 +824,9 @@ __all__ = (
     "FolderIn",
     "FolderList",
     "FolderOut",
+    "FunctionDescriptionOut",
+    "FunctionDescriptionOutInputSchemaType0",
+    "FunctionDescriptionOutOutputSchemaType0",
     "FunctionOption",
     "FunctionOptions",
     "GalleryEntry",

@@ -2755,6 +2755,20 @@ export interface components {
             /** Runs */
             runs: number;
         };
+        /** DescribeIn */
+        DescribeIn: {
+            /** Credential Id */
+            credential_id: string;
+            /**
+             * Function
+             * @default
+             */
+            function: string;
+            /** Provider */
+            provider: string;
+            /** Region */
+            region?: string | null;
+        };
         /**
          * DigestKeyOut
          * @description One key waiting in a digest. `key` is shown as given (R3: it can be
@@ -3708,6 +3722,24 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * FunctionDescriptionOut
+         * @description C3: the function's own answer to `describe`. Like `FunctionOptions`, a
+         *     function that can't answer is a sentence in `error`, not a 4xx: the panel
+         *     says it and the hand-typed shapes stay as they are.
+         */
+        FunctionDescriptionOut: {
+            /** Error */
+            error?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Output Schema */
+            output_schema?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** FunctionOption */
         FunctionOption: {

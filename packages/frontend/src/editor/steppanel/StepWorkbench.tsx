@@ -13,7 +13,7 @@
  *   the step sent, or in a dry run would have sent) and Logs, with status,
  *   items, duration and cost.
  */
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -21,6 +21,7 @@ import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../lib/flows';
 import { cn } from '../../lib/utils';
 import type { PinnedData, PinnedItem } from '../types';
+import type { InboundSource } from './MergeInputsCard';
 import type { UpstreamRef } from '../upstream-ref';
 import { effectiveSelection, useDefaultCase } from '../use-default-case';
 import { useTestWith } from '../use-test-with';
@@ -82,6 +83,8 @@ export interface StepWorkbenchProps {
   onRestoreConfig?: (params: Record<string, unknown>) => void;
   /** 5.1: write the draft's pin for this step (no test case selected). */
   onPinChange?: (items: PinnedItem[] | null) => void;
+  /** 3.4: the edges landing on this step, by input port, for a join. */
+  inboundSources?: InboundSource[];
   /** 6.1: edited since the open run; a step feeding it was. */
   changedSinceRun?: boolean;
   inputStale?: boolean;
@@ -109,6 +112,7 @@ export function StepWorkbench({
   changedSinceRun = false,
   inputStale = false,
   onRefreshInput,
+  inboundSources = [],
 }: StepWorkbenchProps) {
   const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
   const toggle = useCallback((pane: PaneId) => {
@@ -144,6 +148,7 @@ export function StepWorkbench({
       }
     : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
+  const joinPorts = useJoinInputs(inboundSources, rail, runId, pinnedData);
   const { selection: chosen } = useTestWith();
   // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
   const selection = effectiveSelection(chosen, useDefaultCase(flowId));
@@ -300,6 +305,7 @@ export function StepWorkbench({
               loading={input.isLoading}
               isFirstStep={isFirstStep}
               pinned={input.hasPin}
+              ports={carried ? undefined : joinPorts}
             />
             </>
           ) : pane === 'settings' ? (
@@ -485,18 +491,25 @@ function Tabs<T extends string>({
 const INPUT_TABS = ['schema', 'records', 'json'] as const;
 
 function InputPane({
-  items,
+  items: mainItems,
   sourceName,
   loading,
   isFirstStep,
   pinned,
+  ports,
 }: {
   items: PinnedItem[];
   sourceName?: string;
   loading: boolean;
   isFirstStep?: boolean;
   pinned: boolean;
+  /** 3.4: a join's items per input port; one tab each. */
+  ports?: Record<string, { from: string[]; items: PinnedItem[] }>;
 }) {
+  const portNames = ports ? Object.keys(ports) : [];
+  const [port, setPort] = useState<string | null>(null);
+  const activePort = port && portNames.includes(port) ? port : (portNames[0] ?? null);
+  const items = activePort && ports ? ports[activePort].items : mainItems;
   const [tab, setTab] = useState<(typeof INPUT_TABS)[number]>('schema');
   const [index, setIndex] = useState(0);
   useEffect(() => setIndex((current) => (current < items.length ? current : 0)), [items.length]);
@@ -520,6 +533,26 @@ function InputPane({
   const item = items[index];
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {portNames.length > 1 && (
+        <div role="tablist" aria-label="Input ports" className="flex flex-wrap gap-1" data-testid="input-ports">
+          {portNames.map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={name === activePort}
+              onClick={() => setPort(name)}
+              className={cn(
+                'rounded-full border px-2 py-0.5 text-xs',
+                name === activePort ? 'border-brand text-brand-ink' : 'border-line-2 text-ink-2',
+              )}
+            >
+              {name} · {ports![name].items.length}
+              <span className="text-ink-3"> from {ports![name].from.join(', ')}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <Tabs tabs={INPUT_TABS} value={tab} onChange={setTab} />
       <div className="flex items-center justify-between text-xs text-ink-3">
         <span>
@@ -889,4 +922,37 @@ function DeltaView({ attempt }: { attempt: AttemptNav | null }) {
       )}
     </div>
   );
+}
+
+
+/** 3.4: a join's inputs by port — each source's items on the port they land
+ *  on, from the open run's outputs, else the source's pin. Only for a step
+ *  with more than one input port wired; one port reads as before. */
+function useJoinInputs(
+  inbound: InboundSource[],
+  rail: Rail | undefined,
+  runId: string | undefined,
+  pinnedData: PinnedData | undefined,
+): Record<string, { from: string[]; items: PinnedItem[] }> | undefined {
+  const ports = new Set(inbound.map((source) => source.port));
+  const isJoin = ports.size > 1;
+  const outputs = useQueries({
+    queries: (isJoin ? inbound : []).map((source) => ({
+      queryKey: ['node-output', runId, source.from],
+      queryFn: () => getNodeOutput(runId!, source.from),
+      enabled: Boolean(runId),
+      retry: false,
+    })),
+  });
+  if (!isJoin) return undefined;
+  const result: Record<string, { from: string[]; items: PinnedItem[] }> = {};
+  inbound.forEach((source, index) => {
+    const fromPort = rail?.previous.find((step) => step.id === source.from)?.port ?? 'main';
+    const recorded = outputs[index]?.data?.ports[fromPort] as PinnedItem[] | undefined;
+    const items = recorded ?? pinnedData?.[source.from] ?? [];
+    const entry = (result[source.port] ??= { from: [], items: [] });
+    entry.from.push(source.from);
+    entry.items.push(...items);
+  });
+  return result;
 }

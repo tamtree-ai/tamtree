@@ -1503,6 +1503,7 @@ export function EditorSidePanel({
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
                   onPinChange={onPinnedChange ? (items) => onPinnedChange(items) : undefined}
                   changedSinceRun={selectedChanged}
+                  inboundSources={inboundSources}
                   inputStale={inputStale}
                   onRefreshInput={onRefreshInput}
                 >

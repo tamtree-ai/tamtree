@@ -170,6 +170,33 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(onRestoreConfig).toHaveBeenCalledWith({ subject: 'Two' });
   });
 
+  it('shows one input tab per port on a join, from the sources\' pins', () => {
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      pinnedData: {
+        orders: [{ json: { order: 1 } }, { json: { order: 2 } }],
+        customers: [{ json: { name: 'Ada' } }],
+      },
+      inboundSources: [
+        { port: 'main', from: 'orders' },
+        { port: 'secondary', from: 'customers' },
+      ],
+      rail: {
+        previous: [
+          { id: 'orders', port: 'main' },
+          { id: 'customers', port: 'main' },
+        ],
+        next: [],
+      },
+      onMoveTo: vi.fn(),
+    });
+    const ports = screen.getByTestId('input-ports');
+    expect(within(ports).getByRole('tab', { name: /main · 2/ })).toBeInTheDocument();
+    fireEvent.click(within(ports).getByRole('tab', { name: /secondary · 1/ }));
+    expect(screen.getByTestId('input-schema')).toHaveTextContent('name');
+  });
+
   it('hides Continue from here when nothing is downstream', () => {
     renderBench({ hasDownstream: false });
     expect(screen.queryByTestId('continue-from-here')).not.toBeInTheDocument();

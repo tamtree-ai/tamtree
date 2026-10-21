@@ -272,3 +272,17 @@ async def test_save_an_attempt_then_update_the_case(api: httpx.AsyncClient) -> N
     assert updated.status_code == 201, updated.text
     assert updated.json()["id"] == body["id"]
     assert [a["type"] for a in updated.json()["assertions"]] == ["item_count"]
+
+
+async def test_save_an_attempt_before_the_flow_has_a_suite(api: httpx.AsyncClient) -> None:
+    """5.2: Save as test case always writes to the flow's own suite, creating
+    it on the first save."""
+    flow = await _flow(api, name="Fresh flow")
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-attempt",
+        json={"node_id": "post", "inputs": {"main": [{"json": {"greeting": "yo"}}]}},
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    suites = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()
+    assert suites["own"]["suite"]["id"] == saved.json()["suite_id"]

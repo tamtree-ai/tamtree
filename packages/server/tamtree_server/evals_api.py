@@ -1288,3 +1288,28 @@ async def create_flow_case(
     async with _tx(deps, ctx.workspace_id) as conn:
         suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
     return await create_case(suite_id, body, ctx, deps)
+
+
+@flow_tests_router.post("/{flow_id}/test-cases/from-attempt", status_code=201)
+async def create_flow_case_from_attempt(
+    flow_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
+) -> SeededCaseOut:
+    """5.2 Save as test case from a bench attempt, into the flow's own suite
+    (created on first use)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+    return await seed_case_from_attempt(suite_id, body, ctx, deps)
+
+
+@flow_tests_router.post("/{flow_id}/test-cases/from-run/{run_id}", status_code=201)
+async def create_flow_case_from_run(
+    flow_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
+) -> SeededCaseOut:
+    """5.2 Save as test case from a run open in the editor (or the run
+    drawer), into the flow's own suite. Always a workflow case: a missing
+    `scope` is the whole flow."""
+    if body.scope is None:
+        body = body.model_copy(update={"scope": {"kind": "flow"}})
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+    return await seed_case_from_run(suite_id, run_id, body, ctx, deps)

@@ -1482,6 +1482,7 @@ export function EditorSidePanel({
                   rail={rail}
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
+                  onPinChange={onPinnedChange ? (items) => onPinnedChange(items) : undefined}
                 >
                   {inspector}
                 </StepWorkbench>

@@ -178,6 +178,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # edit its test cases (O2).
     ("GET", "/api/flows/{flow_id}/eval-suites"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-cases"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/test-cases/from-attempt"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/test-cases/from-run/{run_id}"): _EDITOR,
     ("POST", "/api/eval-suites"): _EDITOR,
     ("GET", "/api/eval-suites/judge-profile"): _VIEWER,
     ("PUT", "/api/eval-suites/judge-profile"): _ADMIN,

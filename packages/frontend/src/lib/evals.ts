@@ -226,3 +226,18 @@ export const triggerDraftEvalRun = (suiteId: string, flowId: string, caseIds?: s
     method: 'POST',
     body: { flow_id: flowId, draft: true, ...(caseIds ? { case_ids: caseIds } : {}) },
   });
+
+/** 5.2: Save as test case from an attempt, into the flow's own suite. */
+export const saveFlowCaseFromAttempt = (
+  flowId: string,
+  body: Parameters<typeof seedCaseFromAttempt>[1],
+) =>
+  api<SeededCase>(`/api/flows/${flowId}/test-cases/from-attempt`, { method: 'POST', body });
+
+/** 5.2: Save as test case from a run, into the flow's own suite. */
+export const saveFlowCaseFromRun = (
+  flowId: string,
+  runId: string,
+  body: Parameters<typeof seedFlowCaseFromRun>[2],
+) =>
+  api<SeededCase>(`/api/flows/${flowId}/test-cases/from-run/${runId}`, { method: 'POST', body });

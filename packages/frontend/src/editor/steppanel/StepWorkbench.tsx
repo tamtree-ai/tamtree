@@ -26,6 +26,7 @@ import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { WorkbenchHeader } from './WorkbenchHeader';
+import { CaseControls } from './CaseControls';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import {
   type Rail,
@@ -73,6 +74,8 @@ export interface StepWorkbenchProps {
   onMoveTo?: (nodeId: string) => void;
   /** 4.4: put an attempt's config back on the step, as one undo entry. */
   onRestoreConfig?: (params: Record<string, unknown>) => void;
+  /** 5.1: write the draft's pin for this step (no test case selected). */
+  onPinChange?: (items: PinnedItem[] | null) => void;
 }
 
 export function StepWorkbench({
@@ -92,6 +95,7 @@ export function StepWorkbench({
   rail,
   onMoveTo,
   onRestoreConfig,
+  onPinChange,
 }: StepWorkbenchProps) {
   const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
   const toggle = useCallback((pane: PaneId) => {
@@ -271,6 +275,20 @@ export function StepWorkbench({
             children
           ) : (
             <OutputPane
+              controls={
+                flowId ? (
+                  <CaseControls
+                    flowId={flowId}
+                    nodeId={nodeId}
+                    selection={selection}
+                    attempt={shown}
+                    runId={runId}
+                    ports={output.ports}
+                    draftPin={pinnedData?.[nodeId]}
+                    onDraftPinChange={onPinChange}
+                  />
+                ) : null
+              }
               nextStep={
                 shown && rail?.next[0] && onMoveTo ? () => moveTo(rail.next[0], 'next') : undefined
               }
@@ -581,18 +599,23 @@ function OutputPane({
   hasRun,
   attempt,
   nextStep,
+  controls,
 }: {
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
   nextStep?: () => void;
+  controls?: ReactNode;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
     return (
-      <p className="text-sm text-ink-3">
-        Nothing yet. Test this step, or open a run with Test with, to see what it produces.
-      </p>
+      <div className="flex flex-col gap-2">
+        {controls}
+        <p className="text-sm text-ink-3">
+          Nothing yet. Test this step, or open a run with Test with, to see what it produces.
+        </p>
+      </div>
     );
   }
   if (state.loading) return <p className="text-sm text-ink-3">Loading the output…</p>;
@@ -600,6 +623,7 @@ function OutputPane({
   const dryRun = Boolean(state.sent && state.sent.dry_run);
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {controls}
       <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
       {attempt && (
         <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">

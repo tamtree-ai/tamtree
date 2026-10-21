@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.import_request_mode import ImportRequestMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ class ImportRequest:
         data_base64 (Union[None, Unset, str]):
         dispositions (Union[Unset, ImportRequestDispositions]):
         gallery (Union[None, Unset, str]):
+        mode (Union[Unset, ImportRequestMode]):  Default: ImportRequestMode.INSTALL.
         models (Union[Unset, ImportRequestModels]):
         registry (Union[None, Unset, str]):
         url (Union[None, Unset, str]):
@@ -35,6 +37,7 @@ class ImportRequest:
     data_base64: Union[None, Unset, str] = UNSET
     dispositions: Union[Unset, "ImportRequestDispositions"] = UNSET
     gallery: Union[None, Unset, str] = UNSET
+    mode: Union[Unset, ImportRequestMode] = ImportRequestMode.INSTALL
     models: Union[Unset, "ImportRequestModels"] = UNSET
     registry: Union[None, Unset, str] = UNSET
     url: Union[None, Unset, str] = UNSET
@@ -63,6 +66,10 @@ class ImportRequest:
             gallery = UNSET
         else:
             gallery = self.gallery
+
+        mode: Union[Unset, str] = UNSET
+        if not isinstance(self.mode, Unset):
+            mode = self.mode.value
 
         models: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.models, Unset):
@@ -99,6 +106,8 @@ class ImportRequest:
             field_dict["dispositions"] = dispositions
         if gallery is not UNSET:
             field_dict["gallery"] = gallery
+        if mode is not UNSET:
+            field_dict["mode"] = mode
         if models is not UNSET:
             field_dict["models"] = models
         if registry is not UNSET:
@@ -151,6 +160,13 @@ class ImportRequest:
 
         gallery = _parse_gallery(d.pop("gallery", UNSET))
 
+        _mode = d.pop("mode", UNSET)
+        mode: Union[Unset, ImportRequestMode]
+        if isinstance(_mode, Unset):
+            mode = UNSET
+        else:
+            mode = ImportRequestMode(_mode)
+
         _models = d.pop("models", UNSET)
         models: Union[Unset, ImportRequestModels]
         if isinstance(_models, Unset):
@@ -191,6 +207,7 @@ class ImportRequest:
             data_base64=data_base64,
             dispositions=dispositions,
             gallery=gallery,
+            mode=mode,
             models=models,
             registry=registry,
             url=url,

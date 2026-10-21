@@ -4,6 +4,7 @@ from typing import Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.inspect_request_mode import InspectRequestMode
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="InspectRequest")
@@ -15,6 +16,7 @@ class InspectRequest:
     Attributes:
         data_base64 (Union[None, Unset, str]):
         gallery (Union[None, Unset, str]):
+        mode (Union[Unset, InspectRequestMode]):  Default: InspectRequestMode.INSTALL.
         registry (Union[None, Unset, str]):
         url (Union[None, Unset, str]):
         workspace (Union[None, Unset, str]):
@@ -22,6 +24,7 @@ class InspectRequest:
 
     data_base64: Union[None, Unset, str] = UNSET
     gallery: Union[None, Unset, str] = UNSET
+    mode: Union[Unset, InspectRequestMode] = InspectRequestMode.INSTALL
     registry: Union[None, Unset, str] = UNSET
     url: Union[None, Unset, str] = UNSET
     workspace: Union[None, Unset, str] = UNSET
@@ -39,6 +42,10 @@ class InspectRequest:
             gallery = UNSET
         else:
             gallery = self.gallery
+
+        mode: Union[Unset, str] = UNSET
+        if not isinstance(self.mode, Unset):
+            mode = self.mode.value
 
         registry: Union[None, Unset, str]
         if isinstance(self.registry, Unset):
@@ -65,6 +72,8 @@ class InspectRequest:
             field_dict["data_base64"] = data_base64
         if gallery is not UNSET:
             field_dict["gallery"] = gallery
+        if mode is not UNSET:
+            field_dict["mode"] = mode
         if registry is not UNSET:
             field_dict["registry"] = registry
         if url is not UNSET:
@@ -96,6 +105,13 @@ class InspectRequest:
 
         gallery = _parse_gallery(d.pop("gallery", UNSET))
 
+        _mode = d.pop("mode", UNSET)
+        mode: Union[Unset, InspectRequestMode]
+        if isinstance(_mode, Unset):
+            mode = UNSET
+        else:
+            mode = InspectRequestMode(_mode)
+
         def _parse_registry(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -126,6 +142,7 @@ class InspectRequest:
         inspect_request = cls(
             data_base64=data_base64,
             gallery=gallery,
+            mode=mode,
             registry=registry,
             url=url,
             workspace=workspace,

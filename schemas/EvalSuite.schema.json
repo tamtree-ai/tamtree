@@ -1,0 +1,153 @@
+{
+  "$defs": {
+    "EvalCaseSpec": {
+      "additionalProperties": false,
+      "description": "One evaluation case \u2014 the `eval_cases` row in package form.",
+      "properties": {
+        "assertions": {
+          "items": {},
+          "title": "Assertions",
+          "type": "array"
+        },
+        "input": {
+          "additionalProperties": true,
+          "title": "Input",
+          "type": "object"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "title": "Weight",
+          "type": "number"
+        }
+      },
+      "title": "EvalCaseSpec",
+      "type": "object"
+    },
+    "EvalGateSpec": {
+      "additionalProperties": false,
+      "description": "A promotion gate (`promotion_gates`) attaching the suite to a flow in the\nsame package, by the flow's resource name.",
+      "properties": {
+        "flow": {
+          "title": "Flow",
+          "type": "string"
+        },
+        "threshold": {
+          "default": 0.9,
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "flow"
+      ],
+      "title": "EvalGateSpec",
+      "type": "object"
+    }
+  },
+  "$id": "https://tamtree.dev/schemas/EvalSuite.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "EvalSuite"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "description": "An EvalSuite resource's `spec` (workflow-promote W3.1).\n\nCarried only when the exporter opts in, because `cases` can hold real\ncustomer data (D4); the secret scan covers them like any other spec. The\njudge travels as a model slot, never a profile name \u2014 the same rule an\nAgent's model follows.",
+      "properties": {
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/EvalCaseSpec"
+          },
+          "title": "Cases",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "gates": {
+          "items": {
+            "$ref": "#/$defs/EvalGateSpec"
+          },
+          "title": "Gates",
+          "type": "array"
+        },
+        "judge_model_slot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Judge Model Slot"
+        },
+        "suite_kind": {
+          "default": "standard",
+          "title": "Suite Kind",
+          "type": "string"
+        }
+      },
+      "title": "EvalSuiteSpec",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree EvalSuite resource (\u00a717.10)",
+  "type": "object"
+}

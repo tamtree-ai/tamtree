@@ -141,10 +141,25 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   send, charge or post dry-run in tests unless you allow them, and every step
   shows what it sent. Test cases are saved per workflow (with mocks, checks on
   any step, and a run-all against the draft), and step pins move into the
-  workflow's *Default* test case. `CONTRACTS_VERSION` 2.6.0 → 2.8.0
+  workflow's *Default* test case. `CONTRACTS_VERSION` 2.7.0 → 2.8.0
   (additive: `side_effecting`, `supports_dry_run`, `safe_when` on the
   manifest; `dry_run()`, `report_sent()` on the execution context).
-  Migrations `1791200000`, `1791210000`, `1791300000`.
+  Migrations `1791205000`, `1791210000`, `1791300000`.
+- **Move a tested workflow to production, and update it there.** *Export…*
+  (editor menu, or a Workflows row) now downloads the **published** version by
+  default — or the draft, or any earlier version — and can bring the
+  evaluation suites that gate it. **Workflows → Import workflow** recognises a
+  workflow it imported before and adds a new draft to it instead of a copy, so
+  its triggers, webhook URL and run history stay; agents, skills, personas,
+  policies and knowledge base settings from that import get a new version.
+  The credentials and models chosen last time are filled in, files a *Load
+  Asset* step reads travel with the workflow, Code step packages resolve
+  without a re-save, and the import ends on a checklist with **Publish** one
+  click away. An App step's App is required, not carried. CLI: `tamtree
+  template package --version/--include-evals`, `tamtree template install
+  --update`. Plugin SDK `CONTRACTS_VERSION` 2.6.0 → 2.7.0 (additive:
+  `metadata.source`, `EvalSuite` and `Asset` kinds, `requires.apps`).
+  Migration `1791200000`.
 
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and

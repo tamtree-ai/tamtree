@@ -16,7 +16,7 @@ Existing rows stay NULL ("reported nothing").
 from alembic import op
 
 revision = "1791210000"
-down_revision = "1791200000"
+down_revision = "1791205000"
 branch_labels = None
 depends_on = None
 

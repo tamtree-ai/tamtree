@@ -414,7 +414,7 @@ class CloudFunctionNode:
         if warnings or logs:
             ctx.report_logs([*warnings, *logs])
         if error is not None:
-            raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
+            raise _reported_error(error, logged=bool(warnings or logs))
         return {"main": await _fetch_now(ctx, items)}
 
     async def poll(self, ctx: ExecutionContext) -> PollOutcome:
@@ -703,8 +703,15 @@ def _items_from(
     if reply.billed_ms is not None:
         ctx.logger.info("cloud function %s billed %d ms", ref.name, reply.billed_ms)
     if error is not None:
-        raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
+        raise _reported_error(error, logged=bool(logs or reply.logs))
     return items
+
+
+def _reported_error(error: str, *, logged: bool) -> StepExecutionError:
+    """The function's own error. A function that also printed logs usually put
+    the detail behind its one-line error there, so the message says where to look."""
+    hint = " (see this step's Logs for details)" if logged else ""
+    return StepExecutionError(f"Cloud Function: the function reported an error: {error}{hint}")
 
 
 #: Turns one reply `binary` entry into an attachment: (name, entry) → ref.

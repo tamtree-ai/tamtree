@@ -167,6 +167,20 @@ async def test_an_error_in_the_envelope_fails_the_step() -> None:
         await kit.run()
 
 
+async def test_an_error_with_logs_points_at_the_logs() -> None:
+    reply = {"error": {"message": "self-check failed"}, "logs": ["face leaves the safe area"]}
+    kit = _kit(httpx.Response(200, json=reply))
+    with pytest.raises(StepExecutionError, match=r"self-check failed \(see this step's Logs"):
+        await kit.run()
+
+
+async def test_an_error_without_logs_has_no_logs_hint() -> None:
+    kit = _kit(httpx.Response(200, json={"error": {"message": "no such order"}}))
+    with pytest.raises(StepExecutionError) as caught:
+        await kit.run()
+    assert "Logs" not in str(caught.value)
+
+
 async def test_a_refused_call_is_a_configuration_error() -> None:
     kit = _kit(httpx.Response(403))
     with pytest.raises(NodeConfigurationError, match="refused"):

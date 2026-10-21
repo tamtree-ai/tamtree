@@ -17,6 +17,7 @@ vi.mock('../../lib/flows', async (importActual) => ({
 const { StepWorkbench } = await import('./StepWorkbench');
 const { clearAttempts } = await import('./attempts');
 const { planSummary } = await import('./WorkbenchHeader');
+const { InRunBannerSlot } = await import('./run-banner-slot');
 
 function result(overrides: Partial<StepTestResult> = {}): StepTestResult {
   return {
@@ -57,7 +58,7 @@ function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
           onContinue={vi.fn()}
           {...props}
         >
-          <div>settings</div>
+          {props.children ?? <div>settings</div>}
         </StepWorkbench>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -212,6 +213,17 @@ describe('StepWorkbench (3.3-4.4)', () => {
     });
     expect(data.get('application/x-tamtree-field')).toBe('orders::["total"]');
     expect(data.get('text/plain')).toBe('{{ $node("orders").json["total"] }}');
+  });
+
+  it('shows the Settings pane\'s run banner at the top of Output (5.4)', () => {
+    renderBench({
+      children: (
+        <InRunBannerSlot>
+          <p>Step failed</p>
+        </InRunBannerSlot>
+      ),
+    });
+    expect(within(screen.getByTestId('run-banner-slot')).getByText('Step failed')).toBeInTheDocument();
   });
 
   it('hides Continue from here when nothing is downstream', () => {

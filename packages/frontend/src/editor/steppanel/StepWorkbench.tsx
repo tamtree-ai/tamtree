@@ -32,6 +32,7 @@ import { WorkbenchHeader } from './WorkbenchHeader';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { CaseStrip } from './CaseStrip';
+import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import {
   type Rail,
@@ -160,6 +161,8 @@ export function StepWorkbench({
   const attempts = useAttempts(flowId, nodeId);
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [testError, setTestError] = useState<string | null>(null);
+  // 5.4: where ParamPanel portals its run banner; absent while Output is collapsed.
+  const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
   // A new attempt is the one to look at.
   useEffect(() => setAttemptIndex(0), [attempts.length]);
   const shown = attempts[attemptIndex];
@@ -258,6 +261,7 @@ export function StepWorkbench({
     ) : null;
 
   return (
+    <RunBannerSlotContext.Provider value={layout.output ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
     {rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0) && (
@@ -321,6 +325,8 @@ export function StepWorkbench({
           ) : pane === 'settings' ? (
             children
           ) : (
+            <>
+            <div ref={setBannerSlot} className="mb-2 empty:hidden" data-testid="run-banner-slot" />
             <OutputPane
               changedSinceRun={changedSinceRun && !shown}
               delta={shapeDelta(input.items, output.ports.main ?? [])}
@@ -370,12 +376,14 @@ export function StepWorkbench({
                   : null
               }
             />
+            </>
           )}
         </Pane>
       ))}
     </div>
     {flowId && <CaseStrip flowId={flowId} />}
     </div>
+    </RunBannerSlotContext.Provider>
   );
 }
 

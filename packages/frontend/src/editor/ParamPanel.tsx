@@ -90,6 +90,7 @@ import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
 import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
+import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
@@ -2506,6 +2507,9 @@ export function ParamPanel({
           {/* C8 — the run banner comes first, because a run is what interrupts
               authoring and the answer to "what just happened" has to be above the
               fields you were typing in. */}
+          {/* 5.4 (D10): in the workbench, portalled to the top of the Output
+              pane, with the run's output; inline when that pane is collapsed. */}
+          <InRunBannerSlot>
           <StepRunBanner
             state={runState}
             otherRunningStep={otherRunningStep}
@@ -2521,6 +2525,7 @@ export function ParamPanel({
                 : undefined
             }
           />
+          </InRunBannerSlot>
 
           {/* Beside the banner because it is about the same run, and above the
               fields because a pinned step is not running the prompt you are

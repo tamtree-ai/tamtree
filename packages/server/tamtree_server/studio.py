@@ -91,6 +91,7 @@ from tamtree_server.code_packages import sync_code_packages
 from tamtree_server.code_run import (
     CodeTestIn,
     CodeTestOut,
+    build_editor_scope,
     resolve_inputs,
     sanitize_error,
     strip_control,
@@ -106,6 +107,8 @@ from tamtree_server.digests import (
     waiting_digest_keys,
 )
 from tamtree_server.events import run_sse_frames
+from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
+from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
@@ -2105,6 +2108,49 @@ async def test_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
     return StudioTestRunOut(**_studio_run_out(row).model_dump(), plan=steps)
+
+
+# -- Step Workbench 3.1: live expression preview -------------------------------
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/preview")
+async def preview_expressions(
+    flow_id: str, node_id: str, body: PreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> PreviewOut:
+    """What each of a step's fields resolves to against one input item (G4),
+    by the engine's evaluator over the same scope Run Code uses: the open
+    run's outputs, else pins, else nothing. Reads only; runs nothing."""
+    node_items, sample, variables = await _code_run_scope(
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items, body.run_id
+    )
+    index = min(max(body.item, 0), max(len(sample) - 1, 0))
+    chosen = sample[index] if sample else {"json": {}}
+    scope = build_editor_scope(sample_items=[chosen], node_items=node_items, variables=variables)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    node_type = next(
+        (
+            n.get("type")
+            for n in (flow.draft_definition or {}).get("nodes", [])
+            if isinstance(n, dict) and n.get("id") == node_id
+        ),
+        None,
+    )
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+    )
+    return PreviewOut(
+        fields=preview_fields(
+            body.fields,
+            scope=scope,
+            item_json=preview_item_json(chosen),
+            manifest=manifests.get(str(node_type)) if node_type else None,
+        ),
+        item=index,
+        items=len(sample),
+    )
 
 
 # -- Step Workbench 1.6: ephemeral Test step -----------------------------------

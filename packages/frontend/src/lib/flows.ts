@@ -755,3 +755,36 @@ export const runStreamUrl = (runId: string, after?: string) => {
   const base = `/api/runs/${runId}/stream`;
   return after ? `${base}?after=${encodeURIComponent(after)}` : base;
 };
+
+/** Step Workbench 3.1: what one field resolves to against one input item,
+ *  by the engine's evaluator (server `FieldPreview`). `static` is a value with
+ *  no expression; `warning` resolved but looks wrong (a field the item does
+ *  not have, with `suggestion`, or a type the param does not take). */
+export interface FieldPreview {
+  status: 'ok' | 'warning' | 'error' | 'static';
+  value?: unknown;
+  type?: string | null;
+  message?: string | null;
+  suggestion?: string | null;
+}
+
+export interface PreviewResult {
+  fields: Record<string, FieldPreview>;
+  item: number;
+  items: number;
+}
+
+export const previewExpressions = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    fields: Record<string, unknown>;
+    run_id?: string;
+    item?: number;
+    sample_items?: Array<Record<string, unknown>>;
+  },
+) =>
+  api<PreviewResult>(`/api/flows/${flowId}/nodes/${nodeId}/preview`, {
+    method: 'POST',
+    body,
+  });

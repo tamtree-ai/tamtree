@@ -242,6 +242,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # Step Workbench 1.2: what a test-run would do, without starting it. The
     # preflight of an editor action, so it sits on the action's rung.
     ("POST", "/api/flows/{flow_id}/run-plan"): _EDITOR,
+    # 3.1 live preview: the same visibility as the step contract's samples.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/preview"): _VIEWER,
     # 1.6 Test step: executes the step (and may send, when confirmed), the
     # same rung as Run Code and a test-run.
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-step"): _EDITOR,

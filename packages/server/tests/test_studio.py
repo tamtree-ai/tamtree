@@ -1655,6 +1655,50 @@ async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient
     assert tested.json()["ports"]["main"][0]["json"] == {"seed": "s1"}
 
 
+# -- Step Workbench 3.1: live preview ---------------------------------------------
+
+
+async def test_preview_equals_the_value_a_run_resolved(api: httpx.AsyncClient) -> None:
+    """Parity: the preview is the engine's own evaluator over the open run, so
+    the value under the field is the value the run produced."""
+    flow = await _create_topic_flow(api)
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run", json={"input": {"topic": "tides"}}, headers=CSRF
+    )
+    run = await _wait_terminal(api, started.json()["id"])
+    output = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()
+    # `fields` is the Set step's own param: a map of output field -> value.
+    preview = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/preview",
+        json={"fields": {"fields": {"greeting": "{{ $json['topic'] }}"}}, "run_id": run["id"]},
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    got = preview.json()["fields"]["fields"]
+    assert got["status"] == "ok"
+    assert got["value"] == {"greeting": output["ports"]["main"][0]["json"]["greeting"]}
+
+
+async def test_preview_flags_a_missing_field_and_suggests_one(api: httpx.AsyncClient) -> None:
+    flow = await _create_topic_flow(api)
+    preview = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/preview",
+        json={
+            "fields": {"fields": {"greeting": "{{ $json['topik'] }}"}, "static": "plain"},
+            "sample_items": [{"json": {"topic": "x"}}, {"json": {"topic": "y"}}],
+            "item": 1,
+        },
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert (body["item"], body["items"]) == (1, 2)
+    flagged = body["fields"]["fields"]
+    assert flagged["status"] == "warning"
+    assert flagged["suggestion"] == "topic"
+    assert body["fields"]["static"]["status"] == "static"
+
+
 async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     response = await api.post(

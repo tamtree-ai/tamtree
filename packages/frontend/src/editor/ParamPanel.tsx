@@ -42,7 +42,7 @@ import { importSnippet, listFlowPackages, type PackageSet } from '../lib/package
 import { getAppRuntime } from '../lib/appRuntime';
 import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
-import type { StepContract, TriggerHealth } from '../lib/flows';
+import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
 import { CrewReferenceControl } from './CrewReferenceControl';
@@ -63,6 +63,7 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
+import { previewLine, useExpressionPreview } from './use-expression-preview';
 import { refKey } from './pill-types';
 import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
@@ -124,6 +125,9 @@ export { isFieldVisible, parseJsonParam };
  *  a string that never parsed, or anything else. The trigger's `input_schema`
  *  is what turns hand entry into a form, and a half-typed one has to yield the
  *  JSON box rather than a broken form. */
+/** A stable empty params object, so the preview hook does not re-fire. */
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 function schemaParam(value: unknown): Record<string, unknown> | undefined {
   const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
@@ -133,6 +137,8 @@ function schemaParam(value: unknown): Record<string, unknown> | undefined {
 interface FieldControlProps {
   field: ParamField;
   value: unknown;
+  /** Step Workbench 3.1: what this field resolves to on the current item. */
+  preview?: FieldPreview;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
   /** An `options` param that may also be an expression: the select, with a
@@ -1418,7 +1424,31 @@ function FieldRow(props: FieldControlProps) {
       <div onBlur={props.onCommit} data-param-field={field.name}>
         <FieldControlBody {...props} />
       </div>
+      <PreviewLine preview={props.preview} />
     </PanelField>
+  );
+}
+
+/** 3.1: `= value` under a field, or what is wrong with it — the engine's
+ *  answer for the current input item, never a guess made in the browser. */
+function PreviewLine({ preview }: { preview?: FieldPreview }) {
+  const line = previewLine(preview);
+  if (!line) return null;
+  const tone =
+    preview?.status === 'ok'
+      ? 'text-ink-3'
+      : preview?.status === 'warning'
+        ? 'text-warning-ink'
+        : 'text-danger-ink';
+  return (
+    <p
+      className={cn('truncate font-mono text-xs leading-snug', tone)}
+      data-testid="field-preview"
+      title={line}
+    >
+      {preview?.status !== 'ok' && <span aria-hidden="true">⚠ </span>}
+      {line}
+    </p>
   );
 }
 
@@ -1691,6 +1721,14 @@ export function ParamPanel({
     () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
     [upstreamSteps],
   );
+  // Step Workbench 3.1: live values under every `{{ }}` field.
+  const previews = useExpressionPreview({
+    flowId,
+    nodeId: instance?.id,
+    params: instance?.params ?? EMPTY_PARAMS,
+    runId,
+    enabled: !readOnly,
+  });
   // T3.8/T3.9: the resolved contract of every upstream step, fetched once per
   // panel rather than once per field — a node with eight string params would
   // otherwise ask eight times for the same answer. Deferred until the author
@@ -2336,6 +2374,7 @@ export function ParamPanel({
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
                 field={field}
+                preview={previews[field.name]}
                 value={values[field.name] ?? field.default ?? null}
                 optionsExpression={isCloudFunction && field.name === 'region'}
                 upstreamNames={upstreamNames}

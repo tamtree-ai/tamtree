@@ -101,6 +101,8 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # and starts nothing, and the editor asks it on every hover. Denied
         # attempts are still recorded.
         ("POST", "/api/flows/{flow_id}/run-plan"),
+        # 3.1: a read the editor makes as the author types.
+        ("POST", "/api/flows/{flow_id}/nodes/{node_id}/preview"),
         # 1.6: the handler records `step.test` itself, naming the step, the
         # mode and every step that ran live, which a generic row cannot.
         ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-step"),

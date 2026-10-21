@@ -1409,6 +1409,15 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** AppRequirementOut */
+        AppRequirementOut: {
+            /** Present */
+            present: boolean;
+            /** Slug */
+            slug: string;
+            /** Versions */
+            versions: number[];
+        };
         /**
          * AppRuntimeChannelIn
          * @description The one thing about a runtime an admin can change today.
@@ -1819,6 +1828,21 @@ export interface components {
             /** Storage Key */
             storage_key: string;
         };
+        /**
+         * BindingsOut
+         * @description The slot bindings the latest earlier install of this package chose
+         *     (W2.4), filtered to targets that still exist with the right type.
+         */
+        BindingsOut: {
+            /** Credentials */
+            credentials?: {
+                [key: string]: string;
+            };
+            /** Models */
+            models?: {
+                [key: string]: string;
+            };
+        };
         /** Body_upload_asset_api_assets_post */
         Body_upload_asset_api_assets_post: {
             /** File */
@@ -2112,6 +2136,30 @@ export interface components {
             /** Items */
             items: components["schemas"]["ChangeProposalOut"][];
         };
+        /**
+         * ChecklistItemOut
+         * @description One line of the post-import checklist (W5.3): what is still left to do
+         *     before the imported workflow works here. `done` items are reassurance —
+         *     the thing the user would otherwise go and check.
+         */
+        ChecklistItemOut: {
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Done
+             * @default false
+             */
+            done: boolean;
+            /** Flow Id */
+            flow_id?: string | null;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+        };
         /** CodeGenIn */
         CodeGenIn: {
             /** Current Code */
@@ -2246,6 +2294,11 @@ export interface components {
             reuse_blocked_reason?: string | null;
             /** Suggested Name */
             suggested_name: string;
+            /**
+             * Update
+             * @default false
+             */
+            update: boolean;
         };
         /**
          * CommandBlock
@@ -4315,6 +4368,12 @@ export interface components {
             };
             /** Gallery */
             gallery?: string | null;
+            /**
+             * Mode
+             * @default install
+             * @enum {string}
+             */
+            mode: "install" | "promote";
             /** Models */
             models?: {
                 [key: string]: string;
@@ -4330,6 +4389,16 @@ export interface components {
         ImportResponse: {
             /** Agents */
             agents: {
+                [key: string]: string;
+            };
+            /** Assets */
+            assets?: {
+                [key: string]: string;
+            };
+            /** Checklist */
+            checklist?: components["schemas"]["ChecklistItemOut"][];
+            /** Eval Suites */
+            eval_suites?: {
                 [key: string]: string;
             };
             /** Flows */
@@ -4354,6 +4423,8 @@ export interface components {
             skills: {
                 [key: string]: string;
             };
+            /** Updated */
+            updated?: string[];
         };
         /**
          * IndexingRunOut
@@ -4400,6 +4471,12 @@ export interface components {
             data_base64?: string | null;
             /** Gallery */
             gallery?: string | null;
+            /**
+             * Mode
+             * @default install
+             * @enum {string}
+             */
+            mode: "install" | "promote";
             /** Registry */
             registry?: string | null;
             /** Url */
@@ -4409,6 +4486,8 @@ export interface components {
         };
         /** InspectResponse */
         InspectResponse: {
+            /** Apps */
+            apps?: components["schemas"]["AppRequirementOut"][];
             /**
              * Collisions
              * @description A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.
@@ -4426,9 +4505,11 @@ export interface components {
             name: string;
             /** Plugins */
             plugins: components["schemas"]["PluginRequirementOut"][];
+            previous_bindings?: components["schemas"]["BindingsOut"];
             /** Resources */
             resources: components["schemas"]["ResourceSummary"][];
             security: components["schemas"]["SecuritySummary"];
+            source?: components["schemas"]["SourceOut"] | null;
             /** Version */
             version: string;
         };
@@ -7246,6 +7327,20 @@ export interface components {
         SkillVersionPage: {
             /** Items */
             items: components["schemas"]["SkillVersionOut"][];
+        };
+        /**
+         * SourceOut
+         * @description `metadata.source` as the wizard shows it (W1.2).
+         */
+        SourceOut: {
+            /** Content Sha */
+            content_sha: string;
+            /** Flow Id */
+            flow_id: string;
+            /** Instance */
+            instance: string | null;
+            /** Version */
+            version: number | null;
         };
         /**
          * StepContractOut

@@ -1141,6 +1141,26 @@ def _validate_package(source: "Path", *, verbose: bool = True) -> list[str]:
     return problems
 
 
+async def _cli_object_store(settings: Any, workspace_id: str) -> Any:
+    """The workspace-bound object store a template export reads carried asset
+    bytes from, and an install writes them to (workflow-promote W4.1). Built
+    the way `serve` builds it; `None` when the deployment configures none, in
+    which case only a package that carries files is refused."""
+    from tamtree_engine import WorkspaceObjectStore
+
+    from tamtree_server.objectstore import build_object_store
+
+    if not getattr(settings, "object_store_url", ""):
+        return None
+    store = build_object_store(
+        settings.object_store_url,
+        multi_node=settings.multi_node,
+        s3_endpoint_url=settings.s3_endpoint_url,
+        s3_region=settings.s3_region,
+    )
+    return WorkspaceObjectStore(store, workspace_id)
+
+
 def _template_validate(args: "argparse.Namespace") -> int:
     """P5 `tamtree template validate <dir|zip>` / `--gallery` — every check the
     import path runs, offline and before a database is involved.
@@ -1247,11 +1267,32 @@ def _template(args: "argparse.Namespace") -> int:
                     {"ws": args.workspace},
                 )
                 if args.template_command == "package":
-                    package = await export_flow_package(conn, registry, args.flow)
+                    raw_version = str(args.version)
+                    version: str | int = int(raw_version) if raw_version.isdigit() else raw_version
+                    if version not in ("published", "draft") and not isinstance(version, int):
+                        print(
+                            "--version must be 'published', 'draft' or a version number",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    package = await export_flow_package(
+                        conn,
+                        registry,
+                        args.flow,
+                        version=version,
+                        provenance=True,
+                        instance=settings.public_url,
+                        include_evals=args.include_evals,
+                        store=await _cli_object_store(settings, args.workspace),
+                    )
                     data = package_to_zip(package)
                     out = Path(args.output or f"{package.manifest.metadata.name}-template.zip")
                     out.write_bytes(data)
-                    print(f"packaged {package.manifest.metadata.name} -> {out}")
+                    for warning in package.warnings:
+                        print(f"warning: {warning}", file=sys.stderr)
+                    stamped = package.manifest.metadata.source
+                    exported = f"v{stamped.version}" if stamped and stamped.version else "draft"
+                    print(f"packaged {package.manifest.metadata.name} ({exported}) -> {out}")
                 else:  # install
                     source = Path(args.package)
                     package = (
@@ -1273,6 +1314,15 @@ def _template(args: "argparse.Namespace") -> int:
                                 file=sys.stderr,
                             )
                             return 1
+                    plan = None
+                    if args.update:
+                        # W2.5: promote mode — every collision that offers
+                        # `update` takes it, exactly as the wizard's default.
+                        from tamtree_server.template_collisions import resolve_dispositions
+
+                        plan = await resolve_dispositions(
+                            conn, args.workspace, package, {}, mode="promote"
+                        )
                     result = await install_template_package(
                         conn,
                         args.workspace,
@@ -1280,12 +1330,21 @@ def _template(args: "argparse.Namespace") -> int:
                         package,
                         credential_map=_parse_mappings(args.credential, "--credential"),
                         model_map=_parse_mappings(args.model, "--model"),
+                        plan=plan,
+                        store=await _cli_object_store(settings, args.workspace),
                     )
+                    updated = sorted(slug for kind, slug in result.updated if kind == "Flow")
                     print(
                         f"installed {package.manifest.metadata.name}:"
                         f" {len(result.flows)} flow(s), {len(result.agents)} agent(s),"
                         f" {len(result.skills)} skill(s) — all as drafts"
+                        + (f"; new draft on {', '.join(updated)}" if updated else "")
                     )
+                    if result.package_sets:
+                        print(
+                            f"{len(result.package_sets)} Code package set(s) are waiting to"
+                            " resolve — open each flow and save it, or run it from the app"
+                        )
             return 0
         finally:
             await engine.dispose()
@@ -3477,6 +3536,18 @@ def build_parser() -> argparse.ArgumentParser:
     package.add_argument("flow", help="flow id to export")
     package.add_argument("--workspace", required=True, help="workspace id the flow lives in")
     package.add_argument("-o", "--output", default=None, help="output zip path")
+    package.add_argument(
+        "--version",
+        default="published",
+        help="which version to export: published (default; falls back to the draft"
+        " with a warning when never published), draft, or a version number",
+    )
+    package.add_argument(
+        "--include-evals",
+        action="store_true",
+        help="carry the evaluation suites that gate the flow, with their cases"
+        " (they can hold real data — secret-scanned like the rest)",
+    )
     template_validate = template_sub.add_parser(
         "validate",
         help="check a package offline — every gate import runs, without a database",
@@ -3509,6 +3580,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="SLOT=MODEL_PROFILE_ID",
         help="bind a model slot (repeatable)",
+    )
+    install.add_argument(
+        "--update",
+        action="store_true",
+        help="promote: write a new draft onto the flow an earlier install of this"
+        " workflow created (matched by provenance, then name) instead of adding a copy",
     )
     install.add_argument(
         "--accept-grants",

@@ -33,6 +33,9 @@ agents/triage-lead.yaml
 skills/triage-policy.yaml
 knowledge/product-docs.yaml         ← config only; documents never ship
 knowledge-sources/acme-tickets.yaml ← a declarative extension, along for the ride
+evals/triage-quality.yaml           ← only with --include-evals: gate suites + cases
+assets/price-list.yaml              ← a file a Load Asset step reads…
+assets/price-list/price-list-csv    ← …and its bytes, checked against its sha256
 ```
 
 Every file is an ordinary `apiVersion / kind / metadata / spec` resource, the same YAML `tamtree pull` writes and `tamtree push` sends, so you can keep a package in Git. Unknown keys are refused.
@@ -69,7 +72,7 @@ spec:
 
 `contracts: {plugin: "^1.0"}` is the range of plugin contract versions the package works with; see [Versioning and compatibility](versioning.md).
 
-## The six kinds of requirement
+## The seven kinds of requirement
 
 | Kind | Connects to | A resource refers to it by | Notes |
 |---|---|---|---|
@@ -79,6 +82,7 @@ spec:
 | `knowledge` | an existing knowledge base, or a new empty one with these settings | `slot` | `embedder:` must name a declared model slot |
 | `plugins` | nothing; checked | not a slot | checked against the plugins installed on the instance; a missing or incompatible plugin fails the install |
 | `tools` | nothing; for information | not a slot | tools depend on the environment (addresses, credentials), so they never travel; the installer connects equivalent tools of their own |
+| `apps` | nothing; checked | the App's `slug` | an App step's App and every version it pins must already be deployed where the package is installed; a missing one fails the install and is named |
 
 Slot names are unique across all kinds, so a resource's `slot: primary` points at exactly one requirement. Using the same name in two kinds is refused when the file is read, and the message names both.
 
@@ -96,6 +100,10 @@ Packaging also refuses:
 ```sh
 tamtree template package <flow-id> --workspace <workspace-id> -o suite.zip
 ```
+
+`--version` picks what goes: `published` (the default; the draft goes instead, with a warning, when the workflow was never published), `draft`, or a version number. Sub-workflows go as their published versions too. `--include-evals` adds the evaluation suites that gate the workflows, with their cases, as `EvalSuite` resources; on install they are attached as gates again, so publishing stays gated.
+
+An exported package records where it came from in `metadata.source`: the instance, the workflow's id, the version, and a hash of the exported definition. It is what lets a later install update the workflow instead of adding a copy (see [Ship a second version](#ship-a-second-version)). Catalog templates published from the app carry none.
 
 Packaging runs the secret scan, so a key, token or raw address left in a resource fails here, on your side. The worked example's `journey.sh` uses this to block a release.
 
@@ -142,12 +150,22 @@ A package with nothing to declare needs no flag.
 | Knowledge base documents | data never travels in a package | connect a `knowledge` slot to an existing or empty knowledge base |
 | A code plugin | it is a wheel in the image, not data | declare it under `requires.plugins`; the installer's operator installs it |
 | Runs, run history, credential values | not resources | none |
+| An App | it is a deployment, not data | the package requires it under `requires.apps`; deploy it first |
+| A file over 5 MB | the package limit | upload it to the target workspace's Asset Library |
 
 If your package needs a code plugin, your users upgrade through their operator, not through your package. Say so in your README, and consider whether [a declarative extension](declarative-extensions.md) could do the same job, because a declarative extension travels inside the zip.
 
 ## Ship a second version
 
-Resources import again. A declarative extension must have its `version` raised, or the import is refused: every workflow using it finds it by name, so a change without a new version would quietly change what they do. Workflows and agents import again as drafts, as always.
+Resources import again. To update what an earlier install created instead of adding copies, install with `--update` (in the app: **Workflows → Import workflow**):
+
+```sh
+tamtree template install suite.zip --workspace <workspace-id> --update --accept-grants
+```
+
+The workflow is matched by `metadata.source` against the latest earlier install of a package exported from the same workflow, then by exact name, and gets a new draft; its id, triggers, webhook URL and run history stay. Agents, skills, personas, policies, knowledge base settings and evaluation suites that the earlier install created get a new version. Nothing publishes by itself. [Move a workflow to production](../../user-guide/workflows/move-to-production.md) walks through it in the app. An install from the command line does not record provenance, so a later `--update` finds what it created by name.
+
+A declarative extension must have its `version` raised, or the import is refused: every workflow using it finds it by name, so a change without a new version would quietly change what they do. Workflows and agents import again as drafts, as always.
 
 [Versioning and compatibility](versioning.md#how-each-kind-upgrades) has the full rule, and how code plugins upgrade differently.
 

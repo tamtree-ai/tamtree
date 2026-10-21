@@ -3,14 +3,21 @@
  * (bind credential/model slots to your own) → install as drafts. Extracted
  * unchanged out of `TemplatesPage.tsx` (A5, templates-page changes) so the
  * page-shell rewrite's own diff stays readable.
+ *
+ * workflow-promote (W5.2/W5.3): `mode="promote"` is the Flows page's "Import
+ * workflow". The same steps, but a workflow imported here before is offered
+ * an update (a new draft on it, keeping its triggers, URLs and history)
+ * instead of a copy, the last import's connections come back pre-filled, and
+ * the finish screen is a checklist of what is left before it works here.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button, Checkbox, Choice, Field, Input, Modal, fieldClass } from '../ui';
 import { ApiError } from '../../lib/api';
+import { publishFlow } from '../../lib/flows';
 import { listCredentials } from '../../lib/credentials';
 import { buildModelChoices } from '../../lib/model-choices';
 import { listModelProfiles } from '../../lib/models';
@@ -21,6 +28,8 @@ import {
   inspectTemplate,
   type TemplateCollision,
   type TemplateDisposition,
+  type ImportChecklistItem,
+  type ImportMode,
   type TemplateGrants,
   type TemplateImportResult,
   type TemplateInspection,
@@ -118,7 +127,7 @@ function GrantsPanel({ grants }: { grants: TemplateGrants }) {
 /** One collision's answer, in the shape the step edits rather than the shape
  *  the wire wants; `dispositionsFor` converts. */
 interface NameChoice {
-  action: 'rename' | 'reuse';
+  action: 'rename' | 'reuse' | 'update';
   /** The rename field's live value, seeded from `suggested_name`. */
   name: string;
   /** `07 §2.3`: never true unless the installer ticked it. */
@@ -126,6 +135,8 @@ interface NameChoice {
 }
 
 const KIND_LABELS: Record<string, string> = {
+  flow: 'Workflow',
+  eval_suite: 'Evaluation suite',
   agent: 'Agent',
   skill: 'Skill',
   persona: 'Persona',
@@ -142,8 +153,10 @@ const RECOMMENDATIONS: Record<string, string> = {
 };
 
 const defaultChoice = (collision: TemplateCollision): NameChoice => ({
-  // `07 §2.3`: "Default across all kinds is rename, never reuse."
-  action: 'rename',
+  // `07 §2.3`: "Default across all kinds is rename, never reuse." Promote mode
+  // is the exception the server makes too: re-deploying a workflow means
+  // updating what the last deploy created, so that is the default there.
+  action: collision.update ? 'update' : 'rename',
   name: collision.suggested_name,
   applyDelta: false,
 });
@@ -185,9 +198,11 @@ function dispositionsFor(
     // sending every collision is the same answer written out in full — and it
     // means the UI is the single source of truth for what was chosen.
     map[key] =
-      choice.action === 'reuse'
-        ? { action: 'reuse', target_id: collision.existing_id, apply_delta: choice.applyDelta }
-        : { action: 'rename', name: choice.name.trim() };
+      choice.action === 'update'
+        ? { action: 'update', target_id: collision.existing_id }
+        : choice.action === 'reuse'
+          ? { action: 'reuse', target_id: collision.existing_id, apply_delta: choice.applyDelta }
+          : { action: 'rename', name: choice.name.trim() };
   }
   return map;
 }
@@ -196,10 +211,13 @@ function CollisionRow({
   collision,
   choice,
   onChange,
+  packageVersion,
 }: {
   collision: TemplateCollision;
   choice: NameChoice;
   onChange: (next: NameChoice) => void;
+  /** The exported version number, when the package says (promote mode). */
+  packageVersion?: number | null;
 }) {
   const key = collisionKey(collision);
   const offered = reuseOffered(collision);
@@ -220,9 +238,33 @@ function CollisionRow({
     />
   );
 
+  const updateOption = collision.update ? (
+    <Choice
+      key="update"
+      checked={choice.action === 'update'}
+      onSelect={() => onChange({ ...choice, action: 'update' })}
+      name={
+        collision.kind === 'flow' ? (
+          <>
+            Update “{collision.existing_name}”{' '}
+            <span className="text-ink-3">
+              ({packageVersion ? `v${packageVersion}` : 'this package'} → a new draft; triggers,
+              webhook URLs and run history stay)
+            </span>
+          </>
+        ) : (
+          <>
+            Update my “{collision.existing_name}”{' '}
+            <span className="text-ink-3">(a new version — the last import created it)</span>
+          </>
+        )
+      }
+    />
+  ) : null;
+
   // Rename-only: no radio group, because a group of one is a decision the
   // reader has to make and cannot.
-  if (!offered) {
+  if (!offered && !updateOption) {
     return (
       <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
         <p className="text-sm font-semibold text-ink">
@@ -286,11 +328,15 @@ function CollisionRow({
         aria-label={`${kindLabel(collision.kind)} ${collision.package_name}`}
         className="mt-2 space-y-2"
       >
-        {/* `preferred` puts reuse first: the recommendation is the order as
-            much as it is the copy. */}
-        {collision.reuse === 'preferred'
-          ? [reuseOption, renameOption]
-          : [renameOption, reuseOption]}
+        {/* Update leads when it is offered — it is the default, and the reason
+            the person is importing. `preferred` puts reuse first: the
+            recommendation is the order as much as it is the copy. */}
+        {updateOption}
+        {offered &&
+          (collision.reuse === 'preferred'
+            ? [reuseOption, renameOption]
+            : [renameOption, reuseOption])}
+        {!offered && renameOption}
       </div>
     </div>
   );
@@ -300,16 +346,20 @@ function NamesStep({
   collisions,
   choices,
   onChange,
+  packageVersion,
 }: {
   collisions: TemplateCollision[];
   choices: Record<string, NameChoice>;
   onChange: (key: string, next: NameChoice) => void;
+  packageVersion?: number | null;
 }) {
+  const updates = collisions.filter((collision) => collision.update).length;
   return (
     <div className="space-y-3">
       <p className="text-sm text-ink-2">
-        {count(collisions.length, 'thing', 'things')} in this template{' '}
-        {collisions.length === 1 ? 'shares' : 'share'} a name with something you already have.
+        {updates > 0
+          ? `${count(updates, 'thing', 'things')} here came from an earlier import of this workflow — update ${updates === 1 ? 'it' : 'them'}, or install a copy.`
+          : `${count(collisions.length, 'thing', 'things')} in this template ${collisions.length === 1 ? 'shares' : 'share'} a name with something you already have.`}
       </p>
       {collisions.map((collision) => {
         const key = collisionKey(collision);
@@ -319,6 +369,7 @@ function NamesStep({
             collision={collision}
             choice={choices[key] ?? defaultChoice(collision)}
             onChange={(next) => onChange(key, next)}
+            packageVersion={packageVersion}
           />
         );
       })}
@@ -326,13 +377,75 @@ function NamesStep({
   );
 }
 
+/** W5.3: the finish screen's checklist, with Publish one click away (D5 —
+ *  never automatic). Publishing runs the evaluation gate when one came along. */
+function ImportChecklist({ items }: { items: ImportChecklistItem[] }) {
+  const publish = useMutation({ mutationFn: (flowId: string) => publishFlow(flowId) });
+  if (items.length === 0) return null;
+  return (
+    <ul className="space-y-2.5">
+      {items.map((item) => (
+        <li key={`${item.kind}:${item.title}`} className="flex gap-2.5 text-sm">
+          <span
+            aria-hidden
+            className={
+              item.done
+                ? 'mt-0.5 h-4 w-4 shrink-0 rounded-full bg-good-soft text-center text-xs leading-4 text-good-ink'
+                : 'mt-0.5 h-4 w-4 shrink-0 rounded-full border border-line-2'
+            }
+          >
+            {item.done ? '✓' : ''}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-ink">{item.title}</span>
+            <span className="sr-only">{item.done ? ' (done)' : ' (to do)'}</span>
+            {item.detail && <span className="block text-ink-3">{item.detail}</span>}
+            {item.kind === 'publish' && item.flow_id && (
+              <span className="mt-1.5 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={publish.isPending || publish.isSuccess}
+                  onClick={() => publish.mutate(item.flow_id as string)}
+                >
+                  {publish.isPending ? 'Publishing…' : publish.isSuccess ? 'Published' : 'Publish'}
+                </Button>
+                {publish.isSuccess && (
+                  <span className="text-ink-3">
+                    If it is gated, the evaluations run now — see the editor for the result.
+                  </span>
+                )}
+                {publish.isError && (
+                  <span className="text-danger-ink">
+                    {errorMessage(publish.error, 'Could not publish.')}
+                  </span>
+                )}
+              </span>
+            )}
+            {item.kind !== 'publish' && !item.done && item.flow_id && (
+              <Link
+                className="mt-0.5 block font-medium text-brand-ink underline-offset-2 hover:underline"
+                to={`/flows/${item.flow_id}/edit`}
+              >
+                Open the workflow
+              </Link>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ImportWizard({
   source,
   onClose,
   onViewPackage,
+  mode = 'install',
 }: {
   source: TemplateSource;
   onClose: () => void;
+  /** workflow-promote: `promote` re-deploys a workflow (see the file header). */
+  mode?: ImportMode;
   /** A5: closes the wizard and expands the new entry in the Installed
    *  packages section below, since there is no separate package-detail
    *  route to link to. */
@@ -350,10 +463,18 @@ export function ImportWizard({
   const [choices, setChoices] = useState<Record<string, NameChoice>>({});
 
   const inspection = useQuery({
-    queryKey: ['template-inspect', source],
-    queryFn: () => inspectTemplate(source),
+    queryKey: ['template-inspect', source, mode],
+    queryFn: () => inspectTemplate(source, mode),
     retry: false,
   });
+  // W2.4: what the last import of this workflow was connected to, filled in
+  // once when the report arrives. Anything already picked wins.
+  const previous = inspection.data?.previous_bindings;
+  useEffect(() => {
+    if (!previous) return;
+    setCredentialMap((current) => ({ ...previous.credentials, ...current }));
+    setModelMap((current) => ({ ...previous.models, ...current }));
+  }, [previous]);
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const modelOptions = buildModelChoices({
@@ -377,6 +498,7 @@ export function ImportWizard({
         { credentials: credentialMap, models: modelMap },
         acknowledged,
         hasCollisions ? dispositionsFor(collisions, choices) : {},
+        mode,
       ),
     onSuccess: (result) => {
       setInstalled(result);
@@ -385,18 +507,49 @@ export function ImportWizard({
   });
 
   const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
+  const missingApps = (report?.apps ?? []).filter((app) => !app.present);
   const allBound =
     report !== undefined &&
     report.credentials.every((slot) => credentialMap[slot.slot]) &&
     report.models.every((slot) => modelMap[slot.slot]) &&
+    missingApps.length === 0 &&
     (!needsAcknowledgement || acknowledged);
   // A blank rename is not a name; the server would reject it, so the button
   // does first.
   const namesResolved = collisions.every((collision) => {
     const choice = choices[collisionKey(collision)] ?? defaultChoice(collision);
-    return choice.action === 'reuse' || choice.name.trim().length > 0;
+    return choice.action !== 'rename' || choice.name.trim().length > 0;
   });
   const onNamesStep = step === 'names' && hasCollisions;
+  const promote = mode === 'promote';
+  const packageVersion = report?.source?.version;
+
+  if (installed && promote) {
+    const updated = installed.updated ?? [];
+    const updatedFlow = updated.some((key) => key.startsWith('Flow:'));
+    return (
+      <Modal
+        isOpen
+        onClose={onClose}
+        title={updatedFlow ? 'Workflow updated' : 'Workflow imported'}
+        description={
+          updatedFlow
+            ? 'It arrived as a new draft. The published version keeps running until you publish this one.'
+            : 'Everything arrived as drafts, with triggers off.'
+        }
+        footer={
+          <Button size="sm" onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm font-semibold text-ink">Before it works here</p>
+          <ImportChecklist items={installed.checklist ?? []} />
+        </div>
+      </Modal>
+    );
+  }
 
   if (installed) {
     const flows = Object.entries(installed.flows);
@@ -452,10 +605,12 @@ export function ImportWizard({
     <Modal
       isOpen
       onClose={onClose}
-      title="Import template"
+      title={promote ? 'Import workflow' : 'Import template'}
       description={
         onNamesStep
-          ? 'Some of these names are already taken here. Choose what to do with each.'
+          ? promote
+            ? 'Choose what to update and what to add as a copy.'
+            : 'Some of these names are already taken here. Choose what to do with each.'
           : "Review what's inside, connect it to your own credentials and models, then install."
       }
       footer={
@@ -492,7 +647,11 @@ export function ImportWizard({
               disabled={!report || !allBound || !namesResolved || install.isPending}
               onClick={() => install.mutate()}
             >
-              {install.isPending ? 'Installing…' : 'Install as drafts'}
+              {install.isPending
+                ? 'Installing…'
+                : promote
+                  ? 'Import as drafts'
+                  : 'Install as drafts'}
             </Button>
           )}
         </>
@@ -504,6 +663,7 @@ export function ImportWizard({
             collisions={collisions}
             choices={choices}
             onChange={(key, next) => setChoices((current) => ({ ...current, [key]: next }))}
+            packageVersion={packageVersion}
           />
         ) : (
           <>
@@ -518,8 +678,17 @@ export function ImportWizard({
               <div>
                 <p className="text-base font-semibold text-ink">
                   {report.name}{' '}
-                  <span className="font-normal text-ink-3">v{report.version}</span>
+                  <span className="font-normal text-ink-3">
+                    {report.source
+                      ? report.source.version
+                        ? `published v${report.source.version}`
+                        : 'draft'
+                      : `v${report.version}`}
+                  </span>
                 </p>
+                {report.source?.instance && (
+                  <p className="mt-0.5 text-sm text-ink-3">Exported from {report.source.instance}</p>
+                )}
                 {report.description && (
                   <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
                 )}
@@ -534,6 +703,23 @@ export function ImportWizard({
                   ))}
                 </div>
               </div>
+
+              {missingApps.length > 0 && (
+                <div className="rounded border border-danger bg-danger-soft px-3.5 py-3">
+                  <p className="text-sm font-semibold text-ink">Deploy these Apps here first</p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-ink-2">
+                    {missingApps.map((app) => (
+                      <li key={app.slug}>
+                        {app.slug}
+                        {app.versions.length > 0 && ` (version ${app.versions.join(', ')})`}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-sm text-ink-3">
+                    App steps run code deployed in this workspace, so it can't travel in the file.
+                  </p>
+                </div>
+              )}
 
               {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
 

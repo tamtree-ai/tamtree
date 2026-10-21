@@ -22,18 +22,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2 } from 'lucide-react';
+import { ChevronRight, Copy, CornerDownRight, Download, ExternalLink, FolderTree, MoreVertical, Pin, PinOff, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { FlowInitialTile } from '../components/flows/FlowInitialTile';
+import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
+import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
+import { ImportWizard } from '../components/templates/ImportWizard';
 import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, fieldClass, FilterButton, FilterChip, FilterRow, Identifier, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Modal, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
-import { api, ApiError } from '../lib/api';
+import { api } from '../lib/api';
 import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import {
@@ -58,7 +61,7 @@ import {
   type Tag,
 } from '../lib/organization';
 import { usePinned } from '../lib/pinned';
-import { downloadFlowExport } from '../lib/templates';
+import type { TemplateSource } from '../lib/templates';
 import { cn } from '../lib/utils';
 import { NewWorkflowDialog } from './NewWorkflowDialog';
 
@@ -239,17 +242,6 @@ export function starterDefinitionFor(
 /** Plain-language copy for an export refusal — 422 `secret_material_found`
  * means the flow's closure (prompts, skills, configs) carries secret-looking
  * text that must not leave the workspace in a package. */
-export function exportErrorMessage(cause: unknown, flowName: string): string {
-  if (cause instanceof ApiError && cause.code === 'secret_material_found') {
-    const findings = Array.isArray(cause.detail) ? ` Found in: ${cause.detail.join('; ')}.` : '';
-    return (
-      `“${flowName}” can't be exported — it contains text that looks like a secret.` +
-      `${findings} Move secrets into Credentials, then try again.`
-    );
-  }
-  return cause instanceof Error ? cause.message : 'Could not export the workflow.';
-}
-
 /** Move-and-tag dialog: full-set assignment via PUT /api/flows/{id}/organization. */
 function OrganizeDialog({
   flow,
@@ -1059,12 +1051,12 @@ export function FlowsPage() {
     },
   });
 
-  const [exportError, setExportError] = useState<string | null>(null);
-  const exportFlow = useMutation({
-    mutationFn: (flow: StudioFlow) => downloadFlowExport(flow.id),
-    onMutate: () => setExportError(null),
-    onError: (cause, flow) => setExportError(exportErrorMessage(cause, flow.name)),
-  });
+  // workflow-promote W5.1/W5.2: Export opens the version/evaluations dialog;
+  // Import workflow re-deploys a package, updating the workflow an earlier
+  // import created rather than adding a copy beside it.
+  const [exportTarget, setExportTarget] = useState<StudioFlow | null>(null);
+  const [importPicking, setImportPicking] = useState(false);
+  const [importSource, setImportSource] = useState<TemplateSource | null>(null);
 
   const duplicate = useMutation({
     mutationFn: (flow: StudioFlow) => duplicateFlow(flow.id),
@@ -1249,17 +1241,24 @@ export function FlowsPage() {
         lede="Wire your agents together into one repeatable run."
         docs="user-guide/workflows"
         actions={
-          <Button
-            onClick={openDialog}
-            disabled={create.isPending || !manifestsQuery.data}
-            icon={<Plus className="h-4 w-4" aria-hidden />}
-          >
-            New workflow
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setImportPicking(true)}
+              icon={<Upload className="h-4 w-4" aria-hidden />}
+            >
+              Import workflow
+            </Button>
+            <Button
+              onClick={openDialog}
+              disabled={create.isPending || !manifestsQuery.data}
+              icon={<Plus className="h-4 w-4" aria-hidden />}
+            >
+              New workflow
+            </Button>
+          </>
         }
       />
-
-      {exportError && <p className="mt-4 text-sm text-danger-ink">{exportError}</p>}
 
       {flows.isLoading && (
         <>
@@ -1432,8 +1431,8 @@ export function FlowsPage() {
                   onTogglePin={() => togglePin(flow.id)}
                   onDuplicate={() => duplicate.mutate(flow)}
                   duplicating={duplicate.isPending && duplicate.variables?.id === flow.id}
-                  onExport={() => exportFlow.mutate(flow)}
-                  exporting={exportFlow.isPending && exportFlow.variables?.id === flow.id}
+                  onExport={() => setExportTarget(flow)}
+                  exporting={false}
                   onOrganize={() => setOrganizing(flow)}
                   onRename={() => setRenaming(flow)}
                   onRemove={() => remove.mutate(flow.id)}
@@ -1450,8 +1449,8 @@ export function FlowsPage() {
               onTogglePin={togglePin}
               onDuplicate={(flow) => duplicate.mutate(flow)}
               duplicatingId={duplicate.isPending ? duplicate.variables?.id : undefined}
-              onExport={(flow) => exportFlow.mutate(flow)}
-              exportingId={exportFlow.isPending ? exportFlow.variables?.id : undefined}
+              onExport={setExportTarget}
+              exportingId={undefined}
               onOrganize={setOrganizing}
               onRename={setRenaming}
               onRemove={(id) => remove.mutate(id)}
@@ -1484,6 +1483,40 @@ export function FlowsPage() {
       )}
 
       {renaming && <RenameFlowDialog flow={renaming} onClose={() => setRenaming(null)} />}
+
+      {exportTarget && (
+        <ExportWorkflowDialog
+          flowId={exportTarget.id}
+          flowName={exportTarget.name}
+          onClose={() => setExportTarget(null)}
+        />
+      )}
+
+      {importPicking && (
+        <ImportSourceDialog
+          title="Import a workflow"
+          description="From a file exported in another workspace. If it was imported here before, you can update that workflow instead of adding a copy."
+          onClose={() => setImportPicking(false)}
+          onPick={(picked) => {
+            setImportPicking(false);
+            setImportSource(picked);
+          }}
+        />
+      )}
+      {importSource && (
+        <ImportWizard
+          source={importSource}
+          mode="promote"
+          onClose={() => {
+            setImportSource(null);
+            invalidate();
+          }}
+          onViewPackage={() => {
+            setImportSource(null);
+            void navigate('/templates');
+          }}
+        />
+      )}
 
       {dialogOpen && (
         <NewWorkflowDialog

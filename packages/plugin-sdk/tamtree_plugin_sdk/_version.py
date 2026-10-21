@@ -669,4 +669,15 @@ from typing import Final
 # reads bytes through `get_binary` is unaffected; one that read `storage_key`
 # from the store directly, never supported, finds nothing there until a read.
 # No field changed meaning, so `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.6.0"
+#
+# 2.7.0 (workflow-promote, W1.2/W3.1/W4.1/W4.3; D3): additive, the 1.6.0
+# precedent for a portable-format change. `TemplateMeta` gains an optional
+# `source` (`TemplateSource`: instance, flow id, version, content sha) stamped
+# by flow export, so a re-import can update the flow it created. `ResourceKind`
+# gains `EvalSuite` (`EvalSuiteSpec`: gate suites + cases, opt-in at export)
+# and `Asset` (`AssetSpec`: a Load Asset file carried as a binary member), and
+# `TemplateRequires` gains `apps` (`AppRequirement`: an App step's slug and
+# pinned versions, required rather than carried). Every field is optional with
+# a default, so every package written before parses unchanged; no Protocol
+# changed, so `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.7.0"

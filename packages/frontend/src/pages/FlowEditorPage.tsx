@@ -11,6 +11,7 @@ import {
   Braces,
   ChevronDown,
   CircleHelp,
+  Download,
   FileCode2,
   History,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
+import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
 import { PublishTemplateModal } from '../components/templates/PublishTemplateModal';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
@@ -464,6 +466,7 @@ export function FlowEditorPage() {
      than a route, because it is an action on the flow you are editing and
      leaving the editor to take it would lose the draft. */
   const [publishOpen, setPublishOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
@@ -1157,6 +1160,15 @@ export function FlowEditorPage() {
             >
               Publish as template
             </MenuItem>
+            {/* workflow-promote W5.1: moving a tested workflow to another
+                workspace (local → production) starts here, where the author
+                already is, rather than only from the Flows list. */}
+            <MenuItem
+              icon={<Download className="h-4 w-4" />}
+              onSelect={() => setExportOpen(true)}
+            >
+              Export…
+            </MenuItem>
             <MenuSeparator />
             {/* Both were in the app-shell header T4.1 removed. They are global,
                 not editor actions, which is exactly why they belong in the
@@ -1359,6 +1371,13 @@ export function FlowEditorPage() {
           currentDraft={draft.current ?? editorDefinition}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
+        />
+      )}
+      {exportOpen && (
+        <ExportWorkflowDialog
+          flowId={id}
+          flowName={flowQuery.data?.name ?? 'this workflow'}
+          onClose={() => setExportOpen(false)}
         />
       )}
       {publishOpen && (

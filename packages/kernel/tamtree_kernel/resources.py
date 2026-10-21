@@ -43,6 +43,12 @@ ResourceKind = Literal[
     "ModelProfile",
     "KnowledgeSource",
     "Node",
+    # workflow-promote (W3.1/W4.1): what a flow needs to behave in the target
+    # workspace the way it did where it was tested — its gate evaluations and
+    # the files its Load Asset steps read. Both are opt-in or closure-driven at
+    # export, so a package that carries neither parses exactly as before.
+    "EvalSuite",
+    "Asset",
 ]
 
 
@@ -163,6 +169,61 @@ class KnowledgeBaseSpec(BaseModel):
     retriever_filters: dict[str, Any] = Field(default_factory=dict)
 
 
+class EvalCaseSpec(BaseModel):
+    """One evaluation case — the `eval_cases` row in package form."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+    input: dict[str, Any] = Field(default_factory=dict)
+    assertions: list[Any] = Field(default_factory=list)
+    weight: float = 1.0
+
+
+class EvalGateSpec(BaseModel):
+    """A promotion gate (`promotion_gates`) attaching the suite to a flow in the
+    same package, by the flow's resource name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    flow: str
+    threshold: float = 0.9
+
+
+class EvalSuiteSpec(BaseModel):
+    """An EvalSuite resource's `spec` (workflow-promote W3.1).
+
+    Carried only when the exporter opts in, because `cases` can hold real
+    customer data (D4); the secret scan covers them like any other spec. The
+    judge travels as a model slot, never a profile name — the same rule an
+    Agent's model follows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = ""
+    suite_kind: str = "standard"  # `eval_suites.kind`
+    judge_model_slot: str | None = None
+    gates: list[EvalGateSpec] = Field(default_factory=list)
+    cases: list[EvalCaseSpec] = Field(default_factory=list)
+
+
+class AssetSpec(BaseModel):
+    """An Asset resource's `spec` (workflow-promote W4.1): an Asset Library file
+    a `Load Asset` step reads, carried as a binary member of the package.
+
+    `file` is the package-relative path of the bytes and `sha256` their digest;
+    the parser refuses a package whose bytes do not match. The flow names the
+    asset by its library `name`, which is what the node resolves at run time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file: str
+    asset_kind: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+
+
 #: The canonical `spec` model per kind, for the kinds that carry ad-hoc config.
 #: Kinds absent from this map are validated elsewhere or deliberately open:
 #: `Flow` by `FlowDefinition` at install, `KnowledgeSource`/`Node` by their
@@ -174,6 +235,8 @@ SPEC_MODELS: Final[dict[str, type[BaseModel]]] = {
     "Policy": PolicySpec,
     "Skill": SkillSpec,
     "KnowledgeBase": KnowledgeBaseSpec,
+    "EvalSuite": EvalSuiteSpec,
+    "Asset": AssetSpec,
 }
 
 #: Keys a package author is most likely to reach for that the importer does not
@@ -293,6 +356,20 @@ class KnowledgeSlot(BaseModel):
     embedder: str | None = None  # references a declared model slot, if set
 
 
+class AppRequirement(BaseModel):
+    """A deployed App an `App` step runs (workflow-promote W4.3, D6).
+
+    Apps are code deployments, too large and too environment-bound to carry, so
+    a package *requires* one instead: the step names the App by its workspace
+    `slug` and the version it pins, and install refuses when the target
+    workspace has no such App at that version."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str
+    versions: list[int] = Field(default_factory=list)  # every version a step pins
+
+
 class TemplateRequires(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -302,6 +379,7 @@ class TemplateRequires(BaseModel):
     tools: list[ToolRequirement] = Field(default_factory=list)
     mcp: list[McpSlot] = Field(default_factory=list)  # NEW (§17.9 v2)
     knowledge: list[KnowledgeSlot] = Field(default_factory=list)  # NEW (§17.9 v2)
+    apps: list[AppRequirement] = Field(default_factory=list)  # workflow-promote W4.3
 
     @model_validator(mode="after")
     def _validate_slots(self) -> "TemplateRequires":
@@ -441,6 +519,25 @@ class TemplateCatalog(BaseModel):
         return self
 
 
+class TemplateSource(BaseModel):
+    """Where an exported package came from (workflow-promote W1.2, D3).
+
+    Stamped by `export_flow_package`, never by hand. It is what lets a second
+    import of the same workflow into the same workspace find the flow the first
+    one created and add a draft to it, instead of installing "Support triage
+    (2)" (D2). `version` is the published version exported, `None` for a draft;
+    `content_sha` is the sha256 of the root flow's exported definition, so two
+    packages of the same version can be told apart from a re-export of an
+    edited draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instance: str | None = None
+    flow_id: str
+    version: int | None = None
+    content_sha: str
+
+
 class TemplateMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -458,6 +555,9 @@ class TemplateMeta(BaseModel):
     # display-only under TP-D8 — it must never feed the trust tier or the sort;
     # `catalog` carries only what R10 does not (category/integrations/etc).
     catalog: TemplateCatalog | None = None
+    # workflow-promote (W1.2): provenance of an exported flow. Optional and
+    # additive (§20.3) — a gallery or hand-authored template has none.
+    source: TemplateSource | None = None
 
     @model_validator(mode="after")
     def _warn_non_spdx_license(self) -> "TemplateMeta":

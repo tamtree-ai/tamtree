@@ -219,7 +219,7 @@ async def test_replay_reads_recorded_attachments_from_the_original_run(
     not by run, so the brand-new replay run reads the original run's bytes."""
     _flow_id, run_id = await _seed_flow_and_run(admin_engine, workspace_id)
     binary_id = str(uuid7())
-    attachment = {
+    attachment: dict[str, Any] = {
         "id": binary_id,
         "file_name": "clip.mp4",
         "mime_type": "video/mp4",

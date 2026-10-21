@@ -4,6 +4,8 @@ The regression half lives in `test_assertions.py`, unchanged: every assertion
 without a `step` must answer exactly as it did before 2.3.
 """
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 from tamtree_evals import (
@@ -37,7 +39,7 @@ RESULT = RunResult(
 )
 
 
-async def _passes(raw: list[dict]) -> list[bool]:
+async def _passes(raw: list[dict[str, Any]]) -> list[bool]:
     case = await evaluate_case(parse_assertions(raw), RESULT, EvalContext())
     return [item.passed for item in case.results]
 

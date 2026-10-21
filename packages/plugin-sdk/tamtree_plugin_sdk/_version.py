@@ -669,4 +669,11 @@ from typing import Final
 # reads bytes through `get_binary` is unaffected; one that read `storage_key`
 # from the store directly, never supported, finds nothing there until a read.
 # No field changed meaning, so `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.6.0"
+#
+# 2.7.0 (function-error-reporting, A3): additive. `StepExecutionError` takes
+# keyword-only `retryable` (default `True`) and `code` (default `None`). A node
+# that raises it with `retryable=False` fails its step on the first attempt
+# rather than spending the retry budget; the run error is still
+# `workflow.step_failed`. Raising it with a message only behaves as before, so
+# `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.7.0"

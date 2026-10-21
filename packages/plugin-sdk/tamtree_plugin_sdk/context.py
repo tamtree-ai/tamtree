@@ -334,7 +334,20 @@ class StepExecutionError(RuntimeError):
 
     Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
     the tests written against them) keep working unchanged.
+
+    `retryable=False` (2.7.0) is for a failure the node knows will repeat: a
+    Cloud Function that rejected its input and said a retry won't help. The
+    step then fails on the first attempt instead of spending its retry budget
+    on the same answer. It is still a `workflow.step_failed` with the same
+    banner, because blame and retryability are separate questions. `code` is
+    the other side's own code for the failure (`"check-failed"`), kept as data
+    for whoever reads the exception. Both default to the pre-2.7.0 behaviour.
     """
+
+    def __init__(self, message: str, *, retryable: bool = True, code: str | None = None) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.code = code
 
 
 @runtime_checkable

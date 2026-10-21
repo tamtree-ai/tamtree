@@ -181,6 +181,34 @@ async def test_an_error_without_logs_has_no_logs_hint() -> None:
     assert "Logs" not in str(caught.value)
 
 
+async def test_a_rejection_keeps_the_function_s_code_and_retryable() -> None:
+    # A3: stick-stage's self-check failure. Its own code reaches the sentence and
+    # the exception, and its `retryable: false` stops the step re-running a
+    # three-minute render to get the same answer.
+    reply = {
+        "error": {
+            "message": "self-check found 1 error(s)",
+            "code": "check-failed",
+            "retryable": False,
+        }
+    }
+    kit = _kit(httpx.Response(200, json=reply))
+    with pytest.raises(StepExecutionError) as caught:
+        await kit.run()
+    assert "reported an error [check-failed]: self-check found 1 error(s)" in str(caught.value)
+    assert (caught.value.code, caught.value.retryable) == ("check-failed", False)
+
+
+async def test_an_error_that_does_not_say_keeps_the_retry_budget() -> None:
+    # `EnvelopeError.retryable` defaults to false, but a function that never set
+    # it has been getting retries all along; only an explicit answer changes that.
+    kit = _kit(httpx.Response(200, json={"error": {"message": "no such order"}}))
+    with pytest.raises(StepExecutionError) as caught:
+        await kit.run()
+    assert (caught.value.code, caught.value.retryable) == (None, True)
+    assert "[" not in str(caught.value)
+
+
 async def test_a_refused_call_is_a_configuration_error() -> None:
     kit = _kit(httpx.Response(403))
     with pytest.raises(NodeConfigurationError, match="refused"):

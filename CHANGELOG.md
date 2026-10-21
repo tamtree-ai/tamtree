@@ -133,6 +133,17 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **A Cloud Function's own error code and "don't retry".** When a function's
+  envelope error carries a `code`, the step error names it
+  (`the function reported an error [check-failed]: …`) and the step's error
+  record keeps it as `reported_code`. A function that sets `retryable: false`
+  now fails its step on the first attempt instead of using the step's retry
+  budget. A function that leaves `retryable` unset is retried as before. A
+  step's Logs view also shows JSON log lines with `level` and `message` as
+  findings rows, errors first. Plugin SDK 2.7.0: `StepExecutionError` takes
+  keyword-only `retryable` and `code`, and the engine reads `retryable=False`
+  as non-retryable. `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
+
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and
   `EnvelopeBinary` an optional `s3` location (`EnvelopeS3Location`). Tamtree

@@ -684,7 +684,15 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     """
     reporter = getattr(error, "as_node_error", None)
     if not callable(reporter):
-        return {"code": type(error).__name__, "message": str(error)}
+        bag = {"code": type(error).__name__, "message": str(error)}
+        if isinstance(error, StepExecutionError):
+            # 2.7.0: the other side's own code, and its word that a retry won't
+            # help, kept as fields so the run page need not parse the sentence.
+            if error.code:
+                bag["reported_code"] = error.code
+            if not error.retryable:
+                bag["retryable"] = "false"
+        return bag
     fields = reporter()
     return {key: str(value) for key, value in fields.items() if value is not None and str(value)}
 
@@ -707,9 +715,10 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     is not caused by your workflow configuration" about the one thing that is.
 
     The third is the only one that stays **retryable** — see the
-    `non_retryable=` computation at the boundary, which is deliberately not
-    widened to it. Blame and retryability are separate questions, and a step
-    that failed on its own terms can still succeed on attempt two.
+    `non_retryable=` computation at the boundary, which is widened to it only
+    when the node raised it with `retryable=False` (2.7.0). Blame and
+    retryability are separate questions, and a step that failed on its own
+    terms can still succeed on attempt two.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -2245,13 +2254,20 @@ class PipelineActivities:
                 # `StepExecutionError` is deliberately **not** in this list even
                 # though it is classified above: it says whose failure this is,
                 # not whether repeating it could help, and a step that ran and
-                # went wrong keeps the retry budget it has always had.
+                # went wrong keeps the retry budget it has always had — unless
+                # the node says otherwise (below).
                 #
                 # §17.13: the same holds for a node's `resume`, which reads a
                 # stored callback — it will fail the same way every time. The
                 # workflow's re-dispatch (D-CF11) is how that step is retried.
+                #
+                # 2.7.0: a `StepExecutionError` raised with `retryable=False`
+                # is the node passing on the other side's word that the answer
+                # will not change — a Cloud Function that rejected its input
+                # would otherwise be re-run, minutes each time, to say so again.
                 non_retryable=(
                     isinstance(error, NodeConfigurationError | ExpressionError)
+                    or (isinstance(error, StepExecutionError) and not error.retryable)
                     or phase == "callback"
                 ),
             ) from error

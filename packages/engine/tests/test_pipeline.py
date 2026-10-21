@@ -646,6 +646,13 @@ class _ReportedError(StepExecutionError):
         }
 
 
+class _Rejected(StepExecutionError):
+    """A step error whose node knows a retry won't help (2.7.0)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=False, code="check-failed")
+
+
 class TestAStepErrorThatReportsItsOwnStructure:
     """`_step_error_bag` asks for `as_node_error()`, not for `ExpressionError` by
     name — so a Code step's failure line reaches the step row as a field."""
@@ -745,6 +752,40 @@ class TestAStepThatRanAndFailedReachesTheAuthorToo:
         assert failure.code == "workflow.step_failed"
         assert failure.category is ErrorCategory.WORKFLOW
         assert failure.message == "boom"
+
+    async def test_a_node_that_says_a_retry_won_t_help_fails_first_time(
+        self, client: Client
+    ) -> None:
+        """2.7.0: `retryable=False` is the node passing on the other side's word
+        — a Cloud Function that rejected its input. Same banner, one attempt."""
+        FailNode.raises = _Rejected
+        ctx, _ = _runtime(_fail_flow("stop", retry_on_fail=True))
+        async with create_worker(client, ctx, TQ_DEFAULT):
+            out = await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-step-rejected"),
+                id="wf-run-step-rejected",
+                task_queue=TQ_DEFAULT,
+            )
+        assert FailNode.attempts == 1
+        assert out.status == "failed"
+        failure = out.run_error
+        assert failure is not None
+        assert failure.code == "workflow.step_failed"
+        assert failure.message == "boom"
+
+    def test_the_reported_code_and_retryable_reach_the_step_bag(self) -> None:
+        assert _step_error_bag(_Rejected("boom")) == {
+            "code": "_Rejected",
+            "message": "boom",
+            "reported_code": "check-failed",
+            "retryable": "false",
+        }
+        # A plain one adds neither, so every existing bag reads as before.
+        assert _step_error_bag(StepExecutionError("boom")) == {
+            "code": "StepExecutionError",
+            "message": "boom",
+        }
 
 
 async def test_wait_node_is_durable_timer_and_passes_items_through(client: Client) -> None:

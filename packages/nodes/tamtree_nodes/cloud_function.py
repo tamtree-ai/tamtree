@@ -47,6 +47,7 @@ from tamtree_plugin_sdk import (
     CallbackWait,
     EnvelopeBinary,
     EnvelopeCallback,
+    EnvelopeError,
     EnvelopeItem,
     EnvelopeRequest,
     EnvelopeResponse,
@@ -707,11 +708,24 @@ def _items_from(
     return items
 
 
-def _reported_error(error: str, *, logged: bool) -> StepExecutionError:
+def _reported_error(error: EnvelopeError, *, logged: bool) -> StepExecutionError:
     """The function's own error. A function that also printed logs usually put
-    the detail behind its one-line error there, so the message says where to look."""
+    the detail behind its one-line error there, so the message says where to look.
+
+    The function's `code` rides along in the sentence and as data, and its
+    `retryable` decides whether the step spends its retry budget — but only
+    when the function said so. `EnvelopeError.retryable` defaults to false, and
+    reading an unset field as "never retry" would change every function that
+    has been relying on the retries without knowing the field existed.
+    """
     hint = " (see this step's Logs for details)" if logged else ""
-    return StepExecutionError(f"Cloud Function: the function reported an error: {error}{hint}")
+    code = f" [{error.code}]" if error.code else ""
+    retryable = error.retryable if "retryable" in error.model_fields_set else True
+    return StepExecutionError(
+        f"Cloud Function: the function reported an error{code}: {error.message}{hint}",
+        retryable=retryable,
+        code=error.code,
+    )
 
 
 #: Turns one reply `binary` entry into an attachment: (name, entry) → ref.
@@ -720,7 +734,7 @@ Attacher = Callable[[str, EnvelopeBinary], BinaryRef]
 
 def parse_reply(
     body: bytes, content_type: str | None, *, mode: str, attach: Attacher | None = None
-) -> tuple[list[Item], list[str], str | None]:
+) -> tuple[list[Item], list[str], EnvelopeError | None]:
     """A function's reply as `(items, logs, error)`.
 
     `attach` makes each item's `binary` entries into attachments (ADR 0010);
@@ -785,7 +799,7 @@ def parse_reply(
             f"Cloud Function: the reply's {where or 'shape'} is not valid: {first.get('msg')}"
         ) from error
     items = [_envelope_item(item, attach) for item in response.items]
-    return items, response.logs, response.error.message if response.error else None
+    return items, response.logs, response.error
 
 
 def _envelope_item(item: EnvelopeItem, attach: Attacher | None = None) -> Item:

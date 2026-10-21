@@ -28,6 +28,20 @@ export interface EvalCase {
   weight: number;
   source: string;
   source_run_id: string | null;
+  /** Step Workbench 2.2: a workflow case's data (null for a conversation case). */
+  fixture?: FlowFixture | null;
+  /** Step ids the fixture names that the flow no longer has. */
+  stale?: string[];
+}
+
+/** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */
+export interface FlowFixture {
+  v: 1;
+  scope: { kind: 'flow' | 'step' | 'from'; node?: string | null };
+  trigger?: { node?: string | null; items: Array<Record<string, unknown>> } | null;
+  mocks?: Record<string, { port: string; items: Array<Record<string, unknown>> }>;
+  variables?: Record<string, unknown>;
+  live?: string[];
 }
 
 /** The WS4 catalog is wider (12 types); the UI builder writes these three
@@ -120,3 +134,95 @@ export const getOnlineConfig = () => api<OnlineEvalConfig>('/api/eval-suites/onl
 
 export const putOnlineConfig = (body: OnlineEvalConfig) =>
   api<OnlineEvalConfig>('/api/eval-suites/online-config', { method: 'PUT', body });
+
+// -- Step Workbench: a flow's own tests (2.4-2.6) --------------------------------
+
+export interface CaseLastResult {
+  eval_run_id: string;
+  passed: boolean;
+  detail: string | null;
+  first_failure: string | null;
+}
+
+export interface FlowCase extends EvalCase {
+  last: CaseLastResult | null;
+}
+
+export interface FlowSuite {
+  suite: EvalSuite & { flow_id?: string | null };
+  cases: FlowCase[];
+  run_only: boolean;
+  threshold: number | null;
+}
+
+export interface FlowSuites {
+  own: FlowSuite | null;
+  gates: FlowSuite[];
+}
+
+export const getFlowSuites = (flowId: string) =>
+  api<FlowSuites>(`/api/flows/${flowId}/eval-suites`);
+
+/** Save a case to the flow's own suite (created on the first save). */
+export const createFlowCase = (
+  flowId: string,
+  body: {
+    name: string;
+    fixture: FlowFixture;
+    assertions?: EvalAssertion[];
+    source?: 'manual' | 'attempt' | 'synthetic';
+  },
+) => api<EvalCase>(`/api/flows/${flowId}/test-cases`, { method: 'POST', body });
+
+export const updateEvalCase = (
+  suiteId: string,
+  caseId: string,
+  body: Partial<Pick<EvalCase, 'name' | 'input' | 'assertions' | 'weight'>> & {
+    fixture?: FlowFixture;
+  },
+) => api<EvalCase>(`/api/eval-suites/${suiteId}/cases/${caseId}`, { method: 'PATCH', body });
+
+export interface SeededCase extends EvalCase {
+  suggested_checks: EvalAssertion[];
+}
+
+export const seedFlowCaseFromRun = (
+  suiteId: string,
+  runId: string,
+  body: {
+    scope: FlowFixture['scope'];
+    mock?: 'side_effecting' | 'none' | string[];
+    suggest_checks?: boolean;
+    case_id?: string;
+    name?: string;
+    assertions?: EvalAssertion[];
+  },
+) =>
+  api<SeededCase>(`/api/eval-suites/${suiteId}/cases/from-run/${runId}`, {
+    method: 'POST',
+    body,
+  });
+
+export const seedCaseFromAttempt = (
+  suiteId: string,
+  body: {
+    node_id: string;
+    name?: string;
+    inputs?: Record<string, Array<Record<string, unknown>>>;
+    variables?: Record<string, unknown>;
+    output?: Record<string, Array<Record<string, unknown>>>;
+    sent?: Record<string, unknown> | null;
+    status?: string;
+    assertions?: EvalAssertion[];
+    suggest_checks?: boolean;
+    case_id?: string;
+  },
+) =>
+  api<SeededCase>(`/api/eval-suites/${suiteId}/cases/from-attempt`, { method: 'POST', body });
+
+/** 2.4: run a suite against the flow's draft, optionally on some cases. */
+export const triggerDraftEvalRun = (suiteId: string, flowId: string, caseIds?: string[]) =>
+  api<EvalRun>(`/api/eval-suites/${suiteId}/run`, {
+    method: 'POST',
+    body: { flow_id: flowId, draft: true, ...(caseIds ? { case_ids: caseIds } : {}) },
+  });

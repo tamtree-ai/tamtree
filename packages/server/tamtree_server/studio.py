@@ -53,6 +53,7 @@ from tamtree_engine import (
     RunInput,
     RunOptions,
     ScopedPlan,
+    StepMock,
     StepTestOutcome,
     StepTestRun,
     StepTestWorkflow,
@@ -242,6 +243,9 @@ class StudioTestRunIn(BaseModel):
     # run for real, and the run plan names them so the editor confirms first.
     dry_run: bool = False
     live: list[str] = Field(default_factory=list)
+    # 4.1: a test case of this flow as the data source — its mocks, trigger
+    # items (the run's input), variables and live list.
+    case_id: str | None = None
 
 
 class FlowTagOut(BaseModel):
@@ -1942,6 +1946,35 @@ async def _refuse_unpublished_children(
         raise ApiError(409, "conflict", message, detail=detail)
 
 
+async def _case_fixture(deps: V1Deps, ctx: WorkspaceContext, flow_id: str, case_id: str) -> Any:
+    """A test case of this flow as a run's data source (4.1/4.2): its
+    `FlowFixture` — mocks, trigger items, variables and live list."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        raw_fixture = (
+            await conn.execute(
+                text(
+                    "SELECT c.fixture FROM eval_cases c JOIN eval_suites s ON s.id = c.suite_id"
+                    " WHERE c.id = :id AND s.flow_id = :flow"
+                ),
+                {"id": case_id, "flow": flow_id},
+            )
+        ).scalar_one_or_none()
+    if raw_fixture is None:
+        raise ApiError(404, "not_found", "that test case is not one of this flow's")
+    from tamtree_evals import FlowFixture  # the evals pack may be absent on a kernel boot
+
+    return FlowFixture.model_validate(raw_fixture)
+
+
+def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMock]:
+    """A case's mocks as run options, minus the step under test (it runs)."""
+    return {
+        node: StepMock(port=mock.port, items=mock.items)
+        for node, mock in fixture.mocks.items()
+        if node != start_node_id
+    }
+
+
 async def _load_test_draft(
     deps: V1Deps, ctx: WorkspaceContext, flow_id: str
 ) -> tuple[Any, FlowDefinition]:
@@ -1975,6 +2008,11 @@ async def _plan_test_run(
     plan it will run (Step Workbench 1.2/1.3)."""
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     start_node_id = body.start_node_id if body is not None else None
+    fixture = (
+        await _case_fixture(deps, ctx, flow_id, body.case_id)
+        if body is not None and body.case_id is not None
+        else None
+    )
     if body is not None and body.scope in ("step", "from") and start_node_id is None:
         raise ApiError(422, "validation_error", f"scope {body.scope!r} needs a start_node_id")
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -1989,8 +2027,13 @@ async def _plan_test_run(
                 start_node_id=start_node_id,
                 scope=body.scope if body is not None else None,
                 source_run_id=body.source_run_id if body is not None else None,
-                live=body.live if body is not None else (),
-                dry_run=body.dry_run if body is not None else False,
+                mocks=_fixture_mocks(fixture, start_node_id) if fixture is not None else None,
+                variables=fixture.variables if fixture is not None else None,
+                live=[
+                    *(body.live if body is not None else ()),
+                    *(fixture.live if fixture is not None else ()),
+                ],
+                dry_run=(body.dry_run if body is not None else False) or fixture is not None,
             )
         except RunPlanError as error:
             raise ApiError(error.status, error.code, str(error)) from error
@@ -2069,6 +2112,12 @@ async def test_run(
         await deps.object_store.put_json(
             trigger_input_key(ctx.workspace_id, run_id), {"main": [{"json": body.input}]}
         )
+    elif body is not None and body.case_id is not None:
+        fixture = await _case_fixture(deps, ctx, flow_id, body.case_id)
+        if fixture.trigger is not None:
+            await deps.object_store.put_json(
+                trigger_input_key(ctx.workspace_id, run_id), {"main": fixture.trigger.items}
+            )
     replaying = options.source_run_id is not None and options.resolved_scope != "flow"
     async with _tx(deps, ctx.workspace_id) as conn:
         # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
@@ -2216,10 +2265,20 @@ async def test_step(
     async with _tx(deps, ctx.workspace_id) as conn:
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
     await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: the Run Code cap
-    if body.source is not None and body.source.case_id is not None:
-        raise ApiError(422, "validation_error", "test cases arrive with the flow's suite")
+    # 4.1/4.2: a test case as the Test with source — its mocks stand in for
+    # their steps, its trigger items are the run's input, its variables and
+    # live list apply.
+    case_fixture = (
+        await _case_fixture(deps, ctx, flow_id, body.source.case_id)
+        if body.source is not None and body.source.case_id is not None
+        else None
+    )
 
-    live = [*body.live, *([node_id] if body.mode == "live" else [])]
+    live = [
+        *body.live,
+        *(case_fixture.live if case_fixture is not None else []),
+        *([node_id] if body.mode == "live" else []),
+    ]
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
             options, plan = await resolve_run_options(
@@ -2232,6 +2291,8 @@ async def test_step(
                 start_node_id=node_id,
                 scope="step",
                 source_run_id=body.source.run_id if body.source is not None else None,
+                mocks=_fixture_mocks(case_fixture, node_id) if case_fixture is not None else None,
+                variables=case_fixture.variables if case_fixture is not None else None,
                 live=live,
                 dry_run=True,
             )
@@ -2268,6 +2329,10 @@ async def test_step(
         plan=plan,
         inputs=body.inputs,
     )
+    if case_fixture is not None and case_fixture.trigger is not None:
+        await deps.object_store.put_json(
+            trigger_input_key(ctx.workspace_id, test_id), {"main": case_fixture.trigger.items}
+        )
     outcome: StepTestOutcome = await deps.temporal.execute_workflow(
         StepTestWorkflow.run,
         StepTestRun(

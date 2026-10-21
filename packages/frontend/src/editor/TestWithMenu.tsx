@@ -1,0 +1,277 @@
+/**
+ * Step Workbench 4.1 (D7, Q1): **Test with** — the editor's one data source.
+ *
+ * Whatever is chosen here is what the workbench shows, what Test step runs
+ * on, where Continue from here starts, and what Run all runs. Sections:
+ *
+ * - **This flow's tests**, each with its last result (a pass/fail dot).
+ * - **Past runs** of this flow.
+ * - **Payloads from other suites** — a gate suite is run-only here (O5), but
+ *   its payloads can be *copied* into a new case of this flow.
+ * - **+ New**: type or paste a payload, or generate one from the trigger's
+ *   schema (labelled *synthetic*).
+ *
+ * A fresh flow with nothing to choose opens on "No test data yet".
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, FlaskConical, Plus, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+
+import {
+  Button,
+  Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Modal,
+  Textarea,
+} from '../components/ui';
+import { type FlowCase, createFlowCase, getFlowSuites } from '../lib/evals';
+import { listRuns } from '../lib/flows';
+import { cn } from '../lib/utils';
+import { formatRelativeTime } from './last-run';
+import { exampleFromSchema } from './schema-example';
+import { shortRunId } from './use-editor-run';
+import { useTestWith } from './use-test-with';
+
+export interface TestWithMenuProps {
+  flowId: string;
+  /** The trigger's declared input schema, for "Generate from the trigger's schema". */
+  triggerSchema?: Record<string, unknown> | null;
+}
+
+export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
+
+function CaseDot({ testCase }: { testCase: FlowCase }) {
+  const passed = testCase.last?.passed;
+  return (
+    <span
+      aria-label={passed === undefined ? 'not run' : passed ? 'passed' : 'failed'}
+      className={cn(
+        'inline-block size-2 shrink-0 rounded-full',
+        passed === undefined ? 'bg-line-2' : passed ? 'bg-success' : 'bg-danger',
+      )}
+    />
+  );
+}
+
+/** A payload as a case input: a conversation case's `input`, or the trigger
+ *  items of a workflow case. */
+function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
+  const items = testCase.fixture?.trigger?.items;
+  if (items && items.length > 0) {
+    const first = items[0] as { json?: Record<string, unknown> };
+    return first.json ?? null;
+  }
+  return Object.keys(testCase.input ?? {}).length > 0 ? testCase.input : null;
+}
+
+export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
+  const queryClient = useQueryClient();
+  const { selection, chooseCase, chooseRun, clear } = useTestWith();
+  const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
+  const runs = useQuery({
+    queryKey: ['flow-runs-recent', flowId],
+    queryFn: () => listRuns({ flowId, limit: 8 }),
+  });
+  const [draft, setDraft] = useState<{ name: string; json: string; synthetic: boolean } | null>(
+    null,
+  );
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const create = useMutation({
+    mutationFn: (body: { name: string; payload: unknown; source: 'manual' | 'synthetic' }) =>
+      createFlowCase(flowId, {
+        name: body.name,
+        source: body.source,
+        fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: body.payload }] } },
+      }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
+      setDraft(null);
+      chooseCase(created.id);
+    },
+    onError: (error: unknown) =>
+      setDraftError(error instanceof Error ? error.message : 'Could not save the test case'),
+  });
+
+  const own = suites.data?.own?.cases ?? [];
+  const gatePayloads = (suites.data?.gates ?? [])
+    .filter((suite) => suite.run_only)
+    .flatMap((suite) =>
+      suite.cases
+        .map((testCase) => ({ suite: suite.suite.name, testCase, payload: payloadOf(testCase) }))
+        .filter((entry) => entry.payload !== null),
+    );
+  const pastRuns = runs.data?.items ?? [];
+  const empty = own.length === 0 && pastRuns.length === 0;
+
+  const selectedCase =
+    selection.kind === 'case' ? own.find((testCase) => testCase.id === selection.caseId) : undefined;
+  const label =
+    selection.kind === 'case'
+      ? (selectedCase?.name || 'Test case')
+      : selection.kind === 'run'
+        ? `Run #${shortRunId(selection.runId)}`
+        : empty
+          ? 'No test data yet'
+          : 'Choose test data';
+
+  const openDraft = (synthetic: boolean, payload?: unknown) => {
+    setDraftError(null);
+    const json = synthetic
+      ? exampleFromSchema((triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0])
+      : (payload ?? {});
+    setDraft({
+      name: synthetic ? 'Generated from the trigger schema' : '',
+      json: JSON.stringify(json, null, 2),
+      synthetic,
+    });
+  };
+
+  const saveDraft = () => {
+    if (!draft) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(draft.json);
+    } catch {
+      setDraftError('That is not valid JSON.');
+      return;
+    }
+    create.mutate({
+      name: draft.name || 'New test case',
+      payload,
+      source: draft.synthetic ? 'synthetic' : 'manual',
+    });
+  };
+
+  return (
+    <>
+      <Menu>
+        <MenuTrigger asChild>
+          <Button variant="ghost" size="sm" data-testid="test-with-trigger">
+            <FlaskConical className="h-4 w-4" aria-hidden />
+            <span className="text-ink-3">Test with</span>
+            {selectedCase && <CaseDot testCase={selectedCase} />}
+            <span className="max-w-[12rem] truncate font-[650]">{label}</span>
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </MenuTrigger>
+        <MenuContent align="start" className="min-w-[18rem]">
+          {empty && (
+            <p className="px-4 py-2 text-sm text-ink-3">
+              No test data yet. Add a test case, or run the flow once.
+            </p>
+          )}
+          {own.length > 0 && (
+            <>
+              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">
+                This flow's tests
+              </p>
+              {own.map((testCase) => (
+                <MenuItem key={testCase.id} onSelect={() => chooseCase(testCase.id)}>
+                  <CaseDot testCase={testCase} />
+                  <span className="truncate">{testCase.name || 'Untitled case'}</span>
+                  {testCase.source === 'synthetic' && (
+                    <span className="ml-auto text-xs text-ink-3">synthetic</span>
+                  )}
+                  {(testCase.stale?.length ?? 0) > 0 && (
+                    <span className="ml-auto text-xs text-warning-ink">stale</span>
+                  )}
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+            </>
+          )}
+          {pastRuns.length > 0 && (
+            <>
+              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">Past runs</p>
+              {pastRuns.map((run) => (
+                <MenuItem key={run.id} onSelect={() => chooseRun(run.id)}>
+                  <span className="font-mono text-xs">#{shortRunId(run.id)}</span>
+                  <span className="text-ink-3">{run.status}</span>
+                  <span className="ml-auto text-xs text-ink-3">
+                    {formatRelativeTime(run.created_at, Date.now())}
+                  </span>
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+            </>
+          )}
+          {gatePayloads.length > 0 && (
+            <>
+              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">
+                Payloads from other suites
+              </p>
+              {gatePayloads.map(({ suite, testCase, payload }) => (
+                <MenuItem
+                  key={`${suite}:${testCase.id}`}
+                  onSelect={() => openDraft(false, payload)}
+                  title="Copy this payload into a new test case of this flow"
+                >
+                  <span className="truncate">
+                    {testCase.name || 'Case'} · <span className="text-ink-3">{suite}</span>
+                  </span>
+                  <span className="ml-auto text-xs text-ink-3">copy</span>
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+            </>
+          )}
+          <MenuItem icon={<Plus className="h-4 w-4" />} onSelect={() => openDraft(false)}>
+            New test case…
+          </MenuItem>
+          <MenuItem icon={<Sparkles className="h-4 w-4" />} onSelect={() => openDraft(true)}>
+            Generate from the trigger's schema
+          </MenuItem>
+          {selection.kind !== 'none' && (
+            <>
+              <MenuSeparator />
+              <MenuItem onSelect={clear}>Stop testing with this</MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+      <Modal
+        isOpen={draft !== null}
+        onClose={() => setDraft(null)}
+        title={draft?.synthetic ? 'New synthetic test case' : 'New test case'}
+        description="The trigger's payload for this case. It is saved to this flow's own tests."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+            <Button onClick={saveDraft} disabled={create.isPending}>
+              Save test case
+            </Button>
+          </div>
+        }
+      >
+        {draft && (
+          <div className="flex flex-col gap-3">
+            <Input
+              aria-label="Name"
+              placeholder="Name, e.g. Customer has no email"
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+            <Textarea
+              aria-label="Payload (JSON)"
+              rows={10}
+              className="font-mono text-xs"
+              value={draft.json}
+              onChange={(event) => setDraft({ ...draft, json: event.target.value })}
+            />
+            {draft.synthetic && (
+              <p className="text-xs text-ink-3">Synthetic: generated, not captured from a real event.</p>
+            )}
+            {draftError && <p className="text-sm text-danger-ink">{draftError}</p>}
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}

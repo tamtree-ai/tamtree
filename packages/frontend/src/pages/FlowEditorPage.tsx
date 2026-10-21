@@ -71,6 +71,7 @@ import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
+import { TestWithMenu } from '../editor/TestWithMenu';
 import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
@@ -983,8 +984,18 @@ export function FlowEditorPage() {
      while the canvas stays painted, so the drawer header cannot be the only
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
+  // Not a hook: this sits after the page's early returns.
+  const triggerSchema =
+    (flowQuery.data?.definition?.nodes.find(
+      (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
+    )?.params.input_schema as Record<string, unknown> | undefined) ?? null;
+
   const runCluster = (
     <>
+      {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
+      {flowQuery.data?.flow_type !== 'crew' && (
+        <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+      )}
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip
           progress={editorRun.live}

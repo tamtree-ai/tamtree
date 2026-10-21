@@ -1645,6 +1645,32 @@ async def test_test_step_dry_runs_an_http_post_and_shows_what_it_would_send(
     assert (post_plan["side_effecting"], post_plan["mode"]) == (True, "dry_run")
 
 
+async def test_test_step_tests_with_a_case(api: httpx.AsyncClient) -> None:
+    """4.1/4.2: a test case as the Test with source — its trigger items are
+    the input the upstream trigger passes through."""
+    flow = await _create_topic_flow(api)
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={
+            "name": "topic from the case",
+            "fixture": {
+                "v": 1,
+                "scope": {"kind": "flow"},
+                "trigger": {"items": [{"json": {"topic": "from the case"}}]},
+            },
+        },
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    tested = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/test-step",
+        json={"source": {"case_id": saved.json()["id"]}},
+        headers=CSRF,
+    )
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["ports"]["main"][0]["json"]["greeting"] == "from the case"
+
+
 async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient) -> None:
     flow = await _create_pinned_flow(api)
     tested = await api.post(

@@ -193,6 +193,8 @@ class TikTokUploadToInboxNode(ProgrammaticNode):
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
             "name": "tiktok.upload_to_inbox",
+            # Step Workbench D8: publishes; in a test it is mocked or allowed live.
+            "side_effecting": True,
             "display_name": "TikTok — Upload to inbox",
             "description": (
                 "Send a video to your TikTok inbox. Open the notification in the TikTok "

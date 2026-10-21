@@ -423,6 +423,7 @@ class FakeExecutionContext:
         function_providers: dict[str, FunctionProvider] | None = None,
         run_mode: Literal["live", "test"] = "live",
         state: dict[str, Any] | None = None,
+        dry_run: bool = False,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -436,6 +437,10 @@ class FakeExecutionContext:
         # step row, and a fake that started at `[]` would let a test asserting
         # the first pass without the call ever happening.
         self.logs: list[str] | None = None
+        # 2.8.0: what `report_sent` was handed, unredacted (the redaction is
+        # the engine's), and whether the step was asked to dry-run.
+        self.sent: dict[str, Any] | None = None
+        self._dry_run = dry_run
         # §6.7 `$vars`: the dispatch snapshot, and the buffer a node writes into.
         self.variable_updates: dict[str, Any] = {}
         self._variables = dict(variables or {})
@@ -613,6 +618,12 @@ class FakeExecutionContext:
 
     def state(self) -> dict[str, Any]:
         return dict(self._state)
+
+    def dry_run(self) -> bool:
+        return self._dry_run
+
+    def report_sent(self, record: dict[str, Any]) -> None:
+        self.sent = dict(record)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what the step printed. Uncapped here — the

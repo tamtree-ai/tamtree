@@ -222,6 +222,12 @@ class StudioTestRunIn(BaseModel):
     # recorded outputs, every port intact, and `$vars` starts from its
     # snapshot. The new run records the lineage (`replay_of_run_id`).
     source_run_id: str | None = None
+    # 1.5 (D8, O3): `dry_run` is the test mode menu's Dry run — side-effecting
+    # steps not in `live` build their request and skip the call, or are
+    # refused when they cannot. Off (a plain test run, or Send for real), they
+    # run for real, and the run plan names them so the editor confirms first.
+    dry_run: bool = False
+    live: list[str] = Field(default_factory=list)
 
 
 class FlowTagOut(BaseModel):
@@ -591,6 +597,10 @@ class NodeOutputOut(BaseModel):
     node_id: str
     output_ref: str | None
     ports: dict[str, list[dict[str, Any]]]
+    # Step Workbench 1.4: what the step sent (HTTP request, final LLM message
+    # list, email, message), or in a dry run would have sent. Redacted by the
+    # engine before it was stored; `None` for a step that reports nothing.
+    sent: dict[str, Any] | None = None
 
 
 class RunDefinitionOut(BaseModel):
@@ -1965,10 +1975,19 @@ async def _plan_test_run(
                 start_node_id=start_node_id,
                 scope=body.scope if body is not None else None,
                 source_run_id=body.source_run_id if body is not None else None,
+                live=body.live if body is not None else (),
+                dry_run=body.dry_run if body is not None else False,
             )
         except RunPlanError as error:
             raise ApiError(error.status, error.code, str(error)) from error
-    steps = plan_steps(definition, manifests, plan, source_run_id=options.source_run_id)
+    steps = plan_steps(
+        definition,
+        manifests,
+        plan,
+        source_run_id=options.source_run_id,
+        guarded=options.dry_run or (body is not None and body.simulate),
+        live=options.live,
+    )
     return options, plan, steps
 
 
@@ -3388,7 +3407,7 @@ async def get_node_output(
         row = (
             await conn.execute(
                 text(
-                    "SELECT output_ref FROM run_steps"
+                    "SELECT output_ref, sent FROM run_steps"
                     " WHERE run_id = :run AND workspace_id = :ws AND node_id = :node"
                 ),
                 {"run": run_id, "ws": ctx.workspace_id, "node": node_id},
@@ -3401,7 +3420,12 @@ async def get_node_output(
         payload = await deps.object_store.get_json(str(row.output_ref))
         if isinstance(payload, dict):
             ports = payload
-    return NodeOutputOut(node_id=node_id, output_ref=row.output_ref, ports=ports)
+    return NodeOutputOut(
+        node_id=node_id,
+        output_ref=row.output_ref,
+        ports=ports,
+        sent=row.sent if isinstance(row.sent, dict) else None,
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/definition")

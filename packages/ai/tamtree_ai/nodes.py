@@ -23,7 +23,13 @@ import jsonschema
 from litellm.router import Router
 from tamtree_kernel.events import ActEvent, ObserveEvent, TokenEvent
 from tamtree_kernel.run_context import RunContext, as_run_context
-from tamtree_plugin_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
+from tamtree_plugin_sdk import (
+    ExecutionContext,
+    Item,
+    NodeConfigurationError,
+    NodeManifest,
+    SentLog,
+)
 from tamtree_plugin_sdk.tools import ToolSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
@@ -148,6 +154,33 @@ def _token_event(ctx: ExecutionContext, delta: str) -> TokenEvent:
     return TokenEvent(
         run_id=ctx.run_id, seq=0, ts=datetime.now(UTC), step_id=ctx.node_id, delta=delta
     )
+
+
+def _llm_sent(profile: ModelProfile, messages: list[Any]) -> dict[str, Any]:
+    """Step Workbench 1.4: the Sent record of one model call — which model, its
+    params, and the final message list exactly as it went out (after prompt
+    assembly, untrusted-data wrapping and every tool turn). The profile's
+    `api_key` and `credential_params` are never part of it."""
+    return {
+        "kind": "llm",
+        "model": f"{profile.provider}/{profile.model}",
+        "model_profile": profile.name,
+        "params": dict(profile.params),
+        "messages": [dict(message) for message in messages if isinstance(message, dict)],
+    }
+
+
+def _structured_messages(instruction: str, text: str, schema: dict[str, Any]) -> list[Any]:
+    return [
+        {
+            "role": "system",
+            "content": (
+                f"{instruction}\n\nRespond with a single JSON document matching this"
+                f" JSON Schema — no prose, no code fences:\n{json.dumps(schema)}"
+            ),
+        },
+        {"role": "user", "content": text},
+    ]
 
 
 async def _agent_completion(
@@ -566,6 +599,7 @@ class AgentStepNode:
         # deterministic (P4.7).
         agents: dict[str, tuple[dict[str, Any], str]] = {}
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             agent_id = str(ctx.param("agent_id", item=item) or "")
             if not agent_id:
@@ -633,6 +667,7 @@ class AgentStepNode:
                 tools=tools,
                 budget=_tool_budget(ctx, item),
             )
+            sent.add(_llm_sent(reply.profile, messages))
             outputs.append(
                 Item.model_validate(
                     {
@@ -645,6 +680,7 @@ class AgentStepNode:
                     }
                 )
             )
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -829,6 +865,7 @@ class LlmChatNode:
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         routers = _RouterCache()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             route = await _resolve_route(ctx, item)
             # LiteLLM accepts plain role/content dicts; its TypedDict union
@@ -841,6 +878,7 @@ class LlmChatNode:
 
             reply = await _stream_reply(as_run_context(ctx), routers, route, messages)
             profile, parts = reply.profile, reply.parts
+            sent.add(_llm_sent(profile, messages))
             tokens_in, tokens_out = reply.tokens_in, reply.tokens_out
             ctx.report_usage(
                 tokens_in=tokens_in,
@@ -860,6 +898,7 @@ class LlmChatNode:
                     }
                 )
             )
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -933,16 +972,7 @@ async def _structured_completion(
     """One structured-output call with the WS4 `schema` semantics: validate
     against the JSON schema, retry exactly once with the validation error
     fed back, then fail the step."""
-    messages: list[Any] = [
-        {
-            "role": "system",
-            "content": (
-                f"{instruction}\n\nRespond with a single JSON document matching this"
-                f" JSON Schema — no prose, no code fences:\n{json.dumps(schema)}"
-            ),
-        },
-        {"role": "user", "content": text},
-    ]
+    messages = _structured_messages(instruction, text, schema)
     last_error: Exception | None = None
     for _ in range(_MAX_SCHEMA_ATTEMPTS):
         response = await router.acompletion(model=profile.name, messages=messages)
@@ -1017,6 +1047,7 @@ class ClassifyNode:
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         routers = _RouterCache()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             route = await _resolve_route(ctx, item)
             categories = ctx.param("categories", item=item)
@@ -1033,18 +1064,21 @@ class ClassifyNode:
                 "additionalProperties": False,
             }
             text = _require_text(ctx, "text", item)
+            instruction = "Classify the user's text into exactly one of the given categories."
             data, profile = await _structured_cascade(
                 route,
                 routers,
-                instruction="Classify the user's text into exactly one of the given categories.",
+                instruction=instruction,
                 text=text,
                 schema=schema,
             )
+            sent.add(_llm_sent(profile, _structured_messages(instruction, text, schema)))
             outputs.append(
                 Item.model_validate(
                     {"json": {"category": data["category"], "model_profile": profile.name}}
                 )
             )
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -1071,22 +1105,27 @@ class ExtractNode:
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         routers = _RouterCache()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             route = await _resolve_route(ctx, item)
             schema = ctx.param("schema", item=item)
             if not isinstance(schema, dict) or not schema:
                 raise ValueError("'schema' must resolve to a JSON Schema object")
             jsonschema.Draft202012Validator.check_schema(schema)
+            instruction = "Extract the requested fields from the user's text."
+            text = _require_text(ctx, "text", item)
             data, profile = await _structured_cascade(
                 route,
                 routers,
-                instruction="Extract the requested fields from the user's text.",
-                text=_require_text(ctx, "text", item),
+                instruction=instruction,
+                text=text,
                 schema=schema,
             )
+            sent.add(_llm_sent(profile, _structured_messages(instruction, text, schema)))
             outputs.append(
                 Item.model_validate({"json": {"data": data, "model_profile": profile.name}})
             )
+        sent.report(ctx)
         return {"main": outputs}
 
 

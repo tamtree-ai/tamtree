@@ -99,6 +99,10 @@ class CloudFunctionNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.cloud_function",
         display_name="Cloud Function",
+        # Step Workbench D8: the function may do anything, and only it knows
+        # what. No dry run: in a test it is mocked or allowed live. (It still
+        # sees `run.mode = "test"` when it is allowed, §17.13.)
+        side_effecting=True,
         description=(
             "Calls a function in your own cloud account — AWS Lambda or any HTTPS "
             "endpoint today, Google Cloud Run and Azure Functions next — and turns its "

@@ -382,6 +382,12 @@ class RunOptions(BaseModel):
     mocks: dict[str, StepMock] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
     live: list[str] = Field(default_factory=list)
+    # 1.5 (D8): the editor's test mode. True (Dry run, the default for Test
+    # step and Continue from here when a step is side-effecting) guards every
+    # side-effecting step not in `live`; False (Send for real, confirmed in the
+    # run plan) runs them. An eval case run (`RunInput.simulate`) is always
+    # guarded, whatever this says.
+    dry_run: bool = False
 
     @property
     def resolved_scope(self) -> Literal["flow", "step", "from"]:
@@ -1199,6 +1205,11 @@ class StepRecord(BaseModel):
     # cap exists: this is written per step, so an untrimmed dump is that dump on
     # every step of every run.
     logs: list[str] | None = None
+    # Step Workbench 1.4: what the step sent, or in a dry run would have sent
+    # (`ctx.report_sent`), already redacted by `redact_sent`. On the step row,
+    # never in the output, so downstream data is unchanged. `None` for a step
+    # that reported nothing; COALESCEd like `logs`.
+    sent: dict[str, Any] | None = None
     # `pinned`: the step replayed pinned data and never executed, so its zero
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.

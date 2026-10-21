@@ -189,6 +189,7 @@ class NodeTestKit:
         self._egress_allowlist: list[str] = []
         self._function_providers: dict[str, FunctionProvider] = {}
         self._run_mode: Literal["live", "test"] = "live"
+        self._dry_run = False
         self._state: dict[str, Any] = {}
         self._last_context: FakeContext | None = None
         self._responses: list[httpx.Response] = []
@@ -244,6 +245,17 @@ class NodeTestKit:
         self._run_mode = mode
         return self
 
+    def dry_run(self, enabled: bool = True) -> Self:
+        """What `ctx.dry_run()` answers (2.8.0): build the request, report it
+        with `report_sent`, skip the call."""
+        self._dry_run = enabled
+        return self
+
+    @property
+    def sent(self) -> dict[str, Any] | None:
+        """What the last run reported with `ctx.report_sent`."""
+        return None if self._last_context is None else self._last_context.sent
+
     def state(self, state: dict[str, Any]) -> Self:
         """What `ctx.state()` answers in `resume`/`poll` (§17.13) — normally
         the `state` of the `StepSuspended` that `run_until_suspended` returned."""
@@ -267,6 +279,7 @@ class NodeTestKit:
             function_providers=self._function_providers,
             run_mode=self._run_mode,
             state=self._state,
+            dry_run=self._dry_run,
         )
 
     @property

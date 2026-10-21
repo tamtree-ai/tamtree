@@ -25,9 +25,11 @@ __all__ = [
     "FlowValidationError",
     "RunScope",
     "ScopedPlan",
+    "SideEffectMode",
     "StepOutcome",
     "StepSource",
     "ValidationIssue",
+    "blocked_step_message",
     "check_step_timeouts",
     "coerce_variable",
     "coerce_variable_updates",
@@ -35,6 +37,7 @@ __all__ = [
     "data_edges",
     "partial_run_nodes",
     "scoped_plan",
+    "side_effect_mode",
     "upstream_to_run",
     "validate_flow",
 ]
@@ -471,6 +474,40 @@ def scoped_plan(
             sources[node_id] = "skipped"
     executes = frozenset(node_id for node_id, source in sources.items() if source == "run")
     return ScopedPlan(executes=executes, sources=sources)
+
+
+SideEffectMode = Literal["live", "dry_run", "blocked"]
+"""How a side-effecting step runs (Step Workbench D8): for real, as a dry run
+(builds its request, skips the call), or not at all."""
+
+
+def side_effect_mode(
+    node: NodeInstance,
+    manifest: NodeManifest,
+    *,
+    guarded: bool,
+    live: Collection[str] = (),
+) -> SideEffectMode | None:
+    """The side-effect guard for one step that is about to execute. `None` for
+    a step that touches nothing outside Tamtree.
+
+    `guarded` is true for a test: an eval case run (`simulate`) or an editor
+    run in dry-run mode. Then a side-effecting step that is not in `live` runs
+    as a dry run when its node supports one, and is otherwise refused before
+    it executes. Unguarded (a published run, or an editor run whose author
+    confirmed the live steps in the run plan) every step runs for real."""
+    if not manifest.is_side_effecting(node.params):
+        return None
+    if not guarded or node.id in live:
+        return "live"
+    return "dry_run" if manifest.supports_dry_run else "blocked"
+
+
+def blocked_step_message(node: NodeInstance, manifest: NodeManifest) -> str:
+    return (
+        f"{manifest.display_name} · {node.id} can't dry-run — mock it in this test case"
+        " or allow it to run."
+    )
 
 
 def compute_execution_order(

@@ -37,6 +37,7 @@ from tamtree_engine.graph import (
     data_edges,
     partial_run_nodes,
     scoped_plan,
+    side_effect_mode,
     upstream_to_run,
     validate_flow,
 )
@@ -433,6 +434,7 @@ __all__ = [
     "run_options_key",
     "run_scratch_key",
     "scoped_plan",
+    "side_effect_mode",
     "step_output_key",
     "tool_calls_key",
     "trigger_input_key",

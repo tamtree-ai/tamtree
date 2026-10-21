@@ -85,9 +85,12 @@ from tamtree_engine.external_binaries import binary_link, materialize_binary, re
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
+    SideEffectMode,
+    blocked_step_message,
     coerce_variable_updates,
     data_edges,
     scoped_plan,
+    side_effect_mode,
 )
 from tamtree_engine.models import (
     ApprovalPark,
@@ -146,6 +149,7 @@ from tamtree_engine.models import (
 )
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
+from tamtree_engine.sent import redact_sent
 from tamtree_engine.stores import (
     AgentSource,
     DeclarativeNodeGate,
@@ -1228,10 +1232,12 @@ class PipelineActivities:
     # -- §6.5 catalog -------------------------------------------------------
 
     async def _run_options(self, run: RunInput) -> RunOptions:
-        """The draft run's options doc (P3.4 partial execution, Step Workbench
-        1.1 to 1.3). Only draft runs carry one — triggers always run the whole
-        flow. A missing or unreadable doc is a whole-flow run."""
-        if run.flow_version != 0 or run.nested:
+        """The run's options doc (P3.4 partial execution, Step Workbench 1.1
+        to 1.5). Only draft runs and eval case runs (`simulate`) carry one —
+        triggers always run the whole flow. A missing or unreadable doc is a
+        whole-flow run. A nested child shares its parent's run id, so it never
+        reads the parent's doc as its own."""
+        if run.nested or (run.flow_version != 0 and not run.simulate):
             return RunOptions()
         doc = await self._store().get_json(run_options_key(run.workspace_id, run.run_id))
         if not isinstance(doc, dict):
@@ -2041,6 +2047,19 @@ class PipelineActivities:
         event: ResumeEvent | None = None
         if isinstance(inp, ResumeStepInput):
             resume_state, event = await self._resume_material(inp)
+        # Step Workbench 1.5 (D8): the side-effect guard. A test (an eval case
+        # run, or an editor run in dry-run mode) dry-runs a side-effecting step
+        # that is neither mocked (mocked steps never reach here) nor allowed
+        # live, or refuses it before it executes when it cannot dry-run.
+        effect: SideEffectMode | None = None
+        if phase == "execute" and manifest is not None:
+            options = await self._run_options(inp.run)
+            effect = side_effect_mode(
+                node,
+                manifest,
+                guarded=inp.run.simulate or options.dry_run,
+                live=options.live,
+            )
         exec_ctx = _NodeExecutionContext(
             run=inp.run,
             node=node,
@@ -2094,6 +2113,7 @@ class PipelineActivities:
             # §17.13: what `ctx.state()` answers in `resume`/`poll`.
             state=resume_state,
             resume_urls=resume_urls,
+            dry_run=effect == "dry_run",
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -2138,6 +2158,9 @@ class PipelineActivities:
             # ceiling (see `_heartbeating`). Covers the guardrail passes too —
             # a detector calling out to a gateway is just as slow as a node.
             async with _heartbeating(_STEP_HEARTBEAT_S):
+                if effect == "blocked":
+                    assert manifest is not None
+                    raise NodeConfigurationError(blocked_step_message(node, manifest))
                 if phase == "execute":
                     if guard is not None:
                         # WS4 in-pass inside the failure envelope: a guardrail
@@ -2222,6 +2245,7 @@ class PipelineActivities:
                     # node before it raised, so this is the same buffer the
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
+                    sent=exec_ctx.sent_record(),
                     error={
                         **bag,
                         # T3.2: how many items went down with this step. A step
@@ -2367,6 +2391,7 @@ class PipelineActivities:
                 ports=ports,
                 variables=state,
                 logs=capped_logs(exec_ctx.logs),
+                sent=exec_ctx.sent_record(),
             )
         )
         await self._publish(
@@ -3767,6 +3792,7 @@ class _NodeExecutionContext:
         digests: DigestHandle | None = None,
         state: dict[str, Any] | None = None,
         resume_urls: Mapping[str, str] | None = None,
+        dry_run: bool = False,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -3780,6 +3806,13 @@ class _NodeExecutionContext:
         # captured" rather than a measured "it printed nothing" — the two are
         # different facts and the run view renders them differently.
         self.logs: list[str] | None = None
+        # Step Workbench 1.4/1.5: what `report_sent` was handed (raw; redacted
+        # on the way out by `sent_record`), every credential value this step
+        # was handed (what the redaction looks for), and whether the guard
+        # asked this step to dry-run.
+        self._sent: dict[str, Any] | None = None
+        self._secrets: set[str] = set()
+        self._dry_run = dry_run
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
         # fills through `set_variable`; `_variables` is the read-only snapshot
         # expressions resolve against, fixed at dispatch (D-V5).
@@ -3871,9 +3904,11 @@ class _NodeExecutionContext:
         if self._credential_provider is None:
             raise RuntimeError("credential provider is not configured on this worker")
         # run_id keys the SEC-H1 decrypt-access audit row to this run.
-        return await self._credential_provider.get(
+        values = await self._credential_provider.get(
             self.workspace_id, credential_id, run_id=self.run_id
         )
+        self._secrets.update(v for v in values.values() if isinstance(v, str))
+        return values
 
     async def refresh_credential(
         self, type_: str, rejected: dict[str, str]
@@ -3889,6 +3924,8 @@ class _NodeExecutionContext:
         result: dict[str, str] | None = await refresh(
             self.workspace_id, credential_id, rejected=rejected, run_id=self.run_id
         )
+        if result:
+            self._secrets.update(v for v in result.values() if isinstance(v, str))
         return result
 
     def http(self) -> httpx.AsyncClient:
@@ -4101,6 +4138,26 @@ class _NodeExecutionContext:
 
     def state(self) -> dict[str, Any]:
         return dict(self._state)
+
+    def dry_run(self) -> bool:
+        """2.8.0: the side-effect guard asked this step to build its request
+        and skip the call (Step Workbench D8)."""
+        return self._dry_run
+
+    def report_sent(self, record: dict[str, Any]) -> None:
+        """2.8.0 (Step Workbench 1.4): buffer what this step sent. The last
+        report wins; it is redacted once, on the way to the step row."""
+        self._sent = dict(record)
+
+    def sent_record(self) -> dict[str, Any] | None:
+        """The reported Sent record, redacted, with `dry_run` stamped on so a
+        reader never mistakes a request that was built for one that went out."""
+        if self._sent is None:
+            return None
+        record = redact_sent(self._sent, self._secrets)
+        if self._dry_run:
+            record["dry_run"] = True
+        return record
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`

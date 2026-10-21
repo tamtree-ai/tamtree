@@ -80,6 +80,8 @@ class InstagramUploadReelNode(ProgrammaticNode):
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
             "name": "instagram.upload_reel",
+            # Step Workbench D8: publishes; in a test it is mocked or allowed live.
+            "side_effecting": True,
             "display_name": "Instagram — Upload reel",
             "description": (
                 "Upload a vertical video to Instagram as a Reel, ready to publish — "
@@ -216,6 +218,8 @@ class InstagramPublishReelNode(ProgrammaticNode):
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
             "name": "instagram.publish_reel",
+            # Step Workbench D8: publishes; in a test it is mocked or allowed live.
+            "side_effecting": True,
             "display_name": "Instagram — Publish reel",
             "description": (
                 "Publish a Reel prepared by 'Instagram — Upload reel'. This makes it "

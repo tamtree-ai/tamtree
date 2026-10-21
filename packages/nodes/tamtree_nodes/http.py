@@ -26,7 +26,15 @@ upload or an unplayable video."""
 from typing import Any, ClassVar
 
 import httpx
-from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, StepExecutionError
+from tamtree_plugin_sdk import (
+    ExecutionContext,
+    Item,
+    NodeManifest,
+    SentLog,
+    StepExecutionError,
+    dry_run_json,
+    send_or_dry_run,
+)
 from tamtree_plugin_sdk.http_client import credential_auth_headers
 
 from tamtree_nodes.utility import _manifest
@@ -153,6 +161,12 @@ class HttpRequestNode:
         # Optional: a flow that calls a public URL needs no credential, and the
         # editor renders the slot from this declaration alone (ParamPanel).
         credentials=[{"type": "api_key", "required": False}],
+        # Step Workbench O4/D8: a request that can change something is guarded
+        # in a test; a GET or HEAD is not. In a dry run the request is built
+        # and reported as Sent, and the call is skipped.
+        side_effecting=True,
+        supports_dry_run=True,
+        safe_when={"method": ["GET", "HEAD"]},
         params=[
             {
                 "name": "method",
@@ -236,8 +250,10 @@ class HttpRequestNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         items = ctx.input_items() or [Item()]
-        client = ctx.http()
         outputs: list[Item] = []
+        # Step Workbench 1.4: every request as it goes out (or, in a dry run,
+        # would have), reported once at the end as the step's Sent record.
+        sent = SentLog()
         # Fetched at most once per step, not per item: the credential is bound to
         # the step, and each read writes a SEC-H1 decrypt-audit row.
         auth_headers: dict[str, str] | None = None
@@ -274,15 +290,25 @@ class HttpRequestNode:
                 data = await ctx.get_binary(ref)
                 if not any(key.lower() == "content-type" for key in headers):
                     headers["Content-Type"] = ref.mime_type
-                response = await client.request(method, request_url, headers=headers, content=data)
+                response = await send_or_dry_run(
+                    ctx, sent, method, request_url, headers=headers, content=data
+                )
             else:
                 body = ctx.param("body", item=item)
-                response = await client.request(
+                response = await send_or_dry_run(
+                    ctx,
+                    sent,
                     method,
                     request_url,
                     headers=headers,
                     json=body if body is not None else None,
                 )
+            if response is None:
+                # A dry run (D8): nothing went out, so there is no status,
+                # header or body to report — the declared shape with
+                # `status: "dry_run"`, and the request is in the Sent record.
+                outputs.append(Item.model_validate({"json": dry_run_json(headers={}, body=None)}))
+                continue
 
             # Checked before anything is stored, so a failed binary download
             # leaves no attachment behind.
@@ -319,4 +345,5 @@ class HttpRequestNode:
                         }
                     )
                 )
+        sent.report(ctx)
         return {"main": outputs}

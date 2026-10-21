@@ -1,5 +1,6 @@
 """§17.2 Node manifest — the declarative description every node ships."""
 
+from collections.abc import Mapping
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -407,6 +408,39 @@ class NodeManifest(BaseModel):
     # Cross-field refusals checked at save (`ParamConstraint`). Defaulted, so
     # every manifest ever written is unchanged.
     constraints: list[ParamConstraint] = []
+    # 2.8.0 (Step Workbench D8/D9): what the step touches outside Tamtree.
+    # `side_effecting` steps send, charge, write or post; in a test (an eval
+    # case run, or an editor run in dry-run mode) one that is neither mocked
+    # nor allowed live runs as a dry run when it `supports_dry_run` — it builds
+    # its real request, reports it with `ctx.report_sent`, and skips the call —
+    # and otherwise fails before executing. `safe_when` narrows the flag by
+    # param: the step is *not* side-effecting when every named param's stored
+    # value is one of the listed values (HTTP Request: `{"method": ["GET",
+    # "HEAD"]}`). An expression value never matches, so it stays guarded.
+    side_effecting: bool = False
+    supports_dry_run: bool = False
+    safe_when: dict[str, list[Any]] = {}
+
+    def is_side_effecting(self, params: Mapping[str, Any]) -> bool:
+        """Whether a step with these stored params touches the outside world."""
+        if not self.side_effecting:
+            return False
+        if not self.safe_when:
+            return True
+        safe = True
+        for name, values in self.safe_when.items():
+            spec = next((p for p in self.params if p.name == name), None)
+            value = params.get(name, spec.default if spec is not None else None)
+            if isinstance(value, str):
+                value = value.strip()
+                if "{{" in value:
+                    return True
+                value_upper = value.upper()
+                if not any(isinstance(v, str) and v.upper() == value_upper for v in values):
+                    safe = False
+            elif value not in values:
+                safe = False
+        return not safe
 
     @model_validator(mode="after")
     def _names_unique(self) -> "NodeManifest":
@@ -417,6 +451,11 @@ class NodeManifest(BaseModel):
         param_names = [p.name for p in self.params]
         if len(param_names) != len(set(param_names)):
             raise ValueError(f"manifest {self.name!r}: duplicate param names in {param_names}")
+        unknown_safe = sorted(set(self.safe_when) - set(param_names))
+        if unknown_safe:
+            raise ValueError(
+                f"manifest {self.name!r}: safe_when names unknown params {unknown_safe}"
+            )
         for constraint in self.constraints:
             unknown = sorted(set(constraint.when) - set(param_names))
             if unknown or not constraint.when:

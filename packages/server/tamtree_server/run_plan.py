@@ -17,7 +17,14 @@ from typing import Any, Literal
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_engine import RunOptions, ScopedPlan, StepMock, scoped_plan, step_output_key
+from tamtree_engine import (
+    RunOptions,
+    ScopedPlan,
+    StepMock,
+    scoped_plan,
+    side_effect_mode,
+    step_output_key,
+)
 from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
@@ -67,8 +74,13 @@ def plan_steps(
     plan: ScopedPlan,
     *,
     source_run_id: str | None = None,
+    guarded: bool = False,
+    live: Collection[str] = (),
 ) -> list[PlanStepOut]:
-    """The plan as the editor shows it, in the flow's execution order."""
+    """The plan as the editor shows it, in the flow's execution order. A step
+    that runs and touches the outside world carries its guard `mode` (1.5,
+    the engine's `side_effect_mode`): what the editor names before it starts,
+    and confirms when any step is `live`."""
     nodes = {node.id: node for node in definition.nodes}
     order = [node_id for node_id in definition.nodes_in_order if node_id in nodes] or list(nodes)
     out: list[PlanStepOut] = []
@@ -76,6 +88,12 @@ def plan_steps(
         node = nodes[node_id]
         manifest = manifests.get(node.type)
         how = plan.sources.get(node_id, "skipped")
+        side_effecting = manifest is not None and manifest.is_side_effecting(node.params)
+        mode = (
+            side_effect_mode(node, manifest, guarded=guarded, live=live)
+            if manifest is not None and how == "run"
+            else None
+        )
         out.append(
             PlanStepOut(
                 node_id=node_id,
@@ -83,6 +101,8 @@ def plan_steps(
                 name=manifest.display_name if manifest is not None else node.type,
                 how=how,
                 from_run_id=source_run_id if how == "recorded" else None,
+                side_effecting=side_effecting,
+                mode=mode,
             )
         )
     return out
@@ -157,6 +177,7 @@ async def resolve_run_options(
     mocks: Mapping[str, StepMock] | None = None,
     variables: Mapping[str, Any] | None = None,
     live: Collection[str] = (),
+    dry_run: bool = False,
 ) -> tuple[RunOptions, ScopedPlan]:
     """The `RunOptions` an editor run writes, and the plan it will run.
 
@@ -175,6 +196,7 @@ async def resolve_run_options(
         source_run_id=source_run_id,
         mocks=dict(mocks or {}),
         live=list(live),
+        dry_run=dry_run,
     )
     recorded: set[str] = set()
     snapshot: dict[str, Any] = {}

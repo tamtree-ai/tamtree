@@ -821,6 +821,7 @@ function Output({
             .join('\n')}
         </pre>
         {failure.hint && <p className="text-sm text-ink-2">{failure.hint}</p>}
+        <FirstLoggedError node={node} />
       </div>
     );
   }
@@ -1201,6 +1202,29 @@ function Findings({ findings }: { findings: LogFinding[] }) {
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * A5: the first error a failed step logged as a finding, under its error, so
+ * the reason reads without switching to Logs. A function's one-line error
+ * ("self-check found 1 error(s)") is a count, and the finding is the sentence.
+ * Nothing renders when the step logged no error finding.
+ */
+function FirstLoggedError({ node }: { node: RunNode }) {
+  const { findings } = logFindings(stepOutputLog(node).lines);
+  const errors = findings.filter((finding) => finding.level === 'error');
+  if (errors.length === 0) return null;
+  const others = findings.length - 1;
+  return (
+    <div className="flex flex-col gap-1">
+      <Findings findings={[errors[0]]} />
+      {others > 0 && (
+        <p className="text-xs text-ink-3">
+          {others} more finding{others === 1 ? '' : 's'} in Logs.
+        </p>
+      )}
+    </div>
   );
 }
 

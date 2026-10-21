@@ -239,6 +239,46 @@ describe('RunDetail', () => {
     expect(screen.getByLabelText('what format printed')).toHaveTextContent('got here');
   });
 
+  /* The four lines from the run that prompted function-error-reporting. */
+  const FINDING_LOGS = [
+    '{"check":"length","level":"info","message":"35.0 s long"}',
+    '{"check":"faces-safe","level":"error","frame":940,"message":"june\'s face leaves the safe area"}',
+    '{"check":"overlay-collision","level":"warning","frame":940,"message":"slam covers june\'s face"}',
+    'rendered 0 frames',
+  ];
+
+  it('shows JSON findings as rows, errors first, and keeps prose as prose', () => {
+    mount({ node: node({ status: 'failed', logs: FINDING_LOGS }), view: 'logs' });
+    const rows = within(screen.getByRole('list', { name: 'Findings' })).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "june's face leaves the safe areacheck: faces-safeframe: 940",
+      "slam covers june's facecheck: overlay-collisionframe: 940",
+      '35.0 s longcheck: length',
+    ]);
+    expect(within(rows[0]).getByLabelText('Error')).toBeInTheDocument();
+    expect(screen.getByLabelText('what format printed').textContent).toBe('rendered 0 frames');
+  });
+
+  it('puts the first logged error under a failed step’s error', () => {
+    mount({
+      node: node({
+        status: 'failed',
+        durationMs: 3,
+        error: { message: 'Cloud Function: the function reported an error: self-check found 1 error(s)' },
+        logs: FINDING_LOGS,
+      }),
+    });
+    const list = screen.getByRole('list', { name: 'Findings' });
+    expect(list).toHaveTextContent("june's face leaves the safe area");
+    expect(list).not.toHaveTextContent('slam');
+    expect(screen.getByText('2 more findings in Logs.')).toBeInTheDocument();
+  });
+
+  it('adds nothing under a failure that logged no error finding', () => {
+    mount({ node: node({ status: 'failed', error: { message: 'boom' }, logs: ['got here'] }) });
+    expect(screen.queryByRole('list', { name: 'Findings' })).not.toBeInTheDocument();
+  });
+
   it('tells a nested row where it ran, and offers the way there', () => {
     const onOpenSubflow = vi.fn();
     mount({

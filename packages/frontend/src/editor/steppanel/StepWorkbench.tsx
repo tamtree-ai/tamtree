@@ -27,6 +27,7 @@ import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { CaseControls } from './CaseControls';
+import { CaseStrip } from './CaseStrip';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import {
   type Rail,
@@ -312,6 +313,7 @@ export function StepWorkbench({
         </Pane>
       ))}
     </div>
+    {flowId && <CaseStrip flowId={flowId} />}
     </div>
   );
 }

@@ -1314,6 +1314,7 @@ export function EditorSidePanel({
       inboundSources={inboundSources}
       overlayHost={overlayHost}
       onInsertDockOpenChange={onInsertDockOpenChange}
+      inWorkbench={stepPanel}
     />
   );
 

@@ -1664,6 +1664,10 @@ export interface ParamPanelProps {
    *  control would miss the CodeMirror expression surfaces, which are not form
    *  fields, and the pill inputs, which are contentEditable. */
   readOnly?: boolean;
+  /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
+   *  drawer header owns running (Test step, Continue from here) and the Output
+   *  pane owns Pin output, so the panel's own copies are not drawn. */
+  inWorkbench?: boolean;
   /** B2: a pending composer proposal would change *this* step. Undefined
    *  otherwise, which is almost always. */
   proposedEdit?: NodeEdit;
@@ -1713,6 +1717,7 @@ export function ParamPanel({
   overlayHost,
   onInsertDockOpenChange,
   readOnly,
+  inWorkbench = false,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
   // upstream change, not on every keystroke-driven re-render. Declared before
@@ -2521,7 +2526,7 @@ export function ParamPanel({
               fields because a pinned step is not running the prompt you are
               about to edit. Triggers are excluded: their pin is the run's
               *input*, and `DataStrip` below already owns it. */}
-          {!isTrigger && (
+          {!isTrigger && !inWorkbench && (
             <PinnedOutputStrip
               nodeId={instance.id}
               pinnedItems={pinnedData?.[instance.id]}
@@ -2816,7 +2821,7 @@ export function ParamPanel({
           header action scrolls away on a body that is now one long scroll, and
           a footer one cannot. */}
       <StepPanelFooter
-        onRunFrom={isCloudFunction ? cloudCall.run : onRunFrom}
+        onRunFrom={inWorkbench ? undefined : isCloudFunction ? cloudCall.run : onRunFrom}
         runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}

@@ -222,8 +222,16 @@ def test_resource_kind_fields_cover_every_install_result_map_except_skill_versio
     # to choose each row's `disposition`, not a source of rows. workflow-promote
     # adds two more of the same sort: `updated` (the pairs that get
     # `disposition = 'updated'`) and `package_sets` (set ids to resolve after
-    # commit, not resources the install produced).
-    assert all_fields - covered == {"skill_versions", "reused", "updated", "package_sets"}
+    # commit, not resources the install produced). Step Workbench 7.3 adds
+    # `test_cases`: each flow's first shipped case, for the editor link — a
+    # case belongs to its suite, which is recorded under `eval_suites`.
+    assert all_fields - covered == {
+        "skill_versions",
+        "reused",
+        "updated",
+        "package_sets",
+        "test_cases",
+    }
 
 
 def test_known_kind_covers_every_kind_recording_writes() -> None:

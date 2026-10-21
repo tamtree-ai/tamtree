@@ -175,7 +175,7 @@ class SeedFromAttempt(BaseModel):
     case_id: str | None = None
 
 
-class SeededCaseOut(EvalCaseOut):
+class SeededEvalCaseOut(EvalCaseOut):
     #: Proposed checks, not saved: the editor shows them for confirmation.
     suggested_checks: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -693,7 +693,7 @@ async def delete_case(suite_id: str, case_id: str, ctx: WorkspaceDep, deps: Deps
 @evals_router.post("/{suite_id}/cases/from-run/{run_id}", status_code=201)
 async def seed_case_from_run(
     suite_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededCaseOut:
+) -> SeededEvalCaseOut:
     """Seed a case from a real run: its input payload becomes the case input,
     and its rendered answer seeds a default `judge` assertion (unless explicit
     assertions are supplied). With `node_id` (P7.7 trace-to-fix), the
@@ -806,7 +806,7 @@ async def seed_case_from_run(
             )
         ).first()
     assert row is not None
-    return SeededCaseOut(**_case_out(row).model_dump())
+    return SeededEvalCaseOut(**_case_out(row).model_dump())
 
 
 async def _write_workflow_case(
@@ -878,7 +878,7 @@ async def _write_workflow_case(
 
 async def _seed_workflow_case_from_run(
     suite_id: str, run_id: str, body: SeedFromRun, ctx: Any, deps: V1Deps
-) -> SeededCaseOut:
+) -> SeededEvalCaseOut:
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     try:
@@ -941,13 +941,13 @@ async def _seed_workflow_case_from_run(
         )
         node_ids = await _flow_node_ids(conn, suite.flow_id)
     assert row is not None
-    return SeededCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
+    return SeededEvalCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
 
 
 @evals_router.post("/{suite_id}/cases/from-attempt", status_code=201)
 async def seed_case_from_attempt(
     suite_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededCaseOut:
+) -> SeededEvalCaseOut:
     """Save a bench attempt as a test case (2.6, D11): the attempt's input
     becomes mocks of the steps it came from, so the case tests this step
     alone. Only into a flow's own suite, whose flow the step belongs to."""
@@ -995,7 +995,7 @@ async def seed_case_from_attempt(
         )
         node_ids = await _flow_node_ids(conn, suite.flow_id)
     assert row is not None
-    return SeededCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
+    return SeededEvalCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
 
 
 # -- eval runs (P7.4) ---------------------------------------------------------
@@ -1300,7 +1300,7 @@ async def create_flow_case(
 @flow_tests_router.post("/{flow_id}/test-cases/from-attempt", status_code=201)
 async def create_flow_case_from_attempt(
     flow_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededCaseOut:
+) -> SeededEvalCaseOut:
     """5.2 Save as test case from a bench attempt, into the flow's own suite
     (created on first use)."""
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -1311,7 +1311,7 @@ async def create_flow_case_from_attempt(
 @flow_tests_router.post("/{flow_id}/test-cases/from-run/{run_id}", status_code=201)
 async def create_flow_case_from_run(
     flow_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededCaseOut:
+) -> SeededEvalCaseOut:
     """5.2 Save as test case from a run open in the editor (or the run
     drawer), into the flow's own suite. Always a workflow case: a missing
     `scope` is the whole flow."""

@@ -4,7 +4,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
     from ..models.eval_case_out_input import EvalCaseOutInput
 
 
@@ -23,6 +26,8 @@ class EvalCaseOut:
         source_run_id (Union[None, str]):
         suite_id (str):
         weight (float):
+        fixture (Union['EvalCaseOutFixtureType0', None, Unset]):
+        stale (Union[Unset, list[str]]):
     """
 
     assertions: list[Any]
@@ -33,9 +38,13 @@ class EvalCaseOut:
     source_run_id: Union[None, str]
     suite_id: str
     weight: float
+    fixture: Union["EvalCaseOutFixtureType0", None, Unset] = UNSET
+    stale: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
+
         assertions = self.assertions
 
         id = self.id
@@ -53,6 +62,18 @@ class EvalCaseOut:
 
         weight = self.weight
 
+        fixture: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.fixture, Unset):
+            fixture = UNSET
+        elif isinstance(self.fixture, EvalCaseOutFixtureType0):
+            fixture = self.fixture.to_dict()
+        else:
+            fixture = self.fixture
+
+        stale: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.stale, Unset):
+            stale = self.stale
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,11 +88,16 @@ class EvalCaseOut:
                 "weight": weight,
             }
         )
+        if fixture is not UNSET:
+            field_dict["fixture"] = fixture
+        if stale is not UNSET:
+            field_dict["stale"] = stale
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
         from ..models.eval_case_out_input import EvalCaseOutInput
 
         d = dict(src_dict)
@@ -96,6 +122,25 @@ class EvalCaseOut:
 
         weight = d.pop("weight")
 
+        def _parse_fixture(data: object) -> Union["EvalCaseOutFixtureType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                fixture_type_0 = EvalCaseOutFixtureType0.from_dict(data)
+
+                return fixture_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["EvalCaseOutFixtureType0", None, Unset], data)
+
+        fixture = _parse_fixture(d.pop("fixture", UNSET))
+
+        stale = cast(list[str], d.pop("stale", UNSET))
+
         eval_case_out = cls(
             assertions=assertions,
             id=id,
@@ -105,6 +150,8 @@ class EvalCaseOut:
             source_run_id=source_run_id,
             suite_id=suite_id,
             weight=weight,
+            fixture=fixture,
+            stale=stale,
         )
 
         eval_case_out.additional_properties = d

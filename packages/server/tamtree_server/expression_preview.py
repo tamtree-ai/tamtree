@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve
 from tamtree_plugin_sdk import Item, NodeManifest
 
-__all__ = ["FieldPreview", "PreviewIn", "PreviewOut", "json_refs", "preview_fields"]
+__all__ = ["ExpressionFieldPreview", "PreviewIn", "PreviewOut", "json_refs", "preview_fields"]
 
 #: Characters of a resolved value returned to the editor.
 _VALUE_CAP = 2_000
@@ -37,7 +37,7 @@ class PreviewIn(BaseModel):
     sample_items: list[dict[str, Any]] | None = None
 
 
-class FieldPreview(BaseModel):
+class ExpressionFieldPreview(BaseModel):
     status: Literal["ok", "warning", "error", "static"]
     value: Any = None
     #: `string` | `number` | `boolean` | `object` | `array` | `null`.
@@ -48,7 +48,7 @@ class FieldPreview(BaseModel):
 
 
 class PreviewOut(BaseModel):
-    fields: dict[str, FieldPreview] = Field(default_factory=dict)
+    fields: dict[str, ExpressionFieldPreview] = Field(default_factory=dict)
     item: int = 0
     items: int = 0
 
@@ -114,24 +114,24 @@ def preview_fields(
     scope: ExpressionScope,
     item_json: Mapping[str, Any],
     manifest: NodeManifest | None,
-) -> dict[str, FieldPreview]:
+) -> dict[str, ExpressionFieldPreview]:
     params = {p.name: p for p in manifest.params} if manifest is not None else {}
-    out: dict[str, FieldPreview] = {}
+    out: dict[str, ExpressionFieldPreview] = {}
     keys = [str(k) for k in item_json]
     for name, raw in fields.items():
         if not _has_expression(raw):
-            out[name] = FieldPreview(status="static", value=_cap(raw), type=_type_of(raw))
+            out[name] = ExpressionFieldPreview(status="static", value=_cap(raw), type=_type_of(raw))
             continue
         try:
             value = resolve(raw, scope)
         except ExpressionError as error:
-            out[name] = FieldPreview(status="error", message=str(error))
+            out[name] = ExpressionFieldPreview(status="error", message=str(error))
             continue
         kind = _type_of(value)
         missing = [ref for ref in json_refs(raw) if ref not in item_json]
         if missing:
             close = difflib.get_close_matches(missing[0], keys, n=1)
-            out[name] = FieldPreview(
+            out[name] = ExpressionFieldPreview(
                 status="warning",
                 value=_cap(value),
                 type=kind,
@@ -142,14 +142,14 @@ def preview_fields(
         spec = params.get(name)
         accepts = _ACCEPTS.get(spec.type) if spec is not None else None
         if accepts is not None and kind not in accepts:
-            out[name] = FieldPreview(
+            out[name] = ExpressionFieldPreview(
                 status="warning",
                 value=_cap(value),
                 type=kind,
                 message=f"resolves to {kind}; this field takes {spec.type if spec else ''}",
             )
             continue
-        out[name] = FieldPreview(status="ok", value=_cap(value), type=kind)
+        out[name] = ExpressionFieldPreview(status="ok", value=_cap(value), type=kind)
     return out
 
 

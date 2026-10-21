@@ -198,7 +198,9 @@ async def _ensure_suite(conn: AsyncConnection, workspace_id: str) -> str:
         text(
             "INSERT INTO eval_suites (id, workspace_id, name, description)"
             " VALUES (:id, CAST(:ws AS uuid), :name, :description)"
-            " ON CONFLICT (workspace_id, name) DO NOTHING"
+            # The partial index of shared suites (migration 1791300000):
+            # a flow's own test suite may share a name, and is not this.
+            " ON CONFLICT (workspace_id, name) WHERE flow_id IS NULL DO NOTHING"
         ),
         {
             "id": str(uuid7()),

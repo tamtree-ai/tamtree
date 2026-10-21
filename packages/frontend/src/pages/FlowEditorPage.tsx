@@ -72,6 +72,7 @@ import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { TestWithMenu } from '../editor/TestWithMenu';
+import { selectionFrom } from '../editor/use-test-with';
 import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
@@ -95,6 +96,7 @@ import {
   listRuns,
   publishFlow,
   startTestRun,
+  type TestRunOptions,
   updateFlow,
   waitingDigestItems,
   type StudioFlow,
@@ -690,7 +692,9 @@ export function FlowEditorPage() {
   });
 
   const run = useMutation({
-    mutationFn: async (startNodeId?: string) => {
+    mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
+      const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
+      const runOptions = typeof target === 'object' ? target.options : undefined;
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -705,7 +709,14 @@ export function FlowEditorPage() {
          the CLI, the webhook ingress and the poller already use — so a test run
          and a real one reach the first step by one path. */
       const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
-      const started = await startTestRun(id, startNodeId, testRunInput(fixture?.items));
+      // A test case brings its own trigger items (4.1); the draft's fixture
+      // is the input only when no case is the Test with source.
+      const started = await startTestRun(
+        id,
+        startNodeId,
+        runOptions?.caseId ? undefined : testRunInput(fixture?.items),
+        runOptions,
+      );
       return { started, definitionAtRun };
     },
     onSuccess: ({ started, definitionAtRun }) => {
@@ -1334,6 +1345,27 @@ export function FlowEditorPage() {
           // a crew editor still has no route to `startTestRun` at all — not
           // from a control and not from a keystroke.
           onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
+          /* Step Workbench 4.2: Test step sends the draft as edited; Continue
+             from here is a real run of the step and everything after it, on
+             the Test with source, dry-run unless sent for real (D8, D11). */
+          getDefinition={() => draft.current ?? flowQuery.data?.definition}
+          onContinueFrom={
+            affordance.kind === 'test_run'
+              ? (nodeId, mode) => {
+                  const selection = selectionFrom(new URLSearchParams(window.location.search));
+                  run.mutate({
+                    startNodeId: nodeId,
+                    options: {
+                      scope: 'from',
+                      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+                      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+                      dryRun: mode !== 'live',
+                      live: mode === 'live' ? [nodeId] : [],
+                    },
+                  });
+                }
+              : undefined
+          }
           /* C8: the way out of the inspector's "another run is in progress"
              banner. Cancel first and start only once the run is actually
              terminal — firing both together would race the worker, and the

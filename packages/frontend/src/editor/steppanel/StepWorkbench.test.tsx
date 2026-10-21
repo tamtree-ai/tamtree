@@ -1,0 +1,154 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { StepTestResult } from '../../lib/flows';
+
+const testStep = vi.fn();
+const getRunPlan = vi.fn();
+
+vi.mock('../../lib/flows', async (importActual) => ({
+  ...(await importActual<typeof import('../../lib/flows')>()),
+  testStep: (...args: unknown[]) => testStep(...args),
+  getRunPlan: (...args: unknown[]) => getRunPlan(...args),
+}));
+
+const { StepWorkbench } = await import('./StepWorkbench');
+const { clearAttempts } = await import('./attempts');
+const { planSummary } = await import('./WorkbenchHeader');
+
+function result(overrides: Partial<StepTestResult> = {}): StepTestResult {
+  return {
+    node_id: 'send',
+    status: 'succeeded',
+    ports: { main: [{ json: { status: 'dry_run' } }] },
+    logs: null,
+    sent: { kind: 'email', to: 'ada@acme.io', dry_run: true },
+    dry_run: true,
+    duration_ms: 412,
+    tokens_in: 0,
+    tokens_out: 0,
+    cost_usd: null,
+    error: null,
+    error_field: null,
+    pinned: false,
+    upstream: [],
+    plan: [],
+    ...overrides,
+  };
+}
+
+function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+        <StepWorkbench
+          nodeId="send"
+          upstreamSteps={[]}
+          isFirstStep
+          flowId="f1"
+          stepName="send"
+          params={{ to: '{{ $json.email }}' }}
+          hasDownstream
+          sideEffecting
+          getDefinition={() => ({ nodes: [] })}
+          onContinue={vi.fn()}
+          {...props}
+        >
+          <div>settings</div>
+        </StepWorkbench>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('StepWorkbench (3.3-4.4)', () => {
+  beforeEach(() => {
+    clearAttempts();
+    localStorage.clear();
+    sessionStorage.clear();
+    testStep.mockReset();
+    getRunPlan.mockReset();
+    getRunPlan.mockResolvedValue({ plan: [] });
+  });
+  afterEach(() => clearAttempts());
+
+  it('Test step runs on the Test with case, as a dry run, and keeps the attempt', async () => {
+    testStep.mockResolvedValue(result());
+    renderBench();
+
+    fireEvent.click(screen.getByTestId('test-step'));
+
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 1'));
+    expect(testStep).toHaveBeenCalledWith('f1', 'send', {
+      mode: 'dry_run',
+      definition: { nodes: [] },
+      source: { case_id: 'c1' },
+    });
+    const output = screen.getByRole('region', { name: 'Output' });
+    expect(within(output).getByTestId('output-status')).toHaveTextContent('Dry run');
+    fireEvent.click(within(output).getByRole('tab', { name: 'sent' }));
+    expect(within(output).getByTestId('output-sent')).toHaveTextContent('ada@acme.io');
+  });
+
+  it('steps back through attempts, newest first', async () => {
+    testStep.mockResolvedValueOnce(result({ duration_ms: 1 }));
+    testStep.mockResolvedValueOnce(result({ duration_ms: 2 }));
+    renderBench();
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => screen.getByTestId('attempt-nav'));
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Older attempt' }));
+    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 2');
+  });
+
+  it('asks once before sending for real, naming the step', async () => {
+    testStep.mockResolvedValue(result({ dry_run: false, sent: { kind: 'email' } }));
+    renderBench();
+    // Radix opens its menu on pointer-down (a click alone does nothing in jsdom).
+    fireEvent.pointerDown(screen.getByTestId('test-mode'), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /send for real/i }));
+    fireEvent.click(screen.getByTestId('test-step'));
+    expect(await screen.findByText('Send for real from "send"?')).toBeInTheDocument();
+    expect(testStep).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
+    await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
+    expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'live' });
+  });
+
+  it('hides Continue from here when nothing is downstream', () => {
+    renderBench({ hasDownstream: false });
+    expect(screen.queryByTestId('continue-from-here')).not.toBeInTheDocument();
+  });
+
+  it('collapses a pane to a spine and keeps at least one open', () => {
+    renderBench();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Output' }));
+    expect(screen.getByTestId('workbench-spine-input')).toBeInTheDocument();
+    expect(screen.getByTestId('workbench-spine-output')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
+  });
+});
+
+describe('planSummary', () => {
+  it('names every step that matters and how it runs', () => {
+    expect(
+      planSummary([
+        { node_id: 'a', node_type: 't', name: 'Fetch', how: 'recorded', from_run_id: 'run-000418', side_effecting: false, mode: null },
+        { node_id: 'b', node_type: 't', name: 'Draft', how: 'pinned', from_run_id: null, side_effecting: false, mode: null },
+        { node_id: 'c', node_type: 't', name: 'Send', how: 'run', from_run_id: null, side_effecting: true, mode: 'dry_run' },
+        { node_id: 'd', node_type: 't', name: 'Charge', how: 'run', from_run_id: null, side_effecting: true, mode: 'blocked' },
+        { node_id: 'e', node_type: 't', name: 'Log', how: 'skipped', from_run_id: null, side_effecting: false, mode: null },
+      ]),
+    ).toEqual([
+      'Fetch: from run #000418',
+      "Draft: pinned, won't run",
+      'Send: runs as a dry run',
+      "Charge: can't dry-run, will be refused",
+    ]);
+  });
+});

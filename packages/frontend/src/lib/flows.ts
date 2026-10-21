@@ -606,10 +606,16 @@ export const startTestRun = (
   flowId: string,
   startNodeId?: string,
   input?: Record<string, unknown>,
+  options: TestRunOptions = {},
 ) => {
   const body = {
     ...(startNodeId ? { start_node_id: startNodeId } : {}),
     ...(input ? { input } : {}),
+    ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.sourceRunId ? { source_run_id: options.sourceRunId } : {}),
+    ...(options.caseId ? { case_id: options.caseId } : {}),
+    ...(options.dryRun ? { dry_run: true } : {}),
+    ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
   };
   return api<StudioRun>(`/api/flows/${flowId}/test-run`, {
     method: 'POST',
@@ -788,6 +794,77 @@ export const previewExpressions = (
   },
 ) =>
   api<PreviewResult>(`/api/flows/${flowId}/nodes/${nodeId}/preview`, {
+    method: 'POST',
+    body,
+  });
+
+/** Step Workbench 1.2-1.6: what a scoped run or a Test step covers. */
+export interface TestRunOptions {
+  scope?: 'flow' | 'step' | 'from';
+  sourceRunId?: string;
+  caseId?: string;
+  dryRun?: boolean;
+  live?: string[];
+}
+
+/** One step of a run plan (server `PlanStepOut`). */
+export interface PlanStep {
+  node_id: string;
+  node_type: string;
+  name: string;
+  how: 'run' | 'pinned' | 'mocked' | 'recorded' | 'skipped';
+  from_run_id: string | null;
+  side_effecting: boolean;
+  mode: 'live' | 'dry_run' | 'blocked' | null;
+}
+
+export const getRunPlan = (flowId: string, startNodeId: string, options: TestRunOptions = {}) =>
+  api<{ plan: PlanStep[] }>(`/api/flows/${flowId}/run-plan`, {
+    method: 'POST',
+    body: {
+      start_node_id: startNodeId,
+      ...(options.scope ? { scope: options.scope } : {}),
+      ...(options.sourceRunId ? { source_run_id: options.sourceRunId } : {}),
+      ...(options.caseId ? { case_id: options.caseId } : {}),
+      ...(options.dryRun ? { dry_run: true } : {}),
+      ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
+    },
+  });
+
+export type TestStepMode = 'dry_run' | 'live' | 'pinned';
+
+/** The ephemeral Test step's answer (server `StepTestOut`): not a run. */
+export interface StepTestResult {
+  node_id: string;
+  status: 'succeeded' | 'failed' | 'needs_run';
+  ports: Record<string, Array<{ json: Record<string, unknown> }>>;
+  logs: string[] | null;
+  sent: Record<string, unknown> | null;
+  dry_run: boolean;
+  duration_ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number | null;
+  error: string | null;
+  error_field: string | null;
+  pinned: boolean;
+  upstream: Array<{ node_id: string; status: string; duration_ms: number; error: string | null; dry_run: boolean }>;
+  plan: PlanStep[];
+}
+
+export const testStep = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    definition?: unknown;
+    source?: { run_id?: string; case_id?: string };
+    inputs?: Record<string, Array<Record<string, unknown>>>;
+    mode?: TestStepMode;
+    item?: number;
+    live?: string[];
+  },
+) =>
+  api<StepTestResult>(`/api/flows/${flowId}/nodes/${nodeId}/test-step`, {
     method: 'POST',
     body,
   });

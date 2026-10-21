@@ -240,6 +240,7 @@ import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
+import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
@@ -256,6 +257,7 @@ import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
 import { stepOrder } from './steppanel/step-order';
 import { upstreamIds } from './upstream-steps';
+import { isSideEffecting } from './types';
 import type {
   FlowDefinition,
   NodeManifest,
@@ -510,6 +512,10 @@ export interface EditorChatDockProps {
 }
 
 export interface EditorSidePanelProps {
+  /** Step Workbench 4.2: the draft as edited, for Test step. */
+  getDefinition?: () => unknown;
+  /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
+  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
    *  the code and the run, but what it covers is the whole editor, and an
@@ -1163,6 +1169,8 @@ export function EditorSidePanel({
   onMemberPanelOpenChange,
   onInspectorWidthChange,
   onInsertDockOpenChange,
+  getDefinition,
+  onContinueFrom,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1449,6 +1457,21 @@ export function EditorSidePanel({
                   upstreamSteps={upstreamSteps}
                   pinnedData={pinnedData}
                   isFirstStep={upstreamSteps.length === 0}
+                  flowId={flowId && !showCrewChat && !composerBusy ? flowId : undefined}
+                  stepName={selectedId}
+                  params={selected?.data.instance?.params}
+                  hasDownstream={(downstreamCount ?? 0) > 0}
+                  sideEffecting={
+                    selected?.data.manifest
+                      ? isSideEffecting(selected.data.manifest, selected.data.instance?.params ?? {})
+                      : false
+                  }
+                  getDefinition={getDefinition}
+                  onContinue={
+                    onContinueFrom && !belongsToFlow
+                      ? (mode) => onContinueFrom(selectedId, mode)
+                      : undefined
+                  }
                 >
                   {inspector}
                 </StepWorkbench>
@@ -1528,6 +1551,10 @@ export interface FlowCanvasProps {
    *  to the step panel's undeclared-write notice. */
   onDeclareVariable?: (spec: VariableSpec) => void;
   /** Partial execution (P3.4): start a test run from the given step. */
+  /** Step Workbench 4.2: the draft as edited, for Test step. */
+  getDefinition?: () => unknown;
+  /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
+  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -1585,6 +1612,8 @@ function FlowCanvasInner({
   onEditVariables,
   onDeclareVariable,
   onRunFrom,
+  getDefinition,
+  onContinueFrom,
   runPending,
   onStopAndRun,
   onTestRun,
@@ -6946,6 +6975,8 @@ function FlowCanvasInner({
         onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
+        getDefinition={getDefinition}
+        onContinueFrom={selectedChild ? undefined : onContinueFrom}
         otherRunningStep={otherRunningStep}
         onStopAndRun={
           onStopAndRun && panelId ? () => onStopAndRun(panelId) : undefined

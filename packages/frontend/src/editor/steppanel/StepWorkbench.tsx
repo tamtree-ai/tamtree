@@ -13,16 +13,19 @@
  *   the step sent, or in a dry run would have sent) and Logs, with status,
  *   items, duration and cost.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
-import { getNodeOutput, getRunSteps } from '../../lib/flows';
+import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../lib/flows';
 import { cn } from '../../lib/utils';
 import type { PinnedData, PinnedItem } from '../types';
 import type { UpstreamRef } from '../upstream-ref';
+import { useTestWith } from '../use-test-with';
+import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
+import { WorkbenchHeader } from './WorkbenchHeader';
 import {
   type PaneId,
   type PaneLayout,
@@ -45,6 +48,17 @@ export interface StepWorkbenchProps {
   children: ReactNode;
   /** A first step has no input; the pane says so rather than looking broken. */
   isFirstStep?: boolean;
+  /** 4.2: the run controls. Absent (tests, read-only) draws no header. */
+  flowId?: string;
+  stepName?: string;
+  /** The step's params now, for the attempt's config snapshot. */
+  params?: Record<string, unknown>;
+  hasDownstream?: boolean;
+  sideEffecting?: boolean;
+  /** The draft as edited, unsaved changes included. */
+  getDefinition?: () => unknown;
+  /** Continue from here: a real `scope=from` run, started by the editor. */
+  onContinue?: (mode: TestStepMode) => void;
 }
 
 export function StepWorkbench({
@@ -54,6 +68,13 @@ export function StepWorkbench({
   pinnedData,
   children,
   isFirstStep,
+  flowId,
+  stepName,
+  params,
+  hasDownstream = false,
+  sideEffecting = false,
+  getDefinition,
+  onContinue,
 }: StepWorkbenchProps) {
   const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
   const toggle = useCallback((pane: PaneId) => {
@@ -76,7 +97,46 @@ export function StepWorkbench({
   }, [toggle]);
 
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
-  const output = useStepOutput(runId, nodeId);
+  const runOutput = useStepOutput(runId, nodeId);
+  const { selection } = useTestWith();
+  const attempts = useAttempts(flowId, nodeId);
+  const [attemptIndex, setAttemptIndex] = useState(0);
+  const [testError, setTestError] = useState<string | null>(null);
+  // A new attempt is the one to look at.
+  useEffect(() => setAttemptIndex(0), [attempts.length]);
+  const shown = attempts[attemptIndex];
+  const output = shown ? attemptOutput(shown, attemptIndex, attempts.length) : runOutput;
+
+  const test = useMutation({
+    mutationFn: (mode: TestStepMode) =>
+      testStep(flowId!, nodeId, {
+        mode,
+        definition: getDefinition?.() ?? undefined,
+        source:
+          selection.kind === 'case'
+            ? { case_id: selection.caseId }
+            : selection.kind === 'run'
+              ? { run_id: selection.runId }
+              : undefined,
+      }),
+    onSuccess: (result, mode) => {
+      setTestError(null);
+      recordAttempt(flowId!, nodeId, {
+        mode,
+        config: { ...(params ?? {}) },
+        source:
+          selection.kind === 'case'
+            ? `case ${selection.caseId}`
+            : selection.kind === 'run'
+              ? `run #${selection.runId.slice(-6)}`
+              : 'pins',
+        result,
+      });
+      setLayout((current) => (current.output ? current : { ...current, output: true }));
+    },
+    onError: (error: unknown) =>
+      setTestError(error instanceof Error ? error.message : 'The test could not start'),
+  });
 
   const summaries: Record<PaneId, string> = {
     input: isFirstStep
@@ -88,8 +148,34 @@ export function StepWorkbench({
     output: output.summary,
   };
 
+  const header =
+    flowId !== undefined ? (
+      <div className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
+        <p className="truncate text-sm font-[750] text-ink-1">{stepName ?? nodeId}</p>
+        <WorkbenchHeader
+          flowId={flowId}
+          nodeId={nodeId}
+          stepName={stepName ?? nodeId}
+          selection={selection}
+          hasDownstream={hasDownstream}
+          hasPin={Boolean(pinnedData?.[nodeId]?.length)}
+          sideEffecting={sideEffecting}
+          testing={test.isPending}
+          onTestStep={(mode) => test.mutate(mode)}
+          onContinue={onContinue}
+        />
+      </div>
+    ) : null;
+
   return (
-    <div className="flex h-full min-h-0 w-full gap-2" data-testid="step-workbench">
+    <div className="flex h-full min-h-0 w-full flex-col">
+    {header}
+    {testError && (
+      <p className="pointer-events-auto mb-2 rounded bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
+        {testError}
+      </p>
+    )}
+    <div className="flex min-h-0 w-full flex-1 gap-2" data-testid="step-workbench">
       {(['input', 'settings', 'output'] as const).map((pane) => (
         <Pane
           key={pane}
@@ -110,12 +196,51 @@ export function StepWorkbench({
           ) : pane === 'settings' ? (
             children
           ) : (
-            <OutputPane state={output} hasRun={Boolean(runId)} />
+            <OutputPane
+              state={output}
+              hasRun={Boolean(runId) || Boolean(shown)}
+              attempt={
+                shown
+                  ? {
+                      index: attemptIndex,
+                      total: attempts.length,
+                      onOlder: () => setAttemptIndex(Math.min(attemptIndex + 1, attempts.length - 1)),
+                      onNewer: () => setAttemptIndex(Math.max(attemptIndex - 1, 0)),
+                    }
+                  : null
+              }
+            />
           )}
         </Pane>
       ))}
     </div>
+    </div>
   );
+}
+
+/** An attempt as the Output pane reads it (4.2/4.4). */
+function attemptOutput(attempt: Attempt, index: number, total: number): OutputState {
+  const { result } = attempt;
+  const count = Object.values(result.ports).reduce((sum, items) => sum + items.length, 0);
+  return {
+    loading: false,
+    ports: result.ports,
+    sent: result.sent,
+    logs: result.logs,
+    status: result.status,
+    durationMs: result.duration_ms,
+    costUsd: result.cost_usd,
+    error: result.error,
+    summary: [
+      `attempt ${total - index}`,
+      result.status === 'succeeded' ? '✓' : result.status === 'failed' ? '✗' : 'needs a run',
+      result.dry_run ? 'dry run' : null,
+      `${count} item${count === 1 ? '' : 's'}`,
+      `${result.duration_ms} ms`,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  };
 }
 
 function Pane({
@@ -322,6 +447,7 @@ interface OutputState {
   status: string | null;
   durationMs: number | null;
   costUsd: number | null;
+  error?: string | null;
   summary: string;
 }
 
@@ -360,7 +486,22 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
 
 const OUTPUT_TABS = ['output', 'sent', 'logs'] as const;
 
-function OutputPane({ state, hasRun }: { state: OutputState; hasRun: boolean }) {
+interface AttemptNav {
+  index: number;
+  total: number;
+  onOlder: () => void;
+  onNewer: () => void;
+}
+
+function OutputPane({
+  state,
+  hasRun,
+  attempt,
+}: {
+  state: OutputState;
+  hasRun: boolean;
+  attempt: AttemptNav | null;
+}) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
     return (
@@ -375,9 +516,41 @@ function OutputPane({ state, hasRun }: { state: OutputState; hasRun: boolean }) 
   return (
     <div className="flex flex-col gap-2 text-sm">
       <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
+      {attempt && (
+        <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
+          <button
+            type="button"
+            aria-label="Older attempt"
+            disabled={attempt.index >= attempt.total - 1}
+            onClick={attempt.onOlder}
+            className="rounded px-1 disabled:opacity-40"
+          >
+            ◂
+          </button>
+          attempt {attempt.total - attempt.index} of {attempt.total}
+          <button
+            type="button"
+            aria-label="Newer attempt"
+            disabled={attempt.index === 0}
+            onClick={attempt.onNewer}
+            className="rounded px-1 disabled:opacity-40"
+          >
+            ▸
+          </button>
+        </p>
+      )}
+      {state.error && (
+        <p className="rounded bg-danger-soft px-2 py-1 text-xs text-danger-ink">{state.error}</p>
+      )}
       <p className="text-xs text-ink-3" data-testid="output-status">
         {[
-          state.status === 'succeeded' ? '✓ Succeeded' : state.status === 'failed' ? '✗ Failed' : state.status,
+          state.status === 'succeeded'
+            ? '✓ Succeeded'
+            : state.status === 'failed'
+              ? '✗ Failed'
+              : state.status === 'needs_run'
+                ? 'Needs a real run'
+                : state.status,
           dryRun ? 'Dry run' : null,
           state.durationMs != null ? `${state.durationMs} ms` : null,
           state.costUsd != null ? `$${state.costUsd.toFixed(4)}` : null,

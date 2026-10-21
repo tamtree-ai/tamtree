@@ -219,7 +219,7 @@ export interface RunNode {
    * whole thing.
    */
   logs?: string[];
-  /** SDK 2.7.0: what the step found about its input. Absent is never reported. */
+  /** SDK 2.8.0: what the step found about its input. Absent is never reported. */
   findings?: StepFinding[];
   children?: RunNode[];
 }

@@ -1230,7 +1230,7 @@ function StepOutputLines({
     return <p className="text-sm text-ink-3">This step ran and printed nothing.</p>;
   }
 
-  /* Findings read as rows above the rest: the step's own (SDK 2.7.0), or else
+  /* Findings read as rows above the rest: the step's own (SDK 2.8.0), or else
      lines a function wrote as JSON findings. In the run that prompted this, the
      error was the second of four raw JSON strings. */
   const { plain } = logFindings(captured.lines);

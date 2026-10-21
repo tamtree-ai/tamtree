@@ -484,7 +484,7 @@ class StepOut(BaseModel):
     # within the store's cap, so a step that printed more than that begins with
     # a truncation marker rather than silently missing its start.
     logs: list[str] | None = None
-    # 2.7.0 (function-error-reporting B2): what the step found about its input,
+    # 2.8.0 (function-error-reporting B2): what the step found about its input,
     # as `{level, message, check?, path?, at?}` objects, errors first. A Cloud
     # Function's reply carries them, on success as well as failure. Same
     # three-way reading as `logs`; capped at 100, with a closing `info` finding

@@ -576,7 +576,7 @@ export function logFindings(lines: readonly string[]): { findings: LogFinding[];
 /**
  * A step's findings, from wherever it has them.
  *
- * SDK 2.7.0 (B2) stores them on the step, and those win: they are the
+ * SDK 2.8.0 (B2) stores them on the step, and those win: they are the
  * function's own statement, already sorted errors first. A step without them
  * (a run from before, or a function that still writes JSON log lines) falls
  * back to parsing its logs, so A4's reading keeps working.
@@ -652,7 +652,7 @@ export function valueAtPath(
 
 /**
  * Whether the step's own failure said a retry won't help: a Cloud Function
- * whose reply set `retryable: false` (SDK 2.7.0, A3). The engine has already
+ * whose reply set `retryable: false` (SDK 2.8.0, A3). The engine has already
  * stopped retrying it. This is for the sentence that tells the reader why.
  */
 export function retryWontHelp(node: RunNode): boolean {

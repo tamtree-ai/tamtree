@@ -3,7 +3,7 @@
 A Cloud Function that rejects its input explains why in findings: one each for
 "june's face leaves the safe area at frame 940", "the subtitle covers her
 face". Until now the only place they could go was `logs`, as JSON inside
-strings, which the run view had to parse back out. Plugin SDK 2.7.0 gives the
+strings, which the run view had to parse back out. Plugin SDK 2.8.0 gives the
 envelope reply a `findings` list, and `ExecutionContext.report_findings` puts
 them here.
 
@@ -33,7 +33,7 @@ engine's write to `run_steps` is a whole-table grant.
 from alembic import op
 
 revision = "1792000000"
-down_revision = "1791100000"
+down_revision = "1791200000"
 branch_labels = None
 depends_on = None
 

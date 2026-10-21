@@ -140,7 +140,7 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   now fails its step on the first attempt instead of using the step's retry
   budget. A function that leaves `retryable` unset is retried as before. A
   step's Logs view also shows JSON log lines with `level` and `message` as
-  findings rows, errors first. Plugin SDK 2.7.0: `StepExecutionError` takes
+  findings rows, errors first. Plugin SDK 2.8.0: `StepExecutionError` takes
   keyword-only `retryable` and `code`, and the engine reads `retryable=False`
   as non-retryable. A step whose failure is routed on (`continue` or
   `error_output`) puts the findings it reported on the error item, beside
@@ -151,7 +151,22 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   `{"v": 1, "describe": true}` and fills `input_schema` and `output_schema`
   from the answer (`POST /api/functions/describe`). Running the step from the
   editor fills an empty one. The returned shape is what later steps offer.
-  `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
+  `CONTRACTS_VERSION` 2.7.0 → 2.8.0.
+- **Move a tested workflow to production, and update it there.** *Export…*
+  (editor menu, or a Workflows row) now downloads the **published** version by
+  default — or the draft, or any earlier version — and can bring the
+  evaluation suites that gate it. **Workflows → Import workflow** recognises a
+  workflow it imported before and adds a new draft to it instead of a copy, so
+  its triggers, webhook URL and run history stay; agents, skills, personas,
+  policies and knowledge base settings from that import get a new version.
+  The credentials and models chosen last time are filled in, files a *Load
+  Asset* step reads travel with the workflow, Code step packages resolve
+  without a re-save, and the import ends on a checklist with **Publish** one
+  click away. An App step's App is required, not carried. CLI: `tamtree
+  template package --version/--include-evals`, `tamtree template install
+  --update`. Plugin SDK `CONTRACTS_VERSION` 2.6.0 → 2.7.0 (additive:
+  `metadata.source`, `EvalSuite` and `Asset` kinds, `requires.apps`).
+  Migration `1791200000`.
 
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and

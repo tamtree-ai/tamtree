@@ -327,7 +327,7 @@ async def test_step_logs_survive_the_terminal_write(
             )
         ).one()
     assert row.logs == ["fetched 3", "done"]
-    # 2.7.0 (B2): findings coalesce the same way.
+    # 2.8.0 (B2): findings coalesce the same way.
     assert row.findings == [{"level": "warning", "message": "slow"}]
 
 

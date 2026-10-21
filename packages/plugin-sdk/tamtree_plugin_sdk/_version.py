@@ -670,7 +670,18 @@ from typing import Final
 # from the store directly, never supported, finds nothing there until a read.
 # No field changed meaning, so `^2.0` pins load unchanged.
 #
-# 2.7.0 (function-error-reporting, A3): additive. `StepExecutionError` takes
+# 2.7.0 (workflow-promote, W1.2/W3.1/W4.1/W4.3; D3): additive, the 1.6.0
+# precedent for a portable-format change. `TemplateMeta` gains an optional
+# `source` (`TemplateSource`: instance, flow id, version, content sha) stamped
+# by flow export, so a re-import can update the flow it created. `ResourceKind`
+# gains `EvalSuite` (`EvalSuiteSpec`: gate suites + cases, opt-in at export)
+# and `Asset` (`AssetSpec`: a Load Asset file carried as a binary member), and
+# `TemplateRequires` gains `apps` (`AppRequirement`: an App step's slug and
+# pinned versions, required rather than carried). Every field is optional with
+# a default, so every package written before parses unchanged; no Protocol
+# changed, so `^2.0` pins load unchanged.
+#
+# 2.8.0 (function-error-reporting, A3): additive. `StepExecutionError` takes
 # keyword-only `retryable` (default `True`) and `code` (default `None`). A node
 # that raises it with `retryable=False` fails its step on the first attempt
 # rather than spending the retry budget; the run error is still
@@ -687,4 +698,4 @@ from typing import Final
 # `EnvelopeResponse.checked`, the function's confirmation that it honoured it.
 # C3: `EnvelopeDescribeRequest` (`{"v": 1, "describe": true}`) and
 # `EnvelopeDescription` (`input_schema`, `output_schema`), both new names.
-CONTRACTS_VERSION: Final = "2.7.0"
+CONTRACTS_VERSION: Final = "2.8.0"

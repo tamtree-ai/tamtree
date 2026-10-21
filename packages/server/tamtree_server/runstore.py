@@ -371,7 +371,7 @@ class PostgresRunStore:
                 # authored code, so the COALESCE below leaves the column alone
                 # rather than recording a false "it printed nothing".
                 "logs": (_as_json(record.logs) if record.logs is not None else None),
-                # 2.7.0 (B2): what the step found. Same rule as `logs`.
+                # 2.8.0 (B2): what the step found. Same rule as `logs`.
                 "findings": (_as_json(record.findings) if record.findings is not None else None),
                 # Insert-only, like `node_type`: the write that creates the row
                 # knows whether the step executed or replayed pinned data.

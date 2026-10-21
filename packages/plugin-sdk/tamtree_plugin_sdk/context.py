@@ -119,7 +119,7 @@ class ExecutionContext(Protocol):
 
     def report_logs(self, lines: list[str]) -> None: ...
 
-    # 2.7.0 (function-error-reporting, B2): what the step found about its
+    # 2.8.0 (function-error-reporting, B2): what the step found about its
     # input, as data — `EnvelopeFinding`-shaped dicts (`level`, `message`,
     # optional `check`, `path`, `at`). A Cloud Function's reply carries them;
     # this puts them on the step row, on success and on failure, where the run
@@ -342,13 +342,13 @@ class StepExecutionError(RuntimeError):
     Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
     the tests written against them) keep working unchanged.
 
-    `retryable=False` (2.7.0) is for a failure the node knows will repeat: a
+    `retryable=False` (2.8.0) is for a failure the node knows will repeat: a
     Cloud Function that rejected its input and said a retry won't help. The
     step then fails on the first attempt instead of spending its retry budget
     on the same answer. It is still a `workflow.step_failed` with the same
     banner, because blame and retryability are separate questions. `code` is
     the other side's own code for the failure (`"check-failed"`), kept as data
-    for whoever reads the exception. Both default to the pre-2.7.0 behaviour.
+    for whoever reads the exception. Both default to the pre-2.8.0 behaviour.
     """
 
     def __init__(self, message: str, *, retryable: bool = True, code: str | None = None) -> None:

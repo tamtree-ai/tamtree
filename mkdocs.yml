@@ -170,6 +170,7 @@ nav:
           - Call a URL with HTTP Request: user-guide/workflows/http-request.md
           - Workflows that work together: user-guide/workflows/workflows-together.md
           - Collect items and act on them once: user-guide/workflows/digest.md
+          - Move a workflow to production: user-guide/workflows/move-to-production.md
       - Starting a workflow:
           - user-guide/starting/index.md
           - Triggers: user-guide/starting/triggers.md

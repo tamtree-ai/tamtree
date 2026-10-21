@@ -66,17 +66,20 @@ export interface TemplateCollision {
   reuse_blocked_reason?: string | null;
   delta?: TemplateAgentDelta | null;
   suggested_name: string;
+  /** workflow-promote W2.1: promote mode offers to write the package's version
+   *  onto this resource (a new draft for a workflow). It is then the default. */
+  update?: boolean;
 }
 
 /** A13: the wizard's answer for one collision. An *absent* key means
  *  rename-with-`_duplicate_name`, so sending the full map is equivalent to
  *  sending only the touched entries. */
 export interface TemplateDisposition {
-  /** `rename` | `reuse`. */
+  /** `rename` | `reuse` | `update` (promote mode only). */
   action: string;
   /** For `rename`. */
   name?: string | null;
-  /** For `reuse` — the existing resource's id. */
+  /** For `reuse` and `update` — the existing resource's id. */
   target_id?: string | null;
   /** `07 §2.3`: mutates a resource the user owns, so never a default. */
   apply_delta?: boolean;
@@ -99,6 +102,34 @@ export interface TemplateInspection {
   /** A12: absent or empty in the common case, which is what keeps the
    *  two-click install two clicks. */
   collisions?: TemplateCollision[];
+  /** workflow-promote W1.2: where an exported workflow came from. */
+  source?: TemplatePackageSource | null;
+  /** W2.4: what the last import of this workflow here was connected to —
+   *  only targets that still exist, so it is safe to pre-fill. */
+  previous_bindings?: { credentials: Record<string, string>; models: Record<string, string> };
+  /** W4.3: Apps the workflow's App steps run; `present` is false when this
+   *  workspace lacks one at a pinned version, which install refuses. */
+  apps?: { slug: string; versions: number[]; present: boolean }[];
+}
+
+/** `metadata.source`, stamped by Export. `version` is null for a draft. */
+export interface TemplatePackageSource {
+  instance: string | null;
+  flow_id: string;
+  version: number | null;
+  content_sha: string;
+}
+
+/** Plain import, or re-deploying a workflow (update the one already here). */
+export type ImportMode = 'install' | 'promote';
+
+/** W5.3: one line of the post-import checklist. */
+export interface ImportChecklistItem {
+  kind: string;
+  title: string;
+  detail: string;
+  done: boolean;
+  flow_id?: string | null;
 }
 
 /** Exactly one of these source fields identifies the package. `workspace` is
@@ -122,6 +153,11 @@ export interface TemplateImportResult {
   personas: Record<string, string>;
   knowledge_bases: Record<string, string>;
   policies: Record<string, string>;
+  /** `"{kind}:{slug}"` for what got a new draft or version instead of a copy. */
+  updated?: string[];
+  eval_suites?: Record<string, string>;
+  assets?: Record<string, string>;
+  checklist?: ImportChecklistItem[];
 }
 
 /** A3: one row per `POST /api/templates/import` call. */
@@ -327,8 +363,11 @@ export interface TemplateOrigin {
 export const getOrigin = (kind: string, resourceId: string) =>
   api<TemplateOrigin>(`/api/templates/origin/${kind}/${resourceId}`);
 
-export const inspectTemplate = (source: TemplateSource) =>
-  api<TemplateInspection>('/api/templates/inspect', { method: 'POST', body: source });
+export const inspectTemplate = (source: TemplateSource, mode: ImportMode = 'install') =>
+  api<TemplateInspection>('/api/templates/inspect', {
+    method: 'POST',
+    body: { ...source, ...(mode === 'promote' ? { mode } : {}) },
+  });
 
 export const importTemplate = (
   source: TemplateSource,
@@ -341,6 +380,9 @@ export const importTemplate = (
    *  from the body when empty, so the no-collision path sends exactly what it
    *  sent before. */
   dispositions: Record<string, TemplateDisposition> = {},
+  /** workflow-promote: `promote` updates the workflow an earlier import
+   *  created instead of adding a copy. Omitted when `install`. */
+  mode: ImportMode = 'install',
 ) =>
   api<TemplateImportResult>('/api/templates/import', {
     method: 'POST',
@@ -349,6 +391,7 @@ export const importTemplate = (
       ...mappings,
       acknowledged_grants: acknowledgedGrants,
       ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+      ...(mode === 'promote' ? { mode } : {}),
     },
   });
 
@@ -422,7 +465,33 @@ export const unpublishTemplate = (templateId: string) =>
   api<PublishedTemplate>(`/api/templates/workspace/${templateId}`, { method: 'DELETE' });
 
 /** The export download URL for a flow (same-origin; cookies ride along). */
-export const flowExportUrl = (flowId: string) => `/api/flows/${flowId}/export`;
+/** workflow-promote W1.1: `published` (the default) exports what is live and
+ *  tested; `draft` the current draft; a number that exact version. */
+export type ExportVersion = 'published' | 'draft' | number;
+
+export interface FlowExportOptions {
+  version?: ExportVersion;
+  /** W3.1: carry the gate evaluation suites and their cases (D4: opt-in). */
+  includeEvals?: boolean;
+}
+
+export const flowExportUrl = (flowId: string, options: FlowExportOptions = {}) => {
+  const params = new URLSearchParams();
+  if (options.version !== undefined && options.version !== 'published') {
+    params.set('version', String(options.version));
+  }
+  if (options.includeEvals) params.set('include_evals', 'true');
+  const query = params.toString();
+  return `/api/flows/${flowId}/export${query ? `?${query}` : ''}`;
+};
+
+/** What an export actually did — the version it took and anything the person
+ *  downloading should know (an unpublished flow went as its draft). */
+export interface FlowExportOutcome {
+  /** A version number, or `draft`. */
+  version: string;
+  warnings: string[];
+}
 
 /**
  * Download a flow's template package as a browser file save. The response is
@@ -430,8 +499,11 @@ export const flowExportUrl = (flowId: string) => `/api/flows/${flowId}/export`;
  * still arrive as §11.1 error envelopes (422 `secret_material_found` when the
  * closure carries secret-looking text) and throw the same typed `ApiError`.
  */
-export async function downloadFlowExport(flowId: string): Promise<void> {
-  const response = await fetch(flowExportUrl(flowId), { credentials: 'same-origin' });
+export async function downloadFlowExport(
+  flowId: string,
+  options: FlowExportOptions = {},
+): Promise<FlowExportOutcome> {
+  const response = await fetch(flowExportUrl(flowId, options), { credentials: 'same-origin' });
   if (!response.ok) {
     let body: ApiErrorBody = { code: 'internal', message: response.statusText };
     try {
@@ -444,6 +516,17 @@ export async function downloadFlowExport(flowId: string): Promise<void> {
   }
   const disposition = response.headers.get('Content-Disposition') ?? '';
   const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'template.zip';
+  let warnings: string[] = [];
+  try {
+    const raw = response.headers.get('X-Tamtree-Export-Warnings');
+    if (raw) warnings = JSON.parse(decodeURIComponent(raw)) as string[];
+  } catch {
+    // a malformed header is not worth failing a download that succeeded
+  }
+  const outcome: FlowExportOutcome = {
+    version: response.headers.get('X-Tamtree-Export-Version') ?? 'draft',
+    warnings,
+  };
   const url = URL.createObjectURL(await response.blob());
   try {
     const anchor = document.createElement('a');
@@ -453,6 +536,7 @@ export async function downloadFlowExport(flowId: string): Promise<void> {
   } finally {
     URL.revokeObjectURL(url);
   }
+  return outcome;
 }
 
 /** Read a picked file into the base64 the import endpoints expect. */

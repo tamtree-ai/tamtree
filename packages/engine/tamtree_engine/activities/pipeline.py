@@ -688,7 +688,7 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     if not callable(reporter):
         bag = {"code": type(error).__name__, "message": str(error)}
         if isinstance(error, StepExecutionError):
-            # 2.7.0: the other side's own code, and its word that a retry won't
+            # 2.8.0: the other side's own code, and its word that a retry won't
             # help, kept as fields so the run page need not parse the sentence.
             if error.code:
                 bag["reported_code"] = error.code
@@ -718,7 +718,7 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
 
     The third is the only one that stays **retryable** — see the
     `non_retryable=` computation at the boundary, which is widened to it only
-    when the node raised it with `retryable=False` (2.7.0). Blame and
+    when the node raised it with `retryable=False` (2.8.0). Blame and
     retryability are separate questions, and a step that failed on its own
     terms can still succeed on attempt two.
     """
@@ -2268,7 +2268,7 @@ class PipelineActivities:
                 # stored callback — it will fail the same way every time. The
                 # workflow's re-dispatch (D-CF11) is how that step is retried.
                 #
-                # 2.7.0: a `StepExecutionError` raised with `retryable=False`
+                # 2.8.0: a `StepExecutionError` raised with `retryable=False`
                 # is the node passing on the other side's word that the answer
                 # will not change — a Cloud Function that rejected its input
                 # would otherwise be re-run, minutes each time, to say so again.
@@ -3760,7 +3760,7 @@ class _NodeExecutionContext:
         # captured" rather than a measured "it printed nothing" — the two are
         # different facts and the run view renders them differently.
         self.logs: list[str] | None = None
-        # 2.7.0 (B2): what the step found about its input, as data. Same
+        # 2.8.0 (B2): what the step found about its input, as data. Same
         # `None`-until-reported rule as `logs`, and drained the same way.
         self.findings: list[dict[str, Any]] | None = None
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
@@ -4098,7 +4098,7 @@ class _NodeExecutionContext:
         self.logs = [*(self.logs or []), *lines]
 
     def report_findings(self, findings: list[dict[str, Any]]) -> None:
-        """2.7.0 (B2): buffer what this step found about its input. Written
+        """2.8.0 (B2): buffer what this step found about its input. Written
         onto the `run_steps` row with `logs`, capped once by `capped_findings`."""
         self.findings = [*(self.findings or []), *findings]
 

@@ -424,14 +424,14 @@ class EnvelopeRequest(BaseModel):
     idempotency_key: str
     callback: EnvelopeCallback | None = None
     data_urls: dict[str, EnvelopeBinary] | None = None
-    # 2.7.0 (C2): validate the items and answer with `findings` and
+    # 2.8.0 (C2): validate the items and answer with `findings` and
     # `"checked": true`, without doing the expensive work. Absent on a normal
     # call, so an older function never sees the key unless a step asks for it.
     check_only: bool | None = None
 
 
 class EnvelopeDescribeRequest(BaseModel):
-    """2.7.0 (C3): "what do you take and what do you return?" — no items, no
+    """2.8.0 (C3): "what do you take and what do you return?" — no items, no
     run. A function that knows the convention answers with an
     `EnvelopeDescription` and does no work."""
 
@@ -463,7 +463,7 @@ class EnvelopeError(BaseModel):
 
 
 class EnvelopeFinding(BaseModel):
-    """One thing a function found about its input, as data (2.7.0).
+    """One thing a function found about its input, as data (2.8.0).
 
     `error` stays the one-line summary. Findings are the detail behind it, and
     they sit beside `error` rather than inside it, so a **successful** reply
@@ -496,7 +496,7 @@ class EnvelopeResponse(BaseModel):
     logs: list[str] = Field(default_factory=list)
     error: EnvelopeError | None = None
     findings: list[Any] = Field(default_factory=list)
-    # 2.7.0 (C2): the function's confirmation that it honoured `check_only`.
+    # 2.8.0 (C2): the function's confirmation that it honoured `check_only`.
     # Tamtree refuses a check reply without it: a function that ignored the
     # flag has just done the full work, and the step should say so.
     checked: bool = False

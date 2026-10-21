@@ -198,7 +198,7 @@ export interface StepOut {
    */
   logs: string[] | null;
   /**
-   * SDK 2.7.0 (function-error-reporting B2): what the step found about its
+   * SDK 2.8.0 (function-error-reporting B2): what the step found about its
    * input, as data, errors first. A Cloud Function's reply carries them, on a
    * success as well as a failure. `null` is never reported, `[]` a measured
    * nothing, as for `logs`. Absent on a server that predates the field.

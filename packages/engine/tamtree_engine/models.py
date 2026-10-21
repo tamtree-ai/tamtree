@@ -1159,7 +1159,7 @@ class StepRecord(BaseModel):
     # cap exists: this is written per step, so an untrimmed dump is that dump on
     # every step of every run.
     logs: list[str] | None = None
-    # 2.7.0 (function-error-reporting B2): what the step found about its input,
+    # 2.8.0 (function-error-reporting B2): what the step found about its input,
     # as `EnvelopeFinding`-shaped dicts. Same three-way rule as `logs`: `None`
     # is never reported, `[]` a step that checked and found nothing. Capped by
     # `capped_findings` before it gets here.
@@ -2266,7 +2266,7 @@ def capped_logs(lines: Sequence[str] | None) -> list[str] | None:
     return [LOGS_TRUNCATED_MARKER, *kept] if truncated else kept
 
 
-# 2.7.0 (B2): the storage cap on a step's findings. Count first, because a
+# 2.8.0 (B2): the storage cap on a step's findings. Count first, because a
 # function that checks every frame can report thousands; then each finding's
 # own size, because `message` and `at` are the function's to fill.
 MAX_FINDINGS = 100

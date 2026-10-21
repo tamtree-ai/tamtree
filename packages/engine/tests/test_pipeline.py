@@ -686,7 +686,7 @@ class _ReportedError(StepExecutionError):
 
 
 class _Rejected(StepExecutionError):
-    """A step error whose node knows a retry won't help (2.7.0)."""
+    """A step error whose node knows a retry won't help (2.8.0)."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, retryable=False, code="check-failed")
@@ -795,7 +795,7 @@ class TestAStepThatRanAndFailedReachesTheAuthorToo:
     async def test_a_node_that_says_a_retry_won_t_help_fails_first_time(
         self, client: Client
     ) -> None:
-        """2.7.0: `retryable=False` is the node passing on the other side's word
+        """2.8.0: `retryable=False` is the node passing on the other side's word
         — a Cloud Function that rejected its input. Same banner, one attempt."""
         FailNode.raises = _Rejected
         ctx, _ = _runtime(_fail_flow("stop", retry_on_fail=True))

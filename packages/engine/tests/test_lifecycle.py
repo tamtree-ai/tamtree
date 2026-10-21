@@ -368,7 +368,7 @@ async def test_a_steps_captured_output_reaches_its_row() -> None:
 
     chatty = [record for record in runs.steps if record.node_id == "chatty"]
     assert chatty[-1].logs == ["fetched 3 rows", "done"]
-    # 2.7.0 (B2): findings ride the same drain, on success too.
+    # 2.8.0 (B2): findings ride the same drain, on success too.
     assert chatty[-1].findings == [{"level": "warning", "message": "slow"}]
     assert chatty[0].findings is None
     # And the opening `running` upsert says nothing, so it cannot blank the

@@ -464,7 +464,7 @@ class StudioStepOut(StepOut):
     # opening `running` state, or a node with no authored code to print), `[]`
     # is a measured nothing, and the pane renders those differently.
     logs: list[str] | None
-    # 2.7.0 (B2): what the step found about its input — see `v1.StepOut.findings`.
+    # 2.8.0 (B2): what the step found about its input — see `v1.StepOut.findings`.
     findings: list[dict[str, Any]] | None = None
     #: `executed`, or `pinned` when the step replayed pinned data and never
     #: ran — its zero cost then means "not re-run in this run", not "free".

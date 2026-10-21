@@ -117,7 +117,7 @@ def test_a_reply_error_is_structured() -> None:
     assert reply.error.retryable is False
 
 
-# -- 2.7.0: findings ------------------------------------------------------------
+# -- 2.8.0: findings ------------------------------------------------------------
 
 
 def test_a_finding_reads_its_locators() -> None:

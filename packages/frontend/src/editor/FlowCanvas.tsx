@@ -238,6 +238,8 @@ import { MemberGhostNode, MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
+import { StepWorkbench } from './steppanel/StepWorkbench';
+import { stripViewport } from './steppanel/workbench-layout';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
@@ -837,6 +839,12 @@ function PanelTabButton({
  *   reported upward would be the same width in two places, disagreeing for one
  *   frame on every drag.
  */
+/** Step Workbench 3.3 (D10): the drawer's width as a utility, the CSS twin
+ *  of `workbenchWidthPx` — 88 % of the editor, at least 960 px, all of it
+ *  below 1100 px. */
+const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[max(960px,88%)]';
+const WORKBENCH_RIGHT = 'min(100%, max(960px, 88%))';
+
 function useInspectorWidth(onChange?: (width: number | null) => void) {
   const [width, setWidth] = useState<number | null>(() => {
     const stored = readInspectorWidth();
@@ -1389,8 +1397,11 @@ export function EditorSidePanel({
                  animation was overriding `w-0` while it ran.
                  Every open after mount is the `transition-[width]` above — the
                  two mechanisms this class's own comment describes. */
-              arrivedOpen.current && INSPECTOR_DRAWER_CLASS,
-              inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
+              arrivedOpen.current && !stepPanel && INSPECTOR_DRAWER_CLASS,
+              /* Step Workbench 3.3 (D10): a step opens in the workbench drawer,
+                 88 % of the editor (at least 960 px, all of it below 1100 px),
+                 not a 360-560 px form. */
+              inspectorOpen ? (stepPanel ? WORKBENCH_WIDTH_CLASS : INSPECTOR_WIDTH_CLASS) : 'w-0',
             )}
           >
             {/* C7: the grip, over the card's own left edge rather than at the
@@ -1403,7 +1414,7 @@ export function EditorSidePanel({
                 would be a handle for resizing something that is not on screen
                 — and `overflow-hidden` would clip it to nothing anyway, which
                 is a dead 7px column rather than an honest absence. */}
-            {inspectorOpen && (
+            {inspectorOpen && !stepPanel && (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -1424,9 +1435,26 @@ export function EditorSidePanel({
                 what lets the panel read as a thing laid on the canvas instead
                 of a wall built at its edge. */}
             <div
-              className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}
+              className={cn(
+                'pointer-events-auto h-full shrink-0',
+                FLOAT_INSET_CLASS,
+                stepPanel ? 'w-full' : INSPECTOR_WIDTH_CLASS,
+              )}
             >
-              {inspector}
+              {stepPanel && selectedId ? (
+                <StepWorkbench
+                  key={selectedId}
+                  nodeId={selectedId}
+                  runId={runId}
+                  upstreamSteps={upstreamSteps}
+                  pinnedData={pinnedData}
+                  isFirstStep={upstreamSteps.length === 0}
+                >
+                  {inspector}
+                </StepWorkbench>
+              ) : (
+                inspector
+              )}
             </div>
           </div>
           {/* The way back in, for anyone who closed the panel and has since
@@ -2196,6 +2224,21 @@ function FlowCanvasInner({
          deliberately and compare against. The panel floats over the canvas
          rather than pushing it, so a step centred in the full canvas is still
          visible beside it. */
+      if (wrapper.current) {
+        /* Step Workbench 3.3 (D10): the drawer covers 88 % of the editor, so
+           the tile is framed into the strip it leaves, at the current zoom,
+           on the drawer's own curve. */
+        const box = wrapper.current.getBoundingClientRect();
+        void setViewport(
+          stripViewport(
+            bounds,
+            { width: box.width, height: box.height },
+            getViewport().zoom,
+          ),
+          DRAWER_PAN,
+        );
+        return;
+      }
       void fitView({ nodes: [{ id: node.id }], ...FOCUS_VIEW_OPTIONS });
       return;
     }
@@ -2424,6 +2467,23 @@ function FlowCanvasInner({
      `canvas-tool.ts` for why this is a mode at all rather than the old fixed
      behaviour. */
   const [tool, setTool] = useState<CanvasTool>(DEFAULT_CANVAS_TOOL);
+  /* Step Workbench 3.3 (D10): Enter on a selected tile, or ⌘E, opens it in
+     the workbench drawer. A single click only selects, as before. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!selectedId || panelOpen || event.repeat || event.altKey || event.shiftKey) return;
+      const modified = event.metaKey || event.ctrlKey;
+      const enter = event.key === 'Enter' && !modified;
+      const cmdE = modified && event.key.toLowerCase() === 'e';
+      if (!enter && !cmdE) return;
+      if (enter && isEditableTarget(event.target)) return;
+      event.preventDefault();
+      openNodePanel(selectedId);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, panelOpen, openNodePanel]);
+
   const toolGestures = gesturesFor(tool);
   /* V/E/H, sharing the space-hold listener's guard. These are plain unmodified
      letters, so `isEditableTarget` is the *whole* safety mechanism — an `H`
@@ -6282,7 +6342,10 @@ function FlowCanvasInner({
             'pointer-events-none absolute bottom-0 left-0 top-0',
             'transition-[right] duration-short ease-standard',
           )}
-          style={{ right: panelOpen ? `calc(var(--inspector-w) - ${FLOAT_INSET_PX}px)` : 0 }}
+          style={{
+            // `panelOpen` is only ever the step panel, now the workbench (D10).
+            right: panelOpen ? WORKBENCH_RIGHT : 0,
+          }}
         >
           {canvasOverlay}
         </div>

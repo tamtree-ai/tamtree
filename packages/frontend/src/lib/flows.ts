@@ -294,6 +294,9 @@ export interface NodeOutput {
   node_id: string;
   output_ref: string | null;
   ports: Record<string, Array<{ json: Record<string, unknown> }>>;
+  /** Step Workbench 1.4: what the step sent, or in a dry run would have sent
+   *  (redacted by the engine). Absent for a step that reports nothing. */
+  sent?: Record<string, unknown> | null;
 }
 
 export interface RunOutput {

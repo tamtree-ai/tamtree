@@ -504,6 +504,75 @@ export function stepOutputLog(node: RunNode): StepOutputLog {
   return { state: 'lines', lines, truncated };
 }
 
+/** How bad a finding is. */
+export type FindingLevel = 'error' | 'warning' | 'info';
+
+const FINDING_RANK: Record<FindingLevel, number> = { error: 0, warning: 1, info: 2 };
+
+/**
+ * One log line a function wrote as a structured finding, such as
+ * `{"check":"faces-safe","level":"error","frame":940,"message":"…"}`.
+ *
+ * `chips` are the line's other keys, in the order it wrote them, each value as
+ * text. They are the function's own locators (`check: faces-safe`,
+ * `frame: 940`). The pane cannot know which ones matter, so it keeps them all.
+ */
+export interface LogFinding {
+  level: FindingLevel;
+  message: string;
+  chips: { key: string; value: string }[];
+}
+
+/**
+ * A captured line as a finding, or `null` when it is not one.
+ *
+ * The test is strict on purpose: a JSON object whose `level` is one of the
+ * three words and whose `message` is a string. Anything looser would turn
+ * ordinary JSON a step printed (an API response, a debug dump) into a red row
+ * it never meant. A line that fails the test stays a plain line.
+ */
+export function logFinding(line: string): LogFinding | null {
+  const text = line.trim();
+  if (!text.startsWith('{')) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const { level, message, ...rest } = parsed as Record<string, unknown>;
+  if (level !== 'error' && level !== 'warning' && level !== 'info') return null;
+  if (typeof message !== 'string') return null;
+  const chips = Object.entries(rest).map(([key, value]) => ({
+    key,
+    value: typeof value === 'string' ? value : JSON.stringify(value) ?? String(value),
+  }));
+  return { level, message, chips };
+}
+
+/**
+ * The captured lines, split into findings and plain lines.
+ *
+ * Findings sort errors first, then warnings, then info, and keep the
+ * function's own order within a level. Someone reading a failed step is
+ * looking for the error, and in the run that prompted this it was the second
+ * of four lines. Plain lines keep their order and stay together: they are
+ * prose, and reordering them would break it.
+ */
+export function logFindings(lines: readonly string[]): { findings: LogFinding[]; plain: string[] } {
+  const findings: LogFinding[] = [];
+  const plain: string[] = [];
+  for (const line of lines) {
+    const finding = logFinding(line);
+    if (finding) findings.push(finding);
+    else plain.push(line);
+  }
+  /* `sort` is stable, so equal levels keep the order they were written in. */
+  findings.sort((a, b) => FINDING_RANK[a.level] - FINDING_RANK[b.level]);
+  return { findings, plain };
+}
+
 /**
  * One row of the **Values** view: a variable, what it held, and whether this
  * step is the one that changed it.

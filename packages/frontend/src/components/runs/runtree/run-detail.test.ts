@@ -18,6 +18,8 @@ import {
   VARIABLE_TRUNCATED,
   LOGS_TRUNCATED,
   stepOutputLog,
+  logFinding,
+  logFindings,
   type DetailContext,
 } from './run-detail';
 import type { RunNode, Siblings } from './run-tree';
@@ -278,6 +280,61 @@ describe('stepOutputLog — D16 (F), what the step printed', () => {
       lines: ['one', LOGS_TRUNCATED],
       truncated: false,
     });
+  });
+});
+
+describe('logFindings — JSON log lines a function wrote as findings', () => {
+  // The four lines from the run that prompted this (render, 2026-10-19).
+  const RUN = [
+    '{"check":"length","level":"info","message":"35.0 s long (two-person skits target 15–30 s)"}',
+    '{"check":"faces-safe","level":"error","frame":940,"message":"june\'s face leaves the safe area in the extreme shot at 31.33s"}',
+    '{"check":"overlay-collision","level":"warning","frame":940,"message":"slam \\"BEGIN\\" covers june\'s face at 31.33s"}',
+    '{"check":"overlay-collision","level":"warning","frame":963,"message":"subtitle \\"before?\\" covers june\'s face at 32.10s"}',
+  ];
+
+  it('reads a finding line as a level, a message and chips for the rest', () => {
+    expect(logFinding(RUN[1])).toEqual({
+      level: 'error',
+      message: "june's face leaves the safe area in the extreme shot at 31.33s",
+      chips: [
+        { key: 'check', value: 'faces-safe' },
+        { key: 'frame', value: '940' },
+      ],
+    });
+  });
+
+  it('puts errors first and keeps the written order within a level', () => {
+    const { findings, plain } = logFindings(RUN);
+    expect(findings.map((f) => [f.level, f.chips.find((c) => c.key === 'frame')?.value])).toEqual([
+      ['error', '940'],
+      ['warning', '940'],
+      ['warning', '963'],
+      ['info', undefined],
+    ]);
+    expect(plain).toEqual([]);
+  });
+
+  it('leaves ordinary lines and ordinary JSON as plain lines, in order', () => {
+    // Strict on purpose: a step that prints an API response must not grow a red row.
+    const lines = [
+      'starting',
+      '{"status":"ok"}',
+      '{"level":"debug","message":"not one of the three"}',
+      '{"level":"error","message":42}',
+      '["level","error"]',
+      '{"level":"error","message":"broken"',
+      'done',
+    ];
+    const { findings, plain } = logFindings(lines);
+    expect(findings).toEqual([]);
+    expect(plain).toEqual(lines);
+  });
+
+  it('shows a non-string value as its JSON', () => {
+    expect(logFinding('{"level":"warning","message":"m","at":{"frame":1},"ok":true}')?.chips).toEqual([
+      { key: 'at', value: '{"frame":1}' },
+      { key: 'ok', value: 'true' },
+    ]);
   });
 });
 

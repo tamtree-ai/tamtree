@@ -52,7 +52,16 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  Download,
+  GitBranch,
+  Info,
+  TriangleAlert,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { Button, SegmentedTabs, Tooltip } from '../../ui';
@@ -78,13 +87,16 @@ import {
   consequenceCaption,
   isWaitingRow,
   itemCount,
+  logFindings,
   logLines,
   statusWord,
   stepOutputLog,
   variableRows,
   type DetailContext,
   type DetailView,
+  type FindingLevel,
   type ItemShape,
+  type LogFinding,
   type RunOverallStatus,
   type StepOutputLog,
   type VariableRow,
@@ -1124,6 +1136,9 @@ function StepOutputLines({
     return <p className="text-sm text-ink-3">This step ran and printed nothing.</p>;
   }
 
+  /* Lines a function wrote as JSON findings read as rows above the rest. In the
+     run that prompted this, the error was the second of four raw JSON strings. */
+  const { findings, plain } = logFindings(captured.lines);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-semibold text-ink-2">{label}</p>
@@ -1135,13 +1150,57 @@ function StepOutputLines({
           Only the end is kept — earlier output was dropped at 200 lines or 64 KB.
         </p>
       )}
-      <pre
-        aria-label={label}
-        className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
-      >
-        {captured.lines.join('\n')}
-      </pre>
+      {findings.length > 0 && <Findings findings={findings} />}
+      {plain.length > 0 && (
+        <pre
+          aria-label={label}
+          className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
+        >
+          {plain.join('\n')}
+        </pre>
+      )}
     </div>
+  );
+}
+
+const FINDING_ICON: Record<FindingLevel, { icon: typeof Info; tone: string; word: string }> = {
+  error: { icon: CircleAlert, tone: 'text-danger', word: 'Error' },
+  warning: { icon: TriangleAlert, tone: 'text-warn', word: 'Warning' },
+  info: { icon: Info, tone: 'text-ink-3', word: 'Info' },
+};
+
+/**
+ * Findings a function logged as JSON lines, one row each: an icon, the
+ * message, and the line's other keys as small chips. The level is in the
+ * icon's label as well as its colour, so a screen reader hears it too.
+ */
+function Findings({ findings }: { findings: LogFinding[] }) {
+  return (
+    <ul aria-label="Findings" className="flex flex-col gap-1 rounded-btn bg-surface p-2.5">
+      {findings.map((finding, index) => {
+        const { icon: Icon, tone, word } = FINDING_ICON[finding.level];
+        return (
+          <li key={index} className="flex items-start gap-2 text-sm">
+            <Icon aria-label={word} className={cn('mt-0.5 size-4 shrink-0', tone)} />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-ink">{finding.message}</span>
+              {finding.chips.length > 0 && (
+                <span className="flex flex-wrap gap-1">
+                  {finding.chips.map((chip) => (
+                    <span
+                      key={chip.key}
+                      className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-ink-3"
+                    >
+                      {chip.key}: {chip.value}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

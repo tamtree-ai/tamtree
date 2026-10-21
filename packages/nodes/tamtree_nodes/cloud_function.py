@@ -47,6 +47,8 @@ from tamtree_plugin_sdk import (
     CallbackWait,
     EnvelopeBinary,
     EnvelopeCallback,
+    EnvelopeDescribeRequest,
+    EnvelopeDescription,
     EnvelopeError,
     EnvelopeFinding,
     EnvelopeItem,
@@ -54,6 +56,7 @@ from tamtree_plugin_sdk import (
     EnvelopeResponse,
     EnvelopeRun,
     ExecutionContext,
+    FunctionConnection,
     FunctionNotFound,
     FunctionProvider,
     FunctionRef,
@@ -76,6 +79,7 @@ from tamtree_plugin_sdk import (
     binary_source_key,
     source_signature,
 )
+from tamtree_plugin_sdk.contract import validate_schema
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
 from tamtree_nodes.code import build_inputs
@@ -83,12 +87,13 @@ from tamtree_nodes.functions.aws_identity import aws_credentials_for
 from tamtree_nodes.functions.aws_lambda import LAMBDA_REGIONS
 from tamtree_nodes.utility import _manifest
 
-__all__ = ["CloudFunctionNode", "parse_reply"]
+__all__ = ["CloudFunctionNode", "describe_function", "parse_reply"]
 
 #: What a step may wait for (§1.1). A provider may offer fewer (`limits()`).
 _WAIT_MODES = ("result", "callback", "polling", "nothing")
 _LONG_JOB = ("callback", "polling")
 _CHECK_MODES = ("off", "before", "only")
+_DESCRIBE_TIMEOUT_S = 15.0
 _MAX_WAIT_DEFAULT_S = 3600.0
 _MAX_WAIT_CAP_S = 7 * 24 * 3600
 _MAX_CONCURRENCY = 32
@@ -205,6 +210,31 @@ class CloudFunctionNode:
                     "Ask the function to check its input before the real work, "
                     "and stop at the first error it finds. Only check passes the "
                     "items on unchanged. The function must support it."
+                ),
+            },
+            {
+                # C3: what the function says it takes, from its `describe`
+                # answer (or typed by hand). Descriptive: the panel warns about
+                # an expected input that Inputs doesn't send; nothing enforces it.
+                "name": "input_schema",
+                "label": "Inputs it expects",
+                "type": "json",
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "Filled in when you ask the function to describe itself, or "
+                    "when you run the step and this is empty."
+                ),
+            },
+            {
+                # C3: the shape of one returned item. `output_schema` is the
+                # slot `step_contract` reads, so later steps offer these fields
+                # before a run, and a run that disagrees is reported as drift.
+                "name": "output_schema",
+                "label": "Returned items — expected shape",
+                "type": "json",
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "The fields later steps can offer from this one, before it has run."
                 ),
             },
             {
@@ -823,6 +853,50 @@ async def _check(
             code="check-failed",
         )
     return found
+
+
+async def describe_function(
+    provider: FunctionProvider,
+    conn: FunctionConnection,
+    ref: FunctionRef,
+    *,
+    timeout_s: float = _DESCRIBE_TIMEOUT_S,
+) -> EnvelopeDescription:
+    """C3: ask the function what it takes and returns. The editor calls this
+    from the studio, never on save: the customer's cloud may be unreachable,
+    and saving a flow must not depend on it.
+
+    Raises `FunctionError` with a sentence for anything the editor should
+    show: an unreachable function, one that doesn't know the convention, or a
+    schema outside the contract dialect.
+    """
+    body = EnvelopeDescribeRequest().model_dump_json().encode()
+    call = Invocation(
+        body=body, idempotency_key=uuid.uuid4().hex, wait="result", timeout_s=timeout_s
+    )
+    reply = await provider.invoke(conn, ref, call)
+    if not isinstance(reply, FunctionReply):
+        raise FunctionError("the function did not answer the describe call with a result")
+    if reply.status == "function_error":
+        detail = (reply.function_error or "").strip()[:_EXCERPT]
+        raise FunctionError(f"the function failed{': ' + detail if detail else ''}")
+    try:
+        parsed = json.loads(reply.body)
+    except ValueError as error:
+        raise FunctionError("the describe answer is not JSON") from error
+    if not isinstance(parsed, dict) or not ("input_schema" in parsed or "output_schema" in parsed):
+        raise FunctionError(
+            "the function does not describe itself: its answer has no input_schema or output_schema"
+        )
+    try:
+        description = EnvelopeDescription.model_validate(parsed)
+        for name in ("input_schema", "output_schema"):
+            value = getattr(description, name)
+            if value is not None:
+                validate_schema(value, where=name)
+    except (ValidationError, ValueError) as error:
+        raise FunctionError(f"the describe answer is not valid: {error}") from error
+    return description
 
 
 def _confirms_check(body: bytes) -> bool:

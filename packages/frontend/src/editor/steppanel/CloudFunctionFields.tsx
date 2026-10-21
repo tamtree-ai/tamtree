@@ -15,12 +15,18 @@
  * card. It stays free text underneath: a connection may be allowed to *call* a
  * function it is not allowed to list, so the list is a suggestion
  * (`Combobox`'s `allowCustom`), never a vocabulary.
+ *
+ * **Shapes come from the function (C3).** *Ask the function* sends
+ * `{"v": 1, "describe": true}` and writes its answer into `input_schema` and
+ * `output_schema`; running the step from the editor does the same for a shape
+ * that is still empty. Never on save: the customer's cloud may be unreachable.
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
+  Button,
   Combobox,
   Select,
   SelectContent,
@@ -28,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui';
-import { listCloudFunctions } from '../../lib/cloud-functions';
+import { describeCloudFunction, listCloudFunctions } from '../../lib/cloud-functions';
 import { listCredentials, listCredentialTypes } from '../../lib/credentials';
 import { PanelField } from '../PanelField';
 
@@ -198,4 +204,168 @@ function sentence(text: string): string {
   const trimmed = text.trim();
   const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+/** What `useDescribeFunction` needs to know about the step, read fresh on
+ *  every render so a late answer is checked against the step showing *now*. */
+export interface DescribeTarget {
+  instanceId: string | null;
+  provider: string;
+  credentialId: string | null;
+  fn: string;
+  region: string | null;
+  values: Record<string, unknown>;
+}
+
+export type DescribeState =
+  | { status: 'idle' }
+  | { status: 'asking' }
+  | { status: 'done'; filled: string[] }
+  | { status: 'error'; message: string };
+
+const SHAPE_PARAMS = ['input_schema', 'output_schema'] as const;
+
+function isEmptyShape(value: unknown): boolean {
+  return (
+    value == null ||
+    value === '' ||
+    (typeof value === 'object' && Object.keys(value as object).length === 0)
+  );
+}
+
+/**
+ * C3 — ask the step's function to describe itself. `ask(true)` is the button
+ * and replaces both shapes; `ask(false)` is the run from the editor and fills
+ * only a shape that is still empty, so a hand-typed one is never clobbered.
+ *
+ * The answer arrives after a network round trip, and the panel's `onChange`
+ * writes to whichever step is selected *then*, so an answer for a step that is
+ * no longer showing is dropped rather than written onto the wrong one.
+ */
+export function useDescribeFunction(
+  target: DescribeTarget,
+  onChange: (name: string, value: unknown) => void,
+): { state: DescribeState; ask: (overwrite: boolean) => void; canAsk: boolean } {
+  const [state, setState] = useState<DescribeState>({ status: 'idle' });
+  const latest = useRef(target);
+  latest.current = target;
+  const asked = useRef<string | null>(null);
+
+  useEffect(() => {
+    setState({ status: 'idle' });
+  }, [target.instanceId]);
+
+  const canAsk =
+    Boolean(target.credentialId) && (target.provider !== 'aws_lambda' || Boolean(target.fn));
+
+  const ask = useCallback(
+    (overwrite: boolean) => {
+      const at = latest.current;
+      if (!at.credentialId || !at.instanceId) return;
+      if (!overwrite && !SHAPE_PARAMS.some((name) => isEmptyShape(at.values[name]))) return;
+      asked.current = at.instanceId;
+      if (overwrite) setState({ status: 'asking' });
+      describeCloudFunction({
+        credentialId: at.credentialId,
+        provider: at.provider,
+        function: at.fn,
+        region: at.region,
+      })
+        .then((answer) => {
+          const now = latest.current;
+          if (now.instanceId !== asked.current) return;
+          if (answer.error) {
+            if (overwrite) setState({ status: 'error', message: answer.error });
+            return;
+          }
+          const filled: string[] = [];
+          for (const name of SHAPE_PARAMS) {
+            const value = answer[name];
+            if (value && (overwrite || isEmptyShape(now.values[name]))) {
+              onChange(name, value);
+              filled.push(name);
+            }
+          }
+          setState({ status: 'done', filled });
+        })
+        .catch(() => {
+          if (overwrite && latest.current.instanceId === asked.current) {
+            setState({ status: 'error', message: 'Could not reach Tamtree to ask the function.' });
+          }
+        });
+    },
+    [onChange],
+  );
+
+  return { state, ask, canAsk };
+}
+
+/** The `input_data` row names a schema expects but Inputs doesn't send. */
+export function missingInputs(schema: unknown, rows: unknown): string[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const properties = (schema as { properties?: unknown }).properties;
+  if (!properties || typeof properties !== 'object') return [];
+  const required = (schema as { required?: unknown }).required;
+  const expected = Array.isArray(required)
+    ? required.filter((name): name is string => typeof name === 'string')
+    : Object.keys(properties);
+  const sent = new Set(
+    (Array.isArray(rows) ? rows : [])
+      .map((row) => (row && typeof row === 'object' ? (row as { key?: unknown }).key : null))
+      .filter((key): key is string => typeof key === 'string'),
+  );
+  return expected.filter((name) => !sent.has(name));
+}
+
+export interface DescribeFunctionRowProps {
+  state: DescribeState;
+  canAsk: boolean;
+  onAsk: () => void;
+  /** Names the function expects that Inputs doesn't send. */
+  missing: string[];
+}
+
+export function DescribeFunctionRow({ state, canAsk, onAsk, missing }: DescribeFunctionRowProps) {
+  let note: string;
+  let warn = false;
+  if (state.status === 'asking') {
+    note = 'Asking the function…';
+  } else if (state.status === 'error') {
+    note = `${sentence(state.message)} The shapes below are unchanged.`;
+    warn = true;
+  } else if (state.status === 'done') {
+    note =
+      state.filled.length > 0
+        ? 'Filled in from the function’s answer.'
+        : 'The function answered, but described nothing new.';
+  } else if (!canAsk) {
+    note = 'Choose a connection and a function to ask it what it takes and returns.';
+  } else {
+    note =
+      'A function that supports describe answers with the inputs it takes and the items it returns.';
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={!canAsk || state.status === 'asking'}
+          onClick={onAsk}
+        >
+          Ask the function
+        </Button>
+      </div>
+      <p className={warn ? 'text-xs leading-snug text-warn-ink' : 'text-xs leading-snug text-ink-3'}>
+        {note}
+      </p>
+      {missing.length > 0 && (
+        <p className="text-xs leading-snug text-warn-ink">
+          The function expects {missing.map((name) => `“${name}”`).join(', ')}, which Inputs
+          doesn’t send.
+        </p>
+      )}
+    </div>
+  );
 }

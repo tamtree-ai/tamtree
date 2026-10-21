@@ -172,6 +172,21 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
       },
     },
     {
+      /* C3: what the function takes and returns — filled from its describe
+         answer, or typed. The returned shape is what later steps offer. */
+      title: 'Shapes',
+      icon: Shapes,
+      description: 'What the function takes and returns, so later steps can offer its fields.',
+      fields: ['input_schema', 'output_schema'],
+      collapsible: true,
+      summary: (values) => {
+        const takes = rowsFromSchema(values.input_schema).length;
+        const returns = rowsFromSchema(values.output_schema).length;
+        if (!takes && !returns) return 'Not described yet';
+        return `takes ${takes} · returns ${returns} field${returns === 1 ? '' : 's'}`;
+      },
+    },
+    {
       title: 'Waiting & limits',
       icon: Timer,
       description: 'Retries and fan-out land on your cloud bill.',

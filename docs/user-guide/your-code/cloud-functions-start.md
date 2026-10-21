@@ -402,6 +402,40 @@ A check sees only what the request has. A rule that depends on something the
 real work produces can't be checked early. For example, timing that depends
 on generated audio has to wait for the real call.
 
+### Describe your function
+
+Your function can also tell Tamtree what it takes and what it returns. When
+it receives `{"v": 1, "describe": true}`, it answers with two schemas and does
+no work:
+
+```python
+def handler(event, context):
+    if event.get("describe"):
+        return {
+            "input_schema": {"type": "object",
+                             "properties": {"topic": {"type": "string"}},
+                             "required": ["topic"]},
+            "output_schema": {"type": "object",
+                              "properties": {"video_url": {"type": "string"}}},
+        }
+    ...
+```
+
+`input_schema` describes the request's `inputs`, and `output_schema` describes
+the `json` of one returned item. Both use `type`, `properties`, `items` and
+`required` only, with no `$ref`.
+
+In the step's **Shapes** card, **Ask the function** sends that call and fills
+in *Inputs it expects* and *Returned items — expected shape*. Running the step
+from the editor asks too, but fills only a shape that's still empty, so a
+shape you typed is kept. Saving a flow never calls your function.
+
+Later steps offer the returned fields before the step has run. If a run returns
+something different, the data picker reports it as drift. The panel also warns
+when the function expects an input that *Inputs* doesn't send. Tamtree never
+enforces these schemas. A function that doesn't answer `describe` still works;
+you can type the shapes yourself.
+
 ### Files in and out
 
 A file attached to an item reaches the function under that item's `binary`,

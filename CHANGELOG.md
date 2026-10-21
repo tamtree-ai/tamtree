@@ -147,6 +147,10 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   `error`. A Cloud Function step's new *Check first* (**Check, then run** or
   **Only check**) sends `"check_only": true` first and stops at an error-level
   finding; the function confirms with `"checked": true`.
+  Its new **Shapes** card has *Ask the function*, which sends
+  `{"v": 1, "describe": true}` and fills `input_schema` and `output_schema`
+  from the answer (`POST /api/functions/describe`). Running the step from the
+  editor fills an empty one. The returned shape is what later steps offer.
   `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
 
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`

@@ -49,3 +49,28 @@ export function listCloudFunctions(params: {
   if (params.cursor) query.set('cursor', params.cursor);
   return api<CloudFunctionPage>(`/api/functions/list?${query.toString()}`);
 }
+
+/** C3: a function's own answer to `describe`, in the contract dialect. A
+ *  function that can't answer is a sentence in `error`, never a 4xx. */
+export interface CloudFunctionDescription {
+  input_schema: Record<string, unknown> | null;
+  output_schema: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export function describeCloudFunction(params: {
+  credentialId: string;
+  provider: string;
+  function: string;
+  region?: string | null;
+}): Promise<CloudFunctionDescription> {
+  return api<CloudFunctionDescription>('/api/functions/describe', {
+    method: 'POST',
+    body: {
+      credential_id: params.credentialId,
+      provider: params.provider,
+      function: params.function,
+      region: params.region ?? null,
+    },
+  });
+}

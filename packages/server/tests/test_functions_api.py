@@ -2,6 +2,7 @@
 AWS setup screen — plus the role template they hand out, and the `aws_role`
 connection test."""
 
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -17,6 +18,7 @@ from tamtree_plugin_sdk import (
     FunctionConnection,
     FunctionPage,
     FunctionRef,
+    FunctionReply,
     FunctionSummary,
     FunctionTrustError,
     ProviderLimits,
@@ -40,6 +42,9 @@ class FakeProvider:
     credential_types: ClassVar[tuple[str, ...]] = ("https_function",)
     calls = 0
     refuse = False
+    #: What `invoke` answers (C3's describe call), and what it was sent.
+    reply: ClassVar[dict[str, Any]] = {}
+    sent: ClassVar[list[bytes]] = []
 
     def limits(self) -> ProviderLimits:
         return ProviderLimits(
@@ -71,8 +76,9 @@ class FakeProvider:
     async def describe(self, conn: FunctionConnection, ref: FunctionRef) -> FunctionSummary:
         raise NotImplementedError
 
-    async def invoke(self, *args: Any) -> Any:
-        raise NotImplementedError
+    async def invoke(self, conn: FunctionConnection, ref: FunctionRef, call: Any) -> Any:
+        FakeProvider.sent.append(call.body)
+        return FunctionReply(status="ok", body=json.dumps(FakeProvider.reply).encode())
 
     async def poll(self, *args: Any) -> Any:
         raise NotImplementedError
@@ -86,6 +92,7 @@ def app(app_engine: AsyncEngine) -> FastAPI:
     registry.discover()
     registry.register(GROUP_FUNCTION_PROVIDERS, "fake", FakeProvider(), plugin="test")
     FakeProvider.calls, FakeProvider.refuse = 0, False
+    FakeProvider.reply, FakeProvider.sent = {}, []
     functions_api._list_cache.clear()
     return create_app(
         V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4()), crypto=crypto),
@@ -167,6 +174,50 @@ async def test_the_wrong_kind_of_connection_is_refused(client: httpx.AsyncClient
         "/api/functions/list", params={"credential_id": cid, "provider": "fake"}
     )
     assert response.status_code == 422
+
+
+# -- describe (C3) -------------------------------------------------------------
+
+
+async def _describe(api: httpx.AsyncClient) -> httpx.Response:
+    cid = await _credential(api, "https_function", {"url": "https://fn.example.com"})
+    return await api.post(
+        "/api/functions/describe",
+        json={"credential_id": cid, "provider": "fake", "function": "render"},
+        headers=CSRF,
+    )
+
+
+async def test_describe_hands_back_the_functions_own_shapes(client: httpx.AsyncClient) -> None:
+    FakeProvider.reply = {
+        "input_schema": {"type": "object", "properties": {"topic": {"type": "string"}}},
+        "output_schema": {"type": "object", "properties": {"video": {"type": "string"}}},
+    }
+    response = await _describe(client)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["error"] is None
+    assert body["input_schema"]["properties"] == {"topic": {"type": "string"}}
+    assert body["output_schema"]["properties"] == {"video": {"type": "string"}}
+    assert [json.loads(sent) for sent in FakeProvider.sent] == [{"v": 1, "describe": True}]
+
+
+async def test_a_function_that_does_not_describe_itself_is_a_sentence(
+    client: httpx.AsyncClient,
+) -> None:
+    FakeProvider.reply = {"items": [{"json": {"rendered": True}}]}
+    response = await _describe(client)
+    assert response.status_code == 200
+    assert response.json()["input_schema"] is None
+    assert "does not describe itself" in response.json()["error"]
+
+
+async def test_a_shape_outside_the_dialect_is_refused(client: httpx.AsyncClient) -> None:
+    FakeProvider.reply = {"output_schema": {"$ref": "#/defs/Video"}}
+    response = await _describe(client)
+    assert response.status_code == 200
+    assert response.json()["output_schema"] is None
+    assert "not valid" in response.json()["error"]
 
 
 # -- the AWS setup screen ------------------------------------------------------

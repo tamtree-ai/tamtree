@@ -685,4 +685,6 @@ from typing import Final
 # as before, so `^2.0` pins load unchanged.
 # C2: `EnvelopeRequest.check_only` (sent only when a step asks for a check) and
 # `EnvelopeResponse.checked`, the function's confirmation that it honoured it.
+# C3: `EnvelopeDescribeRequest` (`{"v": 1, "describe": true}`) and
+# `EnvelopeDescription` (`input_schema`, `output_schema`), both new names.
 CONTRACTS_VERSION: Final = "2.7.0"

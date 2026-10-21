@@ -44,6 +44,8 @@ __all__ = [
     "AwsCredentials",
     "EnvelopeBinary",
     "EnvelopeCallback",
+    "EnvelopeDescribeRequest",
+    "EnvelopeDescription",
     "EnvelopeError",
     "EnvelopeItem",
     "EnvelopeRequest",
@@ -426,6 +428,30 @@ class EnvelopeRequest(BaseModel):
     # `"checked": true`, without doing the expensive work. Absent on a normal
     # call, so an older function never sees the key unless a step asks for it.
     check_only: bool | None = None
+
+
+class EnvelopeDescribeRequest(BaseModel):
+    """2.7.0 (C3): "what do you take and what do you return?" — no items, no
+    run. A function that knows the convention answers with an
+    `EnvelopeDescription` and does no work."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = 1
+    describe: Literal[True] = True
+
+
+class EnvelopeDescription(BaseModel):
+    """A function's answer to `describe`, in the contract dialect
+    (`type`/`properties`/`items`/`required`, no `$ref`). `input_schema`
+    describes the request's `inputs`, `output_schema` one returned item's
+    `json`. Descriptive only: Tamtree shows them and reports drift, and never
+    enforces them."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
 
 
 class EnvelopeError(BaseModel):

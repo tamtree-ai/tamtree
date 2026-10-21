@@ -38,6 +38,7 @@ import {
 import { listRuns } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
+import { edgeCases } from './edge-cases';
 import { exampleFromSchema } from './schema-example';
 import { shortRunId } from './use-editor-run';
 import { useTestWith } from './use-test-with';
@@ -101,6 +102,25 @@ export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
     },
     onError: (error: unknown) =>
       setDraftError(error instanceof Error ? error.message : 'Could not save the test case'),
+  });
+
+  // 9.2: edge cases from the payload in use (the Default or chosen case's
+  // trigger items), else from the trigger's schema.
+  const generate = useMutation({
+    mutationFn: async (base: Record<string, unknown>) => {
+      for (const variant of edgeCases(base)) {
+        await createFlowCase(flowId, {
+          name: variant.name,
+          source: 'synthetic',
+          fixture: {
+            v: 1,
+            scope: { kind: 'flow' },
+            trigger: { items: [{ json: variant.payload }] },
+          },
+        });
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) }),
   });
 
   const own = suites.data?.own?.cases ?? [];
@@ -236,6 +256,20 @@ export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
           </MenuItem>
           <MenuItem icon={<Sparkles className="h-4 w-4" />} onSelect={() => openDraft(true)}>
             Generate from the trigger's schema
+          </MenuItem>
+          <MenuItem
+            icon={<Sparkles className="h-4 w-4" />}
+            disabled={generate.isPending}
+            onSelect={() => {
+              const base =
+                (selectedCase && payloadOf(selectedCase)) ??
+                (exampleFromSchema(
+                  (triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0],
+                ) as Record<string, unknown>);
+              generate.mutate(base ?? {});
+            }}
+          >
+            Generate edge cases (empty, missing, null, unicode, long)
           </MenuItem>
           {selection.kind !== 'none' && (
             <>

@@ -868,3 +868,37 @@ export const testStep = (
     method: 'POST',
     body,
   });
+
+/** Step Workbench 9.1: new params for the step so its output looks like `target_output`. */
+export const proposeStepChange = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    target_output: unknown;
+    instruction?: string;
+    params: Record<string, unknown>;
+    input_sample?: Array<Record<string, unknown>>;
+    current_output?: unknown;
+  },
+) =>
+  api<{ params: Record<string, unknown>; summary: string }>(
+    `/api/flows/${flowId}/nodes/${nodeId}/propose`,
+    { method: 'POST', body },
+  );
+
+/** Step Workbench 9.3: what the step did, or why it failed. */
+export const explainStep = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    params: Record<string, unknown>;
+    input_sample?: Array<Record<string, unknown>>;
+    sent?: Record<string, unknown> | null;
+    output?: unknown;
+    error?: string | null;
+  },
+) =>
+  api<{ explanation: string }>(`/api/flows/${flowId}/nodes/${nodeId}/explain`, {
+    method: 'POST',
+    body,
+  });

@@ -27,6 +27,7 @@ import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { WorkbenchHeader } from './WorkbenchHeader';
+import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { CaseStrip } from './CaseStrip';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
@@ -309,6 +310,7 @@ export function StepWorkbench({
               delta={shapeDelta(input.items, output.ports.main ?? [])}
               controls={
                 flowId ? (
+                  <>
                   <CaseControls
                     flowId={flowId}
                     nodeId={nodeId}
@@ -319,6 +321,18 @@ export function StepWorkbench({
                     draftPin={pinnedData?.[nodeId]}
                     onDraftPinChange={onPinChange}
                   />
+                  <AgentActions
+                    flowId={flowId}
+                    nodeId={nodeId}
+                    params={params ?? {}}
+                    inputItems={input.items as unknown as Array<Record<string, unknown>>}
+                    output={Object.values(output.ports)[0]?.map((item) => item.json) ?? null}
+                    sent={output.sent}
+                    error={output.error ?? null}
+                    getDefinition={getDefinition}
+                    onAccept={onRestoreConfig}
+                  />
+                  </>
                 ) : null
               }
               nextStep={

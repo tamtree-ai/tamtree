@@ -79,6 +79,15 @@ from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.bench_agent import (
+    ExplainIn,
+    ExplainOut,
+    ProposeIn,
+    ProposeOut,
+    explain_messages,
+    parse_proposal,
+    propose_messages,
+)
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.code_gen import (
     CodeGenIn,
@@ -3248,6 +3257,157 @@ async def generate_code(
         model_profile_id=str(raw.get("id")) if raw.get("id") else None,
         usage=usage,
     )
+
+
+# -- Step Workbench Phase 9: the agent on the bench ------------------------------
+
+
+async def _bench_model_call(
+    request: Request,
+    ctx: WorkspaceContext,
+    deps: V1Deps,
+    *,
+    flow_id: str,
+    node_id: str,
+    model_profile: str | None,
+    input_sample: list[dict[str, Any]] | None,
+    build: Any,
+    action: str,
+) -> tuple[str, Any, dict[str, int]]:
+    """One bench model call (9.1/9.3), gated like code generation: authz
+    (centrally) → budget → rate limit → redacted sample → the call → ledger →
+    audit. Returns the reply text, the step's manifest and the usage."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    await _check_code_gen_rate(request, ctx.workspace_id)
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI help isn't configured on this deployment.")
+    node_type = next(
+        (
+            str(n.get("type"))
+            for n in (flow.draft_definition or {}).get("nodes", [])
+            if isinstance(n, dict) and n.get("id") == node_id
+        ),
+        None,
+    )
+    if node_type is None:
+        raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+    )
+    manifest = manifests.get(node_type)
+    raw = await PostgresModelResolver(deps.db, deps.crypto).resolve_profile(
+        ctx.workspace_id, model_profile
+    )
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+    sample = await apply_redactor(
+        redact_sample(input_sample), deps.registry.guardrails().get("pii"), ctx.workspace_id
+    )
+    messages = build(node_type=node_type, manifest=manifest, sample=sample)
+
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("%s provider call failed", action, exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_CODEGEN, flow_id, node_id, action),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+        cost_usd=billed_cost_of_response(response),
+    )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action=action,
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={"model_profile_id": raw.get("id"), **usage},
+        )
+    return str(response.choices[0].message.content or ""), manifest, usage
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/propose")
+async def propose_step_change(
+    flow_id: str,
+    node_id: str,
+    body: ProposeIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> ProposeOut:
+    """9.1 "Make the output look like this": new params for the step. Runs
+    nothing — the editor tests the proposal against the flow's cases before
+    it shows it, and accepting it is an ordinary, undoable edit."""
+    reply, manifest, usage = await _bench_model_call(
+        request,
+        ctx,
+        deps,
+        flow_id=flow_id,
+        node_id=node_id,
+        model_profile=body.model_profile,
+        input_sample=body.input_sample,
+        build=lambda **kwargs: propose_messages(body=body, **kwargs),
+        action="step.ai_propose",
+    )
+    try:
+        params, summary = parse_proposal(reply, manifest)
+    except (ValueError, json.JSONDecodeError) as error:
+        raise ApiError(502, "upstream_error", f"The proposal could not be used: {error}") from error
+    return ProposeOut(
+        params=params, summary=sanitize_error(summary) if summary else "", usage=usage
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/explain")
+async def explain_step(
+    flow_id: str,
+    node_id: str,
+    body: ExplainIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> ExplainOut:
+    """9.3 Explain this step, or its failure, from the attempt's input, what
+    it sent and what came back."""
+    reply, _, usage = await _bench_model_call(
+        request,
+        ctx,
+        deps,
+        flow_id=flow_id,
+        node_id=node_id,
+        model_profile=body.model_profile,
+        input_sample=body.input_sample,
+        build=lambda **kwargs: explain_messages(body=body, **kwargs),
+        action="step.ai_explain",
+    )
+    return ExplainOut(explanation=strip_control(reply).strip(), usage=usage)
 
 
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/infer-output-schema")

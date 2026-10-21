@@ -304,6 +304,34 @@ describe('RunDetail', () => {
     expect(screen.getByText(/said a retry won’t help/)).toBeInTheDocument();
   });
 
+  it('follows a finding’s path to the value in the step’s input', async () => {
+    const findingNode = node({
+      status: 'failed',
+      error: { message: 'rejected' },
+      findings: [
+        { level: 'error', message: 'face leaves the safe area', path: 'items[0].json.n' },
+      ],
+    });
+    const { props, rerender } = mount({ node: findingNode });
+    fireEvent.click(screen.getByRole('button', { name: /Show items\[0\]\.json\.n/ }));
+    expect(props.onViewChange).toHaveBeenCalledWith('input');
+    // The surface owns the view; play its part and switch.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rerender(
+      <QueryClientProvider client={client}>
+        <RunDetail
+          {...props}
+          view="input"
+          connections={[{ from_node: 'parity', from_port: 'main', to_node: 'format', to_port: 'main' }]}
+        />
+      </QueryClientProvider>,
+    );
+    const card = await screen.findByLabelText('The value the finding points at');
+    expect(card).toHaveTextContent('items[0].json.n');
+    expect(card).toHaveTextContent('came from step');
+    expect(card).toHaveTextContent('1');
+  });
+
   it('does not claim a retry won’t help when the function did not say so', () => {
     mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
     expect(screen.queryByText(/retry won’t help/)).not.toBeInTheDocument();

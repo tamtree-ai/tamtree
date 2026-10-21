@@ -20,6 +20,8 @@ import {
   stepOutputLog,
   logFinding,
   logFindings,
+  parseItemPath,
+  valueAtPath,
   type DetailContext,
 } from './run-detail';
 import type { RunNode, Siblings } from './run-tree';
@@ -529,5 +531,39 @@ describe('the pane’s vocabulary', () => {
          inconsistency it exposed was the better reason to drop it. */
       trace: 'Agent',
     });
+  });
+});
+
+describe('parseItemPath / valueAtPath — B3, a finding that points into the input', () => {
+  const items = [{ json: { skit: { beats: [{ id: 'b0' }, { id: 'b1', 'odd key': 7 }] } } }];
+
+  it('reads the data picker’s path syntax', () => {
+    expect(parseItemPath('items[0].json.skit.beats[1]')).toEqual({
+      item: 0,
+      segments: ['skit', 'beats', 1],
+    });
+    expect(parseItemPath('items[2].json["odd key"]')).toEqual({ item: 2, segments: ['odd key'] });
+    expect(parseItemPath('items[0].json')).toEqual({ item: 0, segments: [] });
+  });
+
+  it('declines anything it would have to guess at', () => {
+    expect(parseItemPath('skit.beats[1]')).toBeNull();
+    expect(parseItemPath('items[0].binary.still')).toBeNull();
+    expect(parseItemPath('items[0].json.skit..beats')).toBeNull();
+  });
+
+  it('finds the value, or says it is not there', () => {
+    expect(valueAtPath(items, parseItemPath('items[0].json.skit.beats[1]')!)).toEqual({
+      found: true,
+      value: { id: 'b1', 'odd key': 7 },
+    });
+    expect(valueAtPath(items, parseItemPath('items[0].json.skit.beats[1]["odd key"]')!)).toEqual({
+      found: true,
+      value: 7,
+    });
+    expect(valueAtPath(items, parseItemPath('items[0].json.skit.beats[9]')!)).toEqual({ found: false });
+    expect(valueAtPath(items, parseItemPath('items[3].json')!)).toEqual({ found: false });
+    // An index into an object is a wrong path, not key "0".
+    expect(valueAtPath(items, parseItemPath('items[0].json.skit[0]')!)).toEqual({ found: false });
   });
 });

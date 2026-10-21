@@ -600,6 +600,56 @@ export function stepFindings(node: RunNode): LogFinding[] {
   });
 }
 
+/** One step of a finding's path into an item's JSON: a key or an index. */
+export type PathSegment = string | number;
+
+/**
+ * B3: a finding's `path` as an item index and the keys under its `json`.
+ *
+ * The syntax is the data picker's: `items[0].json.skit.beats[10]`, with
+ * `["key with spaces"]` for a key a dot can't spell. Anything else — a path
+ * into `binary`, a path that doesn't start at an item — is `null`, and the
+ * chip stays plain text. A wrong link is worse than no link.
+ */
+export function parseItemPath(path: string): { item: number; segments: PathSegment[] } | null {
+  const head = /^items\[(\d+)\]\.json/.exec(path);
+  if (!head) return null;
+  const segments: PathSegment[] = [];
+  const token = /\.([^.[\]"']+)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]|\['([^']*)'\]/y;
+  token.lastIndex = head[0].length;
+  while (token.lastIndex < path.length) {
+    const match = token.exec(path);
+    if (!match) return null;
+    if (match[1] !== undefined) segments.push(match[1]);
+    else if (match[2] !== undefined) segments.push(Number(match[2]));
+    else if (match[3] !== undefined) segments.push(match[3].replace(/\\(.)/g, '$1'));
+    else segments.push(match[4]);
+  }
+  return { item: Number(head[1]), segments };
+}
+
+/**
+ * B3: the value a parsed path points at in a list of items, or `found: false`
+ * when the items don't have it (they were trimmed, or the function's path is
+ * wrong). The caller says which, rather than showing `undefined`.
+ */
+export function valueAtPath(
+  items: readonly { json?: unknown }[],
+  path: { item: number; segments: PathSegment[] },
+): { found: true; value: unknown } | { found: false } {
+  let value: unknown = items[path.item]?.json;
+  if (value === undefined) return { found: false };
+  for (const segment of path.segments) {
+    if (value === null || typeof value !== 'object') return { found: false };
+    if (typeof segment === 'number' ? !Array.isArray(value) : Array.isArray(value)) {
+      return { found: false };
+    }
+    if (!Object.prototype.hasOwnProperty.call(value, segment)) return { found: false };
+    value = (value as Record<string | number, unknown>)[segment];
+  }
+  return { found: true, value };
+}
+
 /**
  * Whether the step's own failure said a retry won't help: a Cloud Function
  * whose reply set `retryable: false` (SDK 2.7.0, A3). The engine has already

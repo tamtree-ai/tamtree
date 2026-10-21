@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.step_out_error_type_0 import StepOutErrorType0
+    from ..models.step_out_findings_type_0_item import StepOutFindingsType0Item
     from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
 
@@ -25,6 +26,7 @@ class StepOut:
         output_ref (Union[None, str]):
         status (str):
         step_index (int):
+        findings (Union[None, Unset, list['StepOutFindingsType0Item']]):
         logs (Union[None, Unset, list[str]]):
         variables (Union['StepOutVariablesType0', None, Unset]):
     """
@@ -36,6 +38,7 @@ class StepOut:
     output_ref: Union[None, str]
     status: str
     step_index: int
+    findings: Union[None, Unset, list["StepOutFindingsType0Item"]] = UNSET
     logs: Union[None, Unset, list[str]] = UNSET
     variables: Union["StepOutVariablesType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -64,6 +67,18 @@ class StepOut:
         status = self.status
 
         step_index = self.step_index
+
+        findings: Union[None, Unset, list[dict[str, Any]]]
+        if isinstance(self.findings, Unset):
+            findings = UNSET
+        elif isinstance(self.findings, list):
+            findings = []
+            for findings_type_0_item_data in self.findings:
+                findings_type_0_item = findings_type_0_item_data.to_dict()
+                findings.append(findings_type_0_item)
+
+        else:
+            findings = self.findings
 
         logs: Union[None, Unset, list[str]]
         if isinstance(self.logs, Unset):
@@ -95,6 +110,8 @@ class StepOut:
                 "step_index": step_index,
             }
         )
+        if findings is not UNSET:
+            field_dict["findings"] = findings
         if logs is not UNSET:
             field_dict["logs"] = logs
         if variables is not UNSET:
@@ -105,6 +122,7 @@ class StepOut:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.step_out_error_type_0 import StepOutErrorType0
+        from ..models.step_out_findings_type_0_item import StepOutFindingsType0Item
         from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
         d = dict(src_dict)
@@ -151,6 +169,28 @@ class StepOut:
 
         step_index = d.pop("step_index")
 
+        def _parse_findings(data: object) -> Union[None, Unset, list["StepOutFindingsType0Item"]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                findings_type_0 = []
+                _findings_type_0 = data
+                for findings_type_0_item_data in _findings_type_0:
+                    findings_type_0_item = StepOutFindingsType0Item.from_dict(findings_type_0_item_data)
+
+                    findings_type_0.append(findings_type_0_item)
+
+                return findings_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list["StepOutFindingsType0Item"]], data)
+
+        findings = _parse_findings(d.pop("findings", UNSET))
+
         def _parse_logs(data: object) -> Union[None, Unset, list[str]]:
             if data is None:
                 return data
@@ -193,6 +233,7 @@ class StepOut:
             output_ref=output_ref,
             status=status,
             step_index=step_index,
+            findings=findings,
             logs=logs,
             variables=variables,
         )

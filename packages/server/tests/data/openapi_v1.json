@@ -16274,6 +16274,21 @@
             ],
             "title": "Error"
           },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
+          },
           "logs": {
             "anyOf": [
               {
@@ -16948,6 +16963,21 @@
               }
             ],
             "title": "Error"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
           },
           "finished_at": {
             "anyOf": [

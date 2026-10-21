@@ -7263,6 +7263,10 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            /** Findings */
+            findings?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Logs */
             logs?: string[] | null;
             /** Node Id */
@@ -7551,6 +7555,10 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            /** Findings */
+            findings?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Finished At */
             finished_at: string | null;
             /** Items In */

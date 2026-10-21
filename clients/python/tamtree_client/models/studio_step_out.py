@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+    from ..models.studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
     from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
     from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
@@ -74,6 +75,7 @@ class StudioStepOut:
             tokens_in (int):
             tokens_out (int):
             variables (Union['StudioStepOutVariablesType0', None]):
+            findings (Union[None, Unset, list['StudioStepOutFindingsType0Item']]):
             origin (Union[Unset, str]):  Default: 'executed'.
     """
 
@@ -98,6 +100,7 @@ class StudioStepOut:
     tokens_in: int
     tokens_out: int
     variables: Union["StudioStepOutVariablesType0", None]
+    findings: Union[None, Unset, list["StudioStepOutFindingsType0Item"]] = UNSET
     origin: Union[Unset, str] = "executed"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -183,6 +186,18 @@ class StudioStepOut:
         else:
             variables = self.variables
 
+        findings: Union[None, Unset, list[dict[str, Any]]]
+        if isinstance(self.findings, Unset):
+            findings = UNSET
+        elif isinstance(self.findings, list):
+            findings = []
+            for findings_type_0_item_data in self.findings:
+                findings_type_0_item = findings_type_0_item_data.to_dict()
+                findings.append(findings_type_0_item)
+
+        else:
+            findings = self.findings
+
         origin = self.origin
 
         field_dict: dict[str, Any] = {}
@@ -212,6 +227,8 @@ class StudioStepOut:
                 "variables": variables,
             }
         )
+        if findings is not UNSET:
+            field_dict["findings"] = findings
         if origin is not UNSET:
             field_dict["origin"] = origin
 
@@ -220,6 +237,7 @@ class StudioStepOut:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+        from ..models.studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
@@ -395,6 +413,28 @@ class StudioStepOut:
 
         variables = _parse_variables(d.pop("variables"))
 
+        def _parse_findings(data: object) -> Union[None, Unset, list["StudioStepOutFindingsType0Item"]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                findings_type_0 = []
+                _findings_type_0 = data
+                for findings_type_0_item_data in _findings_type_0:
+                    findings_type_0_item = StudioStepOutFindingsType0Item.from_dict(findings_type_0_item_data)
+
+                    findings_type_0.append(findings_type_0_item)
+
+                return findings_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list["StudioStepOutFindingsType0Item"]], data)
+
+        findings = _parse_findings(d.pop("findings", UNSET))
+
         origin = d.pop("origin", UNSET)
 
         studio_step_out = cls(
@@ -419,6 +459,7 @@ class StudioStepOut:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             variables=variables,
+            findings=findings,
             origin=origin,
         )
 

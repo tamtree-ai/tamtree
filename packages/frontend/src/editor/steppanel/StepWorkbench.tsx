@@ -20,6 +20,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../lib/flows';
 import { cn } from '../../lib/utils';
+import { FIELD_DRAG_MIME } from '../insertpicker/catalog';
 import type { PinnedData, PinnedItem } from '../types';
 import type { InboundSource } from './MergeInputsCard';
 import type { UpstreamRef } from '../upstream-ref';
@@ -46,8 +47,12 @@ import {
   PANE_SPINE_PX,
   type ShapeDelta,
   describeDelta,
+  inputFieldRef,
   inputShape,
+  JSON_PREVIEW_LIMIT,
+  jsonPreview,
   paneForShortcut,
+  samplePreview,
   shapeDelta,
   readPaneLayout,
   togglePane,
@@ -306,6 +311,11 @@ export function StepWorkbench({
               isFirstStep={isFirstStep}
               pinned={input.hasPin}
               ports={carried ? undefined : joinPorts}
+              sourceId={carried ? carried.from : input.source?.id}
+              sourcePort={
+                rail?.previous.find((step) => step.id === (carried ? carried.from : input.source?.id))
+                  ?.port
+              }
             />
             </>
           ) : pane === 'settings' ? (
@@ -497,6 +507,8 @@ function InputPane({
   isFirstStep,
   pinned,
   ports,
+  sourceId,
+  sourcePort,
 }: {
   items: PinnedItem[];
   sourceName?: string;
@@ -504,16 +516,30 @@ function InputPane({
   isFirstStep?: boolean;
   pinned: boolean;
   /** 3.4: a join's items per input port; one tab each. */
-  ports?: Record<string, { from: string[]; items: PinnedItem[] }>;
+  ports?: Record<string, JoinPort>;
+  /** 3.4: the step the items come from, and its port — what a dragged or
+   *  copied field references. */
+  sourceId?: string;
+  sourcePort?: string;
 }) {
   const portNames = ports ? Object.keys(ports) : [];
   const [port, setPort] = useState<string | null>(null);
   const activePort = port && portNames.includes(port) ? port : (portNames[0] ?? null);
   const items = activePort && ports ? ports[activePort].items : mainItems;
+  const refSource =
+    activePort && ports
+      ? { id: ports[activePort].from[0], port: ports[activePort].fromPorts[0] }
+      : sourceId
+        ? { id: sourceId, port: sourcePort }
+        : null;
   const [tab, setTab] = useState<(typeof INPUT_TABS)[number]>('schema');
   const [index, setIndex] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => setIndex((current) => (current < items.length ? current : 0)), [items.length]);
-  const shape = useMemo(() => inputShape(items), [items]);
+  const shape = useMemo(
+    () => inputShape(items).map((field) => ({ ...field, preview: samplePreview(field.sample) })),
+    [items],
+  );
 
   if (isFirstStep) {
     return (
@@ -587,9 +613,35 @@ function InputPane({
       {tab === 'schema' && (
         <table className="w-full text-xs" data-testid="input-schema">
           <tbody>
-            {shape.map((field) => (
+            {shape.map((field) => {
+              const ref = refSource ? inputFieldRef(refSource.id, refSource.port, field.name) : null;
+              return (
               <tr key={field.name} className="border-b border-line-1 last:border-0">
-                <td className="py-1 pr-2 font-mono text-ink-1">{field.name}</td>
+                <td className="py-1 pr-2 font-mono text-ink-1">
+                  {ref ? (
+                    <button
+                      type="button"
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(FIELD_DRAG_MIME, ref.key);
+                        event.dataTransfer.setData('text/plain', ref.text);
+                        event.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(ref.text);
+                        setCopied(field.name);
+                      }}
+                      title={`Drag into a field, or click to copy ${ref.text}`}
+                      className="cursor-grab rounded px-0.5 text-left hover:bg-surface-2"
+                      data-testid="input-field"
+                    >
+                      {field.name}
+                      {copied === field.name && <span className="ml-1 font-sans text-ink-3">copied</span>}
+                    </button>
+                  ) : (
+                    field.name
+                  )}
+                </td>
                 <td className="py-1 pr-2 text-ink-3">
                   {field.types.join(' | ')}
                   {field.length !== undefined ? `[${field.length}]` : ''}
@@ -597,23 +649,48 @@ function InputPane({
                 <td className="py-1 pr-2 text-ink-3">
                   {field.seen < items.length ? `seen in ${field.seen} of ${items.length}` : ''}
                 </td>
-                <td className="max-w-[12rem] truncate py-1 font-mono text-ink-2">
-                  {typeof field.sample === 'string' ? field.sample : JSON.stringify(field.sample)}
-                </td>
+                <td className="max-w-[12rem] truncate py-1 font-mono text-ink-2">{field.preview}</td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       )}
       {tab === 'records' && (
         <ItemRecords items={[item]} startIndex={index + 1} label="Input item" />
       )}
-      {tab === 'json' && (
-        <pre className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 font-mono text-xs">
-          {JSON.stringify(item.json ?? {}, null, 2)}
-        </pre>
-      )}
+      {tab === 'json' && <JsonView value={item.json} />}
     </div>
+  );
+}
+
+/** 3.4: an item's JSON, cut at `JSON_PREVIEW_LIMIT` characters so a large
+ *  payload stays responsive; "Show all" renders the rest on request. */
+function JsonView({ value }: { value: unknown }) {
+  const [all, setAll] = useState(false);
+  useEffect(() => setAll(false), [value]);
+  const preview = useMemo(
+    () => jsonPreview(value, all ? Number.POSITIVE_INFINITY : JSON_PREVIEW_LIMIT),
+    [value, all],
+  );
+  return (
+    <>
+      <pre
+        className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 font-mono text-xs"
+        data-testid="input-json"
+      >
+        {preview.text}
+      </pre>
+      {preview.truncated && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="self-start text-xs font-[650] text-brand-ink underline"
+        >
+          Show all ({Math.round(preview.full / 1024).toLocaleString()} KB)
+        </button>
+      )}
+    </>
   );
 }
 
@@ -925,6 +1002,14 @@ function DeltaView({ attempt }: { attempt: AttemptNav | null }) {
 }
 
 
+/** 3.4: one input port of a join — its source steps (and the port each sends
+ *  on) and the items they send. */
+interface JoinPort {
+  from: string[];
+  fromPorts: string[];
+  items: PinnedItem[];
+}
+
 /** 3.4: a join's inputs by port — each source's items on the port they land
  *  on, from the open run's outputs, else the source's pin. Only for a step
  *  with more than one input port wired; one port reads as before. */
@@ -933,7 +1018,7 @@ function useJoinInputs(
   rail: Rail | undefined,
   runId: string | undefined,
   pinnedData: PinnedData | undefined,
-): Record<string, { from: string[]; items: PinnedItem[] }> | undefined {
+): Record<string, JoinPort> | undefined {
   const ports = new Set(inbound.map((source) => source.port));
   const isJoin = ports.size > 1;
   const outputs = useQueries({
@@ -945,13 +1030,14 @@ function useJoinInputs(
     })),
   });
   if (!isJoin) return undefined;
-  const result: Record<string, { from: string[]; items: PinnedItem[] }> = {};
+  const result: Record<string, JoinPort> = {};
   inbound.forEach((source, index) => {
     const fromPort = rail?.previous.find((step) => step.id === source.from)?.port ?? 'main';
     const recorded = outputs[index]?.data?.ports[fromPort] as PinnedItem[] | undefined;
     const items = recorded ?? pinnedData?.[source.from] ?? [];
-    const entry = (result[source.port] ??= { from: [], items: [] });
+    const entry = (result[source.port] ??= { from: [], fromPorts: [], items: [] });
     entry.from.push(source.from);
+    entry.fromPorts.push(fromPort);
     entry.items.push(...items);
   });
   return result;

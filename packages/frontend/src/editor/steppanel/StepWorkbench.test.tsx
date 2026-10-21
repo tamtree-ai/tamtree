@@ -197,6 +197,23 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(screen.getByTestId('input-schema')).toHaveTextContent('name');
   });
 
+  it('lets a schema field be dragged as a reference to its source step (3.4)', () => {
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      pinnedData: { orders: [{ json: { total: 5 } }] },
+      rail: { previous: [{ id: 'orders', port: 'main' }], next: [] },
+      onMoveTo: vi.fn(),
+    });
+    const field = screen.getByTestId('input-field');
+    const data = new Map<string, string>();
+    fireEvent.dragStart(field, {
+      dataTransfer: { setData: (type: string, value: string) => data.set(type, value), effectAllowed: '' },
+    });
+    expect(data.get('application/x-tamtree-field')).toBe('orders::["total"]');
+    expect(data.get('text/plain')).toBe('{{ $node("orders").json["total"] }}');
+  });
+
   it('hides Continue from here when nothing is downstream', () => {
     renderBench({ hasDownstream: false });
     expect(screen.queryByTestId('continue-from-here')).not.toBeInTheDocument();

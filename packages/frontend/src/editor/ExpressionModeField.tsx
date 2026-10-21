@@ -349,8 +349,14 @@ export function ExpressionModeField({
     setDropping(false);
     const resolved = resolveFieldDragKey(catalog, event.dataTransfer.getData(FIELD_DRAG_MIME));
     // A key from a stale catalogue (the step or field it names is gone) is the
-    // same no-op a click on a row that has since vanished would be.
-    if (!resolved) return;
+    // same no-op a click on a row that has since vanished would be — unless the
+    // drag spelled its own reference: the workbench's Input pane (3.4) drags
+    // fields seen in the data, which the step's contract may not declare.
+    if (!resolved) {
+      const spelled = event.dataTransfer.getData('text/plain');
+      if (/^\{\{[\s\S]*\}\}$/.test(spelled)) insertDropped(spelled);
+      return;
+    }
     const result = commitField(resolved.step, resolved.field, strategy);
     if (!result) return;
     insertDropped(result.text);

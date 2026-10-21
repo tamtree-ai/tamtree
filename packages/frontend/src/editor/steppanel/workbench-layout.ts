@@ -7,6 +7,10 @@
  * step's tile is framed so you stay oriented while you work.
  */
 
+import { makePathRef } from '../expression-pills';
+import { refKey } from '../pill-types';
+import { fieldDragKey } from '../insertpicker/catalog';
+
 export const WORKBENCH_SHARE = 0.88;
 export const WORKBENCH_MIN_PX = 960;
 export const WORKBENCH_FULL_BELOW_PX = 1100;
@@ -112,6 +116,43 @@ export function inputShape(items: ReadonlyArray<{ json?: Record<string, unknown>
     }
   }
   return [...fields.values()];
+}
+
+/** 3.4: one cell's sample, short. A field holding a large object is
+ *  stringified once here, not on every render, and cut to `max` characters. */
+export function samplePreview(value: unknown, max = 120): string {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** 3.4: the JSON tab's text. Past `limit` characters it is cut, so a 5 MB
+ *  item stays responsive; `full` is the size the "Show all" button names. */
+export const JSON_PREVIEW_LIMIT = 200_000;
+
+export function jsonPreview(
+  value: unknown,
+  limit: number = JSON_PREVIEW_LIMIT,
+): { text: string; truncated: boolean; full: number } {
+  const text = JSON.stringify(value ?? {}, null, 2) ?? '';
+  return text.length > limit
+    ? { text: text.slice(0, limit), truncated: true, full: text.length }
+    : { text, truncated: false, full: text.length };
+}
+
+/** 3.4: what dragging (or clicking) an input field carries — the insert
+ *  picker's drag key, so an expression field resolves it against its own
+ *  catalogue, and the `{{ $node(...) }}` reference it spells, for the
+ *  `text/plain` fallback and the clipboard. */
+export function inputFieldRef(
+  sourceId: string,
+  port: string | undefined,
+  name: string,
+): { key: string; text: string } {
+  const expression = `[${JSON.stringify(name)}]`;
+  return {
+    key: fieldDragKey(refKey(sourceId, port), expression),
+    text: makePathRef(sourceId, expression, port).raw,
+  };
 }
 
 /** Step Workbench 8.2: how a step reshapes its items — the fields it adds,

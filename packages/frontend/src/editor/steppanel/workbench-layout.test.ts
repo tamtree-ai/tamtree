@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_LAYOUT,
+  inputFieldRef,
   inputShape,
+  jsonPreview,
   paneForShortcut,
+  samplePreview,
   stripViewport,
   togglePane,
   workbenchStripPx,
@@ -58,5 +61,30 @@ describe('input shape (3.4)', () => {
       { name: 'email', types: ['string', 'null'], seen: 2, sample: 'a@b.c' },
       { name: 'lines', types: ['array'], seen: 3, sample: [1, 2], length: 3 },
     ]);
+  });
+});
+
+describe('large payloads and field refs (3.4)', () => {
+  it('cuts the JSON text past the limit and reports the full size', () => {
+    const value = { blob: 'x'.repeat(5_000) };
+    const cut = jsonPreview(value, 1_000);
+    expect(cut.truncated).toBe(true);
+    expect(cut.text).toHaveLength(1_000);
+    expect(cut.full).toBeGreaterThan(5_000);
+    expect(jsonPreview({ a: 1 }, 1_000)).toEqual({ text: '{\n  "a": 1\n}', truncated: false, full: 12 });
+  });
+
+  it('shortens a sample cell', () => {
+    expect(samplePreview('abc')).toBe('abc');
+    expect(samplePreview({ list: [1, 2] })).toBe('{"list":[1,2]}');
+    expect(samplePreview('y'.repeat(200), 10)).toBe(`${'y'.repeat(10)}…`);
+  });
+
+  it('spells a field as the picker drag key and a $node reference', () => {
+    expect(inputFieldRef('orders', 'main', 'total')).toEqual({
+      key: 'orders::["total"]',
+      text: '{{ $node("orders").json["total"] }}',
+    });
+    expect(inputFieldRef('if_1', 'true', 'id').text).toBe('{{ $node("if_1", "true").json["id"] }}');
   });
 });

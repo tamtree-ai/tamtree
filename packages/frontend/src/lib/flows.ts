@@ -197,6 +197,25 @@ export interface StepOut {
    * failure worth reading.
    */
   logs: string[] | null;
+  /**
+   * SDK 2.8.0 (function-error-reporting B2): what the step found about its
+   * input, as data, errors first. A Cloud Function's reply carries them, on a
+   * success as well as a failure. `null` is never reported, `[]` a measured
+   * nothing, as for `logs`. Absent on a server that predates the field.
+   */
+  findings?: StepFinding[] | null;
+}
+
+/** One finding on a step (SDK `EnvelopeFinding`). */
+export interface StepFinding {
+  level: 'error' | 'warning' | 'info';
+  message: string;
+  /** The function's own rule id, such as `faces-safe`. */
+  check?: string;
+  /** Where in the request, in the data picker's path syntax. */
+  path?: string;
+  /** Domain locators, such as `{ frame: 940 }`. */
+  at?: Record<string, unknown>;
 }
 
 /**

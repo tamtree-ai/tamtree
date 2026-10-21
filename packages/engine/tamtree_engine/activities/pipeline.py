@@ -69,6 +69,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.boundary import (
+    findings_detail,
     run_error_boundary,
     worker_misconfigured,
 )
@@ -147,6 +148,7 @@ from tamtree_engine.models import (
     TriggeredRun,
     WaitingStepInput,
     WorkflowPlan,
+    capped_findings,
     capped_logs,
     capped_variables,
 )
@@ -711,7 +713,15 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     """
     reporter = getattr(error, "as_node_error", None)
     if not callable(reporter):
-        return {"code": type(error).__name__, "message": str(error)}
+        bag = {"code": type(error).__name__, "message": str(error)}
+        if isinstance(error, StepExecutionError):
+            # 2.8.0: the other side's own code, and its word that a retry won't
+            # help, kept as fields so the run page need not parse the sentence.
+            if error.code:
+                bag["reported_code"] = error.code
+            if not error.retryable:
+                bag["retryable"] = "false"
+        return bag
     fields = reporter()
     return {key: str(value) for key, value in fields.items() if value is not None and str(value)}
 
@@ -734,9 +744,10 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     is not caused by your workflow configuration" about the one thing that is.
 
     The third is the only one that stays **retryable** — see the
-    `non_retryable=` computation at the boundary, which is deliberately not
-    widened to it. Blame and retryability are separate questions, and a step
-    that failed on its own terms can still succeed on attempt two.
+    `non_retryable=` computation at the boundary, which is widened to it only
+    when the node raised it with `retryable=False` (2.8.0). Blame and
+    retryability are separate questions, and a step that failed on its own
+    terms can still succeed on attempt two.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -2322,6 +2333,7 @@ class PipelineActivities:
             # ledger them on the failed step too (P4.9).
             usage = await self._price_usage(exec_ctx.usage)
             bag = _step_error_bag(error)
+            findings = capped_findings(exec_ctx.findings)
             await self._record_step(
                 StepRecord(
                     run_id=inp.run.run_id,
@@ -2349,6 +2361,7 @@ class PipelineActivities:
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
                     sent=exec_ctx.sent_record(),
+                    findings=findings,
                     error={
                         **bag,
                         # T3.2: how many items went down with this step. A step
@@ -2410,6 +2423,9 @@ class PipelineActivities:
                 # than apologise for an outage. `field` rides along so the
                 # editor can open the offending parameter.
                 *_authoring_run_error(error, inp.node_id),
+                # C1: what the step found, for the `on_error` item the
+                # workflow builds when this step routes its failure on.
+                *findings_detail(findings),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
                 # …with one exception: a node that says it is *misconfigured*
@@ -2424,13 +2440,20 @@ class PipelineActivities:
                 # `StepExecutionError` is deliberately **not** in this list even
                 # though it is classified above: it says whose failure this is,
                 # not whether repeating it could help, and a step that ran and
-                # went wrong keeps the retry budget it has always had.
+                # went wrong keeps the retry budget it has always had — unless
+                # the node says otherwise (below).
                 #
                 # §17.13: the same holds for a node's `resume`, which reads a
                 # stored callback — it will fail the same way every time. The
                 # workflow's re-dispatch (D-CF11) is how that step is retried.
+                #
+                # 2.8.0: a `StepExecutionError` raised with `retryable=False`
+                # is the node passing on the other side's word that the answer
+                # will not change — a Cloud Function that rejected its input
+                # would otherwise be re-run, minutes each time, to say so again.
                 non_retryable=(
                     isinstance(error, NodeConfigurationError | ExpressionError)
+                    or (isinstance(error, StepExecutionError) and not error.retryable)
                     or phase == "callback"
                 ),
             ) from error
@@ -2495,6 +2518,7 @@ class PipelineActivities:
                 variables=state,
                 logs=capped_logs(exec_ctx.logs),
                 sent=exec_ctx.sent_record(),
+                findings=capped_findings(exec_ctx.findings),
             )
         )
         await self._publish(
@@ -2831,7 +2855,14 @@ class PipelineActivities:
         """Materialize the §6.6 error item for continue/error_output routing:
         `continue` emits it on "main", `error_output` on the "error" port."""
         ref = self._output_key(inp.run, inp.node_id)
-        item = {"json": {"error": {"code": inp.code, "message": inp.message}}, "binary": None}
+        payload: dict[str, Any] = {"error": {"code": inp.code, "message": inp.message}}
+        # C1: a step that reported findings hands them on, so the branch
+        # that handles the failure can act on *what* was wrong — a revise
+        # loop back to the step that wrote the input, say. Absent, not `[]`,
+        # when there were none: the item keeps the shape it has always had.
+        if inp.findings:
+            payload["findings"] = inp.findings
+        item = {"json": payload, "binary": None}
         await self._store().put_json(ref, {inp.port: [item]})
         definition = await self._definition(inp.run)
         node = next(n for n in definition.nodes if n.id == inp.node_id)
@@ -2845,6 +2876,7 @@ class PipelineActivities:
                 status="failed",
                 output_ref=ref,
                 error={"code": inp.code, "message": inp.message},
+                findings=inp.findings,
                 # S2: the §6.6 error item is one item on one port. Whether the
                 # step *received* anything is not knowable here — this activity
                 # materialises a routing decision, it does not load inputs.
@@ -3916,6 +3948,9 @@ class _NodeExecutionContext:
         self._sent: dict[str, Any] | None = None
         self._secrets: set[str] = set()
         self._dry_run = dry_run
+        # 2.8.0 (B2): what the step found about its input, as data. Same
+        # `None`-until-reported rule as `logs`, and drained the same way.
+        self.findings: list[dict[str, Any]] | None = None
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
         # fills through `set_variable`; `_variables` is the read-only snapshot
         # expressions resolve against, fixed at dispatch (D-V5).
@@ -4245,12 +4280,12 @@ class _NodeExecutionContext:
         return dict(self._state)
 
     def dry_run(self) -> bool:
-        """2.8.0: the side-effect guard asked this step to build its request
+        """2.9.0: the side-effect guard asked this step to build its request
         and skip the call (Step Workbench D8)."""
         return self._dry_run
 
     def report_sent(self, record: dict[str, Any]) -> None:
-        """2.8.0 (Step Workbench 1.4): buffer what this step sent. The last
+        """2.9.0 (Step Workbench 1.4): buffer what this step sent. The last
         report wins; it is redacted once, on the way to the step row."""
         self._sent = dict(record)
 
@@ -4275,6 +4310,11 @@ class _NodeExecutionContext:
         empty list is meaningful: it is a node saying its code ran and printed
         nothing."""
         self.logs = [*(self.logs or []), *lines]
+
+    def report_findings(self, findings: list[dict[str, Any]]) -> None:
+        """2.8.0 (B2): buffer what this step found about its input. Written
+        onto the `run_steps` row with `logs`, capped once by `capped_findings`."""
+        self.findings = [*(self.findings or []), *findings]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: this run's workflow variables as of this step's dispatch.

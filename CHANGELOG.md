@@ -141,12 +141,32 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   send, charge or post dry-run in tests unless you allow them, and every step
   shows what it sent. Test cases are saved per workflow (with mocks, checks on
   any step, and a run-all against the draft), and step pins move into the
-  workflow's *Default* test case. `CONTRACTS_VERSION` 2.7.0 → 2.8.0
+  workflow's *Default* test case. `CONTRACTS_VERSION` 2.8.0 → 2.9.0
   (additive: `side_effecting`, `supports_dry_run`, `safe_when` on the
   manifest; `dry_run()`, `report_sent()` on the execution context; `flow`
   on an `EvalSuite` resource and `fixture` on its cases, so a template
   package carries a workflow's own tests and installs them bound to it).
   Migrations `1791205000`, `1791210000`, `1791300000`.
+
+- **A Cloud Function's own error code and "don't retry".** When a function's
+  envelope error carries a `code`, the step error names it
+  (`the function reported an error [check-failed]: …`) and the step's error
+  record keeps it as `reported_code`. A function that sets `retryable: false`
+  now fails its step on the first attempt instead of using the step's retry
+  budget. A function that leaves `retryable` unset is retried as before. A
+  step's Logs view also shows JSON log lines with `level` and `message` as
+  findings rows, errors first. Plugin SDK 2.8.0: `StepExecutionError` takes
+  keyword-only `retryable` and `code`, and the engine reads `retryable=False`
+  as non-retryable. A step whose failure is routed on (`continue` or
+  `error_output`) puts the findings it reported on the error item, beside
+  `error`. A Cloud Function step's new *Check first* (**Check, then run** or
+  **Only check**) sends `"check_only": true` first and stops at an error-level
+  finding; the function confirms with `"checked": true`.
+  Its new **Shapes** card has *Ask the function*, which sends
+  `{"v": 1, "describe": true}` and fills `input_schema` and `output_schema`
+  from the answer (`POST /api/functions/describe`). Running the step from the
+  editor fills an empty one. The returned shape is what later steps offer.
+  `CONTRACTS_VERSION` 2.7.0 → 2.8.0.
 - **Move a tested workflow to production, and update it there.** *Export…*
   (editor menu, or a Workflows row) now downloads the **published** version by
   default — or the draft, or any earlier version — and can bring the

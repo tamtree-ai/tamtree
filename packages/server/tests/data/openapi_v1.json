@@ -5326,6 +5326,42 @@
         "title": "DailyPoint",
         "type": "object"
       },
+      "DescribeIn": {
+        "properties": {
+          "credential_id": {
+            "minLength": 1,
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "function": {
+            "default": "",
+            "title": "Function",
+            "type": "string"
+          },
+          "provider": {
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "required": [
+          "credential_id",
+          "provider"
+        ],
+        "title": "DescribeIn",
+        "type": "object"
+      },
       "DigestKeyOut": {
         "description": "One key waiting in a digest. `key` is shown as given (R3: it can be\npersonal data, and it is deleted with the rows); `key_hash` is what\n*Release now* names.",
         "properties": {
@@ -8078,6 +8114,48 @@
           "updated_at"
         ],
         "title": "FolderOut",
+        "type": "object"
+      },
+      "FunctionDescriptionOut": {
+        "description": "C3: the function's own answer to `describe`. Like `FunctionOptions`, a\nfunction that can't answer is a sentence in `error`, not a 4xx: the panel\nsays it and the hand-typed shapes stay as they are.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Schema"
+          }
+        },
+        "title": "FunctionDescriptionOut",
         "type": "object"
       },
       "FunctionOption": {
@@ -17464,6 +17542,21 @@
             ],
             "title": "Error"
           },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
+          },
           "logs": {
             "anyOf": [
               {
@@ -18471,6 +18564,21 @@
               }
             ],
             "title": "Error"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
           },
           "finished_at": {
             "anyOf": [

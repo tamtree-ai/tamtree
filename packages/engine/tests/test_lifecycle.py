@@ -180,6 +180,7 @@ class TalkativeNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         ctx.report_logs(["fetched 3 rows", "done"])
+        ctx.report_findings([{"level": "warning", "message": "slow"}])
         return {"main": [Item.model_validate({"json": {"ok": True}})]}
 
 
@@ -190,6 +191,9 @@ class TalkativeBoomNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         ctx.report_logs(["got here"])
+        ctx.report_findings(
+            [{"level": "info", "message": "i"}, {"level": "error", "message": "bad input"}]
+        )
         raise RuntimeError("boom")
 
 
@@ -364,6 +368,9 @@ async def test_a_steps_captured_output_reaches_its_row() -> None:
 
     chatty = [record for record in runs.steps if record.node_id == "chatty"]
     assert chatty[-1].logs == ["fetched 3 rows", "done"]
+    # 2.8.0 (B2): findings ride the same drain, on success too.
+    assert chatty[-1].findings == [{"level": "warning", "message": "slow"}]
+    assert chatty[0].findings is None
     # And the opening `running` upsert says nothing, so it cannot blank the
     # terminal write on a store that ordered them differently.
     assert chatty[0].logs is None
@@ -383,6 +390,11 @@ async def test_a_failed_step_keeps_what_it_printed_first() -> None:
     failed = [record for record in runs.steps if record.status == "failed"][-1]
     assert failed.node_id == "loud-boom"
     assert failed.logs == ["got here"]
+    # Capped on the way: errors first.
+    assert failed.findings == [
+        {"level": "error", "message": "bad input"},
+        {"level": "info", "message": "i"},
+    ]
 
 
 async def test_a_node_that_never_reports_leaves_its_row_saying_never_captured() -> None:
@@ -396,6 +408,7 @@ async def test_a_node_that_never_reports_leaves_its_row_saying_never_captured() 
     await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
 
     assert all(record.logs is None for record in runs.steps)
+    assert all(record.findings is None for record in runs.steps)
 
 
 async def test_failed_step_records_how_many_items_went_down_with_it() -> None:

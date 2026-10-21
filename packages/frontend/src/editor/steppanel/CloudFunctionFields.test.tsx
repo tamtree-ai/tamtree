@@ -1,20 +1,27 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CloudConnectionRow, LambdaFunctionRow } from './CloudFunctionFields';
+import {
+  CloudConnectionRow,
+  type DescribeTarget,
+  LambdaFunctionRow,
+  missingInputs,
+  useDescribeFunction,
+} from './CloudFunctionFields';
 
 vi.mock('../../lib/cloud-functions', () => ({
   listCloudFunctions: vi.fn(),
+  describeCloudFunction: vi.fn(),
 }));
 vi.mock('../../lib/credentials', () => ({
   listCredentials: vi.fn(),
   listCredentialTypes: vi.fn(),
 }));
 
-const { listCloudFunctions } = await import('../../lib/cloud-functions');
+const { describeCloudFunction, listCloudFunctions } = await import('../../lib/cloud-functions');
 const { listCredentials, listCredentialTypes } = await import('../../lib/credentials');
 
 function wrap(children: ReactNode) {
@@ -176,5 +183,84 @@ describe('CloudConnectionRow', () => {
       'href',
       '/credentials/new?type=aws_role',
     );
+  });
+});
+
+describe('missingInputs — what the function expects that Inputs does not send (C3)', () => {
+  const schema = {
+    type: 'object',
+    properties: { topic: { type: 'string' }, voice: { type: 'string' }, seed: { type: 'integer' } },
+    required: ['topic', 'voice'],
+  };
+
+  it('names the required inputs with no row', () => {
+    expect(missingInputs(schema, [{ key: 'topic', value: 'x' }])).toEqual(['voice']);
+  });
+
+  it('reads every property as expected when the schema lists none as required', () => {
+    expect(missingInputs({ type: 'object', properties: schema.properties }, [])).toEqual([
+      'topic',
+      'voice',
+      'seed',
+    ]);
+  });
+
+  it('says nothing about a missing or shapeless schema', () => {
+    expect(missingInputs(null, [])).toEqual([]);
+    expect(missingInputs({ type: 'string' }, [])).toEqual([]);
+    expect(missingInputs(schema, [{ key: 'topic' }, { key: 'voice' }])).toEqual([]);
+  });
+});
+
+describe('useDescribeFunction (C3)', () => {
+  const shape = { type: 'object', properties: { video: { type: 'string' } } };
+  const target = (over: Partial<DescribeTarget> = {}): DescribeTarget => ({
+    instanceId: 'cf_1',
+    provider: 'https',
+    credentialId: 'cred-1',
+    fn: '',
+    region: null,
+    values: {},
+    ...over,
+  });
+
+  it('the button replaces both shapes; a run fills only an empty one', async () => {
+    vi.mocked(describeCloudFunction).mockResolvedValue({
+      input_schema: shape,
+      output_schema: shape,
+      error: null,
+    });
+    const onChange = vi.fn();
+    const typed = { type: 'object', properties: { mine: { type: 'string' } } };
+    const { result } = renderHook(() =>
+      useDescribeFunction(target({ values: { output_schema: typed } }), onChange),
+    );
+    await act(async () => result.current.ask(false));
+    expect(onChange.mock.calls).toEqual([['input_schema', shape]]);
+
+    onChange.mockClear();
+    await act(async () => result.current.ask(true));
+    expect(onChange.mock.calls).toEqual([
+      ['input_schema', shape],
+      ['output_schema', shape],
+    ]);
+  });
+
+  it('drops an answer that arrives after another step was selected', async () => {
+    let answer: (value: Awaited<ReturnType<typeof describeCloudFunction>>) => void = () => {};
+    vi.mocked(describeCloudFunction).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const onChange = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useDescribeFunction(target({ instanceId: id }), onChange),
+      { initialProps: { id: 'cf_1' } },
+    );
+    act(() => result.current.ask(true));
+    rerender({ id: 'cf_2' });
+    await act(async () => answer({ input_schema: shape, output_schema: null, error: null }));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

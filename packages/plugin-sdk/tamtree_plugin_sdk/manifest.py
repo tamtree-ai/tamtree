@@ -408,7 +408,7 @@ class NodeManifest(BaseModel):
     # Cross-field refusals checked at save (`ParamConstraint`). Defaulted, so
     # every manifest ever written is unchanged.
     constraints: list[ParamConstraint] = []
-    # 2.8.0 (Step Workbench D8/D9): what the step touches outside Tamtree.
+    # 2.9.0 (Step Workbench D8/D9): what the step touches outside Tamtree.
     # `side_effecting` steps send, charge, write or post; in a test (an eval
     # case run, or an editor run in dry-run mode) one that is neither mocked
     # nor allowed live runs as a dry run when it `supports_dry_run` — it builds

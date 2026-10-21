@@ -159,9 +159,32 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
     {
       title: 'What it sends',
       icon: Braces,
-      fields: ['mode', 'input_data', 'body'],
-      summary: (values) =>
-        values.mode === 'raw' ? 'A body you build' : 'Items, inputs and variables',
+      fields: ['mode', 'input_data', 'body', 'check_first'],
+      summary: (values) => {
+        if (values.mode === 'raw') return 'A body you build';
+        const check =
+          values.check_first === 'before'
+            ? ' · checked first'
+            : values.check_first === 'only'
+              ? ' · check only'
+              : '';
+        return `Items, inputs and variables${check}`;
+      },
+    },
+    {
+      /* C3: what the function takes and returns — filled from its describe
+         answer, or typed. The returned shape is what later steps offer. */
+      title: 'Shapes',
+      icon: Shapes,
+      description: 'What the function takes and returns, so later steps can offer its fields.',
+      fields: ['input_schema', 'output_schema'],
+      collapsible: true,
+      summary: (values) => {
+        const takes = rowsFromSchema(values.input_schema).length;
+        const returns = rowsFromSchema(values.output_schema).length;
+        if (!takes && !returns) return 'Not described yet';
+        return `takes ${takes} · returns ${returns} field${returns === 1 ? '' : 's'}`;
+      },
     },
     {
       title: 'Waiting & limits',

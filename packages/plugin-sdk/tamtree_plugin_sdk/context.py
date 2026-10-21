@@ -119,6 +119,13 @@ class ExecutionContext(Protocol):
 
     def report_logs(self, lines: list[str]) -> None: ...
 
+    # 2.8.0 (function-error-reporting, B2): what the step found about its
+    # input, as data — `EnvelopeFinding`-shaped dicts (`level`, `message`,
+    # optional `check`, `path`, `at`). A Cloud Function's reply carries them;
+    # this puts them on the step row, on success and on failure, where the run
+    # view's Findings block reads them.
+    def report_findings(self, findings: list[dict[str, Any]]) -> None: ...
+
     # D16 (F): what the step's *code* printed, on its way to the person who
     # wrote it. A node that runs authored code — Code, App — captures stdout
     # already; this is the seam that carries it out of the worker log and onto
@@ -138,7 +145,7 @@ class ExecutionContext(Protocol):
 
     def dry_run(self) -> bool: ...
 
-    # 2.8.0 (Step Workbench D8): whether this step must build its request and
+    # 2.9.0 (Step Workbench D8): whether this step must build its request and
     # skip the call. True only for a node whose manifest `supports_dry_run`, in
     # a test that did not allow it to run live; such a node reports what it
     # would have sent with `report_sent` and returns its declared output shape
@@ -147,7 +154,7 @@ class ExecutionContext(Protocol):
 
     def report_sent(self, record: dict[str, Any]) -> None: ...
 
-    # 2.8.0 (Step Workbench 1.4): what this step sent, or in a dry run would
+    # 2.9.0 (Step Workbench 1.4): what this step sent, or in a dry run would
     # have sent — the "Sent" tab. A plain dict with a `kind`: `http` (`method`,
     # `url`, `query`, `headers`, `body`), `llm` (`model`, `params`, `messages`),
     # `email` (`to`, `cc`, `subject`, `body`), `message` (`channel`, `text`), or
@@ -355,7 +362,20 @@ class StepExecutionError(RuntimeError):
 
     Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
     the tests written against them) keep working unchanged.
+
+    `retryable=False` (2.8.0) is for a failure the node knows will repeat: a
+    Cloud Function that rejected its input and said a retry won't help. The
+    step then fails on the first attempt instead of spending its retry budget
+    on the same answer. It is still a `workflow.step_failed` with the same
+    banner, because blame and retryability are separate questions. `code` is
+    the other side's own code for the failure (`"check-failed"`), kept as data
+    for whoever reads the exception. Both default to the pre-2.8.0 behaviour.
     """
+
+    def __init__(self, message: str, *, retryable: bool = True, code: str | None = None) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.code = code
 
 
 @runtime_checkable

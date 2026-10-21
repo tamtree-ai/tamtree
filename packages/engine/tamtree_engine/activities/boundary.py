@@ -90,6 +90,30 @@ def run_error_of(error: BaseException) -> RunError | None:
     return None
 
 
+def findings_detail(findings: list[dict[str, Any]] | None) -> tuple[dict[str, Any], ...]:
+    """A failed step's findings as one `ApplicationError` detail, empty when
+    the step reported none (function-error-reporting C1).
+
+    They ride beside the `RunError` so the workflow can put them on the
+    `on_error` item without reading the step row back — the run store is
+    write-only from here. `run_error_of` passes over this dict: it has no
+    `code`/`category`.
+    """
+    return ({"findings": findings},) if findings else ()
+
+
+def findings_of(error: BaseException) -> list[dict[str, Any]] | None:
+    """The findings `findings_detail` attached, if any — the workflow side
+    reads through this, as it does `run_error_of` for the `RunError`."""
+    if not isinstance(error, ApplicationError):
+        return None
+    for detail in error.details:
+        if isinstance(detail, dict) and set(detail) == {"findings"}:
+            found = detail["findings"]
+            return found if isinstance(found, list) else None
+    return None
+
+
 def _coordinate(payload: object, name: str, *, depth: int = 2) -> str | None:
     """Find `name` on an activity input, following one or two nested payloads.
 

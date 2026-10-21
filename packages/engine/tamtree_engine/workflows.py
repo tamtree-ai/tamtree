@@ -38,7 +38,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_plugin_sdk.items import BinaryRef
 
     from tamtree_engine.activities.app_builds import AppBuildActivities
-    from tamtree_engine.activities.boundary import run_error_of
+    from tamtree_engine.activities.boundary import findings_of, run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
     from tamtree_engine.activities.crew import CrewActivities
@@ -475,6 +475,20 @@ def _run_error(error: BaseException) -> RunError:
             return found
         cause = getattr(cause, "cause", None) or cause.__cause__
     return RunError.sanitized("platform.unexpected")
+
+
+def _step_findings(error: BaseException) -> list[dict[str, Any]] | None:
+    """The failed step's findings, found down the cause chain the way
+    `_run_error` finds its `RunError` (C1)."""
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        found = findings_of(cause)
+        if found is not None:
+            return found
+        cause = getattr(cause, "cause", None) or cause.__cause__
+    return None
 
 
 async def _fail_undispatched_run(run: RunInput, error: BaseException) -> None:
@@ -1172,6 +1186,7 @@ class PipelineWorkflow:
                         port="main" if node.on_error == "continue" else "error",
                         code=_error_code(error),
                         message=_error_message(error),
+                        findings=_step_findings(error),
                     ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,

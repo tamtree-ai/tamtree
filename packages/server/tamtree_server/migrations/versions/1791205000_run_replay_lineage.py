@@ -18,7 +18,7 @@ the engine reads them).
 from alembic import op
 
 revision = "1791205000"
-down_revision = "1791200000"
+down_revision = "1792000000"
 branch_labels = None
 depends_on = None
 

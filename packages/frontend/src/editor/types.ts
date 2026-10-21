@@ -127,7 +127,7 @@ export interface NodeManifest {
   params: ParamField[];
   /** Credential slots the node declares (may be absent on older fixtures). */
   credentials?: CredentialRequirement[];
-  /** Contracts 2.8.0 (Step Workbench D8): what the step touches outside
+  /** Contracts 2.9.0 (Step Workbench D8): what the step touches outside
    *  Tamtree, whether it can dry-run, and the params under which it is safe. */
   side_effecting?: boolean;
   supports_dry_run?: boolean;

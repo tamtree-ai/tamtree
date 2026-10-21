@@ -246,7 +246,7 @@ class NodeTestKit:
         return self
 
     def dry_run(self, enabled: bool = True) -> Self:
-        """What `ctx.dry_run()` answers (2.8.0): build the request, report it
+        """What `ctx.dry_run()` answers (2.9.0): build the request, report it
         with `report_sent`, skip the call."""
         self._dry_run = enabled
         return self

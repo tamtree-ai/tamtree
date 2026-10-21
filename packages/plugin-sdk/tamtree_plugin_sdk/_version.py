@@ -681,9 +681,28 @@ from typing import Final
 # a default, so every package written before parses unchanged; no Protocol
 # changed, so `^2.0` pins load unchanged.
 #
-# 2.8.0 (step-workbench 1.4/1.5; D9): additive, one bump for the side-effect
-# guard. Numbered after PR #20's 2.7.0 (workflow-export-import), which landed
-# first (O8). `NodeManifest` gains `side_effecting`, `supports_dry_run` and
+# 2.8.0 (function-error-reporting, A3): additive. `StepExecutionError` takes
+# keyword-only `retryable` (default `True`) and `code` (default `None`). A node
+# that raises it with `retryable=False` fails its step on the first attempt
+# rather than spending the retry budget; the run error is still
+# `workflow.step_failed`. Raising it with a message only behaves as before.
+# B1/B2: `EnvelopeFinding` (`level`, `message`, optional `check`, `path`, `at`)
+# and `EnvelopeResponse.findings`, a list read leniently (each entry validated
+# on its own, a bad one dropped with a log line). `ExecutionContext` gains
+# `report_findings(findings)`, which the engine writes to `run_steps.findings`
+# (migration 1792000000) and `/v1` returns as `StepOut.findings`. A plugin's own
+# context double adds the member to stay `isinstance`-true (the 1.15.0/2.5.0
+# precedent; `FakeExecutionContext` has it). A reply without `findings` reads
+# as before, so `^2.0` pins load unchanged.
+# C2: `EnvelopeRequest.check_only` (sent only when a step asks for a check) and
+# `EnvelopeResponse.checked`, the function's confirmation that it honoured it.
+# C3: `EnvelopeDescribeRequest` (`{"v": 1, "describe": true}`) and
+# `EnvelopeDescription` (`input_schema`, `output_schema`), both new names.
+#
+# 2.9.0 (step-workbench 1.4/1.5; D9): additive, one bump for the side-effect
+# guard. Numbered after PR #20's 2.7.0 (workflow-export-import) and PR #21's
+# 2.8.0 (function-error-reporting), which landed first (O8). `NodeManifest`
+# gains `side_effecting`, `supports_dry_run` and
 # `safe_when` (the params under which a side-effecting node is safe, HTTP's
 # GET/HEAD) with `is_side_effecting(params)`. `ExecutionContext` gains
 # `dry_run()` and `report_sent(record)`: the "Sent" record of what a step sent,
@@ -691,4 +710,4 @@ from typing import Final
 # adds the members to stay `isinstance`-true; `FakeExecutionContext` and
 # `NodeTestKit` have them). Every field defaults to today's behaviour, so
 # `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.8.0"
+CONTRACTS_VERSION: Final = "2.9.0"

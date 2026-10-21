@@ -76,7 +76,13 @@ import { claimCardFields, planCards, summarizeCard } from './steppanel/card-inve
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
-import { CloudConnectionRow, LambdaFunctionRow } from './steppanel/CloudFunctionFields';
+import {
+  CloudConnectionRow,
+  DescribeFunctionRow,
+  LambdaFunctionRow,
+  missingInputs,
+  useDescribeFunction,
+} from './steppanel/CloudFunctionFields';
 import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
@@ -1860,11 +1866,32 @@ export function ParamPanel({
   // §17.13: running a Cloud Function step calls the customer's real function,
   // so the first run on each connection asks first. Before the early return
   // for the same reason as `codeRun`.
+  // C3: what the function says it takes and returns. Running the step from
+  // the editor also asks, filling only a shape that is still empty.
+  const isCloudStep = manifest?.name === CLOUD_FUNCTION_TYPE && Boolean(instance);
+  const cloudParams = instance?.params ?? {};
+  const cloudRegion = typeof cloudParams.region === 'string' ? cloudParams.region : '';
+  const describe = useDescribeFunction(
+    {
+      instanceId: isCloudStep && instance ? instance.id : null,
+      provider: typeof cloudParams.provider === 'string' ? cloudParams.provider : 'https',
+      credentialId:
+        isCloudStep && instance ? cloudConnectionId(instance.params, instance.credentials) : null,
+      fn: typeof cloudParams.function === 'string' ? cloudParams.function.trim() : '',
+      region: cloudRegion && !cloudRegion.includes('{{') ? cloudRegion : null,
+      values: cloudParams,
+    },
+    onChange,
+  );
+  const runCloudStep =
+    onRunFrom &&
+    (() => {
+      onRunFrom();
+      if (cloudParams.mode !== 'raw') describe.ask(false);
+    });
   const cloudCall = useCloudCallConfirm(
-    onRunFrom,
-    manifest?.name === CLOUD_FUNCTION_TYPE && instance
-      ? cloudConnectionId(instance.params, instance.credentials)
-      : null,
+    isCloudStep ? runCloudStep : onRunFrom,
+    isCloudStep && instance ? cloudConnectionId(instance.params, instance.credentials) : null,
   );
 
   /* B3 — what this step's code can see, as one answer for three consumers: the
@@ -2277,6 +2304,24 @@ export function ParamPanel({
                 nodeId={instance.id}
                 onChange={(next) => onChange('packages', next)}
               />
+            ) : isCloudFunction && field.name === 'input_schema' && field.type === 'json' ? (
+              // C3: the function's own answer fills this and the returned
+              // shape below, so the button sits above the first of them.
+              <div key={`${instance.id}:${field.name}`} className="flex flex-col gap-3">
+                <DescribeFunctionRow
+                  state={describe.state}
+                  canAsk={describe.canAsk}
+                  onAsk={() => describe.ask(true)}
+                  missing={missingInputs(values.input_schema, values.input_data)}
+                />
+                <SchemaBuilder
+                  label={field.label}
+                  description={field.description}
+                  required={field.required}
+                  value={values[field.name] ?? field.default ?? null}
+                  onChange={(next) => onChange(field.name, next)}
+                />
+              </div>
             ) : SCHEMA_PARAMS.has(field.name) && field.type === 'json' ? (
               // T3.4/T3.10: the params whose payoff is entirely downstream —
               // what a trigger sends, and what a Code node produces — are what

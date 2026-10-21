@@ -1,4 +1,4 @@
-"""2.8.0 (Step Workbench 1.4/1.5): building the "Sent" record and dry-running.
+"""2.9.0 (Step Workbench 1.4/1.5): building the "Sent" record and dry-running.
 
 A node that calls something outside Tamtree reports what it sent with
 `ctx.report_sent`, and when `ctx.dry_run()` is true builds the same request and

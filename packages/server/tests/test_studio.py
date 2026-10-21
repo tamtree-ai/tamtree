@@ -1480,6 +1480,78 @@ async def test_run_from_node_runs_unpinned_upstream_actions_first(
     assert output["ports"]["main"][0]["json"] == {"greeting": "hello", "again": "yes"}
 
 
+def _three_step_definition() -> dict[str, Any]:
+    return dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            *DRAFT_DEFINITION["nodes"],
+            {
+                "id": "again",
+                "type": "tamtree.set",
+                "position": [2.0, 0.0],
+                "params": {"fields": {"again": "yes"}},
+            },
+        ],
+        connections=[
+            *DRAFT_DEFINITION["connections"],
+            {"from_node": "greet", "to_node": "again"},
+        ],
+        nodes_in_order=["start", "greet", "again"],
+    )
+
+
+async def test_scope_step_with_a_source_run_runs_one_step(api: httpx.AsyncClient) -> None:
+    """Step Workbench 1.2/1.3: Test with run #X, then test `greet` alone. The
+    trigger takes #X's recorded output, `greet` runs, `again` does not, and the
+    new run records where its data came from."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "scoped", "definition": _three_step_definition()},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow_id = created.json()["id"]
+    source = await api.post(f"/api/flows/{flow_id}/test-run", headers=CSRF)
+    assert (await _wait_terminal(api, source.json()["id"]))["status"] == "succeeded"
+
+    body = {"start_node_id": "greet", "scope": "step", "source_run_id": source.json()["id"]}
+    preflight = await api.post(f"/api/flows/{flow_id}/run-plan", json=body, headers=CSRF)
+    assert preflight.status_code == 200, preflight.text
+    assert {step["node_id"]: step["how"] for step in preflight.json()["plan"]} == {
+        "start": "recorded",
+        "greet": "run",
+        "again": "skipped",
+    }
+
+    started = await api.post(f"/api/flows/{flow_id}/test-run", json=body, headers=CSRF)
+    assert started.status_code == 202, started.text
+    assert [step["how"] for step in started.json()["plan"]] == ["recorded", "run", "skipped"]
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+    assert (finished["replay_of_run_id"], finished["replay_scope"], finished["replay_step"]) == (
+        source.json()["id"],
+        "step",
+        "greet",
+    )
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    assert {step["node_id"]: step["origin"] for step in steps} == {
+        "start": "pinned",
+        "greet": "executed",
+    }
+
+
+async def test_source_run_of_another_flow_is_422(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    other = await _create_flow(api, name="other flow")
+    source = await api.post(f"/api/flows/{other['id']}/test-run", headers=CSRF)
+    response = await api.post(
+        f"/api/flows/{flow['id']}/run-plan",
+        json={"start_node_id": "greet", "scope": "step", "source_run_id": source.json()["id"]},
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+
+
 async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     response = await api.post(

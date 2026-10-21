@@ -14,7 +14,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
@@ -87,8 +87,7 @@ from tamtree_engine.graph import (
     ExecutionPlan,
     coerce_variable_updates,
     data_edges,
-    partial_run_nodes,
-    upstream_to_run,
+    scoped_plan,
 )
 from tamtree_engine.models import (
     ApprovalPark,
@@ -127,6 +126,7 @@ from tamtree_engine.models import (
     ResumeTokenSweepInput,
     ResumeTokenSweepResult,
     RunInput,
+    RunOptions,
     RunOutput,
     ScheduleFireInput,
     StageCrewInput,
@@ -1227,30 +1227,63 @@ class PipelineActivities:
 
     # -- §6.5 catalog -------------------------------------------------------
 
-    async def _start_node_id(self, run: RunInput) -> str | None:
-        """Partial-execution start node (P3.4), from the run's options doc.
-        Only draft runs carry one — triggers always run the whole flow."""
-        if run.flow_version != 0:
-            return None
+    async def _run_options(self, run: RunInput) -> RunOptions:
+        """The draft run's options doc (P3.4 partial execution, Step Workbench
+        1.1 to 1.3). Only draft runs carry one — triggers always run the whole
+        flow. A missing or unreadable doc is a whole-flow run."""
+        if run.flow_version != 0 or run.nested:
+            return RunOptions()
         doc = await self._store().get_json(run_options_key(run.workspace_id, run.run_id))
-        start = doc.get("start_node_id") if isinstance(doc, dict) else None
-        return start if isinstance(start, str) else None
+        if not isinstance(doc, dict):
+            return RunOptions()
+        return RunOptions.model_validate(doc)
+
+    async def _recorded_outputs(
+        self, run: RunInput, source_run_id: str, node_ids: Iterable[str]
+    ) -> dict[str, dict[str, list[dict[str, object]]]]:
+        """Step Workbench 1.3: every step's recorded output doc in a past run,
+        exactly as stored — every port intact, so a step after an If's `false`
+        branch or a Switch case is fed by the branch that actually fired."""
+        recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
+        for node_id in node_ids:
+            doc = await self._store().get_json(
+                step_output_key(run.workspace_id, source_run_id, node_id)
+            )
+            if isinstance(doc, dict) and any(isinstance(v, list) for v in doc.values()):
+                recorded[node_id] = {
+                    port: list(items) for port, items in doc.items() if isinstance(items, list)
+                }
+        return recorded
 
     async def _precomplete_pinned(
-        self, run: RunInput, definition: FlowDefinition, node: NodeInstance
+        self,
+        run: RunInput,
+        definition: FlowDefinition,
+        node: NodeInstance,
+        doc: dict[str, list[dict[str, object]]] | None = None,
     ) -> StepResult:
-        """Persist one node's pinned items as its output doc and hand back the
+        """Persist one node's known output as its output doc and hand back the
         pre-completed StepResult (P3.4): downstream input loading and `$node()`
-        reads find the doc exactly as if the node had run."""
-        items = definition.pinned_data[node.id]
+        reads find the doc exactly as if the node had run.
+
+        `doc` (Step Workbench 1.1) is the output by port, from a test case's
+        mock or a past run's record, written as given. Without it the node's
+        pin is used: a pin has no port, so it lands on `main`, and on `true`
+        too for an If (the happy path a replay or run-from wants)."""
+        if doc is None:
+            serialized = [
+                item.model_dump(mode="json", by_alias=True)
+                for item in definition.pinned_data[node.id]
+            ]
+            if node.type == "tamtree.if":
+                doc = {"true": serialized, "main": serialized}
+            else:
+                doc = {"main": serialized}
         ref = self._output_key(run, node.id)
-        serialized = [item.model_dump(mode="json", by_alias=True) for item in items]
-        # If / Switch emit on named branch ports, not `main`. Happy-path pins
-        # (replay / run-from) must land on `true` so edges like if→next resolve.
-        if node.type == "tamtree.if":
-            doc: dict[str, list[dict[str, object]]] = {"true": serialized, "main": serialized}
-        else:
-            doc = {"main": serialized}
+        # A pinned If writes one set of items onto two port keys (`true`
+        # aliased to `main`); count them once.
+        aliased = node.type == "tamtree.if" and "main" in doc and "true" in doc
+        items_out = len(doc["main"]) if aliased else sum(len(v) for v in doc.values())
         await self._store().put_json(ref, doc)
         # S2: a pinned node emits its pinned items without ever receiving any —
         # `items_in` stays unset rather than `0`, because "nothing arrived" and
@@ -1270,7 +1303,7 @@ class PipelineActivities:
                 status="succeeded",
                 output_ref=ref,
                 duration_ms=0,
-                items_out=len(items),
+                items_out=items_out,
                 ports=ports,
                 # Its zero cost means "not re-run", not "free": whatever these
                 # items cost was paid by the run they were pinned from.
@@ -1285,7 +1318,7 @@ class PipelineActivities:
                 0,
                 output_ref=ref,
                 step_path=self._step_id(run, node.id),
-                items_out=len(items),
+                items_out=items_out,
                 ports=ports,
             ),
             workspace_id=run.workspace_id,
@@ -1294,10 +1327,8 @@ class PipelineActivities:
             step_id=node.id,
             status="succeeded",
             output_ref=ref,
-            items_count=len(items),
-            emitted_ports=(["true", "main"] if node.type == "tamtree.if" else ["main"])
-            if items
-            else [],
+            items_count=items_out,
+            emitted_ports=[port for port, port_items in doc.items() if port_items],
         )
 
     @activity.defn
@@ -1322,54 +1353,70 @@ class PipelineActivities:
         definition = await self._definition(run)
         manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
-        start_node_id = await self._start_node_id(run)
-        included = {node.id for node in definition.nodes}
-        if start_node_id is not None:
-            if start_node_id not in included:
-                raise TamtreeRunError.of(
-                    "workflow.invalid_definition",
-                    f"start node {start_node_id!r} is not in the flow",
-                    node_id=start_node_id,
-                )
-            included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-            # Upstream steps with no pin run first rather than refusing the run;
-            # the pinned ones stay precompleted (`_is_pinned`).
-            included = included | boundary | upstream_to_run(definition, manifests, start_node_id)
+        options = await self._run_options(run)
+        start_node_id = options.start_node_id
+        scope = options.resolved_scope
+        if start_node_id is not None and all(node.id != start_node_id for node in definition.nodes):
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
+                f"start node {start_node_id!r} is not in the flow",
+                node_id=start_node_id,
+            )
+        # Step Workbench 1.3: a past run's recorded outputs stand in for every
+        # step the scope does not run. Probed for every step but the start, so
+        # the planner can stop its upstream walk at a recorded step.
+        recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
+        if options.source_run_id and scope != "flow":
+            recorded = await self._recorded_outputs(
+                run,
+                options.source_run_id,
+                [node.id for node in definition.nodes if node.id != start_node_id],
+            )
+        mocks = {
+            node_id: mock
+            for node_id, mock in options.mocks.items()
+            if any(node.id == node_id for node in definition.nodes)
+        }
+        # One planner for the engine and the studio's run-plan preflight
+        # (`scoped_plan`): the start step always runs; a mock, then a pin,
+        # then a recorded output stand in for the rest; upstream steps with
+        # none of those run first rather than refusing the run. On a
+        # whole-flow run a trigger's pin is the run's *input*, not a faked
+        # output — the editor sends the same bytes as the request's `input`,
+        # the path the API, the CLI, the webhook ingress and the poller use —
+        # so it runs, passing that input through.
+        scoped = scoped_plan(
+            definition,
+            manifests,
+            scope=scope,
+            start_node_id=start_node_id,
+            mocked=mocks,
+            recorded=recorded,
+        )
 
-        def _is_pinned(node: NodeInstance) -> bool:
-            # A trigger's pin is the run's *input*, not a faked output. The
-            # editor sends the same bytes as the request's `input`, which is the
-            # path the API, the CLI, the webhook ingress and the poller already
-            # use — so precompleting it as well would produce identical data by
-            # a second route, with `duration_ms=0` and no `items_in`, and leave
-            # two answers to "how did the payload get in". Running the trigger
-            # leaves exactly one, and loses nothing: a trigger's `execute` is a
-            # pass-through for every kind, and a webhook's `filter` is evaluated
-            # at ingress, before a run exists.
-            #
-            # Only for a whole-flow run. On a partial run ("run from here") the
-            # upstream pins *are* the data, so a *pinned* trigger on that
-            # boundary is still precompleted, or the `$node('trigger')`
-            # references below it resolve to nothing. An *unpinned* one is in
-            # `upstream_to_run`: it runs, passing through the request's input
-            # or one empty item.
-            if start_node_id is None and manifests[node.type].kind == "trigger":
-                return False
-            return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
+        def _known_doc(node_id: str) -> dict[str, list[dict[str, object]]] | None:
+            source = scoped.sources[node_id]
+            if source == "mocked":
+                mock = mocks[node_id]
+                return {mock.port: list(mock.items)}
+            if source == "recorded":
+                return recorded[node_id]
+            return None  # pinned: `_precomplete_pinned` reads the pin
 
-        # Precomplete every pinned node (not only the partial-run boundary).
+        # Precomplete every known step (not only the partial-run boundary).
         # Downstream expressions use `$node('…')` against recorded outputs; a
         # replay that only materializes the cut-set leaves farther ancestors
         # unknown and breaks prompts like `$node('proposal')`.
+        precompleted_ids = set(scoped.precompleted())
         precompleted = [
-            await self._precomplete_pinned(run, definition, node)
+            await self._precomplete_pinned(run, definition, node, _known_doc(node.id))
             for node in plan.nodes_in_order
-            if _is_pinned(node)
+            if node.id in precompleted_ids
         ]
         nodes = [
             await self._plan_node(run, node, manifests[node.type])
             for node in plan.nodes_in_order
-            if node.id in included and not _is_pinned(node)
+            if node.id in scoped.executes
         ]
         edges = [
             PlanEdge(
@@ -1391,7 +1438,12 @@ class PipelineActivities:
             # without loading the definition a second time. A variable declared
             # without a default starts as None, which is what an unwritten
             # variable reads as anyway.
-            variable_defaults={spec.name: spec.default for spec in definition.variables},
+            # Step Workbench 1.3: a fixture's variables, or a past run's
+            # snapshot before the scope's start, overlay the defaults.
+            variable_defaults={
+                **{spec.name: spec.default for spec in definition.variables},
+                **options.variables,
+            },
             callbacks=await self._has_callback(run),
         )
 

@@ -105,6 +105,7 @@ __all__ = [
     "ResumeTokenSweepResult",
     "ResumeValue",
     "RunInput",
+    "RunOptions",
     "RunOutput",
     "RunStatus",
     "ScheduleFireInput",
@@ -115,6 +116,7 @@ __all__ = [
     "SkillScanResult",
     "StageLoopIterationInput",
     "StageSubflowInput",
+    "StepMock",
     "StepRecord",
     "StepResult",
     "SubflowStage",
@@ -344,6 +346,48 @@ class RunInput(BaseModel):
     @property
     def nested(self) -> bool:
         return bool(self.step_prefix)
+
+
+class StepMock(BaseModel):
+    """Step Workbench 1.1: a step's stand-in output, on the one port it names.
+    The port is how a test picks an If's branch or a Switch's case; a pin has
+    no port and is written as `main` (`true` too for an If)."""
+
+    port: str = "main"
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RunOptions(BaseModel):
+    """A draft run's options doc (`run_options_key`), written by the studio API
+    or the eval gateway before the run starts and read once by
+    `load_execution_plan`. It rides the object store rather than `RunInput`
+    so the workflow's start payload stays the four §6.2 fields.
+
+    - `start_node_id` + `scope` (1.2): `step` runs that step and the unknown
+      upstream feeding it; `from` adds everything downstream; `flow` is the
+      whole flow. A doc with only `start_node_id` (every doc written before
+      1.2) means `from`.
+    - `source_run_id` (1.3): steps outside the plan take that run's recorded
+      output, every port intact.
+    - `mocks` (1.1, a test case's `fixture.mocks`): the step does not run; this
+      is its output, on the named port.
+    - `variables`: overlaid on the flow's `$vars` defaults (a fixture's
+      variables, or a past run's snapshot before the scope's start).
+    - `live` (1.5): side-effecting steps allowed to really run in a test.
+    """
+
+    start_node_id: str | None = None
+    scope: Literal["flow", "step", "from"] | None = None
+    source_run_id: str | None = None
+    mocks: dict[str, StepMock] = Field(default_factory=dict)
+    variables: dict[str, Any] = Field(default_factory=dict)
+    live: list[str] = Field(default_factory=list)
+
+    @property
+    def resolved_scope(self) -> Literal["flow", "step", "from"]:
+        if self.start_node_id is None:
+            return "flow"
+        return self.scope or "from"
 
 
 class CrewRunInput(RunInput):

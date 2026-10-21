@@ -1,11 +1,12 @@
 """DP-C/C4 — `POST /v1/runs/{id}/replay` (`tamtree replay --from`).
 
 Replay re-runs a flow from one node, feeding the original run's recorded
-upstream outputs as pinned inputs so they do not re-execute. The endpoint builds
-a fresh draft-shaped run (`flow_version = 0`) carrying a definition snapshot with
-those pins and a `start_node_id` option — the exact inputs the engine's existing
-partial-execution path consumes — so this asserts that request-building without
-standing up a live worker (a spy `temporal` records the dispatch).
+upstream outputs in so they do not re-execute. The endpoint builds a fresh
+draft-shaped run (`flow_version = 0`) carrying the definition snapshot and a
+`RunOptions` doc naming the start step and the source run (Step Workbench 1.3)
+— the exact inputs the engine's scoped-run path consumes — so this asserts that
+request-building without standing up a live worker (a spy `temporal` records
+the dispatch).
 
 Injected mode resolves the workspace from `V1Deps.workspace_id`; the object
 store is shared with the test so it can seed the boundary output and read back
@@ -176,49 +177,46 @@ async def test_replay_pins_boundary_and_dispatches(
     new_run_id = resp.json()["run"]["id"]
     assert new_run_id != run_id
 
-    # The snapshot the replay run will execute pins "a"'s recorded output and
-    # narrows execution to "b".
+    # Step Workbench 1.3: the snapshot is the original definition, unchanged;
+    # the options doc names the run whose recorded outputs stand in for "a"
+    # (the engine copies them with every port intact) and narrows to "b".
     snapshot = await object_store.get_json(draft_definition_key(workspace_id, new_run_id))
     assert snapshot is not None
-    assert snapshot["pinned_data"]["a"] == [{"json": {"greeting": "hi"}, "binary": None}]
+    assert snapshot["pinned_data"] == {}
     options = await object_store.get_json(run_options_key(workspace_id, new_run_id))
-    assert options == {"start_node_id": "b"}
+    assert options == {"start_node_id": "b", "scope": "from", "source_run_id": run_id}
 
-    # The new run row is a draft-shaped run (flow_version 0), and a
-    # PipelineWorkflow was dispatched for it.
+    # The new run row is a draft-shaped run (flow_version 0) that records its
+    # lineage, and a PipelineWorkflow was dispatched for it.
     async with admin_engine.begin() as conn:
         row = (
             await conn.execute(
-                text("SELECT flow_version, status FROM runs WHERE id = :id"), {"id": new_run_id}
+                text(
+                    "SELECT flow_version, status, replay_of_run_id, replay_scope, replay_step"
+                    " FROM runs WHERE id = :id"
+                ),
+                {"id": new_run_id},
             )
         ).first()
     assert row is not None and int(row.flow_version) == 0
+    assert (str(row.replay_of_run_id), row.replay_scope, row.replay_step) == (run_id, "from", "b")
     assert len(spy_temporal.started) == 1
     dispatch = spy_temporal.started[0]
     assert dispatch["id"] == f"run-{new_run_id}"
     assert dispatch["arg"].flow_version == 0
 
 
-async def test_replay_pins_recorded_attachments(
+async def test_replay_reads_recorded_attachments_from_the_original_run(
     api: httpx.AsyncClient,
     admin_engine: AsyncEngine,
     workspace_id: str,
     object_store: InMemoryObjectStore,
 ) -> None:
-    """A pinned boundary output carries its `binary` attachments through intact.
-
-    The sibling test above pins a JSON-only output (`"binary": None`), which
-    leaves the expensive case unproven: replaying from a step whose upstream
-    produced *bytes* — a rendered file, a generated clip, synthesized audio. If
-    the ref did not survive into `pinned_data`, replay would silently re-derive
-    (or fail on) an attachment the original run already paid for, which is the
-    whole reason to replay rather than re-run.
-
-    It also pins *why* the surviving ref still resolves: the pin keeps the
-    original run's `storage_key` verbatim (`ws/{ws}/runs/{run}/binary/{id}`
-    since AD2.1), and the object store fences keys by workspace, not by run,
-    so the brand-new replay run reads the original run's bytes.
-    """
+    """A boundary output that carries `binary` attachments is replayed from the
+    original run's doc, never rewritten: the engine copies that doc verbatim,
+    so the attachment's `storage_key` (`ws/{ws}/runs/{run}/binary/{id}`, the
+    original run's) survives, and the object store fences keys by workspace,
+    not by run, so the brand-new replay run reads the original run's bytes."""
     _flow_id, run_id = await _seed_flow_and_run(admin_engine, workspace_id)
     binary_id = str(uuid7())
     attachment = {
@@ -228,24 +226,17 @@ async def test_replay_pins_recorded_attachments(
         "size_bytes": 1234,
         "storage_key": run_scratch_key(workspace_id, run_id, binary_id),
     }
-    await object_store.put_json(
-        step_output_key(workspace_id, run_id, "a"),
-        {"main": [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]},
-    )
+    recorded = {"main": [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]}
+    await object_store.put_json(step_output_key(workspace_id, run_id, "a"), recorded)
 
     resp = await api.post(f"/v1/runs/{run_id}/replay", json={"from_step": "b"})
     assert resp.status_code == 202, resp.text
     new_run_id = resp.json()["run"]["id"]
 
-    snapshot = await object_store.get_json(draft_definition_key(workspace_id, new_run_id))
-    assert snapshot is not None
-    pinned = snapshot["pinned_data"]["a"]
-    assert pinned == [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]
-
-    # The surviving key is still the original run's, inside this workspace —
-    # which is what makes it dereferenceable from the replay run.
-    storage_key = pinned[0]["binary"]["clip"]["storage_key"]
-    assert storage_key == run_scratch_key(workspace_id, run_id, binary_id)
+    options = await object_store.get_json(run_options_key(workspace_id, new_run_id))
+    assert options is not None and options["source_run_id"] == run_id
+    assert await object_store.get_json(step_output_key(workspace_id, run_id, "a")) == recorded
+    storage_key = attachment["storage_key"]
     WorkspaceObjectStore(object_store, workspace_id).guard(storage_key)
     assert new_run_id not in storage_key
 

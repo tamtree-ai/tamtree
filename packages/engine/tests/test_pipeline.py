@@ -1191,6 +1191,113 @@ async def test_partial_run_runs_unpinned_upstream_steps_first(client: Client) ->
     assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hello Ada (Ada)"}]
 
 
+# -- Step Workbench 1.1-1.3: scope, mocks with ports, a past run's outputs -----
+
+
+async def _start_scoped_run(
+    store: InMemoryObjectStore, definition: FlowDefinition, run_id: str, options: dict[str, Any]
+) -> RunInput:
+    """Stage a draft run with a full `RunOptions` doc, as the studio writes it."""
+    from tamtree_engine import draft_definition_key, run_options_key
+
+    await store.put_json(
+        draft_definition_key("ws-1", run_id),
+        definition.model_dump(mode="json", by_alias=True),
+    )
+    await store.put_json(run_options_key("ws-1", run_id), options)
+    return RunInput(run_id=run_id, flow_id="flow-1", flow_version=0, workspace_id="ws-1")
+
+
+FORK_FALSE_FLOW = _flow(
+    nodes=[
+        {"id": "fork", "type": "test.fork", "params": {}},
+        {"id": "capture", "type": "test.capture"},
+    ],
+    connections=[{"from_node": "fork", "from_port": "false", "to_node": "capture"}],
+    order=["fork", "capture"],
+)
+
+
+async def test_a_mock_lands_on_the_port_it_names(client: Client) -> None:
+    """Bug 2: a mocked If/Switch output used to land on `true` + `main` always,
+    so a step on the `false` branch was skipped and the run still succeeded."""
+    ctx, store = _runtime(FORK_FALSE_FLOW)
+    run = await _start_scoped_run(
+        store,
+        FORK_FALSE_FLOW,
+        "run-mock-port",
+        {
+            "start_node_id": "capture",
+            "scope": "step",
+            "mocks": {"fork": {"port": "false", "items": [{"json": {"branch": "no"}}]}},
+        },
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-mock-port", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"branch": "no"}]
+    doc = await store.get_json(step_output_key("ws-1", "run-mock-port", "fork"))
+    assert doc == {"false": [{"json": {"branch": "no"}}]}
+
+
+async def test_scope_step_runs_one_step_and_nothing_downstream(client: Client) -> None:
+    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Bo"})}})
+    ctx, store = _runtime(definition)
+    run = await _start_scoped_run(
+        store, definition, "run-scope-step", {"start_node_id": "template", "scope": "step"}
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-scope-step", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    doc = await store.get_json(step_output_key("ws-1", "run-scope-step", "template"))
+    assert doc == {"main": [{"json": {"text": "Hello Bo (Bo)"}, "binary": None}]}
+    # Downstream of the step did not run.
+    assert await store.get_json(step_output_key("ws-1", "run-scope-step", "capture")) is None
+
+
+async def test_source_run_outputs_keep_their_ports_and_vars_are_seeded(client: Client) -> None:
+    """Bugs 2 and 3: replaying from a step after an If's `false` branch feeds it
+    that branch, and `$vars` starts from the snapshot the server resolved."""
+    flow = _vars_flow(
+        nodes=[
+            {"id": "fork", "type": "test.fork", "params": {}},
+            {"id": "read", "type": "test.var_read", "params": {"text": '{{ $vars["flag"] }}'}},
+        ],
+        connections=[{"from_node": "fork", "from_port": "false", "to_node": "read"}],
+        order=["fork", "read"],
+        variables=[{"name": "flag", "type": "string", "default": "NO"}],
+    )
+    ctx, store = _runtime(flow)
+    # What the original run recorded for `fork`: items on `false` only.
+    await store.put_json(
+        step_output_key("ws-1", "run-src", "fork"), {"false": [{"json": {"value": "x"}}]}
+    )
+    run = await _start_scoped_run(
+        store,
+        flow,
+        "run-replay",
+        {
+            "start_node_id": "read",
+            "scope": "from",
+            "source_run_id": "run-src",
+            "variables": {"flag": "SET-EARLIER"},
+        },
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-replay", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    assert VarReadNode.resolved["read"] == "SET-EARLIER"
+    assert await store.get_json(step_output_key("ws-1", "run-replay", "fork")) == {
+        "false": [{"json": {"value": "x"}}]
+    }
+
+
 # -- §6.7 workflow variables (Phase 6) ----------------------------------------
 
 

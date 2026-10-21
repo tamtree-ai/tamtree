@@ -51,7 +51,6 @@ from tamtree_engine import (
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
-    step_output_key,
     trigger_input_key,
     validate_flow,
 )
@@ -60,7 +59,6 @@ from tamtree_kernel.errors import unresolvable_agent
 from tamtree_kernel.events import HumanMessageEvent
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
-from tamtree_plugin_sdk import Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -79,6 +77,7 @@ from tamtree_server.concurrency import (
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RunEventStream, run_sse_frames
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
+from tamtree_server.run_plan import RunPlanError, resolve_run_options
 
 _McpEndpoint = Callable[..., Awaitable[None]]
 _mcp_http_endpoint: _McpEndpoint | None = None
@@ -1974,34 +1973,30 @@ async def replay_run(
             422, "validation_error", f"step {body.from_step!r} is not in this run's flow"
         )
 
-    included, boundary = partial_run_nodes(definition, manifests, body.from_step)
-    # Boundary pins keep the cut-set wired; also pin every other completed
-    # ancestor so `$node('…')` in downstream prompts still resolves (WS1
-    # partial runs only execute from_step+downstream, so farther upstream
-    # must arrive as pins, not re-runs).
-    pin_ids = set(boundary)
-    for node in definition.nodes:
-        if node.id in included:
-            continue
-        pin_ids.add(node.id)
-    pinned: dict[str, list[Item]] = {}
-    missing: list[str] = []
-    for node_id in sorted(pin_ids):
-        doc = await deps.object_store.get_json(step_output_key(deps.workspace_id, run_id, node_id))
-        if not isinstance(doc, dict):
-            if node_id in boundary:
-                missing.append(node_id)
-            continue
-        # If/Switch record branch ports (`true`/`false`), not always `main`.
-        raw_items = doc.get("main")
-        if not raw_items:
-            raw_items = doc.get("true") or doc.get("false") or []
-        if not raw_items and node_id in boundary:
-            missing.append(node_id)
-            continue
-        if not raw_items:
-            continue
-        pinned[node_id] = [Item.model_validate(raw) for raw in raw_items]
+    # Step Workbench 1.3: the replay runs on the editor's path. Every step
+    # outside `from_step` and its downstream takes the original run's recorded
+    # output, every port intact (an If's `false` branch or a Switch case stays
+    # the branch that fired), and `$vars` starts from the original's snapshot
+    # rather than the defaults. The engine reads the recorded docs itself.
+    async with _tx(deps) as conn:
+        try:
+            options, plan = await resolve_run_options(
+                conn,
+                deps.object_store,
+                definition,
+                manifests,
+                flow_id=str(orig.flow_id),
+                workspace_id=deps.workspace_id,
+                start_node_id=body.from_step,
+                scope="from",
+                source_run_id=run_id,
+            )
+        except RunPlanError as error:
+            raise ApiError(error.status, error.code, str(error)) from error
+    included, _ = partial_run_nodes(definition, manifests, body.from_step)
+    # A replay never re-executes upstream: a step feeding `from_step` with no
+    # recorded output (and no pin) is refused, as it always was on `/v1`.
+    missing = sorted(set(plan.executes) - included)
     if missing:
         raise ApiError(
             422,
@@ -2012,14 +2007,14 @@ async def replay_run(
             ],
         )
 
-    replay_def = definition.model_copy(update={"pinned_data": {**definition.pinned_data, **pinned}})
     new_run_id = str(uuid7())
     snapshot_key = draft_definition_key(deps.workspace_id, new_run_id)
     await deps.object_store.put_json(
-        snapshot_key, replay_def.model_dump(mode="json", by_alias=True)
+        snapshot_key, definition.model_dump(mode="json", by_alias=True)
     )
     await deps.object_store.put_json(
-        run_options_key(deps.workspace_id, new_run_id), {"start_node_id": body.from_step}
+        run_options_key(deps.workspace_id, new_run_id),
+        options.model_dump(mode="json", exclude_defaults=True),
     )
     async with _tx(deps) as conn:
         await check_budget(conn, deps.workspace_id)  # P4.9: a replay spends real tokens
@@ -2027,14 +2022,17 @@ async def replay_run(
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref)"
-                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref)"
+                " trigger_type, input_ref, replay_of_run_id, replay_scope, replay_step)"
+                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref,"
+                " :replay_of, 'from', :replay_step)"
             ),
             {
                 "id": new_run_id,
                 "ws": deps.workspace_id,
                 "flow_id": str(orig.flow_id),
                 "input_ref": snapshot_key,
+                "replay_of": run_id,
+                "replay_step": body.from_step,
             },
         )
         # SEC-H1: a replay is a fresh run trigger; carry what it replays.

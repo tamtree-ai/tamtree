@@ -233,6 +233,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # The Add to Digest picker: the workspace's active digests.
     ("GET", "/api/digests"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
+    # Step Workbench 1.2: what a test-run would do, without starting it. The
+    # preflight of an editor action, so it sits on the action's rung.
+    ("POST", "/api/flows/{flow_id}/run-plan"): _EDITOR,
     # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,
     # CN6 package status: what a step declared and whether it resolved. Read-only

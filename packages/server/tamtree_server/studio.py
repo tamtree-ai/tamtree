@@ -40,7 +40,7 @@ from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -51,12 +51,12 @@ from tamtree_engine import (
     ObjectStoreTenantError,
     PipelineWorkflow,
     RunInput,
+    RunOptions,
+    ScopedPlan,
     WorkspaceObjectStore,
     draft_definition_key,
-    partial_run_nodes,
     run_options_key,
     trigger_input_key,
-    upstream_to_run,
 )
 from tamtree_engine.activities.pipeline import (
     CREW_NODE_TYPES,
@@ -65,7 +65,7 @@ from tamtree_engine.activities.pipeline import (
     SUBWORKFLOW_TRIGGER_TYPES,
 )
 from tamtree_engine.digest import digest_settings_from_config, release_due_at
-from tamtree_kernel import FlowDefinition, PluginRegistry, WorkspaceContext
+from tamtree_kernel import FlowDefinition, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -104,6 +104,7 @@ from tamtree_server.digests import (
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
 from tamtree_server.schema_gen import (
     SchemaGenIn,
     SchemaGenOut,
@@ -212,6 +213,15 @@ class StudioTestRunIn(BaseModel):
     start_node_id: str | None = None
     simulate: bool = False
     input: dict[str, Any] | None = None
+    # Step Workbench 1.2: `step` runs the start step and whatever unknown
+    # upstream feeds it, nothing downstream; `from` ("Continue from here")
+    # adds everything downstream. Omitted with a start step means `from`,
+    # the old "Run from here".
+    scope: Literal["flow", "step", "from"] | None = None
+    # 1.3: "Test with run #X": steps the scope does not run take that run's
+    # recorded outputs, every port intact, and `$vars` starts from its
+    # snapshot. The new run records the lineage (`replay_of_run_id`).
+    source_run_id: str | None = None
 
 
 class FlowTagOut(BaseModel):
@@ -550,6 +560,24 @@ class StudioRunOut(RunOut):
     # one. Never on `/v1`: it is a deployment-local debugging affordance, not
     # an integration surface.
     error_details: ErrorDetailsOut | None = None
+    # Step Workbench 1.3: the run this one replays earlier steps from, and how
+    # (`step` / `from`, at `replay_step`). Studio-only: lineage vocabulary that
+    # may still change, and `/v1` is append-only.
+    replay_of_run_id: str | None = None
+    replay_scope: str | None = None
+    replay_step: str | None = None
+
+
+class StudioTestRunOut(StudioRunOut):
+    """A started editor run plus the plan it runs (Step Workbench 1.2): every
+    step and how it gets its output, the same answer `POST …/run-plan` gives
+    before the run is started."""
+
+    plan: list[PlanStepOut] = Field(default_factory=list)
+
+
+class StudioRunPlanOut(BaseModel):
+    plan: list[PlanStepOut]
 
 
 class StudioRunPage(BaseModel):
@@ -735,7 +763,8 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
-    " r.metadata, COALESCE(r.end_user_id,"
+    " r.metadata, r.replay_of_run_id, r.replay_scope, r.replay_step,"
+    " COALESCE(r.end_user_id,"
     " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
     " AS end_user_id,"
     " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
@@ -761,6 +790,11 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         step_count=row.step_count,
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
+        replay_of_run_id=(
+            str(row.replay_of_run_id) if getattr(row, "replay_of_run_id", None) else None
+        ),
+        replay_scope=getattr(row, "replay_scope", None),
+        replay_step=getattr(row, "replay_step", None),
     )
 
 
@@ -1857,21 +1891,6 @@ async def rollback_flow_version(
 # -- draft test-run ------------------------------------------------------------
 
 
-def _check_partial_run(
-    definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
-) -> set[str]:
-    """Run-from-node preflight (P3.4): the start node must exist. It and its
-    downstream execute; so does every upstream step with no pinned output
-    (`upstream_to_run`), which the engine plans the same way. Pinned upstream
-    steps do not execute, since their pins are the data. Returns the ids of the
-    steps that will execute."""
-    if all(node.id != start_node_id for node in definition.nodes):
-        raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
-    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    included, _ = partial_run_nodes(definition, manifests, start_node_id)
-    return set(included) | upstream_to_run(definition, manifests, start_node_id)
-
-
 async def _refuse_unpublished_children(
     conn: AsyncConnection,
     definition: FlowDefinition,
@@ -1899,19 +1918,10 @@ async def _refuse_unpublished_children(
         raise ApiError(409, "conflict", message, detail=detail)
 
 
-@studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
-async def test_run(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
-) -> StudioRunOut:
-    """Run the draft as it stands (§6.2 editor test-run). Returns 202
-    immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
-    With `start_node_id` (P3.4) only that node and its downstream execute;
-    pinned upstream outputs are injected as pre-completed steps."""
-    if deps.object_store is None:
-        raise ApiError(500, "internal", "object store is unavailable")
-    if deps.temporal is None:
-        raise ApiError(500, "internal", "temporal is unavailable")
-
+async def _load_test_draft(
+    deps: V1Deps, ctx: WorkspaceContext, flow_id: str
+) -> tuple[Any, FlowDefinition]:
+    """The flow row and its draft, refused for crew flows and stale skills."""
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         draft = flow.draft_definition or None
@@ -1927,6 +1937,73 @@ async def test_run(
             )
         # A skill scan may have flipped since the draft was saved (P4.8).
         await _check_skill_attachments(conn, definition, deps.registry)
+    return flow, definition
+
+
+async def _plan_test_run(
+    deps: V1Deps,
+    ctx: WorkspaceContext,
+    flow_id: str,
+    definition: FlowDefinition,
+    body: StudioTestRunIn | None,
+) -> tuple[RunOptions, ScopedPlan, list[PlanStepOut]]:
+    """Resolve an editor run request into the engine's `RunOptions` and the
+    plan it will run (Step Workbench 1.2/1.3)."""
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    start_node_id = body.start_node_id if body is not None else None
+    if body is not None and body.scope in ("step", "from") and start_node_id is None:
+        raise ApiError(422, "validation_error", f"scope {body.scope!r} needs a start_node_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            options, plan = await resolve_run_options(
+                conn,
+                deps.object_store,
+                definition,
+                manifests,
+                flow_id=flow_id,
+                workspace_id=ctx.workspace_id,
+                start_node_id=start_node_id,
+                scope=body.scope if body is not None else None,
+                source_run_id=body.source_run_id if body is not None else None,
+            )
+        except RunPlanError as error:
+            raise ApiError(error.status, error.code, str(error)) from error
+    steps = plan_steps(definition, manifests, plan, source_run_id=options.source_run_id)
+    return options, plan, steps
+
+
+@studio_flows_router.post("/flows/{flow_id}/run-plan")
+async def run_plan(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+) -> StudioRunPlanOut:
+    """What a test-run with this body would do, without starting it (Step
+    Workbench 1.2): every step and how it gets its output. Test step and
+    Continue from here show it on hover, and confirm when a step is live."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    _, definition = await _load_test_draft(deps, ctx, flow_id)
+    _, _, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
+    return StudioRunPlanOut(plan=steps)
+
+
+@studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
+async def test_run(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+) -> StudioTestRunOut:
+    """Run the draft as it stands (§6.2 editor test-run). Returns 202
+    immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
+    With `start_node_id` (P3.4) only that node and its downstream execute
+    (`scope="from"`), or only that node and the upstream it needs
+    (`scope="step"`, Step Workbench 1.2); pinned upstream outputs, and with
+    `source_run_id` a past run's recorded outputs, are injected as
+    pre-completed steps. The response carries the plan the run uses."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+
+    flow, definition = await _load_test_draft(deps, ctx, flow_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     await validate_definition_for_workspace(
         definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
@@ -1934,13 +2011,11 @@ async def test_run(
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
-    start_node_id = body.start_node_id if body is not None else None
-    executes: set[str] | None = None
-    if start_node_id is not None:
-        executes = _check_partial_run(definition, deps.registry, start_node_id)
+    options, plan, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
+    start_node_id = options.start_node_id
     async with _tx(deps, ctx.workspace_id) as conn:
         await _refuse_unpublished_children(
-            conn, definition, start_node_id=start_node_id, executes=executes
+            conn, definition, start_node_id=start_node_id, executes=set(plan.executes)
         )
 
     run_id = str(uuid7())
@@ -1948,9 +2023,10 @@ async def test_run(
     await deps.object_store.put_json(
         snapshot_key, definition.model_dump(mode="json", by_alias=True)
     )
-    if start_node_id is not None:
+    if options != RunOptions():
         await deps.object_store.put_json(
-            run_options_key(ctx.workspace_id, run_id), {"start_node_id": start_node_id}
+            run_options_key(ctx.workspace_id, run_id),
+            options.model_dump(mode="json", exclude_defaults=True),
         )
     # The trigger payload rides its own key, not the run's `input_ref` (which a
     # draft run already spends on the definition snapshot). The engine reads it
@@ -1960,16 +2036,26 @@ async def test_run(
         await deps.object_store.put_json(
             trigger_input_key(ctx.workspace_id, run_id), {"main": [{"json": body.input}]}
         )
+    replaying = options.source_run_id is not None and options.resolved_scope != "flow"
     async with _tx(deps, ctx.workspace_id) as conn:
         # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
         await check_concurrency(conn, ctx.workspace_id)
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref)"
-                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref)"
+                " trigger_type, input_ref, replay_of_run_id, replay_scope, replay_step)"
+                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref,"
+                " :replay_of, :replay_scope, :replay_step)"
             ),
-            {"id": run_id, "ws": ctx.workspace_id, "flow_id": flow_id, "input_ref": snapshot_key},
+            {
+                "id": run_id,
+                "ws": ctx.workspace_id,
+                "flow_id": flow_id,
+                "input_ref": snapshot_key,
+                "replay_of": options.source_run_id if replaying else None,
+                "replay_scope": options.resolved_scope if replaying else None,
+                "replay_step": start_node_id if replaying else None,
+            },
         )
 
     with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
@@ -1988,7 +2074,7 @@ async def test_run(
 
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
-    return _studio_run_out(row)
+    return StudioTestRunOut(**_studio_run_out(row).model_dump(), plan=steps)
 
 
 # -- in-editor Run Code (CN3 / T1.4) -------------------------------------------

@@ -6287,6 +6287,18 @@
             ],
             "title": "Case Ids"
           },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
           "draft": {
             "default": false,
             "title": "Draft",

@@ -129,6 +129,7 @@ export function CaseControls({
           output: attempt.result.ports,
           sent: attempt.result.sent,
           status: attempt.result.status,
+          ...(attempt.inputs ? { inputs: attempt.inputs } : {}),
           suggest_checks: true,
           ...(caseId ? { case_id: caseId } : {}),
         });

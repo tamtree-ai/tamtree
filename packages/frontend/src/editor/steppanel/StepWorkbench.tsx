@@ -155,6 +155,20 @@ export function StepWorkbench({
     : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
   const joinPorts = useJoinInputs(inboundSources, rail, runId, pinnedData);
+  // What a Test step is tested on, by input port, kept with the attempt so
+  // Save as test case can pin it on the steps feeding this one.
+  const testedInputs: Record<string, Array<Record<string, unknown>>> | undefined = carried
+    ? { main: carried.items }
+    : joinPorts
+      ? Object.fromEntries(
+          Object.entries(joinPorts).map(([port, entry]) => [
+            port,
+            entry.items as unknown as Array<Record<string, unknown>>,
+          ]),
+        )
+      : input.items.length > 0
+        ? { main: input.items as unknown as Array<Record<string, unknown>> }
+        : undefined;
   const { selection: chosen } = useTestWith();
   // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
   const selection = effectiveSelection(chosen, useDefaultCase(flowId));
@@ -192,6 +206,7 @@ export function StepWorkbench({
             : selection.kind === 'run'
               ? `run #${selection.runId.slice(-6)}`
               : 'pins',
+        inputs: testedInputs,
         result,
       });
       setLayout((current) => (current.output ? current : { ...current, output: true }));
@@ -260,8 +275,10 @@ export function StepWorkbench({
       </div>
     ) : null;
 
+  // The run banner is about the open run; while Output shows an attempt it
+  // would sit above a different result, so it stays in Settings then.
   return (
-    <RunBannerSlotContext.Provider value={layout.output ? bannerSlot : null}>
+    <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
     {rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0) && (
@@ -381,7 +398,7 @@ export function StepWorkbench({
         </Pane>
       ))}
     </div>
-    {flowId && <CaseStrip flowId={flowId} />}
+    {flowId && <CaseStrip flowId={flowId} getDefinition={getDefinition} />}
     </div>
     </RunBannerSlotContext.Provider>
   );

@@ -196,6 +196,9 @@ class EvalRunCreate(BaseModel):
     # only some cases. A gate run stays on the published version.
     draft: bool = False
     case_ids: list[str] | None = None
+    #: With `draft`: the editor's definition as it is now, so an edit autosave
+    #: has not stored yet is what runs. Absent: the stored draft.
+    definition: dict[str, Any] | None = None
 
 
 class EvalRunOut(BaseModel):
@@ -821,9 +824,11 @@ async def _write_workflow_case(
     node_id: str | None,
     source: str,
     source_run_id: str | None,
+    keep_fixture: bool = False,
 ) -> Any:
     """Insert a new workflow case, or update an existing one in place: its
-    fixture is replaced and its checks on the scoped step are replaced."""
+    fixture is replaced (unless `keep_fixture`) and its checks on the scoped
+    step are replaced."""
     fixture_json = fixture.model_dump_json()
     if case_id is not None:
         existing = (
@@ -842,8 +847,9 @@ async def _write_workflow_case(
         return (
             await conn.execute(
                 text(
-                    "UPDATE eval_cases SET fixture = CAST(:fixture AS jsonb),"
-                    " assertions = CAST(:assertions AS jsonb), updated_at = now()"
+                    "UPDATE eval_cases SET"
+                    + ("" if keep_fixture else " fixture = CAST(:fixture AS jsonb),")
+                    + " assertions = CAST(:assertions AS jsonb), updated_at = now()"
                     f" WHERE id = :id RETURNING {_CASE_COLUMNS}"
                 ),
                 {
@@ -992,6 +998,11 @@ async def seed_case_from_attempt(
             node_id=body.node_id,
             source="attempt",
             source_run_id=None,
+            # Update "<case>" from an attempt changes this step's checks only:
+            # the case keeps its own trigger, mocks and scope. Rebuilding them
+            # from the attempt would turn a whole-flow case into a step case
+            # and drop its trigger payload.
+            keep_fixture=body.case_id is not None,
         )
         node_ids = await _flow_node_ids(conn, suite.flow_id)
     assert row is not None
@@ -1059,8 +1070,16 @@ async def trigger_eval_run(
         if body.draft:
             if not flow.draft_definition or deps.object_store is None:
                 raise ApiError(409, "conflict", f"flow {body.flow_id} has no draft to run")
+            snapshot = _as_json(flow.draft_definition, {})
+            if body.definition is not None:
+                try:
+                    snapshot = FlowDefinition.model_validate(body.definition).model_dump(
+                        mode="json", by_alias=True
+                    )
+                except ValidationError as error:
+                    raise ApiError(422, "validation_error", str(error)) from error
             definition_ref = f"ws/{ctx.workspace_id}/eval-runs/{eval_run_id}/definition.json"
-            await deps.object_store.put_json(definition_ref, _as_json(flow.draft_definition, {}))
+            await deps.object_store.put_json(definition_ref, snapshot)
         elif flow.version is None:
             raise ApiError(409, "conflict", f"flow {body.flow_id} has no published version")
         await check_budget(conn, ctx.workspace_id)  # P4.9: eval runs spend real tokens

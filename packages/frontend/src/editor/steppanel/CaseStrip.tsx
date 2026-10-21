@@ -29,7 +29,14 @@ export function firstFailure(outcome: EvalCaseOutcome): string | null {
   return typeof detail === 'string' ? detail : 'failed';
 }
 
-export function CaseStrip({ flowId }: { flowId: string }) {
+export function CaseStrip({
+  flowId,
+  getDefinition,
+}: {
+  flowId: string;
+  /** The editor's current definition: Run all tests what is on screen. */
+  getDefinition?: () => unknown;
+}) {
   const queryClient = useQueryClient();
   const { selection, chooseCase } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
@@ -38,7 +45,7 @@ export function CaseStrip({ flowId }: { flowId: string }) {
   const [outcomes, setOutcomes] = useState<Record<string, EvalCaseOutcome>>({});
 
   const start = useMutation({
-    mutationFn: () => triggerDraftEvalRun(own!.suite.id, flowId),
+    mutationFn: () => triggerDraftEvalRun(own!.suite.id, flowId, undefined, getDefinition?.()),
     onSuccess: (run) => {
       setOutcomes({});
       setEvalRunId(run.id);

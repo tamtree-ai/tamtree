@@ -9,6 +9,8 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { portOf } from '../run-graph';
+
 export interface RailStep {
   id: string;
   /** The port the data travels on: the source's output port for a next
@@ -30,7 +32,8 @@ interface EdgeLike {
 /** Data edges only: `ai_*` handles are cluster attachments, not sequence. */
 export function railFor(nodeId: string, edges: readonly EdgeLike[]): Rail {
   const data = edges.filter((edge) => !(edge.sourceHandle ?? '').startsWith('ai_'));
-  const port = (edge: EdgeLike) => edge.sourceHandle || 'main';
+  // The handle is `out-main` / `out-true`; ports are keyed by name (`main`).
+  const port = (edge: EdgeLike) => portOf(edge.sourceHandle);
   return {
     previous: data
       .filter((edge) => edge.target === nodeId)

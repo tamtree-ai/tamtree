@@ -40,12 +40,12 @@ describe('CaseStrip (5.3)', () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
-          <CaseStrip flowId="f1" />
+          <CaseStrip flowId="f1" getDefinition={() => ({ nodes: ["on screen"] })} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByTestId('run-all'));
-    await waitFor(() => expect(triggerDraftEvalRun).toHaveBeenCalledWith('s1', 'f1'));
+    await waitFor(() => expect(triggerDraftEvalRun).toHaveBeenCalledWith('s1', 'f1', undefined, { nodes: ['on screen'] }));
     await waitFor(() => expect(screen.getAllByTestId('case-chip')[1]).toHaveTextContent('✗'));
     expect(screen.getAllByTestId('case-chip')[0]).toHaveTextContent('✓');
     expect(screen.getAllByTestId('case-chip')[1]).toHaveAttribute('title', "step 'send' did not run");

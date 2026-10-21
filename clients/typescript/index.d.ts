@@ -3222,6 +3222,10 @@ export interface components {
         EvalRunCreate: {
             /** Case Ids */
             case_ids?: string[] | null;
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Draft
              * @default false

@@ -4,6 +4,17 @@ import { describeLine, diffValues, shapeDiff } from './attempt-diff';
 import { railDirection, railFor } from './step-rail';
 
 describe('step rail (4.3)', () => {
+  it('names the port, not the canvas handle (out-main → main)', () => {
+    const edges = [
+      { source: 'seed', target: 'label', sourceHandle: 'out-main' },
+      { source: 'route', target: 'seed', sourceHandle: 'out-true' },
+    ];
+    expect(railFor('seed', edges)).toEqual({
+      previous: [{ id: 'route', port: 'true' }],
+      next: [{ id: 'label', port: 'main' }],
+    });
+  });
+
   it('lists neighbours over data edges, by port, ignoring ai attachments', () => {
     const edges = [
       { source: 'route', target: 'send', sourceHandle: 'true' },

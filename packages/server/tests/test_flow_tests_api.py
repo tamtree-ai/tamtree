@@ -274,6 +274,43 @@ async def test_save_an_attempt_then_update_the_case(api: httpx.AsyncClient) -> N
     assert [a["type"] for a in updated.json()["assertions"]] == ["item_count"]
 
 
+async def test_updating_a_case_from_an_attempt_keeps_its_fixture(
+    api: httpx.AsyncClient,
+) -> None:
+    """Update "<case>" from a bench attempt replaces that step's checks only:
+    a whole-flow case keeps its trigger payload, mocks and scope (found by
+    the B6 /verify run, where the update turned it into an empty step case)."""
+    flow = await _flow(api, name="Whole-flow case")
+    fixture = {
+        "v": 1,
+        "scope": {"kind": "flow"},
+        "trigger": {"items": [{"json": {"name": "Ada"}}]},
+    }
+    created = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": fixture}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    case = created.json()
+
+    updated = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-attempt",
+        json={
+            "node_id": "post",
+            "case_id": case["id"],
+            "inputs": {"main": [{"json": {"greeting": "yo"}}]},
+            "assertions": [{"type": "item_count", "step": "post", "eq": 1}],
+        },
+        headers=CSRF,
+    )
+    assert updated.status_code == 201, updated.text
+    body = updated.json()
+    assert body["id"] == case["id"]
+    assert body["fixture"]["scope"]["kind"] == "flow"
+    assert body["fixture"]["trigger"]["items"] == [{"json": {"name": "Ada"}}]
+    assert body["fixture"]["mocks"] == {}
+    assert [a["type"] for a in body["assertions"]] == ["item_count"]
+
+
 async def test_save_an_attempt_before_the_flow_has_a_suite(api: httpx.AsyncClient) -> None:
     """5.2: Save as test case always writes to the flow's own suite, creating
     it on the first save."""

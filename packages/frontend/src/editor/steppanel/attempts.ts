@@ -17,6 +17,9 @@ export interface Attempt {
   config: Record<string, unknown>;
   /** Where its input came from, as the Test with selection said. */
   source: string;
+  /** The input it was tested on, by port, as the Input pane showed it: what
+   *  Save as test case pins on the steps feeding this one. */
+  inputs?: Record<string, Array<Record<string, unknown>>>;
   result: StepTestResult;
 }
 

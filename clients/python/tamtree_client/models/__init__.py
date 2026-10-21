@@ -160,6 +160,7 @@ from .eval_case_update import EvalCaseUpdate
 from .eval_case_update_fixture_type_0 import EvalCaseUpdateFixtureType0
 from .eval_case_update_input_type_0 import EvalCaseUpdateInputType0
 from .eval_run_create import EvalRunCreate
+from .eval_run_create_definition_type_0 import EvalRunCreateDefinitionType0
 from .eval_run_detail import EvalRunDetail
 from .eval_run_out import EvalRunOut
 from .eval_run_page import EvalRunPage
@@ -847,6 +848,7 @@ __all__ = (
     "EvalCaseUpdateFixtureType0",
     "EvalCaseUpdateInputType0",
     "EvalRunCreate",
+    "EvalRunCreateDefinitionType0",
     "EvalRunDetail",
     "EvalRunOut",
     "EvalRunPage",

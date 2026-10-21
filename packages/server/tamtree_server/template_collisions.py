@@ -202,10 +202,21 @@ def duplicate_name(original: str, taken: set[str]) -> str:
 # -- detection ----------------------------------------------------------------
 
 
+# Step Workbench 7.2: a flow's own `flow_tests` suite is found by its flow, and
+# the `eval_suites` name unique covers shared suites only, so neither side of a
+# name collision includes one.
+_SHARED_ONLY: dict[str, str] = {"eval_suites": " AND flow_id IS NULL"}
+
+
+def _name_collides(resource: ResourceEnvelope) -> bool:
+    return not (resource.kind == "EvalSuite" and resource.spec.get("suite_kind") == "flow_tests")
+
+
 async def _existing_names(conn: AsyncConnection, workspace_id: str, table: str) -> list[Any]:
+    shared_only = _SHARED_ONLY.get(table, "")
     return list(
         await conn.execute(
-            text(f"SELECT id, name FROM {table} WHERE workspace_id = :ws"),
+            text(f"SELECT id, name FROM {table} WHERE workspace_id = :ws{shared_only}"),
             {"ws": workspace_id},  # table is from COLLIDING_KINDS, never user input
         )
     )
@@ -358,12 +369,15 @@ async def detect_collisions(
     kinds = PROMOTE_KINDS if promote else COLLIDING_KINDS
     prior = await prior_install_resources(conn, workspace_id, package) if promote else {}
     package_names = {
-        kind: {r.metadata.name: install_name_of(r) for r in package.by_kind(kind)} for kind in kinds
+        kind: {
+            r.metadata.name: install_name_of(r) for r in package.by_kind(kind) if _name_collides(r)
+        }
+        for kind in kinds
     }
     collisions: list[Collision] = []
 
     for kind, table in kinds.items():
-        resources = package.by_kind(kind)
+        resources = [r for r in package.by_kind(kind) if _name_collides(r)]
         if not resources:
             continue
         rows = await _existing_names(conn, workspace_id, table)

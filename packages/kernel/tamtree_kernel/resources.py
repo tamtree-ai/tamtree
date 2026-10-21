@@ -178,6 +178,10 @@ class EvalCaseSpec(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     assertions: list[Any] = Field(default_factory=list)
     weight: float = 1.0
+    #: Step Workbench 7.1: a workflow case's `FlowFixture` (v1). Its shape is
+    #: `tamtree_evals`' to check, which the kernel sits below; the package
+    #: parser validates it. `None` for a conversation case.
+    fixture: dict[str, Any] | None = None
 
 
 class EvalGateSpec(BaseModel):
@@ -205,6 +209,25 @@ class EvalSuiteSpec(BaseModel):
     judge_model_slot: str | None = None
     gates: list[EvalGateSpec] = Field(default_factory=list)
     cases: list[EvalCaseSpec] = Field(default_factory=list)
+    #: Step Workbench 7.1: the Flow resource in this package whose own test
+    #: suite this is. Required exactly when `suite_kind` is `flow_tests`.
+    flow: str | None = None
+
+    @model_validator(mode="after")
+    def _flow_tests_name_their_flow(self) -> "EvalSuiteSpec":
+        if self.suite_kind == "flow_tests":
+            if not self.flow:
+                raise ValueError("a `flow_tests` suite must name its `flow`")
+            missing = [
+                case.name or f"#{n + 1}"
+                for n, case in enumerate(self.cases)
+                if case.fixture is None
+            ]
+            if missing:
+                raise ValueError(f"a `flow_tests` case needs a `fixture`: {missing}")
+        elif self.flow is not None:
+            raise ValueError("only a `flow_tests` suite names a `flow`")
+        return self
 
 
 class AssetSpec(BaseModel):

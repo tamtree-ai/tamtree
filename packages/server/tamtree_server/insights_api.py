@@ -265,3 +265,98 @@ async def insights_summary(
             for row in quality
         ],
     )
+
+
+# -- Step Workbench 3.2: how building in the editor goes -----------------------
+#
+# The baselines `00-OVERVIEW.md` §11 measures the workbench against, derived
+# from what the product already records rather than a separate event stream:
+# draft runs (`flow_version = 0`), their lineage (`replay_scope`, 1.3), the
+# `step.test` audit rows the Test step writes (1.6), and the ledger. Recorded
+# before the bench ships so the change has something to be compared with.
+
+
+class EditorInsights(BaseModel):
+    range_days: int
+    #: Draft runs of the whole flow (the slow guess-and-rerun loop).
+    full_test_runs: int
+    #: Real runs scoped to a step or "from here" (1.2/1.3).
+    scoped_runs: int
+    #: Ephemeral Test steps (1.6): not runs, counted from their audit rows.
+    step_tests: int
+    #: Flows created in the window that reached a succeeded draft run, and the
+    #: median minutes from creation to that first green run.
+    flows_created: int
+    flows_green: int
+    median_minutes_to_first_green: float | None
+    #: Model spend while building: draft runs plus editor-side calls (Test
+    #: step, code generation, the composer).
+    editor_llm_cost_usd: float
+
+
+_EDITOR_RUNS = """
+SELECT
+  count(*) FILTER (WHERE replay_scope IS NULL) AS full_runs,
+  count(*) FILTER (WHERE replay_scope IS NOT NULL) AS scoped_runs
+FROM runs
+WHERE workspace_id = :ws AND flow_version = 0 AND trigger_type = 'api'
+  AND created_at >= now() - make_interval(days => :days)
+"""
+
+_STEP_TESTS = """
+SELECT count(*) FROM audit_log
+WHERE workspace_id = :ws AND action = 'step.test'
+  AND created_at >= now() - make_interval(days => :days)
+"""
+
+_FIRST_GREEN = """
+SELECT count(*) AS created,
+  count(first_green) AS green,
+  percentile_cont(0.5) WITHIN GROUP (
+    ORDER BY extract(epoch FROM first_green - created_at) / 60
+  ) AS median_minutes
+FROM (
+  SELECT f.created_at,
+    (SELECT min(r.completed_at) FROM runs r
+      WHERE r.flow_id = f.id AND r.flow_version = 0 AND r.status = 'succeeded') AS first_green
+  FROM flows f
+  WHERE f.workspace_id = :ws AND f.created_at >= now() - make_interval(days => :days)
+) per_flow
+"""
+
+_EDITOR_SPEND = """
+SELECT COALESCE(SUM(l.cost_usd), 0) AS cost
+FROM usage_ledger l
+LEFT JOIN runs r ON r.id = l.run_id
+WHERE l.workspace_id = :ws AND l.created_at >= now() - make_interval(days => :days)
+  AND (
+    (l.run_id IS NOT NULL AND r.flow_version = 0 AND r.trigger_type = 'api')
+    OR (l.run_id IS NULL AND split_part(l.node_id, ':', 1) IN ('steptest', 'codegen', 'composer'))
+  )
+"""
+
+
+@insights_router.get("/insights/editor")
+async def editor_insights(
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    days: int = Query(30, ge=1, le=90),
+) -> EditorInsights:
+    params = {"ws": ctx.workspace_id, "days": days}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        runs = (await conn.execute(text(_EDITOR_RUNS), params)).one()
+        step_tests = (await conn.execute(text(_STEP_TESTS), params)).scalar_one()
+        green = (await conn.execute(text(_FIRST_GREEN), params)).one()
+        spend = (await conn.execute(text(_EDITOR_SPEND), params)).scalar_one()
+    return EditorInsights(
+        range_days=days,
+        full_test_runs=int(runs.full_runs),
+        scoped_runs=int(runs.scoped_runs),
+        step_tests=int(step_tests),
+        flows_created=int(green.created),
+        flows_green=int(green.green),
+        median_minutes_to_first_green=(
+            round(float(green.median_minutes), 1) if green.median_minutes is not None else None
+        ),
+        editor_llm_cost_usd=float(spend),
+    )

@@ -424,3 +424,37 @@ async def test_daily_keeps_a_day_that_spent_money_but_started_no_run(
     assert newer["cost_usd"] == pytest.approx(1.0)
     # And the chart now adds up to the total above it, which was the point.
     assert sum(d["cost_usd"] for d in daily) == pytest.approx(body["totals"]["cost_usd"])
+
+
+async def test_editor_insights_baselines(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Step Workbench 3.2: full vs scoped draft runs, Test steps, first green."""
+    client, workspace_id = api
+    empty = (await client.get("/api/insights/editor")).json()
+    assert (empty["full_test_runs"], empty["step_tests"], empty["flows_created"]) == (0, 0, 0)
+    assert empty["median_minutes_to_first_green"] is None
+
+    flow_id = await _seed_flow(admin_engine, workspace_id, "builder")
+    async with admin_engine.begin() as conn:
+        for scope in (None, None, "step"):
+            await conn.execute(
+                text(
+                    "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                    " trigger_type, completed_at, replay_scope)"
+                    " VALUES (gen_random_uuid(), :ws, :flow, 0, 'succeeded', 'api',"
+                    " now(), :scope)"
+                ),
+                {"ws": workspace_id, "flow": flow_id, "scope": scope},
+            )
+        await conn.execute(
+            text(
+                "INSERT INTO audit_log (workspace_id, action, target_type)"
+                " VALUES (:ws, 'step.test', 'flow_node')"
+            ),
+            {"ws": workspace_id},
+        )
+    body = (await client.get("/api/insights/editor")).json()
+    assert (body["full_test_runs"], body["scoped_runs"], body["step_tests"]) == (2, 1, 1)
+    assert (body["flows_created"], body["flows_green"]) == (1, 1)
+    assert body["median_minutes_to_first_green"] is not None

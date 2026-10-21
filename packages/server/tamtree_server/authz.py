@@ -344,6 +344,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("PUT", "/api/guardrails/{detector}"): _ADMIN,
     # -- insights (P9.5) — read-only spend/quality/activity rollup -----------
     ("GET", "/api/insights/summary"): _VIEWER,
+    # Step Workbench 3.2: the editor baselines, same rung as the dashboard.
+    ("GET", "/api/insights/editor"): _VIEWER,
     # -- API keys (P9.3, SEC-A5) — key material is workspace administration ---
     ("GET", "/api/keys"): _ADMIN,
     ("POST", "/api/keys"): _ADMIN,

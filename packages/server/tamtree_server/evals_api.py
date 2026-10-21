@@ -231,8 +231,21 @@ def _normalize_assertions(raw: Any) -> str:
         parsed = parse_assertions(raw)
     except ValidationError as exc:
         raise ApiError(422, "invalid_assertions", str(exc.errors()[0].get("msg", exc))) from exc
-    normalized = [a.model_dump(by_alias=True, exclude_none=True) for a in parsed]
+    normalized = [_compact(a.model_dump(by_alias=True, exclude_none=True)) for a in parsed]
     return json.dumps(normalized)
+
+
+#: Step Workbench 2.3 targeting fields at their defaults. Stored only when an
+#: assertion names a `step`, so every case written before stays byte-identical.
+_TARGET_DEFAULTS = {"port": "main", "items": "first", "source": "output"}
+
+
+def _compact(assertion: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in assertion.items()
+        if key not in _TARGET_DEFAULTS or _TARGET_DEFAULTS[key] != value
+    }
 
 
 def _case_input_from_doc(doc: Any) -> dict[str, Any]:

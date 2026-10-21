@@ -242,6 +242,9 @@ import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
 import { changedSince, staleDownstream } from './staleness';
+import { effectiveSelection, useDefaultCase } from './use-default-case';
+import { useTestWith } from './use-test-with';
+import { flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { type Rail, railFor } from './steppanel/step-rail';
 import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
@@ -2631,15 +2634,32 @@ function FlowCanvasInner({
   }, []);
 
   /* Pin state → node badges. */
+  /* 6.2 (D12): the steps the case in use mocks — the Test with case, or the
+     flow's Default case when nothing is chosen. */
+  const { selection: testWithSelection } = useTestWith();
+  const defaultCase = useDefaultCase(flowId);
+  const caseSuites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId!),
+    enabled: Boolean(flowId),
+  });
+  const caseMocked = useMemo(() => {
+    const effective = effectiveSelection(testWithSelection, defaultCase);
+    if (effective.kind !== 'case') return NO_CHANGES;
+    const testCase = caseSuites.data?.own?.cases.find((candidate) => candidate.id === effective.caseId);
+    return new Set(Object.keys(testCase?.fixture?.mocks ?? {}));
+  }, [testWithSelection, defaultCase, caseSuites.data]);
+
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
-        const pinned = Boolean(pinnedData[node.id]?.length);
+        // 6.2 (D12): a step mocked by the case in use is pinned too.
+        const pinned = Boolean(pinnedData[node.id]?.length) || caseMocked.has(node.id);
         if (Boolean(node.data.pinned) === pinned) return node;
         return { ...node, data: { ...node.data, pinned } };
       }),
     );
-  }, [pinnedData, setNodes]);
+  }, [pinnedData, caseMocked, setNodes]);
 
   /* Step Workbench 6.2 (D12): a step's pin is case data now. On the first
      load of a flow that still has step pins, they move into its Default test

@@ -574,6 +574,42 @@ export function logFindings(lines: readonly string[]): { findings: LogFinding[];
 }
 
 /**
+ * A step's findings, from wherever it has them.
+ *
+ * SDK 2.7.0 (B2) stores them on the step, and those win: they are the
+ * function's own statement, already sorted errors first. A step without them
+ * (a run from before, or a function that still writes JSON log lines) falls
+ * back to parsing its logs, so A4's reading keeps working.
+ *
+ * `check` and `path` lead the chips because they are the function's handle on
+ * the rule and on the input. `at`'s keys follow, in the order it wrote them.
+ */
+export function stepFindings(node: RunNode): LogFinding[] {
+  if (node.findings === undefined) return logFindings(stepOutputLog(node).lines).findings;
+  return node.findings.map((finding) => {
+    const chips: LogFinding['chips'] = [];
+    if (finding.check) chips.push({ key: 'check', value: finding.check });
+    if (finding.path) chips.push({ key: 'path', value: finding.path });
+    for (const [key, value] of Object.entries(finding.at ?? {})) {
+      chips.push({
+        key,
+        value: typeof value === 'string' ? value : JSON.stringify(value) ?? String(value),
+      });
+    }
+    return { level: finding.level, message: finding.message, chips };
+  });
+}
+
+/**
+ * Whether the step's own failure said a retry won't help: a Cloud Function
+ * whose reply set `retryable: false` (SDK 2.7.0, A3). The engine has already
+ * stopped retrying it. This is for the sentence that tells the reader why.
+ */
+export function retryWontHelp(node: RunNode): boolean {
+  return node.status === 'failed' && node.error?.retryable === 'false';
+}
+
+/**
  * One row of the **Values** view: a variable, what it held, and whether this
  * step is the one that changed it.
  */

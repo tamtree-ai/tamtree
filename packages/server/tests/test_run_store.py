@@ -308,18 +308,27 @@ async def test_step_logs_survive_the_terminal_write(
     await store.record_step(opening)
     await store.record_step(
         opening.model_copy(
-            update={"status": "succeeded", "duration_ms": 4, "logs": ["fetched 3", "done"]}
+            update={
+                "status": "succeeded",
+                "duration_ms": 4,
+                "logs": ["fetched 3", "done"],
+                "findings": [{"level": "warning", "message": "slow"}],
+            }
         )
     )
     await store.record_step(opening.model_copy(update={"duration_ms": 5}))
     async with admin_engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT logs FROM run_steps WHERE run_id = :r AND node_id = 'crunch'"),
+                text(
+                    "SELECT logs, findings FROM run_steps WHERE run_id = :r AND node_id = 'crunch'"
+                ),
                 {"r": run_id},
             )
         ).one()
     assert row.logs == ["fetched 3", "done"]
+    # 2.7.0 (B2): findings coalesce the same way.
+    assert row.findings == [{"level": "warning", "message": "slow"}]
 
 
 async def test_a_node_that_runs_no_code_leaves_logs_null(
@@ -343,11 +352,15 @@ async def test_a_node_that_runs_no_code_leaves_logs_null(
     async with admin_engine.connect() as conn:
         row = (
             await conn.execute(
-                text("SELECT logs FROM run_steps WHERE run_id = :r AND node_id = 'set-a-field'"),
+                text(
+                    "SELECT logs, findings FROM run_steps"
+                    " WHERE run_id = :r AND node_id = 'set-a-field'"
+                ),
                 {"r": run_id},
             )
         ).one()
     assert row.logs is None
+    assert row.findings is None
 
 
 async def test_a_code_step_that_printed_nothing_stores_an_empty_list(

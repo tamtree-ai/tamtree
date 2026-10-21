@@ -436,6 +436,8 @@ class FakeExecutionContext:
         # step row, and a fake that started at `[]` would let a test asserting
         # the first pass without the call ever happening.
         self.logs: list[str] | None = None
+        # 2.7.0: what `report_findings` collected, `None` until a node reports.
+        self.findings: list[dict[str, Any]] | None = None
         # §6.7 `$vars`: the dispatch snapshot, and the buffer a node writes into.
         self.variable_updates: dict[str, Any] = {}
         self._variables = dict(variables or {})
@@ -619,6 +621,10 @@ class FakeExecutionContext:
         cap is the engine's, and a node test wants to see what the node
         actually reported rather than what a store would keep of it."""
         self.logs = [*(self.logs or []), *lines]
+
+    def report_findings(self, findings: list[dict[str, Any]]) -> None:
+        """2.7.0: buffer what the step found. Uncapped, like `report_logs`."""
+        self.findings = [*(self.findings or []), *findings]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: the run's variables as of dispatch — a copy, and without this

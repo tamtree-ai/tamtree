@@ -464,6 +464,8 @@ class StudioStepOut(StepOut):
     # opening `running` state, or a node with no authored code to print), `[]`
     # is a measured nothing, and the pane renders those differently.
     logs: list[str] | None
+    # 2.7.0 (B2): what the step found about its input — see `v1.StepOut.findings`.
+    findings: list[dict[str, Any]] | None = None
     #: `executed`, or `pinned` when the step replayed pinned data and never
     #: ran — its zero cost then means "not re-run in this run", not "free".
     origin: str = "executed"
@@ -3078,6 +3080,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
                     " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
+                    " s.findings,"
                     " s.origin,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
@@ -3117,6 +3120,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         ports=row.ports,
         variables=row.variables,
         logs=row.logs,
+        findings=row.findings,
         origin=row.origin,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(

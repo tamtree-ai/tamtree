@@ -48,6 +48,7 @@ from tamtree_plugin_sdk import (
     EnvelopeBinary,
     EnvelopeCallback,
     EnvelopeError,
+    EnvelopeFinding,
     EnvelopeItem,
     EnvelopeRequest,
     EnvelopeResponse,
@@ -405,7 +406,7 @@ class CloudFunctionNode:
         answer the same way whichever mode it was called in."""
         state = ctx.state()
         mode = str(state.get("mode") or "envelope")
-        items, logs, error = parse_reply(
+        items, logs, error, findings = parse_reply(
             event.body,
             event.content_type,
             mode=mode,
@@ -414,6 +415,8 @@ class CloudFunctionNode:
         warnings = [f"Warning: {warning}" for warning in state.get("warnings") or []]
         if warnings or logs:
             ctx.report_logs([*warnings, *logs])
+        if findings is not None:
+            ctx.report_findings(findings)
         if error is not None:
             raise _reported_error(error, logged=bool(warnings or logs))
         return {"main": await _fetch_now(ctx, items)}
@@ -693,7 +696,7 @@ def _items_from(
         raise StepExecutionError(
             f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
         )
-    items, logs, error = parse_reply(
+    items, logs, error, findings = parse_reply(
         reply.body,
         reply.content_type,
         mode=mode,
@@ -701,6 +704,8 @@ def _items_from(
     )
     if logs or reply.logs:
         ctx.report_logs([*reply.logs, *logs])
+    if findings is not None:
+        ctx.report_findings(findings)
     if reply.billed_ms is not None:
         ctx.logger.info("cloud function %s billed %d ms", ref.name, reply.billed_ms)
     if error is not None:
@@ -734,8 +739,14 @@ Attacher = Callable[[str, EnvelopeBinary], BinaryRef]
 
 def parse_reply(
     body: bytes, content_type: str | None, *, mode: str, attach: Attacher | None = None
-) -> tuple[list[Item], list[str], EnvelopeError | None]:
-    """A function's reply as `(items, logs, error)`.
+) -> tuple[list[Item], list[str], EnvelopeError | None, list[dict[str, Any]] | None]:
+    """A function's reply as `(items, logs, error, findings)`.
+
+    `findings` is `None` when the reply had no `findings` key and a list when
+    it did, `[]` included: "it checked and found nothing" is a fact worth
+    keeping. Each one is validated on its own, and one that does not fit
+    `EnvelopeFinding` is dropped with a line in `logs` saying so. One malformed
+    warning must not fail a render that worked.
 
     `attach` makes each item's `binary` entries into attachments (ADR 0010);
     without it they stay links under `json._files` only.
@@ -767,13 +778,13 @@ def parse_reply(
                     "Cloud Function: the function replied with binary data, which a "
                     "raw call cannot turn into items."
                 )
-            return ([Item.model_validate({"json": {"body": text}})] if text else []), [], None
+            return ([Item.model_validate({"json": {"body": text}})] if text else []), [], None, None
         if isinstance(parsed, list):
-            return [_raw_item(value) for value in parsed], [], None
-        return [_raw_item(parsed)], [], None
+            return [_raw_item(value) for value in parsed], [], None, None
+        return [_raw_item(parsed)], [], None, None
 
     if text is not None and not text.strip():
-        return [], [], None
+        return [], [], None, None
     if not is_json:
         raise StepExecutionError(
             f"Cloud Function: the reply is not JSON. It starts: {(text or repr(body[:60]))[:120]!r}"
@@ -799,7 +810,23 @@ def parse_reply(
             f"Cloud Function: the reply's {where or 'shape'} is not valid: {first.get('msg')}"
         ) from error
     items = [_envelope_item(item, attach) for item in response.items]
-    return items, response.logs, response.error
+    logs = list(response.logs)
+    findings: list[dict[str, Any]] | None = None
+    if "findings" in response.model_fields_set:
+        findings = []
+        for index, raw in enumerate(response.findings):
+            try:
+                finding = EnvelopeFinding.model_validate(raw)
+            except ValidationError as error:
+                first = error.errors()[0]
+                where = ".".join(str(part) for part in first.get("loc", ()))
+                logs.append(
+                    f"Warning: the reply's findings[{index}] was dropped: "
+                    f"{where or 'shape'} {first.get('msg')}"
+                )
+                continue
+            findings.append(finding.model_dump(exclude_none=True))
+    return items, logs, response.error, findings
 
 
 def _envelope_item(item: EnvelopeItem, attach: Attacher | None = None) -> Item:

@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 from tamtree_plugin_sdk import (
     SYNC_CEILING_S,
+    EnvelopeFinding,
     EnvelopeRequest,
     EnvelopeResponse,
     FunctionReply,
@@ -114,3 +115,32 @@ def test_a_reply_error_is_structured() -> None:
     reply = EnvelopeResponse.model_validate({"error": {"message": "no such order"}})
     assert reply.error is not None
     assert reply.error.retryable is False
+
+
+# -- 2.7.0: findings ------------------------------------------------------------
+
+
+def test_a_finding_reads_its_locators() -> None:
+    finding = EnvelopeFinding.model_validate(
+        {
+            "level": "error",
+            "message": "june's face leaves the safe area",
+            "check": "faces-safe",
+            "path": "items[0].json.skit.beats[10]",
+            "at": {"frame": 940},
+        }
+    )
+    assert (finding.level, finding.check, finding.at) == ("error", "faces-safe", {"frame": 940})
+
+
+def test_a_finding_is_strict_about_its_level_and_keys() -> None:
+    with pytest.raises(ValidationError):
+        EnvelopeFinding.model_validate({"level": "fatal", "message": "m"})
+    with pytest.raises(ValidationError):
+        EnvelopeFinding.model_validate({"level": "info", "message": "m", "frame": 3})
+
+
+def test_an_old_reply_without_findings_reads_as_before() -> None:
+    response = EnvelopeResponse.model_validate({"items": [], "error": {"message": "no"}})
+    assert response.findings == []
+    assert "findings" not in response.model_fields_set

@@ -89,6 +89,8 @@ import {
   itemCount,
   logFindings,
   logLines,
+  retryWontHelp,
+  stepFindings,
   statusWord,
   stepOutputLog,
   variableRows,
@@ -821,6 +823,14 @@ function Output({
             .join('\n')}
         </pre>
         {failure.hint && <p className="text-sm text-ink-2">{failure.hint}</p>}
+        {retryWontHelp(node) && (
+          /* O4: say it, don't hide anything. The engine already stopped
+             retrying; the reader's next move is the input, not another run. */
+          <p className="text-sm text-ink-2">
+            The function rejected this input and said a retry won’t help. Change the input, then
+            run again.
+          </p>
+        )}
         <FirstLoggedError node={node} />
       </div>
     );
@@ -1137,9 +1147,11 @@ function StepOutputLines({
     return <p className="text-sm text-ink-3">This step ran and printed nothing.</p>;
   }
 
-  /* Lines a function wrote as JSON findings read as rows above the rest. In the
-     run that prompted this, the error was the second of four raw JSON strings. */
-  const { findings, plain } = logFindings(captured.lines);
+  /* Findings read as rows above the rest: the step's own (SDK 2.7.0), or else
+     lines a function wrote as JSON findings. In the run that prompted this, the
+     error was the second of four raw JSON strings. */
+  const { plain } = logFindings(captured.lines);
+  const findings = stepFindings(node);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-semibold text-ink-2">{label}</p>
@@ -1212,7 +1224,7 @@ function Findings({ findings }: { findings: LogFinding[] }) {
  * Nothing renders when the step logged no error finding.
  */
 function FirstLoggedError({ node }: { node: RunNode }) {
-  const { findings } = logFindings(stepOutputLog(node).lines);
+  const findings = stepFindings(node);
   const errors = findings.filter((finding) => finding.level === 'error');
   if (errors.length === 0) return null;
   const others = findings.length - 1;

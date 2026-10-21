@@ -209,6 +209,55 @@ async def test_an_error_that_does_not_say_keeps_the_retry_budget() -> None:
     assert "[" not in str(caught.value)
 
 
+async def test_findings_reach_the_step_on_a_rejection() -> None:
+    # B2: the detail behind a one-line error arrives as data, not JSON-in-logs.
+    reply = {
+        "error": {"message": "self-check found 1 error(s)", "code": "check-failed"},
+        "findings": [
+            {"level": "info", "message": "35.0 s long", "check": "length"},
+            {
+                "level": "error",
+                "message": "june's face leaves the safe area",
+                "check": "faces-safe",
+                "path": "items[0].json.skit.beats[10]",
+                "at": {"frame": 940, "time_s": 31.33},
+            },
+        ],
+    }
+    kit = _kit(httpx.Response(200, json=reply))
+    with pytest.raises(StepExecutionError):
+        await kit.run()
+    assert kit._last_context is not None
+    assert kit._last_context.findings == [
+        {"level": "info", "message": "35.0 s long", "check": "length"},
+        {
+            "level": "error",
+            "message": "june's face leaves the safe area",
+            "check": "faces-safe",
+            "path": "items[0].json.skit.beats[10]",
+            "at": {"frame": 940, "time_s": 31.33},
+        },
+    ]
+
+
+async def test_warnings_reach_the_step_on_a_success_too() -> None:
+    reply = {
+        "items": [{"json": {"ok": True}}],
+        "findings": [{"level": "warning", "message": "long"}],
+    }
+    kit = _kit(httpx.Response(200, json=reply))
+    await kit.run()
+    assert kit._last_context is not None
+    assert kit._last_context.findings == [{"level": "warning", "message": "long"}]
+
+
+async def test_a_reply_without_findings_reports_none() -> None:
+    kit = _kit(httpx.Response(200, json={"items": [{"json": {"ok": True}}]}))
+    await kit.run()
+    assert kit._last_context is not None
+    assert kit._last_context.findings is None
+
+
 async def test_a_refused_call_is_a_configuration_error() -> None:
     kit = _kit(httpx.Response(403))
     with pytest.raises(NodeConfigurationError, match="refused"):
@@ -313,13 +362,37 @@ async def test_a_link_that_cannot_be_made_names_the_step(
 
 
 def test_a_bare_list_is_the_items_and_plain_objects_are_wrapped() -> None:
-    items, _, error = parse_reply(b'[{"a": 1}, {"json": {"b": 2}}]', None, mode="envelope")
+    items, _, error, _ = parse_reply(b'[{"a": 1}, {"json": {"b": 2}}]', None, mode="envelope")
     assert [item.json_ for item in items] == [{"a": 1}, {"b": 2}]
     assert error is None
 
 
 def test_an_empty_reply_is_no_items() -> None:
-    assert parse_reply(b"", None, mode="envelope") == ([], [], None)
+    assert parse_reply(b"", None, mode="envelope") == ([], [], None, None)
+
+
+def test_a_malformed_finding_is_dropped_with_a_log_line_not_a_failure() -> None:
+    body = json.dumps(
+        {
+            "items": [],
+            "findings": [
+                {"level": "error", "message": "kept"},
+                {"level": "fatal", "message": "not a level"},
+                "just a string",
+                {"level": "info", "message": "m", "frame": 3},
+            ],
+        }
+    ).encode()
+    _, logs, error, findings = parse_reply(body, None, mode="envelope")
+    assert error is None
+    assert findings == [{"level": "error", "message": "kept"}]
+    assert len(logs) == 3
+    assert logs[0].startswith("Warning: the reply's findings[1] was dropped: level")
+    assert logs[2].startswith("Warning: the reply's findings[3] was dropped: frame")
+
+
+def test_an_empty_findings_list_is_kept_as_a_measured_nothing() -> None:
+    assert parse_reply(b'{"findings": []}', None, mode="envelope")[3] == []
 
 
 def test_a_non_json_envelope_reply_quotes_its_start() -> None:

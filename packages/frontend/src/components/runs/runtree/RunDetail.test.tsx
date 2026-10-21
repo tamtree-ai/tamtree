@@ -279,6 +279,36 @@ describe('RunDetail', () => {
     expect(screen.queryByRole('list', { name: 'Findings' })).not.toBeInTheDocument();
   });
 
+  it('prefers the step’s stored findings to parsing its logs', () => {
+    mount({
+      node: node({
+        status: 'failed',
+        error: { message: 'rejected', retryable: 'false', reported_code: 'check-failed' },
+        logs: ['rendering'],
+        findings: [
+          {
+            level: 'error',
+            message: 'june’s face leaves the safe area',
+            check: 'faces-safe',
+            path: 'items[0].json.skit.beats[10]',
+            at: { frame: 940 },
+          },
+        ],
+      }),
+    });
+    const list = screen.getByRole('list', { name: 'Findings' });
+    expect(list).toHaveTextContent('june’s face leaves the safe area');
+    expect(list).toHaveTextContent('check: faces-safe');
+    expect(list).toHaveTextContent('path: items[0].json.skit.beats[10]');
+    expect(list).toHaveTextContent('frame: 940');
+    expect(screen.getByText(/said a retry won’t help/)).toBeInTheDocument();
+  });
+
+  it('does not claim a retry won’t help when the function did not say so', () => {
+    mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
+    expect(screen.queryByText(/retry won’t help/)).not.toBeInTheDocument();
+  });
+
   it('tells a nested row where it ran, and offers the way there', () => {
     const onOpenSubflow = vi.fn();
     mount({

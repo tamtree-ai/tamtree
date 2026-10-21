@@ -674,6 +674,13 @@ from typing import Final
 # keyword-only `retryable` (default `True`) and `code` (default `None`). A node
 # that raises it with `retryable=False` fails its step on the first attempt
 # rather than spending the retry budget; the run error is still
-# `workflow.step_failed`. Raising it with a message only behaves as before, so
-# `^2.0` pins load unchanged.
+# `workflow.step_failed`. Raising it with a message only behaves as before.
+# B1/B2: `EnvelopeFinding` (`level`, `message`, optional `check`, `path`, `at`)
+# and `EnvelopeResponse.findings`, a list read leniently (each entry validated
+# on its own, a bad one dropped with a log line). `ExecutionContext` gains
+# `report_findings(findings)`, which the engine writes to `run_steps.findings`
+# (migration 1792000000) and `/v1` returns as `StepOut.findings`. A plugin's own
+# context double adds the member to stay `isinstance`-true (the 1.15.0/2.5.0
+# precedent; `FakeExecutionContext` has it). A reply without `findings` reads
+# as before, so `^2.0` pins load unchanged.
 CONTRACTS_VERSION: Final = "2.7.0"

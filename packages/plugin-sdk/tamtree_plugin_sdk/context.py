@@ -119,6 +119,13 @@ class ExecutionContext(Protocol):
 
     def report_logs(self, lines: list[str]) -> None: ...
 
+    # 2.7.0 (function-error-reporting, B2): what the step found about its
+    # input, as data — `EnvelopeFinding`-shaped dicts (`level`, `message`,
+    # optional `check`, `path`, `at`). A Cloud Function's reply carries them;
+    # this puts them on the step row, on success and on failure, where the run
+    # view's Findings block reads them.
+    def report_findings(self, findings: list[dict[str, Any]]) -> None: ...
+
     # D16 (F): what the step's *code* printed, on its way to the person who
     # wrote it. A node that runs authored code — Code, App — captures stdout
     # already; this is the seam that carries it out of the worker log and onto

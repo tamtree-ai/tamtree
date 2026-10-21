@@ -141,6 +141,7 @@ from tamtree_engine.models import (
     TriggeredRun,
     WaitingStepInput,
     WorkflowPlan,
+    capped_findings,
     capped_logs,
     capped_variables,
 )
@@ -2179,6 +2180,7 @@ class PipelineActivities:
                     # node before it raised, so this is the same buffer the
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
+                    findings=capped_findings(exec_ctx.findings),
                     error={
                         **bag,
                         # T3.2: how many items went down with this step. A step
@@ -2331,6 +2333,7 @@ class PipelineActivities:
                 ports=ports,
                 variables=state,
                 logs=capped_logs(exec_ctx.logs),
+                findings=capped_findings(exec_ctx.findings),
             )
         )
         await self._publish(
@@ -3744,6 +3747,9 @@ class _NodeExecutionContext:
         # captured" rather than a measured "it printed nothing" — the two are
         # different facts and the run view renders them differently.
         self.logs: list[str] | None = None
+        # 2.7.0 (B2): what the step found about its input, as data. Same
+        # `None`-until-reported rule as `logs`, and drained the same way.
+        self.findings: list[dict[str, Any]] | None = None
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
         # fills through `set_variable`; `_variables` is the read-only snapshot
         # expressions resolve against, fixed at dispatch (D-V5).
@@ -4077,6 +4083,11 @@ class _NodeExecutionContext:
         empty list is meaningful: it is a node saying its code ran and printed
         nothing."""
         self.logs = [*(self.logs or []), *lines]
+
+    def report_findings(self, findings: list[dict[str, Any]]) -> None:
+        """2.7.0 (B2): buffer what this step found about its input. Written
+        onto the `run_steps` row with `logs`, capped once by `capped_findings`."""
+        self.findings = [*(self.findings or []), *findings]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: this run's workflow variables as of this step's dispatch.

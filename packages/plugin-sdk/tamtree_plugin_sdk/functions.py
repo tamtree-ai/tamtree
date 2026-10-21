@@ -432,12 +432,37 @@ class EnvelopeError(BaseModel):
     retryable: bool = False
 
 
+class EnvelopeFinding(BaseModel):
+    """One thing a function found about its input, as data (2.7.0).
+
+    `error` stays the one-line summary. Findings are the detail behind it, and
+    they sit beside `error` rather than inside it, so a **successful** reply
+    can carry warnings too. `check` is the function's own rule id
+    (`"faces-safe"`). `path` points into the request in the data picker's
+    JSONPath subset (`items[0].json.skit.beats[10]`). `at` holds domain
+    locators the run view shows as chips (`{"frame": 940, "time_s": 31.33}`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["error", "warning", "info"]
+    message: str
+    check: str | None = None
+    path: str | None = None
+    at: dict[str, Any] | None = None
+
+
 class EnvelopeResponse(BaseModel):
     """What a function answers. Unknown top-level keys are ignored so a
-    function may return extra diagnostics; items and errors are strict."""
+    function may return extra diagnostics; items and errors are strict.
+
+    `findings` is a list of raw objects here, not `EnvelopeFinding`s, so that
+    one malformed warning can't fail an otherwise good reply. The reader
+    validates each one with `EnvelopeFinding` and reports any it drops."""
 
     model_config = ConfigDict(extra="ignore")
 
     items: list[EnvelopeItem] = Field(default_factory=list)
     logs: list[str] = Field(default_factory=list)
     error: EnvelopeError | None = None
+    findings: list[Any] = Field(default_factory=list)

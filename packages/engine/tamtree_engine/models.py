@@ -1155,6 +1155,11 @@ class StepRecord(BaseModel):
     # cap exists: this is written per step, so an untrimmed dump is that dump on
     # every step of every run.
     logs: list[str] | None = None
+    # 2.7.0 (function-error-reporting B2): what the step found about its input,
+    # as `EnvelopeFinding`-shaped dicts. Same three-way rule as `logs`: `None`
+    # is never reported, `[]` a step that checked and found nothing. Capped by
+    # `capped_findings` before it gets here.
+    findings: list[dict[str, Any]] | None = None
     # `pinned`: the step replayed pinned data and never executed, so its zero
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.
@@ -2255,3 +2260,48 @@ def capped_logs(lines: Sequence[str] | None) -> list[str] | None:
         kept = kept[first_kept:]
         truncated = True
     return [LOGS_TRUNCATED_MARKER, *kept] if truncated else kept
+
+
+# 2.7.0 (B2): the storage cap on a step's findings. Count first, because a
+# function that checks every frame can report thousands; then each finding's
+# own size, because `message` and `at` are the function's to fill.
+MAX_FINDINGS = 100
+MAX_FINDING_MESSAGE = 2000
+MAX_FINDING_AT_BYTES = 2048
+_FINDING_RANK = {"error": 0, "warning": 1, "info": 2}
+
+
+def capped_findings(findings: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """One step's findings, trimmed to what is worth persisting.
+
+    **Errors are kept first**, then warnings, then info, each in the order the
+    step reported them. When the count is over, the ones dropped are the least
+    severe, and a closing `info` finding says how many went, so a reader can
+    tell "it found 100 things" from "we kept 100". A message is clipped, and an
+    `at` too big to be a locator is dropped rather than cut, because half a
+    JSON object is not a locator either.
+
+    `None` in, `None` out, as `capped_logs`.
+    """
+    if findings is None:
+        return None
+    ordered = sorted(findings, key=lambda f: _FINDING_RANK.get(str(f.get("level")), 3))
+    kept: list[dict[str, Any]] = []
+    for finding in ordered[:MAX_FINDINGS]:
+        trimmed = dict(finding)
+        message = str(trimmed.get("message", ""))
+        if len(message) > MAX_FINDING_MESSAGE:
+            trimmed["message"] = message[: MAX_FINDING_MESSAGE - 1] + "…"
+        at = trimmed.get("at")
+        if at is not None and len(json.dumps(at, default=str)) > MAX_FINDING_AT_BYTES:
+            trimmed.pop("at")
+        kept.append(trimmed)
+    dropped = len(ordered) - len(kept)
+    if dropped > 0:
+        kept.append(
+            {
+                "level": "info",
+                "message": f"{dropped} more finding{'s' if dropped != 1 else ''} not kept",
+            }
+        )
+    return kept

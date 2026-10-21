@@ -484,6 +484,12 @@ class StepOut(BaseModel):
     # within the store's cap, so a step that printed more than that begins with
     # a truncation marker rather than silently missing its start.
     logs: list[str] | None = None
+    # 2.7.0 (function-error-reporting B2): what the step found about its input,
+    # as `{level, message, check?, path?, at?}` objects, errors first. A Cloud
+    # Function's reply carries them, on success as well as failure. Same
+    # three-way reading as `logs`; capped at 100, with a closing `info` finding
+    # saying how many more there were.
+    findings: list[dict[str, Any]] | None = None
 
 
 class StepPage(BaseModel):
@@ -1087,7 +1093,8 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
             await conn.execute(
                 text(
                     "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error, variables, logs FROM run_steps WHERE run_id = :id"
+                    " duration_ms, error, variables, logs, findings"
+                    " FROM run_steps WHERE run_id = :id"
                     " ORDER BY step_index"
                 ),
                 {"id": run_id},

@@ -5798,8 +5798,11 @@ function FlowCanvasInner({
          mid-turn like every other edit gesture, which is also what makes the
          freeze visible on the ghost rather than silent. */
       onAddCrewMember: composerBusy ? undefined : () => openAddCatalogue(),
+      // Step Workbench 8.3: what an edge's hover reads its shape from.
+      flowId,
+      runId: pinnedRunId,
     }),
-    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue],
+    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue, flowId, pinnedRunId],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10

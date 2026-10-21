@@ -31,6 +31,9 @@ export interface CanvasActions {
   /** Why a proposed inline name is refused, or null. The tile shows the same
    *  sentence the panel does rather than inventing its own. */
   renameProblem?: (nodeId: string, nextId: string) => string | null;
+  /** Step Workbench 8.3: what an edge reads its shape from, on hover. */
+  flowId?: string;
+  runId?: string | null;
 }
 
 const CanvasActionsContext = createContext<CanvasActions>({});

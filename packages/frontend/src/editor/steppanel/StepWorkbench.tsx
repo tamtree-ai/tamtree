@@ -42,8 +42,11 @@ import {
   type PaneId,
   type PaneLayout,
   PANE_SPINE_PX,
+  type ShapeDelta,
+  describeDelta,
   inputShape,
   paneForShortcut,
+  shapeDelta,
   readPaneLayout,
   togglePane,
   writePaneLayout,
@@ -303,6 +306,7 @@ export function StepWorkbench({
           ) : (
             <OutputPane
               changedSinceRun={changedSinceRun && !shown}
+              delta={shapeDelta(input.items, output.ports.main ?? [])}
               controls={
                 flowId ? (
                   <CaseControls
@@ -630,6 +634,7 @@ function OutputPane({
   nextStep,
   controls,
   changedSinceRun,
+  delta,
 }: {
   state: OutputState;
   hasRun: boolean;
@@ -637,6 +642,7 @@ function OutputPane({
   nextStep?: () => void;
   controls?: ReactNode;
   changedSinceRun?: boolean;
+  delta?: ShapeDelta | null;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
@@ -661,6 +667,11 @@ function OutputPane({
         </p>
       )}
       <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
+      {delta && (
+        <p className="text-xs text-ink-3" data-testid="shape-delta">
+          {describeDelta(delta)}
+        </p>
+      )}
       {attempt && (
         <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
           <button

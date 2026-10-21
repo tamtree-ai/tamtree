@@ -103,6 +103,8 @@ export interface RefInfo {
   known: boolean;
   type?: string;
   path: string;
+  /** Step Workbench 8.1: a value off observed data, for the hover. */
+  sample?: string | null;
 }
 
 /**
@@ -183,7 +185,14 @@ export function fieldLookup(
       source.kind === 'trigger-payload' ? payload : key === undefined ? undefined : index.get(key);
     if (!fields) return undefined; // nothing known about this source — say nothing
     const field = fields.get(expression);
-    if (field) return { known: true, type: field.type, path: field.path };
+    if (field) {
+      return {
+        known: true,
+        type: field.type,
+        path: field.path,
+        ...(field.sample != null ? { sample: field.sample } : {}),
+      };
+    }
     return { known: false, path: expression };
   };
 }

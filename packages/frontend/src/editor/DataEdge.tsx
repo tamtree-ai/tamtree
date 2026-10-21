@@ -51,10 +51,13 @@
  * contrast now want the same value. See `tokens.css`'s edge block.
  */
 
-import { useState } from 'react';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
 
+import { getStepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
+import { useCanvasActions } from './canvas-actions';
 import { useEdgeInsert } from './edge-insert';
 import { laneLabelAnchor, laneStepPosition, type ConvergeLane } from './edge-lanes';
 import type { EdgeRunState } from './run-graph';
@@ -188,6 +191,12 @@ export function DataEdge({
   const [overPill, setOverPill] = useState(false);
   const requestInsert = useEdgeInsert();
   const edgeData = data as DataEdgeData | undefined;
+  // Step Workbench 8.3: armed by the first hover, then kept.
+  const [shapeWanted, setShapeWanted] = useState(false);
+  useEffect(() => {
+    if (overPath || overPill) setShapeWanted(true);
+  }, [overPath, overPill]);
+  const queryClient = useContext(QueryClientContext);
   /* Several connections into one input. They have to meet — but not halfway
      across, and not on top of each other's labels. See `edge-lanes.ts`;
      `undefined`/`null` here is the overwhelmingly common case of an edge that
@@ -244,6 +253,8 @@ export function DataEdge({
       onMouseEnter={() => setOverPath(true)}
       onMouseLeave={() => setOverPath(false)}
     >
+      {/* Step Workbench 8.3: the group's native tooltip says what travels here. */}
+      {shapeWanted && queryClient && <EdgeShapeTitle source={source} port={sourceHandleId} />}
       <defs>
         {/* The prototype's `.ehead`: a filled 7×9 triangle, tip on the target
             port. `userSpaceOnUse` pins that size — the SVG default scales a
@@ -407,3 +418,39 @@ function portName(handle: string | null | undefined, prefix: string): string {
 }
 
 export const EDGE_TYPES = { data: DataEdge };
+
+
+/** Step Workbench 8.3: what travels along an edge — the source step's output
+ *  fields on this port, with drift flagged — fetched only once the edge has
+ *  been hovered, so a large flow costs nothing until someone looks. Drawn as
+ *  the edge group's SVG `<title>`, its native tooltip. */
+function EdgeShapeTitle({ source, port }: { source: string; port: string | null | undefined }) {
+  const { flowId, runId } = useCanvasActions();
+  const contract = useQuery({
+    queryKey: ['step-contract', flowId, source, port ?? 'main', runId ?? null],
+    queryFn: () =>
+      getStepContract(flowId!, source, {
+        ...(port && port !== 'main' ? { port } : {}),
+        ...(runId ? { runId } : {}),
+      }),
+    enabled: Boolean(flowId),
+    staleTime: 30_000,
+  });
+  const text = useMemo(() => {
+    const data = contract.data;
+    if (!data) return null;
+    const fields = (data.fields ?? []).map((field) => `${field.name}: ${field.type}`);
+    const shown =
+      fields.slice(0, 12).join(', ') + (fields.length > 12 ? `, +${fields.length - 12} more` : '');
+    const drift = (data.drift ?? []).length;
+    return [
+      fields.length > 0 ? `Carries ${shown}` : 'Nothing known about what this carries yet',
+      drift > 0
+        ? `⚠ ${drift} field${drift === 1 ? '' : 's'} drifted from what the step declares`
+        : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }, [contract.data]);
+  return text ? <title data-testid="edge-shape">{text}</title> : null;
+}

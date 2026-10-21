@@ -113,3 +113,35 @@ export function inputShape(items: ReadonlyArray<{ json?: Record<string, unknown>
   }
   return [...fields.values()];
 }
+
+/** Step Workbench 8.2: how a step reshapes its items — the fields it adds,
+ *  passes through, and drops — from the first input item and the first
+ *  output item. */
+export interface ShapeDelta {
+  added: string[];
+  passed: string[];
+  dropped: string[];
+}
+
+export function shapeDelta(
+  input: ReadonlyArray<{ json?: Record<string, unknown> }>,
+  output: ReadonlyArray<{ json?: Record<string, unknown> }>,
+): ShapeDelta | null {
+  if (input.length === 0 || output.length === 0) return null;
+  const before = new Set(input.flatMap((item) => Object.keys(item.json ?? {})));
+  const after = new Set(output.flatMap((item) => Object.keys(item.json ?? {})));
+  return {
+    added: [...after].filter((name) => !before.has(name)),
+    passed: [...after].filter((name) => before.has(name)),
+    dropped: [...before].filter((name) => !after.has(name)),
+  };
+}
+
+export function describeDelta(delta: ShapeDelta): string {
+  const list = (names: string[]) => names.map((name) => `\`${name}\``).join(', ');
+  return [
+    delta.added.length > 0 ? `adds ${list(delta.added)}` : 'adds nothing',
+    `passes ${delta.passed.length} through`,
+    delta.dropped.length > 0 ? `drops ${list(delta.dropped)}` : 'drops none',
+  ].join(' · ');
+}

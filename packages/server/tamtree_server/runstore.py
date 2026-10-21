@@ -371,6 +371,8 @@ class PostgresRunStore:
                 # authored code, so the COALESCE below leaves the column alone
                 # rather than recording a false "it printed nothing".
                 "logs": (_as_json(record.logs) if record.logs is not None else None),
+                # 2.8.0 (B2): what the step found. Same rule as `logs`.
+                "findings": (_as_json(record.findings) if record.findings is not None else None),
                 # Insert-only, like `node_type`: the write that creates the row
                 # knows whether the step executed or replayed pinned data.
                 "origin": record.origin,
@@ -448,6 +450,7 @@ class PostgresRunStore:
                     " ports = COALESCE(CAST(:ports AS jsonb), ports),"
                     " variables = COALESCE(CAST(:variables AS jsonb), variables),"
                     " logs = COALESCE(CAST(:logs AS jsonb), logs),"
+                    " findings = COALESCE(CAST(:findings AS jsonb), findings),"
                     " iteration = COALESCE(:iteration, iteration), updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
@@ -459,13 +462,15 @@ class PostgresRunStore:
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd, cost_source, model,"
-                        " items_in, items_out, ports, variables, logs, iteration, origin)"
+                        " items_in, items_out, ports, variables, logs, findings, iteration,"
+                        " origin)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
                         " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
-                        " CAST(:variables AS jsonb), CAST(:logs AS jsonb), :iteration, :origin)"
+                        " CAST(:variables AS jsonb), CAST(:logs AS jsonb),"
+                        " CAST(:findings AS jsonb), :iteration, :origin)"
                     ),
                     params,
                 )

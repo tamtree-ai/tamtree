@@ -27,6 +27,7 @@ class CollisionOut:
         suggested_name (str):
         delta (Union['AgentDeltaOut', None, Unset]):
         reuse_blocked_reason (Union[None, Unset, str]):
+        update (Union[Unset, bool]):  Default: False.
     """
 
     existing_id: str
@@ -38,6 +39,7 @@ class CollisionOut:
     suggested_name: str
     delta: Union["AgentDeltaOut", None, Unset] = UNSET
     reuse_blocked_reason: Union[None, Unset, str] = UNSET
+    update: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +73,8 @@ class CollisionOut:
         else:
             reuse_blocked_reason = self.reuse_blocked_reason
 
+        update = self.update
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -88,6 +92,8 @@ class CollisionOut:
             field_dict["delta"] = delta
         if reuse_blocked_reason is not UNSET:
             field_dict["reuse_blocked_reason"] = reuse_blocked_reason
+        if update is not UNSET:
+            field_dict["update"] = update
 
         return field_dict
 
@@ -136,6 +142,8 @@ class CollisionOut:
 
         reuse_blocked_reason = _parse_reuse_blocked_reason(d.pop("reuse_blocked_reason", UNSET))
 
+        update = d.pop("update", UNSET)
+
         collision_out = cls(
             existing_id=existing_id,
             existing_name=existing_name,
@@ -146,6 +154,7 @@ class CollisionOut:
             suggested_name=suggested_name,
             delta=delta,
             reuse_blocked_reason=reuse_blocked_reason,
+            update=update,
         )
 
         collision_out.additional_properties = d

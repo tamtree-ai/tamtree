@@ -1463,6 +1463,32 @@
         "title": "AppOut",
         "type": "object"
       },
+      "AppRequirementOut": {
+        "properties": {
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "versions",
+          "present"
+        ],
+        "title": "AppRequirementOut",
+        "type": "object"
+      },
       "AppRuntimeChannelIn": {
         "description": "The one thing about a runtime an admin can change today.\n\nLimits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land\nwith D-RT4's product review at batch 6 and deliberately have no surface yet:\nthe columns exist with defaults, and a knob shipped before the decision is a\nknob shipped without a maximum.",
         "properties": {
@@ -2675,6 +2701,27 @@
         "title": "BinaryRef",
         "type": "object"
       },
+      "BindingsOut": {
+        "description": "The slot bindings the latest earlier install of this package chose\n(W2.4), filtered to targets that still exist with the right type.",
+        "properties": {
+          "credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Credentials",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          }
+        },
+        "title": "BindingsOut",
+        "type": "object"
+      },
       "Body_upload_asset_api_assets_post": {
         "properties": {
           "file": {
@@ -3546,6 +3593,46 @@
         "title": "ChangeProposalPage",
         "type": "object"
       },
+      "ChecklistItemOut": {
+        "description": "One line of the post-import checklist (W5.3): what is still left to do\nbefore the imported workflow works here. `done` items are reassurance \u2014\nthe thing the user would otherwise go and check.",
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "done": {
+            "default": false,
+            "title": "Done",
+            "type": "boolean"
+          },
+          "flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Id"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "ChecklistItemOut",
+        "type": "object"
+      },
       "CodeGenIn": {
         "properties": {
           "current_code": {
@@ -3868,6 +3955,11 @@
           "suggested_name": {
             "title": "Suggested Name",
             "type": "string"
+          },
+          "update": {
+            "default": false,
+            "title": "Update",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5192,6 +5284,42 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DescribeIn": {
+        "properties": {
+          "credential_id": {
+            "minLength": 1,
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "function": {
+            "default": "",
+            "title": "Function",
+            "type": "string"
+          },
+          "provider": {
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "required": [
+          "credential_id",
+          "provider"
+        ],
+        "title": "DescribeIn",
         "type": "object"
       },
       "DigestKeyOut": {
@@ -7521,6 +7649,48 @@
         "title": "FolderOut",
         "type": "object"
       },
+      "FunctionDescriptionOut": {
+        "description": "C3: the function's own answer to `describe`. Like `FunctionOptions`, a\nfunction that can't answer is a sentence in `error`, not a 4xx: the panel\nsays it and the hand-typed shapes stay as they are.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Schema"
+          }
+        },
+        "title": "FunctionDescriptionOut",
+        "type": "object"
+      },
       "FunctionOption": {
         "properties": {
           "description": {
@@ -8811,6 +8981,15 @@
             ],
             "title": "Gallery"
           },
+          "mode": {
+            "default": "install",
+            "enum": [
+              "install",
+              "promote"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "models": {
             "additionalProperties": {
               "type": "string"
@@ -8864,6 +9043,27 @@
             "title": "Agents",
             "type": "object"
           },
+          "assets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Assets",
+            "type": "object"
+          },
+          "checklist": {
+            "items": {
+              "$ref": "#/components/schemas/ChecklistItemOut"
+            },
+            "title": "Checklist",
+            "type": "array"
+          },
+          "eval_suites": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Eval Suites",
+            "type": "object"
+          },
           "flows": {
             "additionalProperties": {
               "type": "string"
@@ -8902,6 +9102,13 @@
             },
             "title": "Skills",
             "type": "object"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
           }
         },
         "required": [
@@ -9062,6 +9269,15 @@
             ],
             "title": "Gallery"
           },
+          "mode": {
+            "default": "install",
+            "enum": [
+              "install",
+              "promote"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "registry": {
             "anyOf": [
               {
@@ -9101,6 +9317,13 @@
       },
       "InspectResponse": {
         "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AppRequirementOut"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
           "collisions": {
             "description": "A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.",
             "items": {
@@ -9142,6 +9365,9 @@
             "title": "Plugins",
             "type": "array"
           },
+          "previous_bindings": {
+            "$ref": "#/components/schemas/BindingsOut"
+          },
           "resources": {
             "items": {
               "$ref": "#/components/schemas/ResourceSummary"
@@ -9151,6 +9377,16 @@
           },
           "security": {
             "$ref": "#/components/schemas/SecuritySummary"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "title": "Version",
@@ -16149,6 +16385,49 @@
         "title": "SkillVersionPage",
         "type": "object"
       },
+      "SourceOut": {
+        "description": "`metadata.source` as the wizard shows it (W1.2).",
+        "properties": {
+          "content_sha": {
+            "title": "Content Sha",
+            "type": "string"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "instance",
+          "flow_id",
+          "version",
+          "content_sha"
+        ],
+        "title": "SourceOut",
+        "type": "object"
+      },
       "StepContractOut": {
         "additionalProperties": false,
         "description": "What every downstream consumer reads: the pill menu, the form seeder,\nthe validator. None of them knows where the schema came from \u2014 that is the\npoint of resolving it in one place \u2014 except to *show* the provenance.",
@@ -16273,6 +16552,21 @@
               }
             ],
             "title": "Error"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
           },
           "logs": {
             "anyOf": [
@@ -16948,6 +17242,21 @@
               }
             ],
             "title": "Error"
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Findings"
           },
           "finished_at": {
             "anyOf": [

@@ -67,6 +67,12 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("skills_api.py", "skills"),
         ("skillscan_gateway.py", "skill_versions"),
         ("studio.py", "flows"),
+        # workflow-promote (W2.2): promote-mode updates of an existing flow,
+        # eval suite or knowledge base, inside `install_template_package`'s
+        # workspace-scoped transaction; all three tables have FORCE RLS.
+        ("template_io.py", "eval_suites"),
+        ("template_io.py", "flows"),
+        ("template_io.py", "knowledge_bases"),
         ("template_io.py", "agents"),
         ("template_io.py", "personas"),
         ("template_io.py", "policies"),

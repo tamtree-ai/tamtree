@@ -44,6 +44,8 @@ __all__ = [
     "AwsCredentials",
     "EnvelopeBinary",
     "EnvelopeCallback",
+    "EnvelopeDescribeRequest",
+    "EnvelopeDescription",
     "EnvelopeError",
     "EnvelopeItem",
     "EnvelopeRequest",
@@ -422,6 +424,34 @@ class EnvelopeRequest(BaseModel):
     idempotency_key: str
     callback: EnvelopeCallback | None = None
     data_urls: dict[str, EnvelopeBinary] | None = None
+    # 2.8.0 (C2): validate the items and answer with `findings` and
+    # `"checked": true`, without doing the expensive work. Absent on a normal
+    # call, so an older function never sees the key unless a step asks for it.
+    check_only: bool | None = None
+
+
+class EnvelopeDescribeRequest(BaseModel):
+    """2.8.0 (C3): "what do you take and what do you return?" — no items, no
+    run. A function that knows the convention answers with an
+    `EnvelopeDescription` and does no work."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = 1
+    describe: Literal[True] = True
+
+
+class EnvelopeDescription(BaseModel):
+    """A function's answer to `describe`, in the contract dialect
+    (`type`/`properties`/`items`/`required`, no `$ref`). `input_schema`
+    describes the request's `inputs`, `output_schema` one returned item's
+    `json`. Descriptive only: Tamtree shows them and reports drift, and never
+    enforces them."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
 
 
 class EnvelopeError(BaseModel):
@@ -432,12 +462,41 @@ class EnvelopeError(BaseModel):
     retryable: bool = False
 
 
+class EnvelopeFinding(BaseModel):
+    """One thing a function found about its input, as data (2.8.0).
+
+    `error` stays the one-line summary. Findings are the detail behind it, and
+    they sit beside `error` rather than inside it, so a **successful** reply
+    can carry warnings too. `check` is the function's own rule id
+    (`"faces-safe"`). `path` points into the request in the data picker's
+    JSONPath subset (`items[0].json.skit.beats[10]`). `at` holds domain
+    locators the run view shows as chips (`{"frame": 940, "time_s": 31.33}`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["error", "warning", "info"]
+    message: str
+    check: str | None = None
+    path: str | None = None
+    at: dict[str, Any] | None = None
+
+
 class EnvelopeResponse(BaseModel):
     """What a function answers. Unknown top-level keys are ignored so a
-    function may return extra diagnostics; items and errors are strict."""
+    function may return extra diagnostics; items and errors are strict.
+
+    `findings` is a list of raw objects here, not `EnvelopeFinding`s, so that
+    one malformed warning can't fail an otherwise good reply. The reader
+    validates each one with `EnvelopeFinding` and reports any it drops."""
 
     model_config = ConfigDict(extra="ignore")
 
     items: list[EnvelopeItem] = Field(default_factory=list)
     logs: list[str] = Field(default_factory=list)
     error: EnvelopeError | None = None
+    findings: list[Any] = Field(default_factory=list)
+    # 2.8.0 (C2): the function's confirmation that it honoured `check_only`.
+    # Tamtree refuses a check reply without it: a function that ignored the
+    # flag has just done the full work, and the step should say so.
+    checked: bool = False

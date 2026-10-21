@@ -31,7 +31,12 @@
  * it is right is a unit test per rule.
  */
 
-import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../../lib/flows';
+import {
+  RUN_STEP_PASS_SEP,
+  RUN_STEP_PATH_SEP,
+  type StepFinding,
+  type StepOut,
+} from '../../../lib/flows';
 import { weakestCostSource, type CostSource } from '../../../lib/format';
 import type { RunStatus } from '../../../editor/types';
 
@@ -214,6 +219,8 @@ export interface RunNode {
    * whole thing.
    */
   logs?: string[];
+  /** SDK 2.8.0: what the step found about its input. Absent is never reported. */
+  findings?: StepFinding[];
   children?: RunNode[];
 }
 
@@ -645,6 +652,7 @@ function fillFromStep(
   /* Same rule again, and the same reason: `null` is a Set node that could not
      have printed, `[]` is a Code node that did not. */
   if (step.logs !== null && step.logs !== undefined) node.logs = step.logs;
+  if (step.findings !== null && step.findings !== undefined) node.findings = step.findings;
 }
 
 /**

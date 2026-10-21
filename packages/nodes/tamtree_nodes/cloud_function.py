@@ -47,11 +47,16 @@ from tamtree_plugin_sdk import (
     CallbackWait,
     EnvelopeBinary,
     EnvelopeCallback,
+    EnvelopeDescribeRequest,
+    EnvelopeDescription,
+    EnvelopeError,
+    EnvelopeFinding,
     EnvelopeItem,
     EnvelopeRequest,
     EnvelopeResponse,
     EnvelopeRun,
     ExecutionContext,
+    FunctionConnection,
     FunctionNotFound,
     FunctionProvider,
     FunctionRef,
@@ -74,6 +79,7 @@ from tamtree_plugin_sdk import (
     binary_source_key,
     source_signature,
 )
+from tamtree_plugin_sdk.contract import validate_schema
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
 from tamtree_nodes.code import build_inputs
@@ -81,11 +87,13 @@ from tamtree_nodes.functions.aws_identity import aws_credentials_for
 from tamtree_nodes.functions.aws_lambda import LAMBDA_REGIONS
 from tamtree_nodes.utility import _manifest
 
-__all__ = ["CloudFunctionNode", "parse_reply"]
+__all__ = ["CloudFunctionNode", "describe_function", "parse_reply"]
 
 #: What a step may wait for (§1.1). A provider may offer fewer (`limits()`).
 _WAIT_MODES = ("result", "callback", "polling", "nothing")
 _LONG_JOB = ("callback", "polling")
+_CHECK_MODES = ("off", "before", "only")
+_DESCRIBE_TIMEOUT_S = 15.0
 _MAX_WAIT_DEFAULT_S = 3600.0
 _MAX_WAIT_CAP_S = 7 * 24 * 3600
 _MAX_CONCURRENCY = 32
@@ -184,6 +192,50 @@ class CloudFunctionNode:
                 "type": "json",
                 "default": {},
                 "display_options": {"show": {"mode": ["raw"]}},
+            },
+            {
+                # C2: the check-only call. Envelope only — a body you build
+                # has nowhere to carry the flag.
+                "name": "check_first",
+                "label": "Check first",
+                "type": "options",
+                "default": "off",
+                "options": [
+                    {"value": "off", "label": "No"},
+                    {"value": "before", "label": "Check, then run"},
+                    {"value": "only", "label": "Only check"},
+                ],
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "Ask the function to check its input before the real work, "
+                    "and stop at the first error it finds. Only check passes the "
+                    "items on unchanged. The function must support it."
+                ),
+            },
+            {
+                # C3: what the function says it takes, from its `describe`
+                # answer (or typed by hand). Descriptive: the panel warns about
+                # an expected input that Inputs doesn't send; nothing enforces it.
+                "name": "input_schema",
+                "label": "Inputs it expects",
+                "type": "json",
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "Filled in when you ask the function to describe itself, or "
+                    "when you run the step and this is empty."
+                ),
+            },
+            {
+                # C3: the shape of one returned item. `output_schema` is the
+                # slot `step_contract` reads, so later steps offer these fields
+                # before a run, and a run that disagrees is reported as drift.
+                "name": "output_schema",
+                "label": "Returned items — expected shape",
+                "type": "json",
+                "display_options": {"show": {"mode": ["envelope"]}},
+                "description": (
+                    "The fields later steps can offer from this one, before it has run."
+                ),
             },
             {
                 # ADR 0010: a reply's `binary` becomes attachments a later step
@@ -366,14 +418,28 @@ class CloudFunctionNode:
             name=str(ctx.param("function") or "").strip(),
             region=str(ctx.param("region") or "").strip() or None,
         )
+        check = str(ctx.param("check_first") or "off") if mode == "envelope" else "off"
+        if check not in _CHECK_MODES:
+            raise NodeConfigurationError(f"Cloud Function: 'Check first' is {check!r}.")
         if wait in _LONG_JOB:
+            checked: list[dict[str, Any]] = []
+            if check != "off":
+                checked = await _check(ctx, provider, conn, ref, items, 0, timeout_s)
+            if check == "only":
+                return {"main": items}
             return await _start_long_job(
-                ctx, provider_name, provider, conn, ref, items, mode, wait, timeout_s
+                ctx, provider_name, provider, conn, ref, items, mode, wait, timeout_s, checked
             )
         concurrency = max(1, min(int(_number(ctx, "max_concurrency", default=4)), _MAX_CONCURRENCY))
         gate = asyncio.Semaphore(concurrency if per_item else 1)
 
         async def one(index: int, batch: list[Item]) -> list[Item]:
+            checked: list[dict[str, Any]] = []
+            if check != "off":
+                async with gate:
+                    checked = await _check(ctx, provider, conn, ref, batch, index, timeout_s)
+                if check == "only":
+                    return batch
             if mode == "raw":
                 body = _raw_body(ctx, batch)
                 key = _idempotency_key(ctx, index, body)
@@ -393,7 +459,7 @@ class CloudFunctionNode:
                 result = await _invoke(provider, conn, ref, call)
             if isinstance(result, Accepted | PollHandle):
                 return batch  # started, not awaited: the items move on unchanged
-            return await _fetch_now(ctx, _items_from(ctx, result, mode, ref))
+            return await _fetch_now(ctx, _items_from(ctx, result, mode, ref, already=checked))
 
         results = await asyncio.gather(*(one(i, batch) for i, batch in enumerate(batches)))
         return {"main": [item for chunk in results for item in chunk]}
@@ -404,7 +470,7 @@ class CloudFunctionNode:
         answer the same way whichever mode it was called in."""
         state = ctx.state()
         mode = str(state.get("mode") or "envelope")
-        items, logs, error = parse_reply(
+        items, logs, error, findings = parse_reply(
             event.body,
             event.content_type,
             mode=mode,
@@ -413,8 +479,10 @@ class CloudFunctionNode:
         warnings = [f"Warning: {warning}" for warning in state.get("warnings") or []]
         if warnings or logs:
             ctx.report_logs([*warnings, *logs])
+        if findings is not None:
+            ctx.report_findings(findings)
         if error is not None:
-            raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
+            raise _reported_error(error, logged=bool(warnings or logs))
         return {"main": await _fetch_now(ctx, items)}
 
     async def poll(self, ctx: ExecutionContext) -> PollOutcome:
@@ -455,6 +523,7 @@ async def _start_long_job(
     mode: str,
     wait: str,
     timeout_s: float,
+    checked: list[dict[str, Any]],
 ) -> dict[str, list[Item]]:
     """§17.13: start a long job with one call, then suspend the step. A
     function that answers at once anyway (a 200 with a body) simply finishes
@@ -491,7 +560,8 @@ async def _start_long_job(
     )
     result = await _invoke(provider, conn, ref, call)
     if isinstance(result, FunctionReply):
-        return {"main": await _fetch_now(ctx, _items_from(ctx, result, mode, ref))}
+        items = _items_from(ctx, result, mode, ref, already=checked)
+        return {"main": await _fetch_now(ctx, items)}
     state: dict[str, Any] = {
         "provider": provider_name,
         "mode": mode,
@@ -645,6 +715,7 @@ async def _envelope_body(
     key: str,
     *,
     callback: EnvelopeCallback | None = None,
+    check_only: bool = False,
 ) -> bytes:
     try:
         inputs = build_inputs(ctx.param("input_data"))
@@ -663,6 +734,7 @@ async def _envelope_body(
         ),
         idempotency_key=key,
         callback=callback,
+        check_only=True if check_only else None,
     )
     return request.model_dump_json(by_alias=True, exclude_none=True).encode()
 
@@ -682,17 +754,31 @@ def _idempotency_key(ctx: ExecutionContext, index: int, content: bytes) -> str:
 # -- the reply -----------------------------------------------------------------
 
 
+def _crashed(ctx: ExecutionContext, reply: FunctionReply) -> StepExecutionError:
+    """The function itself failed (a Lambda unhandled error), as opposed to
+    answering with an envelope `error`."""
+    if reply.logs:
+        ctx.report_logs(reply.logs)
+    detail = (reply.function_error or "").strip()[:_EXCERPT]
+    return StepExecutionError(
+        f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
+    )
+
+
 def _items_from(
-    ctx: ExecutionContext, reply: FunctionReply, mode: str, ref: FunctionRef
+    ctx: ExecutionContext,
+    reply: FunctionReply,
+    mode: str,
+    ref: FunctionRef,
+    *,
+    already: list[dict[str, Any]] | None = None,
 ) -> list[Item]:
+    """`already` is what this call's check reported (C2). A function that runs
+    the same rules again in the real call would otherwise show each finding
+    twice."""
     if reply.status == "function_error":
-        if reply.logs:
-            ctx.report_logs(reply.logs)
-        detail = (reply.function_error or "").strip()[:_EXCERPT]
-        raise StepExecutionError(
-            f"Cloud Function: the function failed{': ' + detail if detail else '.'}"
-        )
-    items, logs, error = parse_reply(
+        raise _crashed(ctx, reply)
+    items, logs, error, findings = parse_reply(
         reply.body,
         reply.content_type,
         mode=mode,
@@ -700,11 +786,145 @@ def _items_from(
     )
     if logs or reply.logs:
         ctx.report_logs([*reply.logs, *logs])
+    if findings is not None:
+        ctx.report_findings([f for f in findings if f not in (already or [])])
     if reply.billed_ms is not None:
         ctx.logger.info("cloud function %s billed %d ms", ref.name, reply.billed_ms)
     if error is not None:
-        raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
+        raise _reported_error(error, logged=bool(logs or reply.logs))
     return items
+
+
+async def _check(
+    ctx: ExecutionContext,
+    provider: FunctionProvider,
+    conn: "_StepConnection",
+    ref: FunctionRef,
+    batch: list[Item],
+    index: int,
+    timeout_s: float,
+) -> list[dict[str, Any]]:
+    """C2: ask the function to check `batch` without doing the work, and stop
+    the step at the first error it finds. Returns what it found, so the real
+    call doesn't report the same findings again.
+
+    Always waits for the result, whatever *Wait for* says: a check is meant to
+    be quick, and its answer decides whether the real call happens. A reply
+    without `"checked": true` fails the step. The function ignored the flag,
+    so it has just done the full work, and running it again would do it twice.
+    """
+    key = _idempotency_key(ctx, index, b"check\0" + _items_content(batch))
+    call = Invocation(
+        body=await _envelope_body(ctx, batch, key, check_only=True),
+        idempotency_key=key,
+        wait="result",
+        timeout_s=timeout_s,
+        test=ctx.run_mode() == "test",
+    )
+    reply = await _invoke(provider, conn, ref, call)
+    if not isinstance(reply, FunctionReply):
+        raise StepExecutionError(
+            f"Cloud Function: the check call to {ref.name or 'the function'} did not "
+            f"return a result ({type(reply).__name__})."
+        )
+    if reply.status == "function_error":
+        raise _crashed(ctx, reply)
+    _, logs, error, findings = parse_reply(reply.body, reply.content_type, mode="envelope")
+    if logs or reply.logs:
+        ctx.report_logs([*reply.logs, *logs])
+    found = findings or []
+    if findings is not None:
+        ctx.report_findings(found)
+    if error is not None:
+        raise _reported_error(error, logged=bool(logs or reply.logs))
+    if not _confirms_check(reply.body):
+        raise NodeConfigurationError(
+            "Cloud Function: the function did not confirm the check (its reply has no "
+            '"checked": true), so it may have done the full work. Add check-only '
+            "support to the function, or set 'Check first' to No."
+        )
+    errors = [f for f in found if f.get("level") == "error"]
+    if errors:
+        more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+        raise StepExecutionError(
+            f"Cloud Function: the check found a problem [check-failed]: "
+            f"{errors[0].get('message')}{more}",
+            retryable=False,
+            code="check-failed",
+        )
+    return found
+
+
+async def describe_function(
+    provider: FunctionProvider,
+    conn: FunctionConnection,
+    ref: FunctionRef,
+    *,
+    timeout_s: float = _DESCRIBE_TIMEOUT_S,
+) -> EnvelopeDescription:
+    """C3: ask the function what it takes and returns. The editor calls this
+    from the studio, never on save: the customer's cloud may be unreachable,
+    and saving a flow must not depend on it.
+
+    Raises `FunctionError` with a sentence for anything the editor should
+    show: an unreachable function, one that doesn't know the convention, or a
+    schema outside the contract dialect.
+    """
+    body = EnvelopeDescribeRequest().model_dump_json().encode()
+    call = Invocation(
+        body=body, idempotency_key=uuid.uuid4().hex, wait="result", timeout_s=timeout_s
+    )
+    reply = await provider.invoke(conn, ref, call)
+    if not isinstance(reply, FunctionReply):
+        raise FunctionError("the function did not answer the describe call with a result")
+    if reply.status == "function_error":
+        detail = (reply.function_error or "").strip()[:_EXCERPT]
+        raise FunctionError(f"the function failed{': ' + detail if detail else ''}")
+    try:
+        parsed = json.loads(reply.body)
+    except ValueError as error:
+        raise FunctionError("the describe answer is not JSON") from error
+    if not isinstance(parsed, dict) or not ("input_schema" in parsed or "output_schema" in parsed):
+        raise FunctionError(
+            "the function does not describe itself: its answer has no input_schema or output_schema"
+        )
+    try:
+        description = EnvelopeDescription.model_validate(parsed)
+        for name in ("input_schema", "output_schema"):
+            value = getattr(description, name)
+            if value is not None:
+                validate_schema(value, where=name)
+    except (ValidationError, ValueError) as error:
+        raise FunctionError(f"the describe answer is not valid: {error}") from error
+    return description
+
+
+def _confirms_check(body: bytes) -> bool:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and parsed.get("checked") is True
+
+
+def _reported_error(error: EnvelopeError, *, logged: bool) -> StepExecutionError:
+    """The function's own error. A function that also printed logs usually put
+    the detail behind its one-line error there, so the message says where to look.
+
+    The function's `code` rides along in the sentence and as data, and its
+    `retryable` decides whether the step spends its retry budget — but only
+    when the function said so. `EnvelopeError.retryable` defaults to false, and
+    reading an unset field as "never retry" would change every function that
+    has been relying on the retries without knowing the field existed.
+    """
+    hint = " (see this step's Logs for details)" if logged else ""
+    code = f" [{error.code}]" if error.code else ""
+    retryable = error.retryable if "retryable" in error.model_fields_set else True
+    return StepExecutionError(
+        f"Cloud Function: the function reported an error{code}: {error.message}{hint}",
+        retryable=retryable,
+        code=error.code,
+    )
 
 
 #: Turns one reply `binary` entry into an attachment: (name, entry) → ref.
@@ -713,8 +933,14 @@ Attacher = Callable[[str, EnvelopeBinary], BinaryRef]
 
 def parse_reply(
     body: bytes, content_type: str | None, *, mode: str, attach: Attacher | None = None
-) -> tuple[list[Item], list[str], str | None]:
-    """A function's reply as `(items, logs, error)`.
+) -> tuple[list[Item], list[str], EnvelopeError | None, list[dict[str, Any]] | None]:
+    """A function's reply as `(items, logs, error, findings)`.
+
+    `findings` is `None` when the reply had no `findings` key and a list when
+    it did, `[]` included: "it checked and found nothing" is a fact worth
+    keeping. Each one is validated on its own, and one that does not fit
+    `EnvelopeFinding` is dropped with a line in `logs` saying so. One malformed
+    warning must not fail a render that worked.
 
     `attach` makes each item's `binary` entries into attachments (ADR 0010);
     without it they stay links under `json._files` only.
@@ -746,13 +972,13 @@ def parse_reply(
                     "Cloud Function: the function replied with binary data, which a "
                     "raw call cannot turn into items."
                 )
-            return ([Item.model_validate({"json": {"body": text}})] if text else []), [], None
+            return ([Item.model_validate({"json": {"body": text}})] if text else []), [], None, None
         if isinstance(parsed, list):
-            return [_raw_item(value) for value in parsed], [], None
-        return [_raw_item(parsed)], [], None
+            return [_raw_item(value) for value in parsed], [], None, None
+        return [_raw_item(parsed)], [], None, None
 
     if text is not None and not text.strip():
-        return [], [], None
+        return [], [], None, None
     if not is_json:
         raise StepExecutionError(
             f"Cloud Function: the reply is not JSON. It starts: {(text or repr(body[:60]))[:120]!r}"
@@ -778,7 +1004,23 @@ def parse_reply(
             f"Cloud Function: the reply's {where or 'shape'} is not valid: {first.get('msg')}"
         ) from error
     items = [_envelope_item(item, attach) for item in response.items]
-    return items, response.logs, response.error.message if response.error else None
+    logs = list(response.logs)
+    findings: list[dict[str, Any]] | None = None
+    if "findings" in response.model_fields_set:
+        findings = []
+        for index, raw in enumerate(response.findings):
+            try:
+                finding = EnvelopeFinding.model_validate(raw)
+            except ValidationError as error:
+                first = error.errors()[0]
+                where = ".".join(str(part) for part in first.get("loc", ()))
+                logs.append(
+                    f"Warning: the reply's findings[{index}] was dropped: "
+                    f"{where or 'shape'} {first.get('msg')}"
+                )
+                continue
+            findings.append(finding.model_dump(exclude_none=True))
+    return items, logs, response.error, findings
 
 
 def _envelope_item(item: EnvelopeItem, attach: Attacher | None = None) -> Item:

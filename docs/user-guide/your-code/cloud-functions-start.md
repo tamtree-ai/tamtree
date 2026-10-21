@@ -311,6 +311,7 @@ The function returns:
 ```json
 {"items": [{"json": {"anything": "you like"}}],
  "logs": ["optional lines for the step's log"],
+ "findings": [],
  "error": null}
 ```
 
@@ -318,8 +319,122 @@ The function returns:
   too, and an item without a `json` key is wrapped in one.
 - **`logs`** is optional; the lines show on the step.
 - **`error`** fails the step on purpose:
-  `{"message": "customer not found", "retryable": false}`. With
-  `"retryable": true`, the step's retry setting applies.
+  `{"message": "customer not found", "code": "not-found", "retryable": false}`.
+  The step error shows the message, with the `code` in brackets when you send
+  one. With `"retryable": false` the step fails at once, without using its
+  retry setting: say this when the same input will always fail. With
+  `"retryable": true`, or with no `retryable`, the step's retry setting applies.
+- **`findings`** is optional: what your function found about its input, one
+  object each. Send them with an `error` to say what was wrong, or with
+  `items` to pass on warnings. See [Findings](#findings).
+
+### Findings
+
+A finding is one thing your function checked and has something to say about:
+
+```json
+{"level": "error",
+ "message": "june's face leaves the safe area at 31.33 s",
+ "check": "faces-safe",
+ "path": "items[0].json.skit.beats[10]",
+ "at": {"frame": 940}}
+```
+
+| Field | What it holds |
+|---|---|
+| `level` | `"error"`, `"warning"` or `"info"`. |
+| `message` | One sentence for the person reading the run. |
+| `check` | Optional. Your own name for the rule, such as `faces-safe`. |
+| `path` | Optional. Where in the request the problem is, written the way the data picker writes paths: `items[0].json.order.lines[2]`. In the run view it opens the step's **Input** at that value. |
+| `at` | Optional. Anything else that locates the problem, such as a frame or a row number. Each key shows as a small label. |
+
+The step keeps up to 100 findings, errors first. In the run view they show as
+rows at the top of the step's **Logs**, and a failed step shows its first
+error under the error message. A finding that doesn't fit this shape is
+dropped, with a line in the step's log saying so; it never fails the step.
+
+To handle a rejection inside the workflow, set the step's *When it fails anyway*
+to **Send it down the error output** (or **Carry on to the next step**). The item
+that goes on carries the error and the same findings:
+
+```json
+{
+  "error": {"code": "StepExecutionError", "message": "Cloud Function: the function reported an error [check-failed]: …"},
+  "findings": [{"level": "error", "message": "june leaves the safe area", "path": "items[0].json.beats[10]"}]
+}
+```
+
+`findings` is left out when the function reported none. A step on that branch
+can read `{{ $json.findings }}`. For example, it can send them back to the step
+that wrote the input, with a request to revise it.
+
+An older Tamtree ignores `findings`. If your function also has to work with
+one, send each finding as a JSON line in `logs` as well. A Tamtree that reads
+`findings` doesn't show those lines twice.
+
+### Check first
+
+If your function does slow or costly work, it can also offer a quick check.
+Set the step's *Check first* to **Check, then run** and Tamtree makes two
+calls. The first is the usual request plus `"check_only": true`. Your function
+validates the input, skips the real work, and answers with its findings and
+`"checked": true`:
+
+```python
+def handler(event, context):
+    problems = validate(event["items"])          # your own rules
+    if event.get("check_only"):
+        return {"checked": True, "findings": problems}
+    ...                                          # the real work
+```
+
+If any finding has `"level": "error"`, the step fails there. A retry won't
+help, so it doesn't retry. Otherwise Tamtree makes the real call. A finding the
+real call reports again shows only once. **Only check** makes the check call
+and passes the items on unchanged, which is useful as a separate step ahead of
+an expensive one.
+
+A reply to a check call that doesn't say `"checked": true` fails the step. The
+function ignored `check_only`, which means it has just done the full work.
+Turn *Check first* on only for a function that supports it.
+
+A check sees only what the request has. A rule that depends on something the
+real work produces can't be checked early. For example, timing that depends
+on generated audio has to wait for the real call.
+
+### Describe your function
+
+Your function can also tell Tamtree what it takes and what it returns. When
+it receives `{"v": 1, "describe": true}`, it answers with two schemas and does
+no work:
+
+```python
+def handler(event, context):
+    if event.get("describe"):
+        return {
+            "input_schema": {"type": "object",
+                             "properties": {"topic": {"type": "string"}},
+                             "required": ["topic"]},
+            "output_schema": {"type": "object",
+                              "properties": {"video_url": {"type": "string"}}},
+        }
+    ...
+```
+
+`input_schema` describes the request's `inputs`, and `output_schema` describes
+the `json` of one returned item. Both use `type`, `properties`, `items` and
+`required` only, with no `$ref`.
+
+In the step's **Shapes** card, **Ask the function** sends that call and fills
+in *Inputs it expects* and *Returned items — expected shape*. Running the step
+from the editor asks too, but fills only a shape that's still empty, so a
+shape you typed is kept. Saving a flow never calls your function.
+
+Later steps offer the returned fields before the step has run. If a run returns
+something different, the data picker reports it as drift. The panel also warns
+when the function expects an input that *Inputs* doesn't send. Tamtree never
+enforces these schemas. A function that doesn't answer `describe` still works;
+you can type the shapes yourself.
 
 ### Files in and out
 
@@ -375,6 +490,7 @@ becomes the items: a list gives one item per element, an object gives one item.
 | The call fails with *access denied* | The function's name does not start with `tamtree-`, or it is in another region than the one the permissions allow. |
 | The call fails and quotes the function's reply | The function returned something other than the shape above. Try it in Lambda's **Test** tab (step 5). |
 | The function raised an error | Its message is in the step's log. The full log is in CloudWatch: in the Lambda console, the function's **Monitor** tab → **View CloudWatch logs**. |
+| The function rejected its input | The step error has the function's message. Its findings are at the top of the step's **Logs**, and a `path` on one opens the step's **Input** at the value it is about. If the function said a retry won't help, change the input and run again. |
 
 ## Cleaning up
 

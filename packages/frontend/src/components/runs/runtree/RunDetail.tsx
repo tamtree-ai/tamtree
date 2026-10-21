@@ -52,7 +52,16 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  Download,
+  GitBranch,
+  Info,
+  TriangleAlert,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { Button, SegmentedTabs, Tooltip } from '../../ui';
@@ -78,13 +87,21 @@ import {
   consequenceCaption,
   isWaitingRow,
   itemCount,
+  logFindings,
   logLines,
+  parseItemPath,
+  valueAtPath,
+  variableValueText,
+  retryWontHelp,
+  stepFindings,
   statusWord,
   stepOutputLog,
   variableRows,
   type DetailContext,
   type DetailView,
+  type FindingLevel,
   type ItemShape,
+  type LogFinding,
   type RunOverallStatus,
   type StepOutputLog,
   type VariableRow,
@@ -291,6 +308,14 @@ export function RunDetail({
   );
 
   const [shape, setShape] = useState<ItemShape>('items');
+  /* B3: the finding path the reader followed, kept with the row it belongs to
+     so a different row never opens on another row's value. */
+  const [focus, setFocus] = useState<{ nodeId: string; path: string } | null>(null);
+  const focusPath = focus && focus.nodeId === node.id ? focus.path : null;
+  const openPath = (path: string) => {
+    setFocus({ nodeId: node.id, path });
+    onViewChange('input');
+  };
   /* Whether this pane is currently drawing items at all. The Items | JSON pair
      is a choice about how to read a list, so it appears only where there is a
      list: not over a failure's trace, not over "nothing came down this branch",
@@ -436,7 +461,7 @@ export function RunDetail({
             standalone
           />
         ) : view === 'logs' ? (
-          <Logs node={node} context={context} />
+          <Logs node={node} context={context} onOpenPath={openPath} />
         ) : view === 'values' ? (
           <Values node={node} />
         ) : view === 'input' ? (
@@ -448,6 +473,7 @@ export function RunDetail({
             shape={shape}
             loading={output.isLoading}
             failed={output.isError}
+            focusPath={focusPath}
           />
         ) : (
           <Output
@@ -457,6 +483,7 @@ export function RunDetail({
             shape={shape}
             loading={output.isLoading}
             failed={output.isError}
+            onOpenPath={openPath}
           />
         )}
 
@@ -776,6 +803,7 @@ function Output({
   shape,
   loading,
   failed,
+  onOpenPath,
 }: {
   node: RunNode;
   items: PinnedItem[];
@@ -783,6 +811,7 @@ function Output({
   shape: ItemShape;
   loading: boolean;
   failed: boolean;
+  onOpenPath?: (path: string) => void;
 }) {
   if (node.status === 'failed') {
     const failure = parseStepFailure(node.error ?? null);
@@ -809,6 +838,15 @@ function Output({
             .join('\n')}
         </pre>
         {failure.hint && <p className="text-sm text-ink-2">{failure.hint}</p>}
+        {retryWontHelp(node) && (
+          /* O4: say it, don't hide anything. The engine already stopped
+             retrying; the reader's next move is the input, not another run. */
+          <p className="text-sm text-ink-2">
+            The function rejected this input and said a retry won’t help. Change the input, then
+            run again.
+          </p>
+        )}
+        <FirstLoggedError node={node} onOpenPath={onOpenPath} />
       </div>
     );
   }
@@ -865,6 +903,7 @@ function Input({
   shape,
   loading,
   failed,
+  focusPath,
 }: {
   node: RunNode;
   sources: ReturnType<typeof inputSources>;
@@ -873,6 +912,8 @@ function Input({
   shape: ItemShape;
   loading: boolean;
   failed: boolean;
+  /** B3: a finding's path to show first, when the reader followed one here. */
+  focusPath?: string | null;
 }) {
   const received =
     node.itemsIn === undefined
@@ -914,7 +955,57 @@ function Input({
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-3">Nothing arrived at this step.</p>
       ) : (
-        <Items items={items} shape={shape} label={`what ${nodeName(node)} received`} />
+        <>
+          {focusPath && (
+            <PathValue
+              path={focusPath}
+              items={items}
+              source={sources[0] ? (sourceName?.(sources[0].stepId) ?? sources[0].stepId) : null}
+            />
+          )}
+          <Items items={items} shape={shape} label={`what ${nodeName(node)} received`} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * B3: the value a finding pointed at, above the items it sits in.
+ *
+ * Shown as the value itself rather than by scrolling a record into view: the
+ * value may be deep inside one field of one item, and a reader who clicked a
+ * path wants that value, not the row it is somewhere in. The source step is
+ * named because that is where to go to change it. Following the value further
+ * back, through an expression in that step, needs the flow definition, which
+ * this pane does not have.
+ */
+function PathValue({
+  path,
+  items,
+  source,
+}: {
+  path: string;
+  items: PinnedItem[];
+  source: string | null;
+}) {
+  const parsed = parseItemPath(path);
+  const found = parsed ? valueAtPath(items, parsed) : { found: false as const };
+  return (
+    <div
+      aria-label="The value the finding points at"
+      className="flex flex-col gap-1 rounded-btn border border-line p-2.5"
+    >
+      <p className="text-xs text-ink-3">
+        <span className="font-mono">{path}</span>
+        {source ? ` — came from step “${source}”` : ''}
+      </p>
+      {found.found ? (
+        <pre className="overflow-auto font-mono text-xs leading-relaxed text-ink">
+          {variableValueText(found.value)}
+        </pre>
+      ) : (
+        <p className="text-sm text-ink-3">This step’s input has no value at that path.</p>
       )}
     </div>
   );
@@ -1069,11 +1160,24 @@ function VariableList({ rows, label }: { rows: readonly VariableRow[]; label: st
  * timestamps — even the step's own — would be inventing the one fact a log is
  * read for.
  */
-function Logs({ node, context }: { node: RunNode; context: DetailContext }) {
+function Logs({
+  node,
+  context,
+  onOpenPath,
+}: {
+  node: RunNode;
+  context: DetailContext;
+  onOpenPath?: (path: string) => void;
+}) {
   const captured = stepOutputLog(node);
   return (
     <div className="flex flex-col gap-3">
-      <StepOutputLines node={node} captured={captured} context={context} />
+      <StepOutputLines
+        node={node}
+        captured={captured}
+        context={context}
+        onOpenPath={onOpenPath}
+      />
       <div className="flex flex-col gap-1.5">
         <p className="text-sm font-semibold text-ink-2">What happened, and when</p>
         <pre className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink">
@@ -1099,10 +1203,12 @@ function StepOutputLines({
   node,
   captured,
   context,
+  onOpenPath,
 }: {
   node: RunNode;
   captured: StepOutputLog;
   context: DetailContext;
+  onOpenPath?: (path: string) => void;
 }) {
   const label = `what ${nodeName(node)} printed`;
 
@@ -1124,6 +1230,11 @@ function StepOutputLines({
     return <p className="text-sm text-ink-3">This step ran and printed nothing.</p>;
   }
 
+  /* Findings read as rows above the rest: the step's own (SDK 2.8.0), or else
+     lines a function wrote as JSON findings. In the run that prompted this, the
+     error was the second of four raw JSON strings. */
+  const { plain } = logFindings(captured.lines);
+  const findings = stepFindings(node);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-semibold text-ink-2">{label}</p>
@@ -1135,12 +1246,104 @@ function StepOutputLines({
           Only the end is kept — earlier output was dropped at 200 lines or 64 KB.
         </p>
       )}
-      <pre
-        aria-label={label}
-        className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
-      >
-        {captured.lines.join('\n')}
-      </pre>
+      {findings.length > 0 && <Findings findings={findings} onOpenPath={onOpenPath} />}
+      {plain.length > 0 && (
+        <pre
+          aria-label={label}
+          className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
+        >
+          {plain.join('\n')}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+const FINDING_ICON: Record<FindingLevel, { icon: typeof Info; tone: string; word: string }> = {
+  error: { icon: CircleAlert, tone: 'text-danger', word: 'Error' },
+  warning: { icon: TriangleAlert, tone: 'text-warn', word: 'Warning' },
+  info: { icon: Info, tone: 'text-ink-3', word: 'Info' },
+};
+
+/**
+ * Findings a function logged as JSON lines, one row each: an icon, the
+ * message, and the line's other keys as small chips. The level is in the
+ * icon's label as well as its colour, so a screen reader hears it too.
+ */
+function Findings({
+  findings,
+  onOpenPath,
+}: {
+  findings: LogFinding[];
+  /** B3: open the Input view at a finding's `path`. Without it the chip is text. */
+  onOpenPath?: (path: string) => void;
+}) {
+  return (
+    <ul aria-label="Findings" className="flex flex-col gap-1 rounded-btn bg-surface p-2.5">
+      {findings.map((finding, index) => {
+        const { icon: Icon, tone, word } = FINDING_ICON[finding.level];
+        return (
+          <li key={index} className="flex items-start gap-2 text-sm">
+            <Icon aria-label={word} className={cn('mt-0.5 size-4 shrink-0', tone)} />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-ink">{finding.message}</span>
+              {finding.chips.length > 0 && (
+                <span className="flex flex-wrap gap-1">
+                  {finding.chips.map((chip) =>
+                    chip.key === 'path' && onOpenPath && parseItemPath(chip.value) ? (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => onOpenPath(chip.value)}
+                        className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-brand underline-offset-2 hover:underline"
+                        aria-label={`Show ${chip.value} in this step’s input`}
+                      >
+                        {chip.key}: {chip.value}
+                      </button>
+                    ) : (
+                      <span
+                        key={chip.key}
+                        className="rounded-full bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-ink-3"
+                      >
+                        {chip.key}: {chip.value}
+                      </span>
+                    ),
+                  )}
+                </span>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * A5: the first error a failed step logged as a finding, under its error, so
+ * the reason reads without switching to Logs. A function's one-line error
+ * ("self-check found 1 error(s)") is a count, and the finding is the sentence.
+ * Nothing renders when the step logged no error finding.
+ */
+function FirstLoggedError({
+  node,
+  onOpenPath,
+}: {
+  node: RunNode;
+  onOpenPath?: (path: string) => void;
+}) {
+  const findings = stepFindings(node);
+  const errors = findings.filter((finding) => finding.level === 'error');
+  if (errors.length === 0) return null;
+  const others = findings.length - 1;
+  return (
+    <div className="flex flex-col gap-1">
+      <Findings findings={[errors[0]]} onOpenPath={onOpenPath} />
+      {others > 0 && (
+        <p className="text-xs text-ink-3">
+          {others} more finding{others === 1 ? '' : 's'} in Logs.
+        </p>
+      )}
     </div>
   );
 }

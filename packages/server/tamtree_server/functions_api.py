@@ -26,11 +26,12 @@ from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_plugin_sdk import (
     AwsCredentials,
+    FunctionRef,
     IdentityUnavailable,
     SafeHttpClient,
 )
@@ -67,6 +68,23 @@ class FunctionOptions(BaseModel):
     next_cursor: str | None = None
     # A picker that cannot list must still leave the free-text field usable, so
     # a refusal is a sentence here rather than a 4xx/5xx.
+    error: str | None = None
+
+
+class DescribeIn(BaseModel):
+    credential_id: str = Field(min_length=1)
+    provider: str = Field(min_length=1)
+    function: str = ""
+    region: str | None = None
+
+
+class FunctionDescriptionOut(BaseModel):
+    """C3: the function's own answer to `describe`. Like `FunctionOptions`, a
+    function that can't answer is a sentence in `error`, not a 4xx: the panel
+    says it and the hand-typed shapes stay as they are."""
+
+    input_schema: dict[str, Any] | None = None
+    output_schema: dict[str, Any] | None = None
     error: str | None = None
 
 
@@ -190,6 +208,43 @@ async def list_functions(
         await conn.aclose()
     _list_cache[key] = (now + _LIST_TTL_S, result)
     return result
+
+
+@functions_router.post("/describe")
+async def describe_function(
+    ctx: WorkspaceDep, deps: DepsDep, body: DescribeIn
+) -> FunctionDescriptionOut:
+    """C3: ask a Cloud Function step's function what it takes and returns.
+    The editor calls this on *Ask the function* and when the step is run from
+    the editor, never on save. Not cached: each call is a person asking now."""
+    from tamtree_nodes.cloud_function import describe_function as ask
+
+    implementation = deps.registry.function_providers().get(body.provider)
+    if implementation is None:
+        raise ApiError(422, "validation_error", f"no function provider named {body.provider!r}")
+    credential_type, fields = await _credential(deps, ctx.workspace_id, body.credential_id)
+    if credential_type not in implementation.credential_types:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"a {credential_type} connection cannot be used with {body.provider}",
+        )
+    conn = _ServerConnection(
+        workspace_id=ctx.workspace_id,
+        credential_id=body.credential_id,
+        credential_type=credential_type,
+        fields=fields,
+    )
+    ref = FunctionRef(name=body.function.strip(), region=(body.region or "").strip() or None)
+    try:
+        answer = await ask(implementation, conn, ref)
+    except (FunctionError, IdentityUnavailable) as error:
+        return FunctionDescriptionOut(error=str(error))
+    finally:
+        await conn.aclose()
+    return FunctionDescriptionOut(
+        input_schema=answer.input_schema, output_schema=answer.output_schema
+    )
 
 
 @aws_setup_router.get("/{credential_id}/aws-setup")

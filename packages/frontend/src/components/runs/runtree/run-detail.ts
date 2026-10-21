@@ -504,6 +504,161 @@ export function stepOutputLog(node: RunNode): StepOutputLog {
   return { state: 'lines', lines, truncated };
 }
 
+/** How bad a finding is. */
+export type FindingLevel = 'error' | 'warning' | 'info';
+
+const FINDING_RANK: Record<FindingLevel, number> = { error: 0, warning: 1, info: 2 };
+
+/**
+ * One log line a function wrote as a structured finding, such as
+ * `{"check":"faces-safe","level":"error","frame":940,"message":"…"}`.
+ *
+ * `chips` are the line's other keys, in the order it wrote them, each value as
+ * text. They are the function's own locators (`check: faces-safe`,
+ * `frame: 940`). The pane cannot know which ones matter, so it keeps them all.
+ */
+export interface LogFinding {
+  level: FindingLevel;
+  message: string;
+  chips: { key: string; value: string }[];
+}
+
+/**
+ * A captured line as a finding, or `null` when it is not one.
+ *
+ * The test is strict on purpose: a JSON object whose `level` is one of the
+ * three words and whose `message` is a string. Anything looser would turn
+ * ordinary JSON a step printed (an API response, a debug dump) into a red row
+ * it never meant. A line that fails the test stays a plain line.
+ */
+export function logFinding(line: string): LogFinding | null {
+  const text = line.trim();
+  if (!text.startsWith('{')) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  const { level, message, ...rest } = parsed as Record<string, unknown>;
+  if (level !== 'error' && level !== 'warning' && level !== 'info') return null;
+  if (typeof message !== 'string') return null;
+  const chips = Object.entries(rest).map(([key, value]) => ({
+    key,
+    value: typeof value === 'string' ? value : JSON.stringify(value) ?? String(value),
+  }));
+  return { level, message, chips };
+}
+
+/**
+ * The captured lines, split into findings and plain lines.
+ *
+ * Findings sort errors first, then warnings, then info, and keep the
+ * function's own order within a level. Someone reading a failed step is
+ * looking for the error, and in the run that prompted this it was the second
+ * of four lines. Plain lines keep their order and stay together: they are
+ * prose, and reordering them would break it.
+ */
+export function logFindings(lines: readonly string[]): { findings: LogFinding[]; plain: string[] } {
+  const findings: LogFinding[] = [];
+  const plain: string[] = [];
+  for (const line of lines) {
+    const finding = logFinding(line);
+    if (finding) findings.push(finding);
+    else plain.push(line);
+  }
+  /* `sort` is stable, so equal levels keep the order they were written in. */
+  findings.sort((a, b) => FINDING_RANK[a.level] - FINDING_RANK[b.level]);
+  return { findings, plain };
+}
+
+/**
+ * A step's findings, from wherever it has them.
+ *
+ * SDK 2.8.0 (B2) stores them on the step, and those win: they are the
+ * function's own statement, already sorted errors first. A step without them
+ * (a run from before, or a function that still writes JSON log lines) falls
+ * back to parsing its logs, so A4's reading keeps working.
+ *
+ * `check` and `path` lead the chips because they are the function's handle on
+ * the rule and on the input. `at`'s keys follow, in the order it wrote them.
+ */
+export function stepFindings(node: RunNode): LogFinding[] {
+  if (node.findings === undefined) return logFindings(stepOutputLog(node).lines).findings;
+  return node.findings.map((finding) => {
+    const chips: LogFinding['chips'] = [];
+    if (finding.check) chips.push({ key: 'check', value: finding.check });
+    if (finding.path) chips.push({ key: 'path', value: finding.path });
+    for (const [key, value] of Object.entries(finding.at ?? {})) {
+      chips.push({
+        key,
+        value: typeof value === 'string' ? value : JSON.stringify(value) ?? String(value),
+      });
+    }
+    return { level: finding.level, message: finding.message, chips };
+  });
+}
+
+/** One step of a finding's path into an item's JSON: a key or an index. */
+export type PathSegment = string | number;
+
+/**
+ * B3: a finding's `path` as an item index and the keys under its `json`.
+ *
+ * The syntax is the data picker's: `items[0].json.skit.beats[10]`, with
+ * `["key with spaces"]` for a key a dot can't spell. Anything else — a path
+ * into `binary`, a path that doesn't start at an item — is `null`, and the
+ * chip stays plain text. A wrong link is worse than no link.
+ */
+export function parseItemPath(path: string): { item: number; segments: PathSegment[] } | null {
+  const head = /^items\[(\d+)\]\.json/.exec(path);
+  if (!head) return null;
+  const segments: PathSegment[] = [];
+  const token = /\.([^.[\]"']+)|\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\]|\['([^']*)'\]/y;
+  token.lastIndex = head[0].length;
+  while (token.lastIndex < path.length) {
+    const match = token.exec(path);
+    if (!match) return null;
+    if (match[1] !== undefined) segments.push(match[1]);
+    else if (match[2] !== undefined) segments.push(Number(match[2]));
+    else if (match[3] !== undefined) segments.push(match[3].replace(/\\(.)/g, '$1'));
+    else segments.push(match[4]);
+  }
+  return { item: Number(head[1]), segments };
+}
+
+/**
+ * B3: the value a parsed path points at in a list of items, or `found: false`
+ * when the items don't have it (they were trimmed, or the function's path is
+ * wrong). The caller says which, rather than showing `undefined`.
+ */
+export function valueAtPath(
+  items: readonly { json?: unknown }[],
+  path: { item: number; segments: PathSegment[] },
+): { found: true; value: unknown } | { found: false } {
+  let value: unknown = items[path.item]?.json;
+  if (value === undefined) return { found: false };
+  for (const segment of path.segments) {
+    if (value === null || typeof value !== 'object') return { found: false };
+    if (typeof segment === 'number' ? !Array.isArray(value) : Array.isArray(value)) {
+      return { found: false };
+    }
+    if (!Object.prototype.hasOwnProperty.call(value, segment)) return { found: false };
+    value = (value as Record<string | number, unknown>)[segment];
+  }
+  return { found: true, value };
+}
+
+/**
+ * Whether the step's own failure said a retry won't help: a Cloud Function
+ * whose reply set `retryable: false` (SDK 2.8.0, A3). The engine has already
+ * stopped retrying it. This is for the sentence that tells the reader why.
+ */
+export function retryWontHelp(node: RunNode): boolean {
+  return node.status === 'failed' && node.error?.retryable === 'false';
+}
+
 /**
  * One row of the **Values** view: a variable, what it held, and whether this
  * step is the one that changed it.

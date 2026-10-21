@@ -274,6 +274,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # their External ID), so they sit with the credential routes at `editor`,
     # not with the read-only GETs.
     ("GET", "/api/functions/list"): _EDITOR,
+    # C3: calls the customer's function with a stored credential, like the list.
+    ("POST", "/api/functions/describe"): _EDITOR,
     ("GET", "/api/functions/aws/setup"): _EDITOR,
     ("GET", "/api/credentials/{credential_id}/aws-setup"): _EDITOR,
     ("POST", "/api/app-runtime"): _ADMIN,

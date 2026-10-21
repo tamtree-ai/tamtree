@@ -286,3 +286,33 @@ async def test_save_an_attempt_before_the_flow_has_a_suite(api: httpx.AsyncClien
     assert saved.status_code == 201, saved.text
     suites = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()
     assert suites["own"]["suite"]["id"] == saved.json()["suite_id"]
+
+
+async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:
+    """6.2 (D12): pins move into the flow's Default case — the trigger's pin
+    is its trigger items, every other pin a mock on its port."""
+    flow = await _flow(api, name="Pinned flow")
+    body = {
+        "pins": {
+            "start": [{"json": {"order": 1}}],
+            "greet": [{"json": {"greeting": "hi"}}],
+        },
+        "triggers": ["start"],
+    }
+    first = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/default-from-pins", json=body, headers=CSRF
+    )
+    assert first.status_code == 200, first.text
+    fixture = first.json()["fixture"]
+    assert first.json()["name"] == "Default"
+    assert fixture["trigger"]["items"] == [{"json": {"order": 1}}]
+    assert fixture["mocks"] == {"greet": {"port": "main", "items": [{"json": {"greeting": "hi"}}]}}
+
+    again = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/default-from-pins",
+        json={"pins": {"post": [{"json": {"status": 201}}]}, "ports": {"post": "main"}},
+        headers=CSRF,
+    )
+    assert again.json()["id"] == first.json()["id"]
+    assert set(again.json()["fixture"]["mocks"]) == {"greet", "post"}
+    assert again.json()["fixture"]["trigger"]["items"] == [{"json": {"order": 1}}]

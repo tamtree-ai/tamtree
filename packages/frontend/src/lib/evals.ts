@@ -241,3 +241,18 @@ export const saveFlowCaseFromRun = (
   body: Parameters<typeof seedFlowCaseFromRun>[2],
 ) =>
   api<SeededCase>(`/api/flows/${flowId}/test-cases/from-run/${runId}`, { method: 'POST', body });
+
+/** 6.2 (D12): move draft pins into the flow's Default case (created or merged). */
+export const pinsToDefaultCase = (
+  flowId: string,
+  body: {
+    pins: Record<string, Array<Record<string, unknown>>>;
+    triggers?: string[];
+    ports?: Record<string, string>;
+  },
+) => api<EvalCase>(`/api/flows/${flowId}/test-cases/default-from-pins`, { method: 'POST', body });
+
+export const DEFAULT_CASE_NAME = 'Default';
+
+/** The query key every flow-tests surface shares. */
+export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;

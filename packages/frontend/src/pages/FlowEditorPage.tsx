@@ -73,6 +73,12 @@ import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { TestWithMenu } from '../editor/TestWithMenu';
 import { selectionFrom } from '../editor/use-test-with';
+import {
+  DEFAULT_CASE_NAME,
+  type FlowSuites,
+  flowSuitesKey,
+  pinsToDefaultCase,
+} from '../lib/evals';
 import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
@@ -214,6 +220,11 @@ function CodeManagedChip() {
 /** Stable identity for "arrived directly", so the trail is not a new array on
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+
+/** Whether Test with names a case or a run (6.2: otherwise the Default case). */
+function hasExplicitSelection(): boolean {
+  return selectionFrom(new URLSearchParams(window.location.search)).kind !== 'none';
+}
 
 export function FlowEditorPage() {
   const { id = '' } = useParams();
@@ -694,7 +705,17 @@ export function FlowEditorPage() {
   const run = useMutation({
     mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
       const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
-      const runOptions = typeof target === 'object' ? target.options : undefined;
+      let runOptions = typeof target === 'object' ? target.options : undefined;
+      // 6.2 (D12): with nothing chosen in Test with, the Default case's mocks
+      // stand in for the steps it pins; the draft's trigger payload is still
+      // the input.
+      const explicitCase = Boolean(runOptions?.caseId);
+      if (!runOptions?.caseId && !runOptions?.sourceRunId && !hasExplicitSelection()) {
+        const defaultCase = queryClient
+          .getQueryData<FlowSuites>(flowSuitesKey(id))
+          ?.own?.cases.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
+        if (defaultCase) runOptions = { ...(runOptions ?? {}), caseId: defaultCase.id };
+      }
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -714,7 +735,7 @@ export function FlowEditorPage() {
       const started = await startTestRun(
         id,
         startNodeId,
-        runOptions?.caseId ? undefined : testRunInput(fixture?.items),
+        explicitCase ? undefined : testRunInput(fixture?.items),
         runOptions,
       );
       return { started, definitionAtRun };
@@ -1349,6 +1370,13 @@ export function FlowEditorPage() {
              from here is a real run of the step and everything after it, on
              the Test with source, dry-run unless sent for real (D8, D11). */
           getDefinition={() => draft.current ?? flowQuery.data?.definition}
+          onMigratePins={async (body) => {
+            await pinsToDefaultCase(id, {
+              ports: body.ports,
+              pins: body.pins as unknown as Record<string, Array<Record<string, unknown>>>,
+            });
+            await queryClient.invalidateQueries({ queryKey: flowSuitesKey(id) });
+          }}
           /* 6.1: re-run only the step feeding a stale input, on the open run's
              data for everything before it; nothing downstream executes. */
           onRefreshInput={

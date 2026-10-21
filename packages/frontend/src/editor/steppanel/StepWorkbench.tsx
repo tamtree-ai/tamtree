@@ -22,6 +22,7 @@ import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../l
 import { cn } from '../../lib/utils';
 import type { PinnedData, PinnedItem } from '../types';
 import type { UpstreamRef } from '../upstream-ref';
+import { effectiveSelection, useDefaultCase } from '../use-default-case';
 import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
@@ -139,7 +140,9 @@ export function StepWorkbench({
       }
     : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
-  const { selection } = useTestWith();
+  const { selection: chosen } = useTestWith();
+  // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
+  const selection = effectiveSelection(chosen, useDefaultCase(flowId));
   const attempts = useAttempts(flowId, nodeId);
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [testError, setTestError] = useState<string | null>(null);

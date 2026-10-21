@@ -28,7 +28,13 @@ import {
   Modal,
   Textarea,
 } from '../components/ui';
-import { type FlowCase, createFlowCase, getFlowSuites } from '../lib/evals';
+import {
+  DEFAULT_CASE_NAME,
+  type FlowCase,
+  createFlowCase,
+  flowSuitesKey,
+  getFlowSuites,
+} from '../lib/evals';
 import { listRuns } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
@@ -42,7 +48,7 @@ export interface TestWithMenuProps {
   triggerSchema?: Record<string, unknown> | null;
 }
 
-export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
+export { flowSuitesKey };
 
 function CaseDot({ testCase }: { testCase: FlowCase }) {
   const passed = testCase.last?.passed;
@@ -108,10 +114,15 @@ export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
   const pastRuns = runs.data?.items ?? [];
   const empty = own.length === 0 && pastRuns.length === 0;
 
+  const defaultCase = own.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
   const selectedCase =
-    selection.kind === 'case' ? own.find((testCase) => testCase.id === selection.caseId) : undefined;
-  const label =
     selection.kind === 'case'
+      ? own.find((testCase) => testCase.id === selection.caseId)
+      : selection.kind === 'none'
+        ? defaultCase
+        : undefined;
+  const label =
+    selection.kind === 'case' || selectedCase
       ? (selectedCase?.name || 'Test case')
       : selection.kind === 'run'
         ? `Run #${shortRunId(selection.runId)}`

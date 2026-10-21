@@ -3312,3 +3312,51 @@ describe('double-click opens the panel (D6)', () => {
     expect(drafts.at(-1)!.nodes.map((node) => node.id)).not.toContain('greet');
   });
 });
+
+describe('FlowCanvas pins (Step Workbench 6.2)', () => {
+  it("moves step pins into the Default case, keeps the trigger's, as one undo entry", async () => {
+    stubResizeObserver();
+    const drafts: FlowDefinition[] = [];
+    const onMigratePins = vi.fn().mockResolvedValue(undefined);
+    const base = triggerOnlyDefinition();
+    const definition = {
+      ...base,
+      nodes: [
+        ...base.nodes,
+        { ...base.nodes[0], id: 'set_1', type: 'tamtree.set', position: [200, 0] },
+      ],
+      connections: [{ from_node: 'trigger_1', from_port: 'main', to_node: 'set_1', to_port: 'main' }],
+      nodes_in_order: ['trigger_1', 'set_1'],
+      pinned_data: {
+        trigger_1: [{ json: { topic: 'kept' } }],
+        set_1: [{ json: { greeting: 'moved' } }],
+      },
+    } as unknown as FlowDefinition;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={definition}
+              manifests={CANVAS_MANIFESTS}
+              onDefinitionChange={(next) => drafts.push(next)}
+              onMigratePins={onMigratePins}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(onMigratePins).toHaveBeenCalledWith({
+        pins: { set_1: [{ json: { greeting: 'moved' } }] },
+        ports: { set_1: 'main' },
+      }),
+    );
+    await waitFor(() =>
+      expect(drafts.at(-1)?.pinned_data).toEqual({ trigger_1: [{ json: { topic: 'kept' } }] }),
+    );
+    expect(onMigratePins).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+  });
+});

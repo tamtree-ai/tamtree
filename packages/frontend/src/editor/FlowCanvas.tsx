@@ -1583,6 +1583,12 @@ export interface FlowCanvasProps {
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   /** Step Workbench 6.1: re-run one upstream step (`scope=step`) on the open
    *  run's data, so a stale input is refreshed and nothing downstream runs. */
+  /** Step Workbench 6.2 (D12): move step pins into the flow's Default test
+   *  case. Resolves once stored; the canvas then drops them from the draft. */
+  onMigratePins?: (body: {
+    pins: Record<string, PinnedItem[]>;
+    ports: Record<string, string>;
+  }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
   onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
   onRunFrom?: (nodeId: string) => void;
@@ -1645,6 +1651,7 @@ function FlowCanvasInner({
   getDefinition,
   onContinueFrom,
   onRefreshInput,
+  onMigratePins,
   runPending,
   onStopAndRun,
   onTestRun,
@@ -2633,6 +2640,41 @@ function FlowCanvasInner({
       }),
     );
   }, [pinnedData, setNodes]);
+
+  /* Step Workbench 6.2 (D12): a step's pin is case data now. On the first
+     load of a flow that still has step pins, they move into its Default test
+     case and leave the draft as one undo entry; they still read as Pinned,
+     only the storage moved. A trigger's pin stays: it is the trigger's test
+     payload, which its own editor still owns. Once per mount. */
+  const migratedPins = useRef(false);
+  useEffect(() => {
+    if (migratedPins.current || !onMigratePins || composerBusy) return;
+    const stepPins = Object.fromEntries(
+      Object.entries(pinnedData).filter(([nodeId, items]) => {
+        const node = nodes.find((candidate) => candidate.id === nodeId);
+        return items.length > 0 && node && node.data.manifest?.kind !== 'trigger';
+      }),
+    );
+    if (Object.keys(stepPins).length === 0) return;
+    migratedPins.current = true;
+    const ports = Object.fromEntries(
+      Object.keys(stepPins).map((nodeId) => {
+        const node = nodes.find((candidate) => candidate.id === nodeId);
+        return [nodeId, node?.data.instance.type === 'tamtree.if' ? 'true' : 'main'];
+      }),
+    );
+    void onMigratePins({ pins: stepPins, ports })
+      .then(() => {
+        setPinnedData((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => !(id in stepPins))),
+        );
+        pendingCommit.current = true;
+      })
+      .catch(() => {
+        // Left in the draft, where the engine still reads them; next load retries.
+        migratedPins.current = false;
+      });
+  }, [pinnedData, nodes, onMigratePins, composerBusy]);
 
   /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
      pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */

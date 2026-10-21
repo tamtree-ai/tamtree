@@ -2033,7 +2033,10 @@ async def _plan_test_run(
                     *(body.live if body is not None else ()),
                     *(fixture.live if fixture is not None else ()),
                 ],
-                dry_run=(body.dry_run if body is not None else False) or fixture is not None,
+                # The client says whether this is a dry run: a plain Run on the
+                # Default case is live behind the run plan's confirm (O3),
+                # Continue from here and Refresh input send their mode.
+                dry_run=body.dry_run if body is not None else False,
             )
         except RunPlanError as error:
             raise ApiError(error.status, error.code, str(error)) from error

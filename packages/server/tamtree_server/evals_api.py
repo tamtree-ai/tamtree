@@ -25,7 +25,14 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_evals import FixtureMock, FixtureScope, FlowFixture, parse_assertions, stale_steps
+from tamtree_evals import (
+    FixtureMock,
+    FixtureScope,
+    FixtureTrigger,
+    FlowFixture,
+    parse_assertions,
+    stale_steps,
+)
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
 
@@ -1313,3 +1320,84 @@ async def create_flow_case_from_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
     return await seed_case_from_run(suite_id, run_id, body, ctx, deps)
+
+
+class PinsToDefault(BaseModel):
+    """6.2 (D12): a flow's draft pins, to become its Default case."""
+
+    #: node id -> pinned items.
+    pins: dict[str, list[dict[str, Any]]]
+    #: Which pinned steps are triggers: their pin is the run's input.
+    triggers: list[str] = Field(default_factory=list)
+    #: The port a non-trigger pin lands on (`true` for an If); default `main`.
+    ports: dict[str, str] = Field(default_factory=dict)
+
+
+DEFAULT_CASE_NAME = "Default"
+
+
+@flow_tests_router.post("/{flow_id}/test-cases/default-from-pins")
+async def default_case_from_pins(
+    flow_id: str, body: PinsToDefault, ctx: WorkspaceDep, deps: DepsDep
+) -> EvalCaseOut:
+    """Step Workbench 6.2 (D12): move a flow's draft pins into its **Default**
+    test case — trigger pins become the trigger's items, every other pin a
+    mock on its port — creating the case (and the suite) on first use and
+    merging into it after. The client then clears the pins from the draft as
+    one undo entry; the engine still reads `pinned_data` for one release."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+        existing = (
+            await conn.execute(
+                text(
+                    f"SELECT {_CASE_COLUMNS} FROM eval_cases"
+                    " WHERE suite_id = :s AND name = :name ORDER BY created_at LIMIT 1"
+                ),
+                {"s": suite_id, "name": DEFAULT_CASE_NAME},
+            )
+        ).first()
+        current = _as_json(existing.fixture, None) if existing is not None else None
+        fixture = (
+            FlowFixture.model_validate(current)
+            if isinstance(current, dict)
+            else FlowFixture(scope=FixtureScope(kind="flow"), trigger=FixtureTrigger(items=[]))
+        )
+        mocks = dict(fixture.mocks)
+        trigger = fixture.trigger or FixtureTrigger(items=[])
+        for node_id, items in body.pins.items():
+            if node_id in body.triggers:
+                trigger = FixtureTrigger(node=trigger.node, items=items)
+            else:
+                mocks[node_id] = FixtureMock(port=body.ports.get(node_id, "main"), items=items)
+        merged = fixture.model_copy(update={"mocks": mocks, "trigger": trigger})
+        if existing is not None:
+            row = (
+                await conn.execute(
+                    text(
+                        "UPDATE eval_cases SET fixture = CAST(:fixture AS jsonb),"
+                        f" updated_at = now() WHERE id = :id RETURNING {_CASE_COLUMNS}"
+                    ),
+                    {"id": str(existing.id), "fixture": merged.model_dump_json()},
+                )
+            ).first()
+        else:
+            row = (
+                await conn.execute(
+                    text(
+                        "INSERT INTO eval_cases (id, workspace_id, suite_id, name, input,"
+                        " assertions, weight, source, fixture)"
+                        " VALUES (:id, :ws, :s, :name, '{}'::jsonb, '[]'::jsonb, 1, 'manual',"
+                        f" CAST(:fixture AS jsonb)) RETURNING {_CASE_COLUMNS}"
+                    ),
+                    {
+                        "id": str(uuid7()),
+                        "ws": ctx.workspace_id,
+                        "s": suite_id,
+                        "name": DEFAULT_CASE_NAME,
+                        "fixture": merged.model_dump_json(),
+                    },
+                )
+            ).first()
+        node_ids = await _flow_node_ids(conn, flow_id)
+    assert row is not None
+    return _case_out(row, node_ids)

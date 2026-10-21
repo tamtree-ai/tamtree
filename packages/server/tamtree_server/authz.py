@@ -179,6 +179,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/eval-suites"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-cases"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/test-cases/from-attempt"): _EDITOR,
+    # 6.2: draft pins become the flow's Default case (D12).
+    ("POST", "/api/flows/{flow_id}/test-cases/default-from-pins"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/test-cases/from-run/{run_id}"): _EDITOR,
     ("POST", "/api/eval-suites"): _EDITOR,
     ("GET", "/api/eval-suites/judge-profile"): _VIEWER,

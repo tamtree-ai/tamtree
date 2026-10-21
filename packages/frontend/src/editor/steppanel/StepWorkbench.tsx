@@ -26,6 +26,15 @@ import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { WorkbenchHeader } from './WorkbenchHeader';
+import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
+import {
+  type Rail,
+  type RailStep,
+  carriedInput,
+  carryInput,
+  railDirection,
+  useCarriedInput,
+} from './step-rail';
 import {
   type PaneId,
   type PaneLayout,
@@ -59,6 +68,11 @@ export interface StepWorkbenchProps {
   getDefinition?: () => unknown;
   /** Continue from here: a real `scope=from` run, started by the editor. */
   onContinue?: (mode: TestStepMode) => void;
+  /** 4.3: the steps either side, and how to move to one. */
+  rail?: Rail;
+  onMoveTo?: (nodeId: string) => void;
+  /** 4.4: put an attempt's config back on the step, as one undo entry. */
+  onRestoreConfig?: (params: Record<string, unknown>) => void;
 }
 
 export function StepWorkbench({
@@ -75,6 +89,9 @@ export function StepWorkbench({
   sideEffecting = false,
   getDefinition,
   onContinue,
+  rail,
+  onMoveTo,
+  onRestoreConfig,
 }: StepWorkbenchProps) {
   const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
   const toggle = useCallback((pane: PaneId) => {
@@ -96,7 +113,19 @@ export function StepWorkbench({
     return () => window.removeEventListener('keydown', onKey);
   }, [toggle]);
 
-  const input = useStepInput({ upstreamSteps, runId, pinnedData });
+  const stepInput = useStepInput({ upstreamSteps, runId, pinnedData });
+  // 4.3 (D11): the previous step's attempt, carried here by the rail, is
+  // this step's input until something else is chosen.
+  const carried = useCarriedInput(flowId, nodeId);
+  const input = carried
+    ? {
+        ...stepInput,
+        items: carried.items as unknown as PinnedItem[],
+        hasPin: false,
+        isLoading: false,
+        source: { ...(stepInput.source ?? { id: carried.from }), name: carried.from },
+      }
+    : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
   const { selection } = useTestWith();
   const attempts = useAttempts(flowId, nodeId);
@@ -111,6 +140,7 @@ export function StepWorkbench({
     mutationFn: (mode: TestStepMode) =>
       testStep(flowId!, nodeId, {
         mode,
+        ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
         source:
           selection.kind === 'case'
@@ -148,6 +178,37 @@ export function StepWorkbench({
     output: output.summary,
   };
 
+  /** Move along the rail. Forward, the newest attempt rides along as the next
+   *  step's input — the items it routed down that edge's port. */
+  const moveTo = useCallback(
+    (target: RailStep, direction: 'previous' | 'next') => {
+      if (!onMoveTo) return;
+      const latest = attempts[0];
+      if (direction === 'next' && flowId && latest && latest.result.status === 'succeeded') {
+        carryInput(flowId, target.id, {
+          from: nodeId,
+          dryRun: latest.result.dry_run,
+          items: (latest.result.ports[target.port] ?? []) as Array<Record<string, unknown>>,
+        });
+      }
+      onMoveTo(target.id);
+    },
+    [attempts, flowId, nodeId, onMoveTo],
+  );
+
+  useEffect(() => {
+    if (!rail || !onMoveTo) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const direction = railDirection(event);
+      const target = direction ? rail[direction][0] : undefined;
+      if (!direction || !target) return;
+      event.preventDefault();
+      moveTo(target, direction);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rail, onMoveTo, moveTo]);
+
   const header =
     flowId !== undefined ? (
       <div className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
@@ -170,6 +231,15 @@ export function StepWorkbench({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
+    {rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0) && (
+      <RailBar
+        flowId={flowId}
+        current={stepName ?? nodeId}
+        rail={rail}
+        latestStatus={attempts[0]?.result.status}
+        onMove={moveTo}
+      />
+    )}
     {testError && (
       <p className="pointer-events-auto mb-2 rounded bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
         {testError}
@@ -188,7 +258,11 @@ export function StepWorkbench({
           {pane === 'input' ? (
             <InputPane
               items={input.items}
-              sourceName={input.source?.name}
+              sourceName={
+                carried
+                  ? `${carried.dryRun ? 'a dry run' : 'an attempt'} of ${carried.from}`
+                  : input.source?.name
+              }
               loading={input.isLoading}
               isFirstStep={isFirstStep}
               pinned={input.hasPin}
@@ -197,11 +271,17 @@ export function StepWorkbench({
             children
           ) : (
             <OutputPane
+              nextStep={
+                shown && rail?.next[0] && onMoveTo ? () => moveTo(rail.next[0], 'next') : undefined
+              }
               state={output}
               hasRun={Boolean(runId) || Boolean(shown)}
               attempt={
                 shown
                   ? {
+                      current: shown,
+                      previous: attempts[attemptIndex + 1],
+                      onRestore: onRestoreConfig ? () => onRestoreConfig(shown.config) : undefined,
                       index: attemptIndex,
                       total: attempts.length,
                       onOlder: () => setAttemptIndex(Math.min(attemptIndex + 1, attempts.length - 1)),
@@ -484,9 +564,12 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
   };
 }
 
-const OUTPUT_TABS = ['output', 'sent', 'logs'] as const;
+const OUTPUT_TABS = ['output', 'sent', 'logs', 'Δ'] as const;
 
 interface AttemptNav {
+  current: Attempt;
+  previous?: Attempt;
+  onRestore?: () => void;
   index: number;
   total: number;
   onOlder: () => void;
@@ -497,10 +580,12 @@ function OutputPane({
   state,
   hasRun,
   attempt,
+  nextStep,
 }: {
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
+  nextStep?: () => void;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
@@ -541,6 +626,16 @@ function OutputPane({
       )}
       {state.error && (
         <p className="rounded bg-danger-soft px-2 py-1 text-xs text-danger-ink">{state.error}</p>
+      )}
+      {nextStep && state.status === 'succeeded' && (
+        <button
+          type="button"
+          onClick={nextStep}
+          className="self-end text-xs font-[650] text-brand-ink hover:underline"
+          data-testid="open-next-step"
+        >
+          Open next step →
+        </button>
       )}
       <p className="text-xs text-ink-3" data-testid="output-status">
         {[
@@ -584,6 +679,7 @@ function OutputPane({
         ) : (
           <p className="text-sm text-ink-3">This step reported nothing it sent.</p>
         ))}
+      {tab === 'Δ' && <DeltaView attempt={attempt} />}
       {tab === 'logs' &&
         (state.logs && state.logs.length > 0 ? (
           <pre className="overflow-auto whitespace-pre-wrap rounded bg-surface-2 p-2 font-mono text-xs">
@@ -592,6 +688,120 @@ function OutputPane({
         ) : (
           <p className="text-sm text-ink-3">No logs.</p>
         ))}
+    </div>
+  );
+}
+
+
+/** 4.3: ◂ previous · current · next ▸. A branch or join is a choice by port. */
+function RailBar({
+  flowId,
+  current,
+  rail,
+  latestStatus,
+  onMove,
+}: {
+  flowId?: string;
+  current: string;
+  rail: Rail;
+  latestStatus?: string;
+  onMove: (target: RailStep, direction: 'previous' | 'next') => void;
+}) {
+  const side = (direction: 'previous' | 'next') => {
+    const steps = rail[direction];
+    if (steps.length === 0) return <span className="text-xs text-ink-3">{direction === 'previous' ? 'start' : 'end'}</span>;
+    return (
+      <span className="flex flex-wrap items-center gap-1">
+        {steps.map((step) => {
+          const ready = direction === 'next' && carriedInput(flowId, step.id) !== undefined;
+          return (
+            <button
+              key={`${step.id}:${step.port}`}
+              type="button"
+              onClick={() => onMove(step, direction)}
+              title={`${direction === 'previous' ? 'Previous' : 'Next'} step (⌥${direction === 'previous' ? '[' : ']'})`}
+              className="rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650] text-ink-2 hover:border-brand hover:text-brand-ink"
+              data-testid={`rail-${direction}`}
+            >
+              {direction === 'previous' ? '◂ ' : ''}
+              {step.id}
+              {step.port !== 'main' && <span className="text-ink-3"> · {step.port}</span>}
+              {ready && <span className="text-success-ink"> · input ready</span>}
+              {direction === 'next' ? ' ▸' : ''}
+            </button>
+          );
+        })}
+      </span>
+    );
+  };
+  return (
+    <nav
+      aria-label="Step rail"
+      className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-1.5 shadow-pop"
+    >
+      {side('previous')}
+      <span className="truncate text-xs font-[750] text-ink-1">
+        ● {current}
+        {latestStatus === 'succeeded' && <span className="text-success-ink"> ✓</span>}
+        {latestStatus === 'failed' && <span className="text-danger-ink"> ✗</span>}
+      </span>
+      {side('next')}
+    </nav>
+  );
+}
+
+
+/** 4.4 (G9): what changed since the attempt before this one. */
+function DeltaView({ attempt }: { attempt: AttemptNav | null }) {
+  if (!attempt) return <p className="text-sm text-ink-3">Test the step to compare attempts.</p>;
+  const { current, previous } = attempt;
+  if (!previous) return <p className="text-sm text-ink-3">This is the first attempt.</p>;
+  const sections: Array<[string, DiffLine[]]> = [
+    ['Config', diffValues(previous.config, current.config)],
+    ['Output', diffValues(previous.result.ports, current.result.ports)],
+    ['Sent', diffValues(previous.result.sent ?? {}, current.result.sent ?? {})],
+    ['Shape', shapeDiff(previous.result.ports, current.result.ports)],
+  ];
+  return (
+    <div className="flex flex-col gap-3 text-xs" data-testid="attempt-delta">
+      <p className="text-ink-3">
+        Attempt {attempt.total - attempt.index} against attempt {attempt.total - attempt.index - 1}
+      </p>
+      {sections.map(([title, lines]) => (
+        <section key={title}>
+          <h4 className="mb-1 font-[750] text-ink-2">{title}</h4>
+          {lines.length === 0 ? (
+            <p className="text-ink-3">No change.</p>
+          ) : (
+            <ul className="flex flex-col gap-0.5 font-mono">
+              {lines.slice(0, 40).map((line) => (
+                <li
+                  key={`${line.kind}:${line.path}`}
+                  className={
+                    line.kind === 'added'
+                      ? 'text-success-ink'
+                      : line.kind === 'removed'
+                        ? 'text-danger-ink'
+                        : 'text-ink-1'
+                  }
+                >
+                  {describeLine(line)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      {attempt.onRestore && (
+        <button
+          type="button"
+          onClick={attempt.onRestore}
+          className="self-start rounded border border-line-2 px-2 py-1 font-[650] text-ink-2 hover:border-brand"
+          data-testid="restore-config"
+        >
+          Restore this config
+        </button>
+      )}
     </div>
   );
 }

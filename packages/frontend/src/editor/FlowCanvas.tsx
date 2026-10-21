@@ -240,6 +240,7 @@ import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
+import { type Rail, railFor } from './steppanel/step-rail';
 import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
@@ -516,6 +517,10 @@ export interface EditorSidePanelProps {
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
+  rail?: Rail;
+  /** Step Workbench 4.4: put a whole config back, as one undo entry. */
+  onRestoreConfig?: (params: Record<string, unknown>) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
    *  the code and the run, but what it covers is the whole editor, and an
@@ -1171,6 +1176,8 @@ export function EditorSidePanel({
   onInsertDockOpenChange,
   getDefinition,
   onContinueFrom,
+  rail,
+  onRestoreConfig,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1472,6 +1479,9 @@ export function EditorSidePanel({
                       ? (mode) => onContinueFrom(selectedId, mode)
                       : undefined
                   }
+                  rail={rail}
+                  onMoveTo={onSelectStep}
+                  onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
                 >
                   {inspector}
                 </StepWorkbench>
@@ -5447,6 +5457,22 @@ function FlowCanvasInner({
      under HISTORY_CAP). `onParamCommit` (blur) records exactly one entry for the
      whole edit, mirroring how JsonControl already batches to its blur boundary. */
   const onParamInput = setParam;
+  /* Step Workbench 4.4: an attempt's whole config back on the step, in one
+     render and so one undo entry ("Restore this config"). */
+  const onRestoreConfig = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!panelId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === panelId
+            ? { ...node, data: { ...node.data, instance: { ...node.data.instance, params } } }
+            : node,
+        ),
+      );
+      pendingCommit.current = true;
+    },
+    [panelId, setNodes],
+  );
   const onParamCommit = useCallback(() => {
     dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
@@ -6977,6 +7003,8 @@ function FlowCanvasInner({
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}
+        rail={selectedId && !selectedChild ? railFor(selectedId, edges) : undefined}
+        onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
         otherRunningStep={otherRunningStep}
         onStopAndRun={
           onStopAndRun && panelId ? () => onStopAndRun(panelId) : undefined

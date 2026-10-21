@@ -65,8 +65,9 @@ function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
 }
 
 describe('StepWorkbench (3.3-4.4)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     clearAttempts();
+    (await import('./step-rail')).clearCarriedInputs();
     localStorage.clear();
     sessionStorage.clear();
     testStep.mockReset();
@@ -117,6 +118,56 @@ describe('StepWorkbench (3.3-4.4)', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
     await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
     expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'live' });
+  });
+
+  it('carries the attempt to the next step, which reads it as its input', async () => {
+    testStep.mockResolvedValue(result({ ports: { main: [{ json: { greeting: 'hi' } }] } }));
+    const onMoveTo = vi.fn();
+    renderBench({ rail: { previous: [], next: [{ id: 'log', port: 'main' }] }, onMoveTo });
+    fireEvent.click(screen.getByTestId('test-step'));
+    fireEvent.click(await screen.findByTestId('open-next-step'));
+    expect(onMoveTo).toHaveBeenCalledWith('log');
+    const { carriedInput } = await import('./step-rail');
+    expect(carriedInput('f1', 'log')).toEqual({
+      from: 'send',
+      dryRun: true,
+      items: [{ json: { greeting: 'hi' } }],
+    });
+  });
+
+  it('compares an attempt with the one before, and restores its config', async () => {
+    testStep.mockResolvedValue(result());
+    const onRestoreConfig = vi.fn();
+    const view = renderBench({ onRestoreConfig, params: { subject: 'One' } });
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => screen.getByTestId('attempt-nav'));
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+          <StepWorkbench
+            nodeId="send"
+            upstreamSteps={[]}
+            isFirstStep
+            flowId="f1"
+            params={{ subject: 'Two' }}
+            onRestoreConfig={onRestoreConfig}
+          >
+            <div>settings</div>
+          </StepWorkbench>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    const output = screen.getByRole('region', { name: 'Output' });
+    fireEvent.click(within(output).getByRole('tab', { name: 'Δ' }));
+    expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');
+    fireEvent.click(within(output).getByRole('button', { name: 'Older attempt' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'Δ' }));
+    expect(output).toHaveTextContent('This is the first attempt.');
+    fireEvent.click(within(output).getByRole('button', { name: 'Newer attempt' }));
+    fireEvent.click(within(output).getByTestId('restore-config'));
+    expect(onRestoreConfig).toHaveBeenCalledWith({ subject: 'Two' });
   });
 
   it('hides Continue from here when nothing is downstream', () => {

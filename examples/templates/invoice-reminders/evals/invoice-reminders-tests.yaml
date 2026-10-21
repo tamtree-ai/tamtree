@@ -1,0 +1,60 @@
+apiVersion: tamtree.dev/v1
+kind: EvalSuite
+metadata:
+  name: invoice-reminders-tests
+  display_name: Invoice reminders tests
+spec:
+  suite_kind: flow_tests
+  flow: invoice-reminders
+  description: What the reminder would send, and what happens when there is no email.
+  cases:
+    - name: Overdue invoice sends a reminder
+      fixture:
+        v: 1
+        scope: {kind: flow}
+        trigger:
+          items:
+            - json:
+                invoice: INV-1042
+                amount: 1250
+                days_overdue: 9
+                customer: {name: Ada Lovelace, email: ada@example.com}
+      assertions:
+        - {type: step_status, step: send_reminder, status: succeeded}
+        - {type: equals, step: send_reminder, source: sent, path: method, value: POST}
+        - {type: equals, step: send_reminder, source: sent, path: body.to, value: ada@example.com}
+        - {type: contains, step: send_reminder, source: sent, path: body.subject, value: INV-1042}
+
+    - name: Customer has no email
+      fixture:
+        v: 1
+        scope: {kind: flow}
+        trigger:
+          items:
+            - json:
+                invoice: INV-1043
+                amount: 80
+                days_overdue: 31
+                customer: {name: Grace Hopper, email: null}
+      assertions:
+        - {type: step_status, step: flag_missing_email, status: succeeded}
+        - {type: equals, step: flag_missing_email, path: queue, value: fix-contact-details}
+
+    - name: The send posts to the configured webhook
+      fixture:
+        v: 1
+        scope: {kind: from, node: send_reminder}
+        mocks:
+          has_email:
+            port: "true"
+            items:
+              - json:
+                  invoice: INV-2001
+                  to: billing@example.org
+                  subject: "Reminder: invoice INV-2001 is 3 days overdue"
+                  message: Hi, invoice INV-2001 is still open.
+        variables:
+          webhook_url: https://hooks.example.org/reminders
+      assertions:
+        - {type: equals, step: send_reminder, source: sent, path: url, value: "https://hooks.example.org/reminders"}
+        - {type: equals, step: send_reminder, source: sent, path: body.subject, value: "Reminder: invoice INV-2001 is 3 days overdue"}

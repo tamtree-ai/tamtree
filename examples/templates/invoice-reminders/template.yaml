@@ -1,0 +1,30 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: invoice-reminders
+  version: 1.0.0
+  description: >-
+    Drafts a payment reminder for an overdue invoice and posts it to your
+    webhook — or flags the customer when there is no email to send to. Comes
+    with tests: every case dry-runs the send, so trying it changes nothing.
+  catalog:
+    title: Invoice reminders
+    category: finance
+    integrations: []
+    primitives: [pipeline]
+    tags: [finance, invoices, webhook, tests]
+    summary: >-
+      Drafts a reminder for an overdue invoice and posts it to a webhook, or
+      flags the customer when their email is missing. Ships with test cases
+      that dry-run the send, so you can open it, run the tests and see what
+      it would send before pointing it at anything real.
+    setup_minutes: 5
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/invoice-reminders.yaml
+    - evals/invoice-reminders-tests.yaml

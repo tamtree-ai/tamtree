@@ -4,6 +4,8 @@
  * B6: create a test case, test a step, pin its output, test the next step on
  *     the carried input, save it as a test case, run all.
  * B7: open a failing run, fix the step, test it, save it as a case, run all.
+ * B9: install a template that ships tests, open the workflow from the install
+ *     screen on Test with its first case, run all green.
  *
  * Flows are created through the API (Set Fields only, so no sandbox is
  * needed); everything else is driven in the editor. Drives a running dev stack
@@ -171,4 +173,32 @@ test('B7: failing run, fix, test step, save as case, run all', async ({ page }) 
   await page.getByTestId('run-all').click();
   await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
   await shot(page, 'b7-5-run-all');
+});
+
+test('B9: install a template with tests, open on its first case, run all green', async ({ page }) => {
+  test.setTimeout(180_000);
+  await login(page);
+
+  await page.goto('/templates/official/invoice-reminders');
+  await expect(page.getByText('Comes with tests')).toBeVisible();
+  await expect(page.getByText(/Tests:.*Invoice reminders tests · 3 cases/)).toBeVisible();
+  await shot(page, 'b9-1-detail');
+
+  await page.getByRole('button', { name: 'Install' }).click();
+  await page.getByRole('button', { name: 'Install as drafts' }).click();
+  await expect(page.getByText('Template installed')).toBeVisible();
+  await page.getByRole('link', { name: /Open .invoice-reminders. on the canvas/ }).click();
+  await page.waitForURL(/\/flows\/[^/]+\/edit\?case=/);
+
+  await expect(page.getByTestId('test-with-trigger')).toContainText('Overdue invoice sends a reminder');
+  await shot(page, 'b9-2-test-with');
+
+  // The send step dry-runs in a test, and its Sent record is what the checks read.
+  await openStep(page, 'send_reminder');
+  const strip = page.getByTestId('case-strip');
+  await expect(strip).toContainText('Customer has no email');
+  await page.getByTestId('run-all').click();
+  await expect(strip.getByText('✓')).toHaveCount(3, { timeout: 90_000 });
+  await expect(strip).not.toContainText('✗');
+  await shot(page, 'b9-3-run-all');
 });

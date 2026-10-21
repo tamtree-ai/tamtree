@@ -1,11 +1,13 @@
-"""Step Workbench 7.1/7.2 — template packages carry a workflow's own tests.
+"""Step Workbench 7.1-7.4 — template packages carry a workflow's own tests.
 
 An `EvalSuite` with `suite_kind: flow_tests` names its Flow in `flow` and its
 cases carry a `fixture` (`FlowFixture` v1). The parser refuses a suite that
 names no flow in the package or carries a malformed fixture; export writes the
 flow's suite with its fixtures; install binds the suite to the installed flow,
 outside the name collisions that shared suites take part in, and a promote
-that updates the flow replaces its cases.
+that updates the flow replaces its cases. The catalog counts a suite's cases,
+and an install names each flow's first shipped case for the editor link. The
+bundled templates' own suites (7.4) are held to the flows they test.
 """
 
 import base64
@@ -22,10 +24,12 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_evals import FlowFixture, mentioned_steps, parse_assertions, stale_steps
 from tamtree_kernel import PluginRegistry, spec_errors
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
-from tamtree_server.template_io import TemplateError, parse_package_zip
+from tamtree_server.template_io import TemplateError, load_package_dir, parse_package_zip
+from tamtree_server.templates_api import gallery_dir
 from tamtree_server.v1 import V1Deps
 from temporalio.client import Client as TemporalClient
 
@@ -304,3 +308,93 @@ async def test_export_writes_the_flows_suite_with_its_fixtures(api: httpx.AsyncC
     assert case["name"] == "happy path"
     assert case["fixture"]["trigger"]["items"] == FIXTURE["trigger"]["items"]
     assert case["assertions"] == [CHECK]
+
+
+# -- 7.3: catalog and the editor link ---------------------------------------------
+
+
+async def test_install_names_each_flows_first_shipped_case(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    result = await _import(api, _package(_suite(_case("first"), _case("second"))))
+    flow_id = result["flows"]["entry"]
+    case_id = result["test_cases"]["entry"]
+    async with admin_engine.connect() as conn:
+        name = (
+            await conn.execute(text("SELECT name FROM eval_cases WHERE id = :id"), {"id": case_id})
+        ).scalar_one()
+        suite_flow = (
+            await conn.execute(
+                text(
+                    "SELECT s.flow_id FROM eval_cases c JOIN eval_suites s ON s.id = c.suite_id"
+                    " WHERE c.id = :id"
+                ),
+                {"id": case_id},
+            )
+        ).scalar_one()
+    assert name == "first"
+    assert str(suite_flow) == flow_id
+
+
+async def test_the_catalog_counts_a_suites_cases(api: httpx.AsyncClient) -> None:
+    resp = await api.get("/api/templates/official/invoice-reminders")
+    assert resp.status_code == 200, resp.text
+    counts = {r["kind"]: r["test_cases"] for r in resp.json()["resources"]}
+    assert counts == {"Flow": None, "EvalSuite": 3}
+
+
+async def test_the_gallery_install_opens_on_the_first_shipped_case(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    resp = await api.post(
+        "/api/templates/import", json={"gallery": "invoice-reminders"}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = resp.json()["flows"]["invoice-reminders"]
+    _, name, cases = await _flow_suite(admin_engine, flow_id)
+    assert name == "Tests · Invoice reminders"
+    assert len(cases) == 3
+    assert resp.json()["test_cases"]["invoice-reminders"]
+
+
+# -- 7.4: the bundled templates' suites -------------------------------------------
+
+
+def _bundled_suites() -> list[tuple[str, Any, dict[str, set[str]]]]:
+    """(template, suite resource, flow slug -> its node ids) for every bundled
+    template that ships an EvalSuite."""
+    found = []
+    for root in sorted(path for path in gallery_dir().iterdir() if path.is_dir()):
+        package = load_package_dir(root)
+        flows = {
+            flow.metadata.name: {str(node["id"]) for node in flow.spec.get("nodes", [])}
+            for flow in package.by_kind("Flow")
+        }
+        found += [(root.name, suite, flows) for suite in package.by_kind("EvalSuite")]
+    return found
+
+
+def test_the_bundled_templates_that_ship_tests() -> None:
+    assert sorted(name for name, _, _ in _bundled_suites()) == ["invoice-reminders", "support-crew"]
+
+
+@pytest.mark.parametrize(
+    ("template", "suite", "flows"),
+    _bundled_suites(),
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_a_bundled_suites_cases_fit_its_flow(
+    template: str, suite: Any, flows: dict[str, set[str]]
+) -> None:
+    cases = suite.spec["cases"]
+    assert cases, f"{template}: a shipped suite with no cases"
+    flow_nodes = flows.get(suite.spec.get("flow") or "", set())
+    for case in cases:
+        assertions = parse_assertions(case["assertions"])
+        assert assertions, f"{template}/{case['name']}: no checks"
+        if suite.spec.get("suite_kind") != "flow_tests":
+            assert case["input"].get("message"), f"{template}/{case['name']}: no message"
+            continue
+        fixture = FlowFixture.model_validate(case["fixture"])
+        assert stale_steps(fixture, flow_nodes) == [], f"{template}/{case['name']}"
+        assert set(mentioned_steps(assertions)) <= flow_nodes, f"{template}/{case['name']}"

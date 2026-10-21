@@ -182,6 +182,23 @@ class ResourceSummary(BaseModel):
     kind: str
     name: str
     display_name: str
+    #: Step Workbench 7.3: an EvalSuite's case count — the catalog's
+    #: "Tests: <suite> · N cases". Null for every other kind.
+    test_cases: int | None = None
+
+
+def _resource_summaries(package: TemplatePackage) -> list[ResourceSummary]:
+    return [
+        ResourceSummary(
+            kind=resource.kind,
+            name=resource.metadata.name,
+            display_name=resource.metadata.display_name or resource.metadata.name,
+            test_cases=(
+                len(resource.spec.get("cases") or []) if resource.kind == "EvalSuite" else None
+            ),
+        )
+        for _, resource in package.resources
+    ]
 
 
 class SecuritySummary(BaseModel):
@@ -350,6 +367,9 @@ class ImportResponse(BaseModel):
     # a new draft or version onto rather than creating (W2.2/W2.3).
     updated: list[str] = Field(default_factory=list)
     eval_suites: dict[str, str] = Field(default_factory=dict)
+    # Step Workbench 7.3: flow slug -> its first shipped test case, for the
+    # editor link (`?case=`).
+    test_cases: dict[str, str] = Field(default_factory=dict)
     assets: dict[str, str] = Field(default_factory=dict)
     checklist: list[ChecklistItemOut] = Field(default_factory=list)
 
@@ -1674,14 +1694,7 @@ def _inspect_response(
         name=meta.name,
         version=meta.version,
         description=meta.description,
-        resources=[
-            ResourceSummary(
-                kind=resource.kind,
-                name=resource.metadata.name,
-                display_name=resource.metadata.display_name or resource.metadata.name,
-            )
-            for _, resource in package.resources
-        ],
+        resources=_resource_summaries(package),
         credentials=[CredentialSlotOut(slot=c.slot, type=c.type) for c in requires.credentials],
         models=[ModelSlotOut(slot=m.slot, capability=m.capability) for m in requires.models],
         plugins=[
@@ -1853,6 +1866,7 @@ async def import_template(
         policies=result.policies,
         updated=sorted(f"{kind}:{slug}" for kind, slug in result.updated),
         eval_suites=result.eval_suites,
+        test_cases=result.test_cases,
         assets=result.assets,
         checklist=_post_import_checklist(package, result, deps),
     )
@@ -2213,14 +2227,7 @@ async def get_template_detail(
 
     return TemplateDetailOut(
         **entry.model_dump(),
-        resources=[
-            ResourceSummary(
-                kind=resource.kind,
-                name=resource.metadata.name,
-                display_name=resource.metadata.display_name or resource.metadata.name,
-            )
-            for _, resource in package.resources
-        ],
+        resources=_resource_summaries(package),
         readme=readme,
     )
 
@@ -2412,14 +2419,7 @@ async def publish_preview(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Pub
         name=meta.name,
         slug=template_slug(meta.name),
         version=meta.version,
-        resources=[
-            ResourceSummary(
-                kind=resource.kind,
-                name=resource.metadata.name,
-                display_name=resource.metadata.display_name or resource.metadata.name,
-            )
-            for _, resource in package.resources
-        ],
+        resources=_resource_summaries(package),
         stripped=_strip_list(package, manifests),
         catalog=CatalogPrefillOut(
             title=str(catalog["title"]),

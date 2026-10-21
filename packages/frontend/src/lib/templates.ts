@@ -12,6 +12,13 @@ export interface TemplateResource {
   kind: string;
   name: string;
   display_name: string;
+  /** Step Workbench 7.3: set on an EvalSuite — its case count. */
+  test_cases?: number | null;
+}
+
+/** 7.3: whether the package ships test cases (O12's "Comes with tests"). */
+export function comesWithTests(resources: TemplateResource[]): boolean {
+  return resources.some((resource) => (resource.test_cases ?? 0) > 0);
 }
 
 export interface TemplateSecurity {
@@ -156,8 +163,18 @@ export interface TemplateImportResult {
   /** `"{kind}:{slug}"` for what got a new draft or version instead of a copy. */
   updated?: string[];
   eval_suites?: Record<string, string>;
+  /** 7.3: flow slug -> the first test case its shipped suite installed. */
+  test_cases?: Record<string, string>;
   assets?: Record<string, string>;
   checklist?: ImportChecklistItem[];
+}
+
+/** 7.3: the editor link for an installed flow — on Test with its first shipped
+ *  case when it came with tests (`?case=`, see `editor/use-test-with`). */
+export function installedFlowHref(result: TemplateImportResult, flowId: string): string {
+  const slug = Object.keys(result.flows).find((key) => result.flows[key] === flowId);
+  const caseId = slug ? result.test_cases?.[slug] : undefined;
+  return `/flows/${flowId}/edit${caseId ? `?case=${encodeURIComponent(caseId)}` : ''}`;
 }
 
 /** A3: one row per `POST /api/templates/import` call. */

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.import_response_personas import ImportResponsePersonas
     from ..models.import_response_policies import ImportResponsePolicies
     from ..models.import_response_skills import ImportResponseSkills
+    from ..models.import_response_test_cases import ImportResponseTestCases
 
 
 T = TypeVar("T", bound="ImportResponse")
@@ -35,6 +36,7 @@ class ImportResponse:
         assets (Union[Unset, ImportResponseAssets]):
         checklist (Union[Unset, list['ChecklistItemOut']]):
         eval_suites (Union[Unset, ImportResponseEvalSuites]):
+        test_cases (Union[Unset, ImportResponseTestCases]):
         updated (Union[Unset, list[str]]):
     """
 
@@ -48,6 +50,7 @@ class ImportResponse:
     assets: Union[Unset, "ImportResponseAssets"] = UNSET
     checklist: Union[Unset, list["ChecklistItemOut"]] = UNSET
     eval_suites: Union[Unset, "ImportResponseEvalSuites"] = UNSET
+    test_cases: Union[Unset, "ImportResponseTestCases"] = UNSET
     updated: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -81,6 +84,10 @@ class ImportResponse:
         if not isinstance(self.eval_suites, Unset):
             eval_suites = self.eval_suites.to_dict()
 
+        test_cases: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.test_cases, Unset):
+            test_cases = self.test_cases.to_dict()
+
         updated: Union[Unset, list[str]] = UNSET
         if not isinstance(self.updated, Unset):
             updated = self.updated
@@ -104,6 +111,8 @@ class ImportResponse:
             field_dict["checklist"] = checklist
         if eval_suites is not UNSET:
             field_dict["eval_suites"] = eval_suites
+        if test_cases is not UNSET:
+            field_dict["test_cases"] = test_cases
         if updated is not UNSET:
             field_dict["updated"] = updated
 
@@ -120,6 +129,7 @@ class ImportResponse:
         from ..models.import_response_personas import ImportResponsePersonas
         from ..models.import_response_policies import ImportResponsePolicies
         from ..models.import_response_skills import ImportResponseSkills
+        from ..models.import_response_test_cases import ImportResponseTestCases
 
         d = dict(src_dict)
         agents = ImportResponseAgents.from_dict(d.pop("agents"))
@@ -157,6 +167,13 @@ class ImportResponse:
         else:
             eval_suites = ImportResponseEvalSuites.from_dict(_eval_suites)
 
+        _test_cases = d.pop("test_cases", UNSET)
+        test_cases: Union[Unset, ImportResponseTestCases]
+        if isinstance(_test_cases, Unset):
+            test_cases = UNSET
+        else:
+            test_cases = ImportResponseTestCases.from_dict(_test_cases)
+
         updated = cast(list[str], d.pop("updated", UNSET))
 
         import_response = cls(
@@ -170,6 +187,7 @@ class ImportResponse:
             assets=assets,
             checklist=checklist,
             eval_suites=eval_suites,
+            test_cases=test_cases,
             updated=updated,
         )
 

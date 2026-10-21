@@ -156,6 +156,9 @@ class InstallResult:
     # 'updated'`). Like `reused`, the workspace owned them first.
     updated: set[tuple[str, str]] = field(default_factory=set)
     eval_suites: dict[str, str] = field(default_factory=dict)  # W3.2
+    # Step Workbench 7.3: flow slug -> the first case its own shipped suite
+    # installed, so "Open the workflow" lands on Test with that case.
+    test_cases: dict[str, str] = field(default_factory=dict)
     assets: dict[str, str] = field(default_factory=dict)  # W4.1
     # W4.2: package sets the imported Code steps declare that are now
     # `resolving` — the API dispatches their resolution after commit.
@@ -2337,6 +2340,9 @@ async def _install_eval_suites(
             )
         if write_cases:
             for case in spec.get("cases") or []:
+                case_id = str(uuid7())
+                if spec.get("suite_kind") == "flow_tests":
+                    result.test_cases.setdefault(str(spec.get("flow")), case_id)
                 await conn.execute(
                     text(
                         "INSERT INTO eval_cases"
@@ -2345,7 +2351,7 @@ async def _install_eval_suites(
                         " CAST(:assertions AS jsonb), :weight, 'manual', CAST(:fixture AS jsonb))"
                     ),
                     {
-                        "id": str(uuid7()),
+                        "id": case_id,
                         "ws": workspace_id,
                         "suite_id": suite_id,
                         "name": str(case.get("name") or ""),

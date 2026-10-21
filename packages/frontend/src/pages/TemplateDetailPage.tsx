@@ -46,7 +46,7 @@ import {
   readinessTone,
   tierBadgeLabel,
 } from '../lib/template-card';
-import { getCatalogEntry, installSourceFor, type TemplateSource } from '../lib/templates';
+import { getCatalogEntry, installSourceFor, comesWithTests, type TemplateSource } from '../lib/templates';
 import { TemplateRail } from './TemplateRail';
 
 /**
@@ -129,6 +129,9 @@ export function TemplateDetailPage() {
                    suppression rules are enforced once. `MetaBar` drops the
                    falsy entries, so a bundled template's line simply ends. */
                 publisherLine(record),
+                /* 7.3: the workflow arrives with its test cases, ready in the
+                   editor's Test with. */
+                comesWithTests(record.resources) && 'Comes with tests',
               ].filter(Boolean)}
             />
           }

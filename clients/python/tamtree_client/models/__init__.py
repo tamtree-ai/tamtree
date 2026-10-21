@@ -283,6 +283,7 @@ from .import_response_knowledge_bases import ImportResponseKnowledgeBases
 from .import_response_personas import ImportResponsePersonas
 from .import_response_policies import ImportResponsePolicies
 from .import_response_skills import ImportResponseSkills
+from .import_response_test_cases import ImportResponseTestCases
 from .indexing_run_out import IndexingRunOut
 from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
@@ -981,6 +982,7 @@ __all__ = (
     "ImportResponsePersonas",
     "ImportResponsePolicies",
     "ImportResponseSkills",
+    "ImportResponseTestCases",
     "IndexingRunOut",
     "IndexingRunsOut",
     "InsightsSummary",

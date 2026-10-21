@@ -73,7 +73,17 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
                 key={`${resource.kind}/${resource.name}`}
                 className="border-t border-line py-1.5 text-sm text-ink first:border-0"
               >
-                <span className="text-ink-3">{resource.kind}:</span> {resource.display_name}
+                {resource.test_cases != null ? (
+                  /* 7.3: an evaluation suite reads as what it is — the package's tests. */
+                  <>
+                    <span className="text-ink-3">Tests:</span> {resource.display_name} ·{' '}
+                    {resource.test_cases} case{resource.test_cases === 1 ? '' : 's'}
+                  </>
+                ) : (
+                  <>
+                    <span className="text-ink-3">{resource.kind}:</span> {resource.display_name}
+                  </>
+                )}
               </div>
             ))}
           </div>

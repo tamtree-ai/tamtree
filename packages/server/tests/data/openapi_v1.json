@@ -9492,6 +9492,13 @@
             "title": "Skills",
             "type": "object"
           },
+          "test_cases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Test Cases",
+            "type": "object"
+          },
           "updated": {
             "items": {
               "type": "string"
@@ -15253,6 +15260,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "test_cases": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Cases"
           }
         },
         "required": [

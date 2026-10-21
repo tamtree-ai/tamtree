@@ -4546,6 +4546,10 @@ export interface components {
             skills: {
                 [key: string]: string;
             };
+            /** Test Cases */
+            test_cases?: {
+                [key: string]: string;
+            };
             /** Updated */
             updated?: string[];
         };
@@ -6797,6 +6801,8 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+            /** Test Cases */
+            test_cases?: number | null;
         };
         /**
          * RetentionPreview

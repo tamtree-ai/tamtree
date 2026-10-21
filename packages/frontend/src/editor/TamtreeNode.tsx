@@ -656,7 +656,7 @@ export const TamtreeNode = memo(function TamtreeNode({
             role="img"
             className="border-page bg-surface text-warning-ink"
           >
-            <span aria-hidden="true" className="text-[11px] font-[750]">⟳</span>
+            <span aria-hidden="true" className="text-xs font-[750]">⟳</span>
           </Badge>
         )}
         {/* E1: one badge, chosen from the *graph's* verdict rather than from

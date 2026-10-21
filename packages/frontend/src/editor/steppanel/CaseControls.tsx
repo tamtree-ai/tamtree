@@ -18,6 +18,7 @@ import { useState } from 'react';
 
 import {
   Button,
+  Checkbox,
   Input,
   Menu,
   MenuContent,
@@ -370,14 +371,12 @@ export function CaseControls({
         <ul className="flex flex-col gap-1 text-sm" data-testid="suggested-checks">
           {seeded?.suggested_checks.map((check, index) => (
             <li key={index}>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={keep[index] ?? false}
-                  onChange={(event) =>
-                    setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
-                  }
-                />
+              <Checkbox
+                checked={keep[index] ?? false}
+                onChange={(event) =>
+                  setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
+                }
+                label={
                 <span className="font-mono text-xs">
                   {check.type}
                   {check.source === 'sent' ? ' · sent' : ''}
@@ -387,7 +386,8 @@ export function CaseControls({
                   {'status' in check ? ` ${String(check.status)}` : ''}
                   {'port' in check && check.type === 'branch_taken' ? ` ${String(check.port)}` : ''}
                 </span>
-              </label>
+                }
+              />
             </li>
           ))}
         </ul>

@@ -619,13 +619,20 @@ function InputPane({
         )}
       </div>
       {tab === 'schema' && (
-        <table className="w-full text-xs" data-testid="input-schema">
-          <tbody>
+        <div
+          role="list"
+          className="grid grid-cols-[auto_auto_auto_minmax(0,1fr)] text-xs"
+          data-testid="input-schema"
+        >
             {shape.map((field) => {
               const ref = refSource ? inputFieldRef(refSource.id, refSource.port, field.name) : null;
               return (
-              <tr key={field.name} className="border-b border-line-1 last:border-0">
-                <td className="py-1 pr-2 font-mono text-ink-1">
+              <div
+                key={field.name}
+                role="listitem"
+                className="col-span-4 grid grid-cols-subgrid border-b border-line-1 last:border-0"
+              >
+                <span className="py-1 pr-2 font-mono text-ink-1">
                   {ref ? (
                     <button
                       type="button"
@@ -649,20 +656,19 @@ function InputPane({
                   ) : (
                     field.name
                   )}
-                </td>
-                <td className="py-1 pr-2 text-ink-3">
+                </span>
+                <span className="py-1 pr-2 text-ink-3">
                   {field.types.join(' | ')}
                   {field.length !== undefined ? `[${field.length}]` : ''}
-                </td>
-                <td className="py-1 pr-2 text-ink-3">
+                </span>
+                <span className="py-1 pr-2 text-ink-3">
                   {field.seen < items.length ? `seen in ${field.seen} of ${items.length}` : ''}
-                </td>
-                <td className="max-w-[12rem] truncate py-1 font-mono text-ink-2">{field.preview}</td>
-              </tr>
+                </span>
+                <span className="truncate py-1 font-mono text-ink-2">{field.preview}</span>
+              </div>
               );
             })}
-          </tbody>
-        </table>
+        </div>
       )}
       {tab === 'records' && (
         <ItemRecords items={[item]} startIndex={index + 1} label="Input item" />

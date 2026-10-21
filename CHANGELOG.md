@@ -142,7 +142,9 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   step's Logs view also shows JSON log lines with `level` and `message` as
   findings rows, errors first. Plugin SDK 2.7.0: `StepExecutionError` takes
   keyword-only `retryable` and `code`, and the engine reads `retryable=False`
-  as non-retryable. `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
+  as non-retryable. A step whose failure is routed on (`continue` or
+  `error_output`) puts the findings it reported on the error item, beside
+  `error`. `CONTRACTS_VERSION` 2.6.0 → 2.7.0.
 
 - **Plugin SDK 2.6.0: attachments that start outside Tamtree.** `BinaryRef`
   gains an optional `source` (`UrlSource` or `S3Source`) and `source_sig`, and

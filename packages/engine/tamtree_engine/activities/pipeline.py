@@ -69,6 +69,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
 from tamtree_engine.activities.boundary import (
+    findings_detail,
     run_error_boundary,
     worker_misconfigured,
 )
@@ -2154,6 +2155,7 @@ class PipelineActivities:
             # ledger them on the failed step too (P4.9).
             usage = await self._price_usage(exec_ctx.usage)
             bag = _step_error_bag(error)
+            findings = capped_findings(exec_ctx.findings)
             await self._record_step(
                 StepRecord(
                     run_id=inp.run.run_id,
@@ -2180,7 +2182,7 @@ class PipelineActivities:
                     # node before it raised, so this is the same buffer the
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
-                    findings=capped_findings(exec_ctx.findings),
+                    findings=findings,
                     error={
                         **bag,
                         # T3.2: how many items went down with this step. A step
@@ -2242,6 +2244,9 @@ class PipelineActivities:
                 # than apologise for an outage. `field` rides along so the
                 # editor can open the offending parameter.
                 *_authoring_run_error(error, inp.node_id),
+                # C1: what the step found, for the `on_error` item the
+                # workflow builds when this step routes its failure on.
+                *findings_detail(findings),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
                 # …with one exception: a node that says it is *misconfigured*
@@ -2670,7 +2675,14 @@ class PipelineActivities:
         """Materialize the §6.6 error item for continue/error_output routing:
         `continue` emits it on "main", `error_output` on the "error" port."""
         ref = self._output_key(inp.run, inp.node_id)
-        item = {"json": {"error": {"code": inp.code, "message": inp.message}}, "binary": None}
+        payload: dict[str, Any] = {"error": {"code": inp.code, "message": inp.message}}
+        # C1: a step that reported findings hands them on, so the branch
+        # that handles the failure can act on *what* was wrong — a revise
+        # loop back to the step that wrote the input, say. Absent, not `[]`,
+        # when there were none: the item keeps the shape it has always had.
+        if inp.findings:
+            payload["findings"] = inp.findings
+        item = {"json": payload, "binary": None}
         await self._store().put_json(ref, {inp.port: [item]})
         definition = await self._definition(inp.run)
         node = next(n for n in definition.nodes if n.id == inp.node_id)
@@ -2684,6 +2696,7 @@ class PipelineActivities:
                 status="failed",
                 output_ref=ref,
                 error={"code": inp.code, "message": inp.message},
+                findings=inp.findings,
                 # S2: the §6.6 error item is one item on one port. Whether the
                 # step *received* anything is not knowable here — this activity
                 # materialises a routing decision, it does not load inputs.

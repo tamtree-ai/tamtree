@@ -650,6 +650,10 @@ class PersistErrorOutputInput(BaseModel):
     port: Literal["main", "error"]
     code: str
     message: str
+    # C1: the failed step's findings, already capped, read off the activity
+    # failure by the workflow. `None` for crew/sub-flow/loop failures and for
+    # a step that reported none.
+    findings: list[dict[str, Any]] | None = None
 
 
 class PersistCrewNodeOutputInput(BaseModel):

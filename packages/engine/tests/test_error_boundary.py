@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 from tamtree_engine import EngineSettings, RuntimeContext
 from tamtree_engine.activities.boundary import (
+    findings_detail,
+    findings_of,
     is_bounded,
     run_error_boundary,
     run_error_of,
@@ -21,7 +23,7 @@ from tamtree_engine.activities.boundary import (
 from tamtree_engine.models import ErrorReport
 from tamtree_engine.temporal import worker_activities
 from tamtree_kernel import PluginRegistry
-from tamtree_kernel.errors import TamtreeRunError
+from tamtree_kernel.errors import RunError, TamtreeRunError
 from temporalio.exceptions import ApplicationError
 
 
@@ -355,3 +357,16 @@ async def test_the_run_error_rides_in_the_application_error_details() -> None:
 def test_run_error_of_ignores_anything_else() -> None:
     assert run_error_of(RuntimeError("x")) is None
     assert run_error_of(ApplicationError("no details")) is None
+
+
+def test_findings_ride_beside_the_run_error_without_disturbing_it() -> None:
+    """C1: the workflow reads both off one failure; neither reader trips on
+    the other's detail."""
+    found = [{"level": "error", "message": "june leaves the safe area"}]
+    run_error = RunError.of("workflow.step_failed", "boom")
+    error = ApplicationError("boom", run_error, *findings_detail(found))
+    assert findings_of(error) == found
+    assert run_error_of(error) == run_error
+    assert findings_detail(None) == findings_detail([]) == ()
+    assert findings_of(ApplicationError("boom", run_error)) is None
+    assert findings_of(RuntimeError("x")) is None

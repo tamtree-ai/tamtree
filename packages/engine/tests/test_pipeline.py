@@ -117,9 +117,14 @@ class FailNode:
     #: the boundary sanitizes it. Swapped for `StepExecutionError` by the tests
     #: that care about the difference; reset between tests like `attempts`.
     raises: ClassVar[type[Exception]] = RuntimeError
+    #: Reported before raising when set — a function that rejected its input
+    #: and said why (C1).
+    findings: ClassVar[list[dict[str, Any]] | None] = None
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         FailNode.attempts += 1
+        if FailNode.findings is not None:
+            ctx.report_findings(FailNode.findings)
         raise FailNode.raises("boom")
 
 
@@ -313,6 +318,7 @@ def client(env: WorkflowEnvironment) -> Client:
 def _reset_test_nodes() -> None:
     FailNode.attempts = 0
     FailNode.raises = RuntimeError
+    FailNode.findings = None
     CaptureNode.received = {}
     VarWriteNode.attempts = 0
     VarWriteNode.fail_first = False
@@ -475,6 +481,39 @@ async def test_error_path_matrix(
         (item,) = CaptureNode.received[taken]
         assert item.json_["error"]["code"] == "RuntimeError"
         assert item.json_["error"]["message"] == "boom"
+        # No findings reported: the item keeps the shape it always had (C1).
+        assert "findings" not in item.json_
+
+
+@pytest.mark.parametrize("on_error", ["continue", "error_output"])
+async def test_a_rejection_s_findings_ride_on_the_error_item(client: Client, on_error: str) -> None:
+    """C1: the branch that handles a failure gets *what* was wrong, not only
+    that it failed — enough to send a revise request back upstream."""
+    FailNode.raises = _Rejected
+    FailNode.findings = [
+        {"level": "warning", "message": "beat b3 runs long"},
+        {
+            "level": "error",
+            "message": "june leaves the safe area",
+            "path": "items[0].json.beats[10]",
+        },
+    ]
+    ctx, _ = _runtime(_fail_flow(on_error, retry_on_fail=True))
+    run_id = f"run-findings-{on_error}"
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, _run_input(run_id), id=f"wf-{run_id}", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    taken = "after_main" if on_error == "continue" else "after_error"
+    (item,) = CaptureNode.received[taken]
+    assert item.json_["error"] == {"code": "_Rejected", "message": "boom"}
+    # Capped on the way (errors first), the same list the step row stores.
+    assert [f["message"] for f in item.json_["findings"]] == [
+        "june leaves the safe area",
+        "beat b3 runs long",
+    ]
+    assert item.json_["findings"][0]["path"] == "items[0].json.beats[10]"
 
 
 def _find_application_error(err: BaseException) -> ApplicationError | None:

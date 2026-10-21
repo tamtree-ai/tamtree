@@ -353,6 +353,21 @@ rows at the top of the step's **Logs**, and a failed step shows its first
 error under the error message. A finding that doesn't fit this shape is
 dropped, with a line in the step's log saying so; it never fails the step.
 
+To handle a rejection inside the workflow, set the step's *When it fails anyway*
+to **Send it down the error output** (or **Carry on to the next step**). The item
+that goes on carries the error and the same findings:
+
+```json
+{
+  "error": {"code": "StepExecutionError", "message": "Cloud Function: the function reported an error [check-failed]: …"},
+  "findings": [{"level": "error", "message": "june leaves the safe area", "path": "items[0].json.beats[10]"}]
+}
+```
+
+`findings` is left out when the function reported none. A step on that branch
+can read `{{ $json.findings }}`. For example, it can send them back to the step
+that wrote the input, with a request to revise it.
+
 An older Tamtree ignores `findings`. If your function also has to work with
 one, send each finding as a JSON line in `logs` as well. A Tamtree that reads
 `findings` doesn't show those lines twice.

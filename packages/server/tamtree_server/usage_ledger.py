@@ -53,6 +53,8 @@ NS_EVAL = "eval"
 NS_SKILLGEN = "skillgen"
 NS_COMPOSER = "composer"
 NS_CODEGEN = "codegen"
+# Step Workbench 1.6: an ephemeral Test step — editor spend with no run.
+NS_STEP_TEST = "steptest"
 NS_SCHEMA_INFER = "schema-infer"
 
 

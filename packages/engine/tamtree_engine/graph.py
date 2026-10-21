@@ -36,6 +36,7 @@ __all__ = [
     "compute_execution_order",
     "data_edges",
     "partial_run_nodes",
+    "pin_output_doc",
     "scoped_plan",
     "side_effect_mode",
     "upstream_to_run",
@@ -474,6 +475,17 @@ def scoped_plan(
             sources[node_id] = "skipped"
     executes = frozenset(node_id for node_id, source in sources.items() if source == "run")
     return ScopedPlan(executes=executes, sources=sources)
+
+
+def pin_output_doc(
+    node_type: str, items: list[dict[str, object]]
+) -> dict[str, list[dict[str, object]]]:
+    """A pin as a step's output doc. A pin has no port: it lands on `main`,
+    and on `true` too for an If (the happy path a run-from wants). A test
+    case's mock names its port and is written as `{port: items}` instead."""
+    if node_type == "tamtree.if":
+        return {"true": items, "main": items}
+    return {"main": items}
 
 
 SideEffectMode = Literal["live", "dry_run", "blocked"]

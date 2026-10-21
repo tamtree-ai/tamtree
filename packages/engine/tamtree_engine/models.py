@@ -119,6 +119,10 @@ __all__ = [
     "StepMock",
     "StepRecord",
     "StepResult",
+    "StepTestInput",
+    "StepTestOutcome",
+    "StepTestResult",
+    "StepTestRun",
     "SubflowStage",
     "SuspensionInfo",
     "TriggeredRun",
@@ -624,6 +628,59 @@ class NodeStepInput(BaseModel):
     # poll reports a failure, the *workflow* re-dispatches the step, Temporal's
     # counter restarts at 1, and this carries the difference.
     attempt_base: int = 0
+
+
+class StepTestInput(BaseModel):
+    """Step Workbench 1.6 (D11): one ephemeral Test step. `run` is a draft-
+    shaped RunInput whose `run_id` is the test's own id: the definition, the
+    options doc and the known upstream outputs are staged under it by the API,
+    so the step loads exactly as a run's step would. `inputs_ref` (inline
+    inputs, the previous step's attempt) replaces input loading when set."""
+
+    run: RunInput
+    node_id: str
+    inputs_ref: str | None = None
+    item_index: int | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class StepTestResult(BaseModel):
+    """What the step record of a Test step would have said, returned instead
+    of written. `needs_run`: the step suspends, so it needs a real run."""
+
+    node_id: str
+    status: Literal["succeeded", "failed", "needs_run"]
+    output_ref: str | None = None
+    emitted_ports: list[str] = Field(default_factory=list)
+    ports: dict[str, int] = Field(default_factory=dict)
+    items_in: int | None = None
+    logs: list[str] | None = None
+    sent: dict[str, Any] | None = None
+    duration_ms: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: Decimal | None = None
+    cost_source: str | None = None
+    provider: str = ""
+    model: str = ""
+    variables_after: dict[str, Any] | None = None
+    error: str | None = None
+    error_field: str | None = None
+
+
+class StepTestRun(BaseModel):
+    """`StepTestWorkflow` input: the steps to run in order (unknown upstream
+    first, the tested step last) under one test id."""
+
+    run: RunInput
+    steps: list[str]
+    inputs_ref: str | None = None
+    item_index: int | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class StepTestOutcome(BaseModel):
+    results: list[StepTestResult] = Field(default_factory=list)
 
 
 class ResumeStepInput(BaseModel):

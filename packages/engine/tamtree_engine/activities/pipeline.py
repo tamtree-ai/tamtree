@@ -89,6 +89,7 @@ from tamtree_engine.graph import (
     blocked_step_message,
     coerce_variable_updates,
     data_edges,
+    pin_output_doc,
     scoped_plan,
     side_effect_mode,
 )
@@ -137,6 +138,8 @@ from tamtree_engine.models import (
     StageSubflowInput,
     StepRecord,
     StepResult,
+    StepTestInput,
+    StepTestResult,
     SubflowStage,
     SuspensionInfo,
     TraceRetentionInput,
@@ -308,6 +311,26 @@ async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
 _STEP_ATTEMPT: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "tamtree_step_attempt", default=None
 )
+
+
+# Step Workbench 1.6 (D11): set while `test_step` runs a step ephemerally. The
+# step machinery is the pipeline's own — same loading, guard, node execution,
+# failure envelope — but every record it would write lands here instead of on a
+# run row, and nothing is published, because a Test step is not a run.
+_EPHEMERAL_RECORDS: contextvars.ContextVar[list[StepRecord] | None] = contextvars.ContextVar(
+    "tamtree_ephemeral_records", default=None
+)
+
+
+_NEEDS_REAL_RUN = (
+    "This step waits for a callback or a poll, so it can't finish in a Test step."
+    " Run it in a real run instead."
+)
+
+
+class StepNeedsRealRun(NodeConfigurationError):
+    """A step that waits for a callback or a poll cannot finish inside a Test
+    step (D11): the editor starts a real `scope=step` run instead."""
 
 
 def _attempt() -> int:
@@ -1089,6 +1112,10 @@ class PipelineActivities:
         return await self._flows().load(run.workspace_id, run.flow_id, run.flow_version)
 
     async def _record_step(self, record: StepRecord) -> None:
+        captured = _EPHEMERAL_RECORDS.get()
+        if captured is not None:
+            captured.append(record)
+            return
         if self._ctx.runs is not None:
             await self._ctx.runs.record_step(record.model_copy(update={"attempt": _attempt()}))
 
@@ -1213,7 +1240,7 @@ class PipelineActivities:
         the publisher). `workspace_id` is the run's: the persisting sink
         (OB-T1) writes an RLS-scoped row and cannot derive it from the event,
         which carries only `run_id`."""
-        if self._ctx.events is None:
+        if self._ctx.events is None or _EPHEMERAL_RECORDS.get() is not None:
             return
         if isinstance(event, TokenEvent):
             await self._ctx.events.publish_token(event)
@@ -1281,10 +1308,7 @@ class PipelineActivities:
                 item.model_dump(mode="json", by_alias=True)
                 for item in definition.pinned_data[node.id]
             ]
-            if node.type == "tamtree.if":
-                doc = {"true": serialized, "main": serialized}
-            else:
-                doc = {"main": serialized}
+            doc = pin_output_doc(node.type, serialized)
         ref = self._output_key(run, node.id)
         # A pinned If writes one set of items onto two port keys (`true`
         # aliased to `main`); count them once.
@@ -1605,6 +1629,73 @@ class PipelineActivities:
             self._ctx, publish=self._run_publisher(inp.run), run=inp.run, step_id=inp.node_id
         )
         return await self._execute_step(inp, guard=guard)
+
+    @activity.defn
+    @run_error_boundary
+    async def test_step(self, inp: StepTestInput) -> StepTestResult:
+        """Step Workbench 1.6 (D11): run one step for the editor's Test step,
+        through the pipeline's own step machinery, and write nothing a run
+        would: no run row, no step record, no event. What the step record
+        *would* have said comes back in the result, and the API puts its spend
+        on the usage ledger.
+
+        A step that fails is the result the editor shows, not an incident, so
+        it is returned rather than raised; only a fault of ours (the store
+        unreachable) reaches the error boundary. One attempt: a retry would
+        repeat a live send the author confirmed once."""
+        records: list[StepRecord] = []
+        token = _EPHEMERAL_RECORDS.set(records)
+        inputs_override: dict[str, list[Item]] | None = None
+        if inp.inputs_ref is not None:
+            doc = await self._store().get_json(inp.inputs_ref)
+            if isinstance(doc, dict):
+                inputs_override = {
+                    str(port): [Item.model_validate(raw) for raw in raw_items]
+                    for port, raw_items in doc.items()
+                    if isinstance(raw_items, list)
+                }
+        error: str | None = None
+        status: Literal["succeeded", "failed", "needs_run"] = "succeeded"
+        result: StepResult | None = None
+        try:
+            attempt_token = _STEP_ATTEMPT.set(1)
+            try:
+                result = await self._execute_step_phase(
+                    NodeStepInput(run=inp.run, node_id=inp.node_id, variables=inp.variables),
+                    None,
+                    phase="execute",
+                    attempt=1,
+                    inputs_override=inputs_override,
+                    item_index=inp.item_index,
+                )
+            finally:
+                _STEP_ATTEMPT.reset(attempt_token)
+        except ApplicationError as failure:
+            error = str(failure)
+            status = "needs_run" if failure.type == StepNeedsRealRun.__name__ else "failed"
+        finally:
+            _EPHEMERAL_RECORDS.reset(token)
+        final = next((r for r in reversed(records) if r.status != "running"), None)
+        return StepTestResult(
+            node_id=inp.node_id,
+            status=status,
+            output_ref=result.output_ref if result is not None else None,
+            emitted_ports=list(result.emitted_ports) if result is not None else [],
+            ports=(final.ports or {}) if final is not None else {},
+            items_in=final.items_in if final is not None else None,
+            logs=final.logs if final is not None else None,
+            sent=final.sent if final is not None else None,
+            duration_ms=(final.duration_ms or 0) if final is not None else 0,
+            tokens_in=final.tokens_in if final is not None else 0,
+            tokens_out=final.tokens_out if final is not None else 0,
+            cost_usd=final.cost_usd if final is not None else None,
+            cost_source=final.cost_source if final is not None else None,
+            provider=final.provider if final is not None else "",
+            model=final.model if final is not None else "",
+            variables_after=final.variables if final is not None else None,
+            error=error,
+            error_field=(final.error or {}).get("field") if final is not None else None,
+        )
 
     @activity.defn
     @run_error_boundary
@@ -2005,6 +2096,8 @@ class PipelineActivities:
         *,
         phase: Literal["execute", "callback", "poll"],
         attempt: int,
+        inputs_override: dict[str, list[Item]] | None = None,
+        item_index: int | None = None,
     ) -> StepResult:
         definition = await self._definition(inp.run)
         manifests = await self._manifests(inp.run.workspace_id)
@@ -2016,7 +2109,15 @@ class PipelineActivities:
                 f"no node implementation registered for {node.type!r}", non_retryable=True
             )
         await self._ensure_plugin_enabled(inp.run.workspace_id, node.type)
-        inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        inputs = (
+            dict(inputs_override)
+            if inputs_override is not None
+            else await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        )
+        if item_index is not None:
+            # Test step on one item (`item`): the bench's item stepper.
+            main = inputs.get("main", [])
+            inputs["main"] = main[item_index : item_index + 1] if item_index >= 0 else []
         if manifests[node.type].kind == "trigger":
             # Triggered runs (P3.2): the ingress persisted the inbound payload
             # at run creation; inject it as the trigger node's input. A nested
@@ -2171,6 +2272,8 @@ class PipelineActivities:
                     try:
                         outputs = await impl.execute(exec_ctx)
                     except StepSuspended as signal:
+                        if _EPHEMERAL_RECORDS.get() is not None:
+                            raise StepNeedsRealRun(_NEEDS_REAL_RUN) from None
                         # §17.13: not an error — the node handed its work off.
                         # Anything wrong with *how* it suspended raises from
                         # here into the failure envelope below.
@@ -4093,6 +4196,8 @@ class _NodeExecutionContext:
         workflow, not `run-{run_id}` (review R5). A longer ask than the
         deployment allows is capped, not refused: save already refused it, so
         reaching here means the ceiling moved under a published flow."""
+        if _EPHEMERAL_RECORDS.get() is not None:
+            raise StepNeedsRealRun(_NEEDS_REAL_RUN)
         if self._resume_tokens is None:
             raise worker_misconfigured("a resume-token store")
         if max_wait_s <= 0:

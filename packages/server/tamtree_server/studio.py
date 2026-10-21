@@ -53,8 +53,12 @@ from tamtree_engine import (
     RunInput,
     RunOptions,
     ScopedPlan,
+    StepTestOutcome,
+    StepTestRun,
+    StepTestWorkflow,
     WorkspaceObjectStore,
     draft_definition_key,
+    pin_output_doc,
     run_options_key,
     trigger_input_key,
 )
@@ -117,10 +121,17 @@ from tamtree_server.step_contract import (
     observed_items,
     resolve_step_contract,
 )
+from tamtree_server.step_test import (
+    EPHEMERAL_ROLES,
+    StepTestIn,
+    StepTestOut,
+    StepTestStepOut,
+    stage_step_test,
+)
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
-from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usage
+from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, NS_STEP_TEST, record_usage
 from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -2094,6 +2105,218 @@ async def test_run(
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
     return StudioTestRunOut(**_studio_run_out(row).model_dump(), plan=steps)
+
+
+# -- Step Workbench 1.6: ephemeral Test step -----------------------------------
+
+
+_STEP_TEST_TIMEOUT = timedelta(minutes=6)
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-step")
+async def test_step(
+    flow_id: str,
+    node_id: str,
+    body: StepTestIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> StepTestOut:
+    """Test one step of the draft as edited and answer in the request (D11).
+
+    Not a run: no run row, nothing in the runs panel; the bench keeps the
+    attempt. The step runs on the worker through the pipeline's own step
+    machinery (`StepTestWorkflow`), after any upstream step with no known
+    output, under the same side-effect guard a test run has: `dry_run` (the
+    default) builds every side-effecting request and skips the call; `live`
+    sends this step for real. Its spend goes on the usage ledger, and the
+    handler audits `step.test` naming the steps that ran live."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        raw = body.definition if body.definition is not None else flow.draft_definition
+        if not raw:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(raw)
+        if definition.flow_type == "crew":
+            raise ApiError(409, "conflict", "crew flows run through conversations")
+        await _check_skill_attachments(conn, definition, deps.registry)
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    if node is None:
+        raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+
+    if body.mode == "pinned":
+        # Use pinned output: nothing runs, and nothing is spent.
+        pin = definition.pinned_data.get(node_id)
+        if not pin:
+            raise ApiError(422, "validation_error", f"step {node_id!r} has no pinned output")
+        doc = pin_output_doc(node.type, [i.model_dump(mode="json", by_alias=True) for i in pin])
+        return StepTestOut(node_id=node_id, status="succeeded", ports=doc, pinned=True)
+    if node.type in EPHEMERAL_ROLES:
+        return StepTestOut(
+            node_id=node_id,
+            status="needs_run",
+            error="This step waits or starts other runs, so it is tested in a real run.",
+        )
+
+    await validate_definition_for_workspace(
+        definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+    )
+    await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
+    await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: the Run Code cap
+    if body.source is not None and body.source.case_id is not None:
+        raise ApiError(422, "validation_error", "test cases arrive with the flow's suite")
+
+    live = [*body.live, *([node_id] if body.mode == "live" else [])]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            options, plan = await resolve_run_options(
+                conn,
+                deps.object_store,
+                definition,
+                manifests,
+                flow_id=flow_id,
+                workspace_id=ctx.workspace_id,
+                start_node_id=node_id,
+                scope="step",
+                source_run_id=body.source.run_id if body.source is not None else None,
+                live=live,
+                dry_run=True,
+            )
+        except RunPlanError as error:
+            raise ApiError(error.status, error.code, str(error)) from error
+        if body.inputs is not None:
+            # Inline inputs are the step's input: nothing upstream runs.
+            plan = ScopedPlan(
+                executes=frozenset({node_id}),
+                sources={
+                    nid: ("run" if nid == node_id else how if how != "run" else "skipped")
+                    for nid, how in plan.sources.items()
+                },
+            )
+        await _refuse_unpublished_children(
+            conn, definition, start_node_id=node_id, executes=set(plan.executes)
+        )
+    steps_out = plan_steps(
+        definition,
+        manifests,
+        plan,
+        source_run_id=options.source_run_id,
+        guarded=True,
+        live=options.live,
+    )
+    order = [nid for nid in definition.nodes_in_order if nid in plan.executes and nid != node_id]
+    test_id = str(uuid7())
+    inputs_ref = await stage_step_test(
+        deps.object_store,
+        workspace_id=ctx.workspace_id,
+        test_id=test_id,
+        definition=definition,
+        options=options,
+        plan=plan,
+        inputs=body.inputs,
+    )
+    outcome: StepTestOutcome = await deps.temporal.execute_workflow(
+        StepTestWorkflow.run,
+        StepTestRun(
+            run=RunInput(
+                run_id=test_id, flow_id=flow_id, flow_version=0, workspace_id=ctx.workspace_id
+            ),
+            steps=[*order, node_id],
+            inputs_ref=inputs_ref,
+            item_index=body.item,
+            variables={
+                **{spec.name: spec.default for spec in definition.variables},
+                **options.variables,
+            },
+        ),
+        id=f"step-test-{test_id}",
+        task_queue=str(flow.task_queue),
+        execution_timeout=_STEP_TEST_TIMEOUT,
+    )
+
+    # The spend is real even though nothing is a run: one ledger row per step
+    # that called a model, keyed by the test so a redelivery never doubles it.
+    for result in outcome.results:
+        if result.tokens_in or result.tokens_out or result.cost_source is not None:
+            await record_usage(
+                deps.db,
+                workspace_id=ctx.workspace_id,
+                node_id=node_id_for(NS_STEP_TEST, test_id, result.node_id),
+                provider=result.provider,
+                model=result.model,
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                cost_usd=result.cost_usd if result.cost_source == "billed" else None,
+            )
+    ran_live = [
+        step.node_id
+        for step in steps_out
+        if step.mode == "live" and any(r.node_id == step.node_id for r in outcome.results)
+    ]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="step.test",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={"mode": body.mode, "live_steps": ran_live, "test_id": test_id},
+        )
+
+    target = next((r for r in outcome.results if r.node_id == node_id), None)
+    upstream = [
+        StepTestStepOut(
+            node_id=r.node_id,
+            status=r.status,
+            duration_ms=r.duration_ms,
+            error=r.error,
+            dry_run=bool(r.sent and r.sent.get("dry_run")),
+        )
+        for r in outcome.results
+        if r.node_id != node_id
+    ]
+    if target is None:
+        failed = next((r for r in outcome.results if r.status != "succeeded"), None)
+        return StepTestOut(
+            node_id=node_id,
+            status="failed",
+            error=(
+                f"Step {failed.node_id!r}, which runs first, failed: {failed.error}"
+                if failed is not None
+                else "The step did not run."
+            ),
+            upstream=upstream,
+            plan=steps_out,
+        )
+    ports: dict[str, list[dict[str, Any]]] = {}
+    if target.output_ref:
+        stored = await deps.object_store.get_json(target.output_ref)
+        if isinstance(stored, dict):
+            ports = stored
+    return StepTestOut(
+        node_id=node_id,
+        status=target.status,
+        ports=ports,
+        logs=target.logs,
+        sent=target.sent,
+        dry_run=bool(target.sent and target.sent.get("dry_run")),
+        duration_ms=target.duration_ms,
+        tokens_in=target.tokens_in,
+        tokens_out=target.tokens_out,
+        cost_usd=float(target.cost_usd) if target.cost_usd is not None else None,
+        cost_source=target.cost_source,
+        error=target.error,
+        error_field=target.error_field,
+        upstream=upstream,
+        plan=steps_out,
+    )
 
 
 # -- in-editor Run Code (CN3 / T1.4) -------------------------------------------

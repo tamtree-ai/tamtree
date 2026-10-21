@@ -128,6 +128,11 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
         "eval_suite_case.seed_from_run",
         "eval_suite_case",
     ),
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-attempt"): (
+        "eval_suite_case.seed_from_attempt",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/flows/{flow_id}/test-cases"): ("eval_suite_case.create", "eval_suite_case"),
     ("POST", "/api/eval-suites/{suite_id}/run"): ("run.trigger", "eval_suite"),
     ("POST", "/api/flows/{flow_id}/test-run"): ("run.trigger", "flow"),
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): ("flow.rollback", "flow"),

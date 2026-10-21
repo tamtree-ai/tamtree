@@ -1565,9 +1565,7 @@ async def test_test_step_matches_a_real_run_and_leaves_no_run(api: httpx.AsyncCl
     recorded = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()["ports"]
     runs_before = (await api.get("/api/runs", params={"flow_id": flow["id"]})).json()["items"]
 
-    tested = await api.post(
-        f"/api/flows/{flow['id']}/nodes/greet/test-step", json={}, headers=CSRF
-    )
+    tested = await api.post(f"/api/flows/{flow['id']}/nodes/greet/test-step", json={}, headers=CSRF)
     assert tested.status_code == 200, tested.text
     body = tested.json()
     assert body["status"] == "succeeded"

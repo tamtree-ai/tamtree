@@ -174,6 +174,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/end-users/{end_user_id}/merge"): _EDITOR,
     # -- eval suites (P7.3-P7.6) — judge/online config is workspace config ----
     ("GET", "/api/eval-suites"): _VIEWER,
+    # Step Workbench 2.5: a flow's own tests. Anyone who can edit the flow can
+    # edit its test cases (O2).
+    ("GET", "/api/flows/{flow_id}/eval-suites"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/test-cases"): _EDITOR,
     ("POST", "/api/eval-suites"): _EDITOR,
     ("GET", "/api/eval-suites/judge-profile"): _VIEWER,
     ("PUT", "/api/eval-suites/judge-profile"): _ADMIN,
@@ -185,6 +189,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/eval-suites/{suite_id}/cases"): _VIEWER,
     ("POST", "/api/eval-suites/{suite_id}/cases"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): _EDITOR,
+    # Step Workbench 2.6: Save as test case from a bench attempt.
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-attempt"): _EDITOR,
     ("DELETE", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("PATCH", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/run"): _EDITOR,

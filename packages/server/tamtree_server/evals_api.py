@@ -25,13 +25,23 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_evals import parse_assertions
+from tamtree_evals import FixtureMock, FixtureScope, FlowFixture, parse_assertions, stale_steps
+from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.case_seeding import (
+    MockChoice,
+    SeedError,
+    fixture_from_attempt,
+    fixture_from_run,
+    load_run_definition,
+    merge_assertions,
+    suggest_checks,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
-__all__ = ["evals_router"]
+__all__ = ["ensure_flow_suite", "evals_router", "flow_tests_router"]
 
 evals_router = APIRouter(prefix="/api/eval-suites", dependencies=[Depends(require_workspace)])
 
@@ -64,6 +74,8 @@ class EvalSuiteOut(BaseModel):
     # and only if it has cases, since `gate_suites` skips empty suites. The
     # policy detail page reads both to state the real gate status.
     kind: str = "standard"
+    # Step Workbench 2.1: set for a flow's own `flow_tests` suite.
+    flow_id: str | None = None
 
 
 class EvalSuitePage(BaseModel):
@@ -91,6 +103,11 @@ class EvalCaseOut(BaseModel):
     weight: float
     source: str
     source_run_id: str | None
+    # Step Workbench 2.2: a workflow case's `FlowFixture` (NULL for a
+    # conversation case), and the step ids it names that the flow's draft no
+    # longer has — a stale case runs and fails with that reason.
+    fixture: dict[str, Any] | None = None
+    stale: list[str] = Field(default_factory=list)
 
 
 class EvalCasePage(BaseModel):
@@ -102,6 +119,9 @@ class EvalCaseCreate(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     assertions: list[Any] = Field(default_factory=list)
     weight: float = Field(default=1, gt=0)
+    fixture: dict[str, Any] | None = None
+    #: `manual` unless the editor says where the case came from.
+    source: str = "manual"
 
 
 class EvalCaseUpdate(BaseModel):
@@ -109,6 +129,7 @@ class EvalCaseUpdate(BaseModel):
     input: dict[str, Any] | None = None
     assertions: list[Any] | None = None
     weight: float | None = Field(default=None, gt=0)
+    fixture: dict[str, Any] | None = None
 
 
 class SeedFromRun(BaseModel):
@@ -117,6 +138,39 @@ class SeedFromRun(BaseModel):
     # P7.7 per-step seeding: judge against this run step's output instead of
     # the run's final output (steps are keyed by (run_id, node_id)).
     node_id: str | None = None
+    # Step Workbench 2.6: with a `scope`, the case is a workflow case — a
+    # `FlowFixture` built from the run (trigger items, mocks on the port each
+    # step emitted on, `$vars` before the scope) instead of a conversation
+    # input. `mock` picks which steps inside the scope are mocked.
+    scope: dict[str, Any] | None = None
+    mock: MockChoice = "side_effecting"
+    suggest_checks: bool = False
+    #: Update this case instead of creating one ("Update <case>", Q5).
+    case_id: str | None = None
+
+
+class SeedFromAttempt(BaseModel):
+    """2.6 (D11): a case from an ephemeral bench attempt, which has no run."""
+
+    node_id: str
+    name: str = ""
+    #: The attempt's input by port; each becomes a mock of the step feeding it.
+    inputs: dict[str, list[dict[str, Any]]] | None = None
+    #: Or name the upstream mocks directly.
+    mocks: dict[str, dict[str, Any]] | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+    #: The attempt's result, for the suggested checks.
+    output: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    sent: dict[str, Any] | None = None
+    status: str = "succeeded"
+    assertions: list[Any] | None = None
+    suggest_checks: bool = False
+    case_id: str | None = None
+
+
+class SeededCaseOut(EvalCaseOut):
+    #: Proposed checks, not saved: the editor shows them for confirmation.
+    suggested_checks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JudgeProfileOut(BaseModel):
@@ -130,6 +184,11 @@ class OnlineEvalConfig(BaseModel):
 
 class EvalRunCreate(BaseModel):
     flow_id: str
+    # Step Workbench 2.4: run against the flow's current draft (a snapshot,
+    # `flow_version = 0`) rather than its published version, and optionally
+    # only some cases. A gate run stays on the published version.
+    draft: bool = False
+    case_ids: list[str] | None = None
 
 
 class EvalRunOut(BaseModel):
@@ -156,12 +215,16 @@ class EvalRunPage(BaseModel):
 
 
 _SUITE_SELECT = (
-    "SELECT s.id, s.name, s.description, s.judge_profile_name, s.kind,"
+    "SELECT s.id, s.name, s.description, s.judge_profile_name, s.kind, s.flow_id,"
     " COUNT(c.id) AS case_count"
     " FROM eval_suites s LEFT JOIN eval_cases c ON c.suite_id = s.id"
 )
 
-_CASE_COLUMNS = "id, suite_id, name, input, assertions, weight, source, source_run_id"
+_CASE_COLUMNS = "id, suite_id, name, input, assertions, weight, source, source_run_id, fixture"
+
+#: Where a case may say it came from on create (`run` and `guardrail` are
+#: written by their own routes).
+_CREATE_SOURCES = frozenset({"manual", "attempt", "synthetic"})
 
 
 def _as_json(value: Any, default: Any) -> Any:
@@ -178,11 +241,21 @@ def _suite_out(row: Any) -> EvalSuiteOut:
         judge_profile_name=str(row.judge_profile_name) if row.judge_profile_name else None,
         case_count=int(row.case_count),
         kind=str(row.kind),
+        flow_id=str(row.flow_id) if getattr(row, "flow_id", None) else None,
     )
 
 
-def _case_out(row: Any) -> EvalCaseOut:
+def _case_out(row: Any, node_ids: set[str] | None = None) -> EvalCaseOut:
+    fixture = _as_json(getattr(row, "fixture", None), None)
+    stale: list[str] = []
+    if isinstance(fixture, dict) and node_ids is not None:
+        try:
+            stale = stale_steps(FlowFixture.model_validate(fixture), node_ids)
+        except ValidationError:
+            stale = []
     return EvalCaseOut(
+        fixture=fixture if isinstance(fixture, dict) else None,
+        stale=stale,
         id=str(row.id),
         suite_id=str(row.suite_id),
         name=str(row.name or ""),
@@ -213,12 +286,41 @@ async def _fetch_suite(conn: AsyncConnection, suite_id: str) -> EvalSuiteOut:
     return _suite_out(row)
 
 
-async def _require_suite(conn: AsyncConnection, suite_id: str) -> None:
+async def _require_suite(conn: AsyncConnection, suite_id: str) -> Any:
+    """The suite's `kind` and `flow_id`, or 404."""
     row = (
-        await conn.execute(text("SELECT 1 FROM eval_suites WHERE id = :id"), {"id": suite_id})
+        await conn.execute(
+            text("SELECT kind, flow_id FROM eval_suites WHERE id = :id"), {"id": suite_id}
+        )
     ).first()
     if row is None:
         raise ApiError(404, "not_found", f"eval suite {suite_id} not found")
+    return row
+
+
+async def _flow_node_ids(conn: AsyncConnection, flow_id: Any) -> set[str] | None:
+    """The step ids of a flow's draft, for the stale check (2.2)."""
+    if flow_id is None:
+        return None
+    row = (
+        await conn.execute(
+            text("SELECT draft_definition FROM flows WHERE id = :id"), {"id": str(flow_id)}
+        )
+    ).first()
+    draft = _as_json(row.draft_definition, {}) if row is not None else {}
+    nodes = draft.get("nodes") if isinstance(draft, dict) else None
+    return {str(n.get("id")) for n in nodes or [] if isinstance(n, dict)}
+
+
+def _normalize_fixture(raw: dict[str, Any] | None) -> str | None:
+    """Validate a `FlowFixture` and return its jsonb text (422 on rejection)."""
+    if raw is None:
+        return None
+    try:
+        fixture = FlowFixture.model_validate(raw)
+    except ValidationError as exc:
+        raise ApiError(422, "invalid_fixture", str(exc.errors()[0].get("msg", exc))) from exc
+    return fixture.model_dump_json()
 
 
 def _normalize_assertions(raw: Any) -> str:
@@ -472,7 +574,7 @@ async def delete_suite(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respo
 @evals_router.get("/{suite_id}/cases")
 async def list_cases(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalCasePage:
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _require_suite(conn, suite_id)
+        suite = await _require_suite(conn, suite_id)
         rows = (
             await conn.execute(
                 text(
@@ -482,7 +584,8 @@ async def list_cases(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalCas
                 {"suite_id": suite_id},
             )
         ).all()
-    return EvalCasePage(items=[_case_out(row) for row in rows])
+        node_ids = await _flow_node_ids(conn, suite.flow_id)
+    return EvalCasePage(items=[_case_out(row, node_ids) for row in rows])
 
 
 @evals_router.post("/{suite_id}/cases", status_code=201)
@@ -490,16 +593,21 @@ async def create_case(
     suite_id: str, body: EvalCaseCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> EvalCaseOut:
     assertions_json = _normalize_assertions(body.assertions)
+    fixture_json = _normalize_fixture(body.fixture)
+    if body.source not in _CREATE_SOURCES:
+        raise ApiError(422, "invalid_field", f"source must be one of {sorted(_CREATE_SOURCES)}")
     case_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
-        await _require_suite(conn, suite_id)
+        suite = await _require_suite(conn, suite_id)
+        if suite.kind == "flow_tests" and fixture_json is None:
+            raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(
                 text(
-                    "INSERT INTO eval_cases"
-                    " (id, workspace_id, suite_id, name, input, assertions, weight, source)"
+                    "INSERT INTO eval_cases (id, workspace_id, suite_id, name, input,"
+                    " assertions, weight, source, fixture)"
                     " VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
-                    " CAST(:assertions AS jsonb), :weight, 'manual')"
+                    " CAST(:assertions AS jsonb), :weight, :source, CAST(:fixture AS jsonb))"
                     f" RETURNING {_CASE_COLUMNS}"
                 ),
                 {
@@ -510,11 +618,14 @@ async def create_case(
                     "input": json.dumps(body.input),
                     "assertions": assertions_json,
                     "weight": body.weight,
+                    "source": body.source,
+                    "fixture": fixture_json,
                 },
             )
         ).first()
+        node_ids = await _flow_node_ids(conn, suite.flow_id)
     assert row is not None
-    return _case_out(row)
+    return _case_out(row, node_ids)
 
 
 @evals_router.patch("/{suite_id}/cases/{case_id}")
@@ -536,8 +647,14 @@ async def update_case(
     if "weight" in fields:
         sets.append("weight = :weight")
         params["weight"] = body.weight
+    if "fixture" in fields:
+        sets.append("fixture = CAST(:fixture AS jsonb)")
+        params["fixture"] = _normalize_fixture(body.fixture)
     sets.append("updated_at = now()")
     async with _tx(deps, ctx.workspace_id) as conn:
+        suite = await _require_suite(conn, suite_id)
+        if suite.kind == "flow_tests" and "fixture" in fields and body.fixture is None:
+            raise ApiError(422, "fixture_required", "a case in a flow's test suite needs a fixture")
         row = (
             await conn.execute(
                 text(
@@ -550,7 +667,8 @@ async def update_case(
         ).first()
         if row is None:
             raise ApiError(404, "not_found", f"eval case {case_id} not found")
-    return _case_out(row)
+        node_ids = await _flow_node_ids(conn, suite.flow_id)
+    return _case_out(row, node_ids)
 
 
 @evals_router.delete("/{suite_id}/cases/{case_id}", status_code=204, response_class=Response)
@@ -568,13 +686,18 @@ async def delete_case(suite_id: str, case_id: str, ctx: WorkspaceDep, deps: Deps
 @evals_router.post("/{suite_id}/cases/from-run/{run_id}", status_code=201)
 async def seed_case_from_run(
     suite_id: str, run_id: str, body: SeedFromRun, ctx: WorkspaceDep, deps: DepsDep
-) -> EvalCaseOut:
+) -> SeededCaseOut:
     """Seed a case from a real run: its input payload becomes the case input,
     and its rendered answer seeds a default `judge` assertion (unless explicit
     assertions are supplied). With `node_id` (P7.7 trace-to-fix), the
     reference answer comes from that step's recorded output instead — the
     case input stays the run's trigger input, since steps don't record their
-    own inputs."""
+    own inputs.
+
+    With a `scope` (Step Workbench 2.6) it builds a workflow case instead:
+    see `case_seeding`."""
+    if body.scope is not None:
+        return await _seed_workflow_case_from_run(suite_id, run_id, body, ctx, deps)
     case_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _require_suite(conn, suite_id)
@@ -676,7 +799,196 @@ async def seed_case_from_run(
             )
         ).first()
     assert row is not None
-    return _case_out(row)
+    return SeededCaseOut(**_case_out(row).model_dump())
+
+
+async def _write_workflow_case(
+    conn: AsyncConnection,
+    *,
+    workspace_id: str,
+    suite_id: str,
+    case_id: str | None,
+    name: str,
+    fixture: FlowFixture,
+    assertions: list[dict[str, Any]] | None,
+    node_id: str | None,
+    source: str,
+    source_run_id: str | None,
+) -> Any:
+    """Insert a new workflow case, or update an existing one in place: its
+    fixture is replaced and its checks on the scoped step are replaced."""
+    fixture_json = fixture.model_dump_json()
+    if case_id is not None:
+        existing = (
+            await conn.execute(
+                text("SELECT assertions FROM eval_cases WHERE id = :id AND suite_id = :s"),
+                {"id": case_id, "s": suite_id},
+            )
+        ).first()
+        if existing is None:
+            raise ApiError(404, "not_found", f"eval case {case_id} not found")
+        merged = (
+            merge_assertions(_as_json(existing.assertions, []), node_id or "", assertions)
+            if assertions is not None
+            else _as_json(existing.assertions, [])
+        )
+        return (
+            await conn.execute(
+                text(
+                    "UPDATE eval_cases SET fixture = CAST(:fixture AS jsonb),"
+                    " assertions = CAST(:assertions AS jsonb), updated_at = now()"
+                    f" WHERE id = :id RETURNING {_CASE_COLUMNS}"
+                ),
+                {
+                    "id": case_id,
+                    "fixture": fixture_json,
+                    "assertions": _normalize_assertions(merged),
+                },
+            )
+        ).first()
+    return (
+        await conn.execute(
+            text(
+                "INSERT INTO eval_cases (id, workspace_id, suite_id, name, input, assertions,"
+                " weight, source, source_run_id, fixture)"
+                " VALUES (:id, :ws, :suite_id, :name, '{}'::jsonb, CAST(:assertions AS jsonb),"
+                " 1, :source, :source_run_id, CAST(:fixture AS jsonb))"
+                f" RETURNING {_CASE_COLUMNS}"
+            ),
+            {
+                "id": str(uuid7()),
+                "ws": workspace_id,
+                "suite_id": suite_id,
+                "name": name,
+                "assertions": _normalize_assertions(assertions or []),
+                "source": source,
+                "source_run_id": source_run_id,
+                "fixture": fixture_json,
+            },
+        )
+    ).first()
+
+
+async def _seed_workflow_case_from_run(
+    suite_id: str, run_id: str, body: SeedFromRun, ctx: Any, deps: V1Deps
+) -> SeededCaseOut:
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    try:
+        scope = FixtureScope.model_validate(body.scope)
+    except ValidationError as exc:
+        raise ApiError(422, "invalid_fixture", str(exc.errors()[0].get("msg", exc))) from exc
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite = await _require_suite(conn, suite_id)
+        try:
+            _, definition = await load_run_definition(
+                conn, deps.object_store, ctx.workspace_id, run_id
+            )
+            fixture = await fixture_from_run(
+                conn,
+                deps.object_store,
+                workspace_id=ctx.workspace_id,
+                run_id=run_id,
+                definition=definition,
+                manifests=manifests,
+                scope=scope,
+                mock=body.mock,
+            )
+        except SeedError as error:
+            raise ApiError(error.status, error.code, str(error), detail=error.detail) from error
+        suggested: list[dict[str, Any]] = []
+        if body.suggest_checks and scope.node is not None:
+            step = (
+                await conn.execute(
+                    text(
+                        "SELECT status, output_ref, sent FROM run_steps"
+                        " WHERE run_id = :r AND node_id = :n"
+                    ),
+                    {"r": run_id, "n": scope.node},
+                )
+            ).first()
+            if step is not None:
+                ports = (
+                    await deps.object_store.get_json(str(step.output_ref))
+                    if step.output_ref
+                    else None
+                )
+                suggested = suggest_checks(
+                    scope.node,
+                    ports if isinstance(ports, dict) else {},
+                    status=str(step.status),
+                    sent=_as_json(step.sent, None),
+                )
+        row = await _write_workflow_case(
+            conn,
+            workspace_id=ctx.workspace_id,
+            suite_id=suite_id,
+            case_id=body.case_id,
+            name=body.name or f"run {run_id[:8]}" + (f" · {scope.node}" if scope.node else ""),
+            fixture=fixture,
+            assertions=body.assertions,
+            node_id=scope.node,
+            source="run",
+            source_run_id=run_id,
+        )
+        node_ids = await _flow_node_ids(conn, suite.flow_id)
+    assert row is not None
+    return SeededCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
+
+
+@evals_router.post("/{suite_id}/cases/from-attempt", status_code=201)
+async def seed_case_from_attempt(
+    suite_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
+) -> SeededCaseOut:
+    """Save a bench attempt as a test case (2.6, D11): the attempt's input
+    becomes mocks of the steps it came from, so the case tests this step
+    alone. Only into a flow's own suite, whose flow the step belongs to."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite = await _require_suite(conn, suite_id)
+        if suite.kind != "flow_tests" or suite.flow_id is None:
+            raise ApiError(422, "validation_error", "attempts are saved to a flow's own suite")
+        draft = (
+            await conn.execute(
+                text("SELECT draft_definition FROM flows WHERE id = :id"),
+                {"id": str(suite.flow_id)},
+            )
+        ).scalar_one_or_none()
+        definition = FlowDefinition.model_validate(_as_json(draft, {}))
+        try:
+            fixture = fixture_from_attempt(
+                definition,
+                node_id=body.node_id,
+                inputs=body.inputs,
+                mocks=(
+                    {k: FixtureMock.model_validate(v) for k, v in body.mocks.items()}
+                    if body.mocks is not None
+                    else None
+                ),
+                variables=body.variables,
+            )
+        except (SeedError, ValidationError) as error:
+            raise ApiError(422, "invalid_fixture", str(error)) from error
+        suggested = (
+            suggest_checks(body.node_id, body.output, status=body.status, sent=body.sent)
+            if body.suggest_checks
+            else []
+        )
+        row = await _write_workflow_case(
+            conn,
+            workspace_id=ctx.workspace_id,
+            suite_id=suite_id,
+            case_id=body.case_id,
+            name=body.name or f"{body.node_id} attempt",
+            fixture=fixture,
+            assertions=body.assertions,
+            node_id=body.node_id,
+            source="attempt",
+            source_run_id=None,
+        )
+        node_ids = await _flow_node_ids(conn, suite.flow_id)
+    assert row is not None
+    return SeededCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
 
 
 # -- eval runs (P7.4) ---------------------------------------------------------
@@ -715,8 +1027,11 @@ async def trigger_eval_run(
         await _require_suite(conn, suite_id)
         cases = (
             await conn.execute(
-                text("SELECT COUNT(*) AS n FROM eval_cases WHERE suite_id = :id"),
-                {"id": suite_id},
+                text(
+                    "SELECT COUNT(*) AS n FROM eval_cases WHERE suite_id = :id"
+                    " AND (CAST(:ids AS uuid[]) IS NULL OR id = ANY(CAST(:ids AS uuid[])))"
+                ),
+                {"id": suite_id, "ids": body.case_ids},
             )
         ).scalar_one()
         if not int(cases):
@@ -724,7 +1039,7 @@ async def trigger_eval_run(
         flow = (
             await conn.execute(
                 text(
-                    "SELECT f.id, v.version FROM flows f"
+                    "SELECT f.id, f.draft_definition, v.version FROM flows f"
                     " LEFT JOIN flow_versions v ON v.id = f.active_version_id"
                     " WHERE f.id = :id"
                 ),
@@ -733,14 +1048,22 @@ async def trigger_eval_run(
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
-        if flow.version is None:
+        definition_ref: str | None = None
+        if body.draft:
+            if not flow.draft_definition or deps.object_store is None:
+                raise ApiError(409, "conflict", f"flow {body.flow_id} has no draft to run")
+            definition_ref = f"ws/{ctx.workspace_id}/eval-runs/{eval_run_id}/definition.json"
+            await deps.object_store.put_json(definition_ref, _as_json(flow.draft_definition, {}))
+        elif flow.version is None:
             raise ApiError(409, "conflict", f"flow {body.flow_id} has no published version")
         await check_budget(conn, ctx.workspace_id)  # P4.9: eval runs spend real tokens
         row = (
             await conn.execute(
                 text(
-                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version)"
-                    " VALUES (:id, :ws, :suite_id, :flow_id, :version)"
+                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version,"
+                    " definition_ref, case_ids)"
+                    " VALUES (:id, :ws, :suite_id, :flow_id, :version, :definition_ref,"
+                    " CAST(:case_ids AS uuid[]))"
                     f" RETURNING {_EVAL_RUN_COLUMNS}"
                 ),
                 {
@@ -748,7 +1071,9 @@ async def trigger_eval_run(
                     "ws": ctx.workspace_id,
                     "suite_id": suite_id,
                     "flow_id": body.flow_id,
-                    "version": int(flow.version),
+                    "version": 0 if body.draft else int(flow.version),
+                    "definition_ref": definition_ref,
+                    "case_ids": body.case_ids,
                 },
             )
         ).first()
@@ -802,3 +1127,164 @@ async def get_eval_run(
     if isinstance(results, str):
         results = json.loads(results)
     return EvalRunDetail(**base.model_dump(), results=results if isinstance(results, list) else [])
+
+
+# -- Step Workbench 2.5: a flow's own tests ------------------------------------
+
+flow_tests_router = APIRouter(prefix="/api/flows", dependencies=[Depends(require_workspace)])
+
+
+class CaseLastResult(BaseModel):
+    eval_run_id: str
+    passed: bool
+    detail: str | None = None
+    #: The first failing check's detail, for the bench's "first failing check".
+    first_failure: str | None = None
+
+
+class FlowCaseOut(EvalCaseOut):
+    last: CaseLastResult | None = None
+
+
+class FlowSuiteOut(BaseModel):
+    suite: EvalSuiteOut
+    cases: list[FlowCaseOut] = Field(default_factory=list)
+    #: A shared gate suite is run-only in the editor (O5); its payloads can be
+    #: copied into the flow's own suite.
+    run_only: bool = False
+    threshold: float | None = None
+
+
+class FlowSuitesOut(BaseModel):
+    #: The flow's `flow_tests` suite, or null until it saves its first case.
+    own: FlowSuiteOut | None = None
+    gates: list[FlowSuiteOut] = Field(default_factory=list)
+
+
+async def _last_results(conn: AsyncConnection, suite_id: str) -> dict[str, CaseLastResult]:
+    """Each case's verdict in the suite's newest finished eval run that ran it
+    (a run on a subset only speaks for its cases)."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT id, results FROM eval_runs WHERE suite_id = :id AND status = 'succeeded'"
+                " ORDER BY id DESC LIMIT 20"
+            ),
+            {"id": suite_id},
+        )
+    ).all()
+    last: dict[str, CaseLastResult] = {}
+    for row in rows:
+        for outcome in _as_json(row.results, []):
+            if not isinstance(outcome, dict) or outcome.get("case_id") in last:
+                continue
+            failing = next((r for r in outcome.get("results") or [] if not r.get("passed")), None)
+            last[str(outcome.get("case_id"))] = CaseLastResult(
+                eval_run_id=str(row.id),
+                passed=bool(outcome.get("passed")),
+                detail=outcome.get("detail"),
+                first_failure=(failing or {}).get("detail") if failing else outcome.get("detail"),
+            )
+    return last
+
+
+async def _flow_suite(
+    conn: AsyncConnection, suite_id: str, node_ids: set[str] | None, **extra: Any
+) -> FlowSuiteOut:
+    suite = await _fetch_suite(conn, suite_id)
+    rows = (
+        await conn.execute(
+            text(
+                f"SELECT {_CASE_COLUMNS} FROM eval_cases WHERE suite_id = :id ORDER BY created_at"
+            ),
+            {"id": suite_id},
+        )
+    ).all()
+    last = await _last_results(conn, suite_id)
+    cases = [
+        FlowCaseOut(**_case_out(row, node_ids).model_dump(), last=last.get(str(row.id)))
+        for row in rows
+    ]
+    return FlowSuiteOut(suite=suite, cases=cases, **extra)
+
+
+async def _require_flow(conn: AsyncConnection, flow_id: str) -> Any:
+    row = (
+        await conn.execute(text("SELECT id, name FROM flows WHERE id = :id"), {"id": flow_id})
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+    return row
+
+
+@flow_tests_router.get("/{flow_id}/eval-suites")
+async def list_flow_suites(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> FlowSuitesOut:
+    """Everything the editor's Test with menu and case strip read (2.5): the
+    flow's own suite with each case's last result, and the shared suites that
+    gate its publish (run-only here, O5)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _require_flow(conn, flow_id)
+        node_ids = await _flow_node_ids(conn, flow_id)
+        own_id = (
+            await conn.execute(
+                text("SELECT id FROM eval_suites WHERE flow_id = :id AND kind = 'flow_tests'"),
+                {"id": flow_id},
+            )
+        ).scalar_one_or_none()
+        own = await _flow_suite(conn, str(own_id), node_ids) if own_id is not None else None
+        gate_rows = (
+            await conn.execute(
+                text(
+                    "SELECT suite_id, threshold FROM promotion_gates WHERE flow_id = :id"
+                    " ORDER BY created_at"
+                ),
+                {"id": flow_id},
+            )
+        ).all()
+        gates = [
+            await _flow_suite(
+                conn,
+                str(gate.suite_id),
+                None,
+                run_only=str(gate.suite_id) != str(own_id),
+                threshold=float(gate.threshold),
+            )
+            for gate in gate_rows
+        ]
+    return FlowSuitesOut(own=own, gates=gates)
+
+
+async def ensure_flow_suite(conn: AsyncConnection, workspace_id: str, flow_id: str) -> str:
+    """The flow's `flow_tests` suite id, created on first use ("Tests · <flow>")."""
+    flow = await _require_flow(conn, flow_id)
+    await conn.execute(
+        text(
+            "INSERT INTO eval_suites (id, workspace_id, name, description, kind, flow_id)"
+            " VALUES (:id, :ws, :name, '', 'flow_tests', :flow_id)"
+            " ON CONFLICT (flow_id) WHERE kind = 'flow_tests' DO NOTHING"
+        ),
+        {
+            "id": str(uuid7()),
+            "ws": workspace_id,
+            "name": f"Tests · {flow.name}",
+            "flow_id": flow_id,
+        },
+    )
+    suite_id = (
+        await conn.execute(
+            text("SELECT id FROM eval_suites WHERE flow_id = :id AND kind = 'flow_tests'"),
+            {"id": flow_id},
+        )
+    ).scalar_one()
+    return str(suite_id)
+
+
+@flow_tests_router.post("/{flow_id}/test-cases", status_code=201)
+async def create_flow_case(
+    flow_id: str, body: EvalCaseCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> EvalCaseOut:
+    """Save a test case to the flow's own suite, creating the suite the first
+    time (2.5; Save as test case always writes here, Q5)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
+    return await create_case(suite_id, body, ctx, deps)

@@ -10,7 +10,14 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import EvalCaseOutcome, InMemoryObjectStore, tool_calls_key, trigger_input_key
+from tamtree_engine import (
+    EvalCaseOutcome,
+    InMemoryObjectStore,
+    draft_definition_key,
+    run_options_key,
+    tool_calls_key,
+    trigger_input_key,
+)
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_server.evalgateway import PgEvalGateway
@@ -371,3 +378,135 @@ async def test_record_results_scores_weighted_and_marks_terminal(
     assert row.status == "failed"
     assert row.score is None
     assert row.error == "flow gone"
+
+
+# -- Step Workbench 2.2-2.4: workflow cases ------------------------------------
+
+
+async def _seed_fixture_case(
+    admin_engine: AsyncEngine, ws: str, fixture: dict[str, Any], assertions: list[Any]
+) -> str:
+    suite_id, _ = await _seed_suite(admin_engine, ws, cases=[])
+    case_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO eval_cases (id, workspace_id, suite_id, assertions, fixture)"
+                " VALUES (:id, :ws, :suite, CAST(:a AS jsonb), CAST(:f AS jsonb))"
+            ),
+            {
+                "id": case_id,
+                "ws": ws,
+                "suite": suite_id,
+                "a": json.dumps(assertions),
+                "f": json.dumps(fixture),
+            },
+        )
+    return case_id
+
+
+async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapshot(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_flow(admin_engine, ws)
+    case_id = await _seed_fixture_case(
+        admin_engine,
+        ws,
+        {
+            "v": 1,
+            "scope": {"kind": "step", "node": "send"},
+            "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
+            "variables": {"tier": "gold"},
+        },
+        [],
+    )
+    suite_id = await _scalar(
+        admin_engine, "SELECT suite_id FROM eval_cases WHERE id = :id", case_id
+    )
+    store = InMemoryObjectStore()
+    snapshot_key = f"ws/{ws}/eval-runs/x/definition.json"
+    await store.put_json(snapshot_key, {"flow_type": "pipeline", "nodes": []})
+    eval_run_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version,"
+                " definition_ref) VALUES (:id, :ws, :suite, :flow, 0, :ref)"
+            ),
+            {"id": eval_run_id, "ws": ws, "suite": suite_id, "flow": flow_id, "ref": snapshot_key},
+        )
+    gateway = _gateway(engine_role_engine, registry, store)
+    run_id = await gateway.create_case_run(
+        ws, eval_run_id=eval_run_id, case_id=case_id, flow_id=flow_id, flow_version=0
+    )
+    assert run_id is not None
+    assert await store.get_json(run_options_key(ws, run_id)) == {
+        "start_node_id": "send",
+        "scope": "step",
+        "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
+        "variables": {"tier": "gold"},
+        "dry_run": True,
+    }
+    assert await store.get_json(draft_definition_key(ws, run_id)) == {
+        "flow_type": "pipeline",
+        "nodes": [],
+    }
+
+
+async def _scalar(engine: AsyncEngine, sql: str, value: str) -> str:
+    async with engine.begin() as conn:
+        return str((await conn.execute(text(sql), {"id": value})).scalar_one())
+
+
+async def test_step_checks_read_only_the_mentioned_steps_and_a_failed_run_is_evaluated(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_flow(admin_engine, ws)
+    case_id = await _seed_fixture_case(
+        admin_engine,
+        ws,
+        {"v": 1, "scope": {"kind": "step", "node": "charge"}},
+        [
+            {"type": "step_status", "step": "charge", "status": "failed"},
+            {"type": "error_matches", "step": "charge", "pattern": "declined"},
+            {"type": "equals", "step": "send", "source": "sent", "path": "to", "value": "a@b.c"},
+        ],
+    )
+    store = InMemoryObjectStore()
+    run_id = await _seed_terminal_run(admin_engine, store, ws, flow_id, status="failed")
+    async with admin_engine.begin() as conn:
+        for index, (node, status, sent, error) in enumerate(
+            [
+                ("send", "succeeded", {"to": "a@b.c", "dry_run": True}, None),
+                ("charge", "failed", None, {"message": "card declined"}),
+            ]
+        ):
+            await conn.execute(
+                text(
+                    "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
+                    " node_type, status, sent, error)"
+                    " VALUES (:run, :ws, :i, :node, 't', :status, CAST(:sent AS jsonb),"
+                    " CAST(:error AS jsonb))"
+                ),
+                {
+                    "run": run_id,
+                    "ws": ws,
+                    "i": index,
+                    "node": node,
+                    "status": status,
+                    "sent": json.dumps(sent) if sent else None,
+                    "error": json.dumps(error) if error else None,
+                },
+            )
+    gateway = _gateway(engine_role_engine, registry, store)
+    outcome = await gateway.evaluate_case_run(
+        ws,
+        case_id=case_id,
+        run_id=run_id,
+        judge_profile_name=None,
+        run_status="failed",
+        run_error="card declined",
+    )
+    assert outcome.passed, outcome.results

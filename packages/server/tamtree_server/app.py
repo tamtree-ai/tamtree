@@ -114,11 +114,12 @@ try:
     # §20.1: the WS4 eval/feedback surfaces (P7.3/P7.6) parse assertions via
     # `tamtree_evals`; the kernel environment boots without that plugin, so
     # they mount only when present (restores the minimal-kernel-boot claim).
-    from tamtree_server.evals_api import evals_router
+    from tamtree_server.evals_api import evals_router, flow_tests_router
     from tamtree_server.feedback_api import feedback_router, feedback_v1_router
     from tamtree_server.v1_evals import evals_v1_router
 except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
     evals_router = None  # type: ignore[assignment]
+    flow_tests_router = None  # type: ignore[assignment]
     feedback_router = None  # type: ignore[assignment]
     feedback_v1_router = None  # type: ignore[assignment]
     evals_v1_router = None  # type: ignore[assignment]
@@ -584,6 +585,8 @@ def create_app(
         studio_routers.append(tools_router)  # tools + MCP servers (P5.5)
     if evals_router is not None:
         studio_routers.append(evals_router)  # eval suites + cases CRUD (P7.3)
+    if flow_tests_router is not None:
+        studio_routers.append(flow_tests_router)  # a flow's own tests (Step Workbench 2.5)
     if feedback_router is not None:
         studio_routers.append(feedback_router)  # feedback list surface (P7.6)
     if templates_router is not None:

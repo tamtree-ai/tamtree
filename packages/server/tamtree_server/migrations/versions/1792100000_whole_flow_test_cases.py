@@ -12,7 +12,10 @@ record of each case's result.
 `downgrade()` does not bring the deleted cases back: they are gone.
 """
 
+from typing import Any
+
 from alembic import op
+from sqlalchemy import text
 
 revision = "1792100000"
 down_revision = "1791300000"
@@ -20,12 +23,20 @@ branch_labels = None
 depends_on = None
 
 
-def upgrade() -> None:
-    op.execute(
-        "DELETE FROM eval_cases"
-        " WHERE fixture IS NOT NULL"
-        " AND COALESCE(fixture->'scope'->>'kind', 'flow') <> 'flow'"
+def run_migration(conn: Any) -> None:
+    """The upgrade's SQL on a plain connection, so a test can drive it
+    against the head schema (the `test_migration_0015` pattern)."""
+    conn.execute(
+        text(
+            "DELETE FROM eval_cases"
+            " WHERE fixture IS NOT NULL"
+            " AND COALESCE(fixture->'scope'->>'kind', 'flow') <> 'flow'"
+        )
     )
+
+
+def upgrade() -> None:
+    run_migration(op.get_bind())
 
 
 def downgrade() -> None:

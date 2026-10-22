@@ -29,5 +29,6 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0008](0008-credential-setup-steps.md) | A credential type declares its setup as steps; computed guidance comes from a setup provider | Accepted | 2026-10-10 |
 | [0009](0009-oauth-vendor-params.md) | An OAuth credential type may rename the client id, and token refresh is serialized per credential | Accepted | 2026-10-12 |
 | [0010](0010-workbench-drawer.md) | The workbench drawer replaces the compact step panel | Accepted | 2026-10-23 |
-| [0011](0011-ephemeral-step-tests.md) | Test step is ephemeral; Continue from here is a run | Accepted | 2026-10-23 |
+| [0011](0011-ephemeral-step-tests.md) | Test step is ephemeral; Continue from here is a run | Accepted (partly superseded by 0013) | 2026-10-23 |
 | [0012](0012-pin-output.md) | "Pin output" is the one control for reusing an output, stored as case data | Accepted | 2026-10-23 |
+| [0013](0013-whole-flow-test-cases.md) | A test case tests the whole flow, and is a file a person can write | Proposed | — |

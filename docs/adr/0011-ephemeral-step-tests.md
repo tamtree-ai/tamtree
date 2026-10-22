@@ -1,6 +1,6 @@
 # ADR 0011 — Test step is ephemeral; Continue from here is a run
 
-**Status** Accepted · **Decided** 2026-10-21 · **Accepted** 2026-10-23 (merged to `main` as `702149e4`)
+**Status** Accepted · **Decided** 2026-10-21 · **Accepted** 2026-10-23 (merged to `main` as `702149e4`) · **Partly superseded by** [ADR 0013](0013-whole-flow-test-cases.md): a test case is no longer saved from an attempt
 
 *Planned in the `2026-10-21-step-workbench` planning subproject. Citations in Context describe the code
 this changed and are pinned to `b464b1c6`. The code that implements the decision is pinned to the merge,

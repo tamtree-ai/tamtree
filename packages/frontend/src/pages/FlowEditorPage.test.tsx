@@ -564,7 +564,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
    wired to `progress.runId`. */
 /* Run view modes: a past run is viewed read-only on the definition that ran;
    editing the draft with its data is a mode of its own, said in the URL. */
-describe('FlowEditorPage run view modes (V1–V4)', () => {
+describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   function LocationProbe() {
     return <span data-testid="search">{useLocation().search}</span>;
   }
@@ -610,23 +610,39 @@ describe('FlowEditorPage run view modes (V1–V4)', () => {
     expect(screen.queryByTestId('editing-with-run')).toBeNull();
   });
 
-  it('goes from viewing to editing with the run’s data, and back', async () => {
+  it('goes from viewing to the draft with the run’s data, and back', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1');
     await screen.findByText('Read-only');
 
     openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit flow with this data' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
     expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
-    expect(screen.getByTestId('editing-with-run')).toHaveTextContent(
-      `Draft · using data from run #${shortRunId('run-1')}`,
-    );
     expect(screen.queryByText('Read-only')).toBeNull();
+    // W2: the run is named once, as the data — no separate "using data from" label.
+    expect(screen.queryByText(/using data from run/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to run' }));
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View this run as it ran' }));
     await waitFor(() => expect(search()).toBe('?run=run-1'));
     expect(await screen.findByText('Read-only')).toBeInTheDocument();
+  });
+
+  it('offers Save as test case in Save’s place while viewing a finished run (W1)', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as test case' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Save this run as a test case' }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no Save as test case for a run still going', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-live-1');
+    await screen.findByText('Read-only');
+    expect(screen.queryByRole('button', { name: 'Save as test case' })).toBeNull();
   });
 
   it('opens straight into editing when the link says so', async () => {

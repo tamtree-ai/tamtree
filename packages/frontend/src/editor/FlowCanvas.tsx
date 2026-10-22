@@ -6366,7 +6366,8 @@ function FlowCanvasInner({
             )}
             {/* flow-test-management R5: a test case is saved from a whole
                 run — its input, and its final output as suggested checks. */}
-            {flowId && runTree.context.runFinished && (
+            {/* W1: not while viewing — the header carries it in Save's slot. */}
+            {flowId && runTree.context.runFinished && !readOnly && (
               <SaveRunAsCase flowId={flowId} runId={pinnedRunId} />
             )}
             {onTestRun && !runPending ? (

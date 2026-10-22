@@ -114,7 +114,8 @@ async function runFlow(page: Page, flowId: string, input: object): Promise<strin
 /** Open the run in the editor and save it as a test case, keeping its checks. */
 async function saveRunAsCase(page: Page, flowId: string, runId: string, name: string, shotName: string) {
   await page.goto(`/flows/${flowId}/edit?run=${runId}`);
-  await page.getByTestId('save-run-as-case').click();
+  // Viewing the run: Save as test case sits in Save's slot (run view modes, W1).
+  await page.getByRole('button', { name: 'Save as test case' }).click();
   await page.getByLabel('Test case name').fill(name);
   await page.getByRole('button', { name: 'Save test case' }).click();
   await keepChecks(page, shotName);
@@ -188,9 +189,9 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
   await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'Edit flow with this data' }).click();
+  await page.getByRole('menuitem', { name: 'Edit the draft with this data' }).click();
   await expect(page).toHaveURL(/[?&]mode=edit/);
-  await expect(page.getByTestId('editing-with-run')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
   await openStep(page, 'label');
   await expect(page.getByTestId('output-status')).toContainText('Failed');
   await shot(page, 'b7-1-failed');

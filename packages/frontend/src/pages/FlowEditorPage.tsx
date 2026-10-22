@@ -83,7 +83,7 @@ import {
   flowSuitesKey,
   pinsToDefaultCase,
 } from '../lib/evals';
-import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
+import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -1117,6 +1117,16 @@ export function FlowEditorPage() {
   const runCluster = (
     <>
       {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
+      {/* V4: editing with a run's data says so, and offers the way back to the
+          run as it ran. The canvas is the draft; the run supplies the data. */}
+      {editorRun.mode === 'edit' && editorRun.runId && (
+        <span className="flex shrink-0 items-center gap-1 text-sm text-ink-3" data-testid="editing-with-run">
+          {`Draft · using data from run #${shortRunId(editorRun.runId)}`}
+          <Button variant="ghost" size="sm" onClick={() => editorRun.setMode('view')}>
+            Back to run
+          </Button>
+        </span>
+      )}
       {/* Not while viewing a run: there is nothing to test on a run that already
           happened, and "Test with Run #x" beside it is what made a past run
           read as editable (V2). */}
@@ -1130,6 +1140,18 @@ export function FlowEditorPage() {
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
           readOnlyVersion={viewing ? viewedVersionLabel : undefined}
+          onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+          /* Both modes: the drawer's own button needs the drawer open, and a
+             finished run is worth keeping as a case whichever way it is shown. */
+          saveAsCaseFlowId={flowQuery.data?.flow_type !== 'crew' && editorRun.runId ? id : undefined}
+          /* V3: the draft, on this run's data — `?run=` is the Test with
+             selection, which the run mutation reads. It pins the new run in
+             edit mode, since it is a run of the draft. */
+          onRerun={
+            viewing && affordance.kind === 'test_run' && !run.isPending && !running
+              ? () => run.mutate(undefined)
+              : undefined
+          }
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
         />
       )}

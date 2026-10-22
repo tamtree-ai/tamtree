@@ -34,9 +34,41 @@ export function stubNote(saved: SeededCase): string | null {
   return `Every step that leads to ${output} is stubbed in this case, so nothing is under test. Unstub a step on the test case before adding checks.`;
 }
 
+/** The drawer header's entry point: a button and its dialog. */
 export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string }) {
-  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex items-center gap-1 rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+        data-testid="save-run-as-case"
+      >
+        <FlaskConical className="h-3.5 w-3.5" aria-hidden />
+        Save as test case
+      </button>
+      <SaveRunAsCaseDialog flowId={flowId} runId={runId} open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/**
+ * The dialog on its own, for an entry point that cannot hold it — the run
+ * chip's ▾ menu (run view modes, V3), whose items unmount when it closes.
+ */
+export function SaveRunAsCaseDialog({
+  flowId,
+  runId,
+  open,
+  onClose,
+}: {
+  flowId: string;
+  runId: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [saved, setSaved] = useState<SeededCase | null>(null);
   const [keep, setKeep] = useState<boolean[]>([]);
@@ -75,97 +107,86 @@ export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string
   });
 
   const close = () => {
-    setOpen(false);
+    onClose();
     setSaved(null);
     setName('');
     setError(null);
   };
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex items-center gap-1 rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
-        data-testid="save-run-as-case"
-      >
-        <FlaskConical className="h-3.5 w-3.5" aria-hidden />
-        Save as test case
-      </button>
-      <Modal
-        isOpen={open}
-        onClose={close}
-        title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
-        description={
-          saved
-            ? 'What the run produced, as checks. Keep the ones that must stay true; they are not saved until you confirm.'
-            : 'The case reruns the whole workflow with this run’s input. Its configuration and stubs can be set on the test case afterwards.'
-        }
-        footer={
-          saved ? (
-            <div className="flex items-center justify-end gap-2">
-              <Link
-                to={`/evals/${saved.suite_id}`}
-                className="mr-auto text-sm font-medium text-ink-2 hover:underline"
-              >
-                Open the workflow’s tests
-              </Link>
-              <Button variant="ghost" onClick={close}>
-                Keep no checks
-              </Button>
-              <Button onClick={() => keepChecks.mutate()} disabled={keepChecks.isPending}>
-                Keep checked
-              </Button>
-            </div>
-          ) : (
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={close}>
-                Cancel
-              </Button>
-              <Button onClick={() => save.mutate()} disabled={save.isPending}>
-                Save test case
-              </Button>
-            </div>
-          )
-        }
-      >
-        {saved && stubNote(saved) && (
-          <p className="mb-2 rounded bg-warn-soft px-3 py-2 text-sm text-warn-ink" data-testid="stubbed-output-note">
-            {stubNote(saved)}
-          </p>
-        )}
-        {saved ? (
-          saved.suggested_checks.length === 0 ? (
-            <p className="text-sm text-ink-3">
-              The run’s output has no fields to check. Add checks on the test case.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-1 text-sm" data-testid="suggested-checks">
-              {saved.suggested_checks.map((check, index) => (
-                <li key={index}>
-                  <Checkbox
-                    checked={keep[index] ?? false}
-                    onChange={(event) =>
-                      setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
-                    }
-                    label={<span>{assertionClause(check as EvalAssertion)}</span>}
-                  />
-                </li>
-              ))}
-            </ul>
-          )
-        ) : (
-          <div className="flex flex-col gap-2">
-            <Input
-              aria-label="Test case name"
-              placeholder={`Run #${shortRunId(runId)}`}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-            {error && <p className="text-sm text-danger-ink">{error}</p>}
+    <Modal
+      isOpen={open}
+      onClose={close}
+      title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
+      description={
+        saved
+          ? 'What the run produced, as checks. Keep the ones that must stay true; they are not saved until you confirm.'
+          : 'The case reruns the whole workflow with this run’s input. Its configuration and stubs can be set on the test case afterwards.'
+      }
+      footer={
+        saved ? (
+          <div className="flex items-center justify-end gap-2">
+            <Link
+              to={`/evals/${saved.suite_id}`}
+              className="mr-auto text-sm font-medium text-ink-2 hover:underline"
+            >
+              Open the workflow’s tests
+            </Link>
+            <Button variant="ghost" onClick={close}>
+              Keep no checks
+            </Button>
+            <Button onClick={() => keepChecks.mutate()} disabled={keepChecks.isPending}>
+              Keep checked
+            </Button>
           </div>
-        )}
-      </Modal>
-    </>
+        ) : (
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+            <Button onClick={() => save.mutate()} disabled={save.isPending}>
+              Save test case
+            </Button>
+          </div>
+        )
+      }
+    >
+      {saved && stubNote(saved) && (
+        <p className="mb-2 rounded bg-warn-soft px-3 py-2 text-sm text-warn-ink" data-testid="stubbed-output-note">
+          {stubNote(saved)}
+        </p>
+      )}
+      {saved ? (
+        saved.suggested_checks.length === 0 ? (
+          <p className="text-sm text-ink-3">
+            The run’s output has no fields to check. Add checks on the test case.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1 text-sm" data-testid="suggested-checks">
+            {saved.suggested_checks.map((check, index) => (
+              <li key={index}>
+                <Checkbox
+                  checked={keep[index] ?? false}
+                  onChange={(event) =>
+                    setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
+                  }
+                  label={<span>{assertionClause(check as EvalAssertion)}</span>}
+                />
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Input
+            aria-label="Test case name"
+            placeholder={`Run #${shortRunId(runId)}`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {error && <p className="text-sm text-danger-ink">{error}</p>}
+        </div>
+      )}
+    </Modal>
   );
 }

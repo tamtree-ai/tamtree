@@ -272,39 +272,28 @@ describe('RunChip naming a pinned run', () => {
       expect(screen.getByRole('status')).not.toHaveTextContent('Read-only');
     });
 
-    it('offers editing with the data, a test case and a re-run of the draft', () => {
+    it('offers editing the draft with the data, and a re-run of the draft', () => {
       const onEditWithData = vi.fn();
       const onRerun = vi.fn();
       mountWithQueries(
-        <RunChip
-          run={record()}
-          readOnlyVersion="v7"
-          onEditWithData={onEditWithData}
-          saveAsCaseFlowId="flow-1"
-          onRerun={onRerun}
-        />,
+        <RunChip run={record()} readOnlyVersion="v7" onEditWithData={onEditWithData} onRerun={onRerun} />,
       );
       openDetails();
-      expect(screen.getByRole('menuitem', { name: 'Save as test case' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit flow with this data' }));
+      // W1: saving as a test case is the header's while viewing, not the chip's.
+      expect(screen.queryByRole('menuitem', { name: 'Save as test case' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit the draft with this data' }));
       expect(onEditWithData).toHaveBeenCalled();
       openDetails();
       fireEvent.click(screen.getByRole('menuitem', { name: 'Re-run on the draft' }));
       expect(onRerun).toHaveBeenCalled();
     });
 
-    it('saves a test case only from a finished run, and opens the dialog outside the menu', () => {
-      const { unmount } = mountWithQueries(
-        <RunChip run={record({ status: 'awaiting_human' })} saveAsCaseFlowId="flow-1" />,
-      );
+    it('offers the way back to the run as it ran, from the draft with its data (W2)', () => {
+      const onViewAsRan = vi.fn();
+      mountWithQueries(<RunChip run={record()} onViewAsRan={onViewAsRan} />);
       openDetails();
-      expect(screen.queryByRole('menuitem', { name: 'Save as test case' })).not.toBeInTheDocument();
-      unmount();
-
-      mountWithQueries(<RunChip run={record()} saveAsCaseFlowId="flow-1" />);
-      openDetails();
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Save as test case' }));
-      expect(screen.getByRole('dialog', { name: 'Save this run as a test case' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'View this run as it ran' }));
+      expect(onViewAsRan).toHaveBeenCalled();
     });
   });
 });

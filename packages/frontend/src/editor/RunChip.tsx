@@ -21,7 +21,7 @@
  * nothing extra to hide.
  */
 
-import { ChevronDown, ExternalLink, FlaskConical, Pencil, RotateCw, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -33,8 +33,7 @@ import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
 import { runSummary } from './run-progress';
 import type { RunProgress } from './run';
-import { SaveRunAsCaseDialog } from './SaveRunAsCase';
-import { isRunInFlight, shortRunId } from './use-editor-run';
+import { shortRunId } from './use-editor-run';
 
 /* The tones, the glyphs and the words all come from `components/runs/run-status`
    now. This file kept three tables of its own — `CHIP`, `HEADLINE_INK` and an
@@ -68,9 +67,8 @@ export interface RunChipProps {
   readOnlyVersion?: string;
   /** V3: viewing → editing the draft with this run's data. */
   onEditWithData?: () => void;
-  /** V3: the flow a finished run can be saved to as a test case. The chip
-   *  offers it without the drawer, which may be collapsed. */
-  saveAsCaseFlowId?: string;
+  /** W2: drawing the draft with this run's data → back to the run as it ran. */
+  onViewAsRan?: () => void;
   /** V3: start a run of the *draft* on this run's data. There is no running a
    *  past definition again; the label says which one runs. */
   onRerun?: () => void;
@@ -115,11 +113,10 @@ export function RunChip({
   triggerError,
   readOnlyVersion,
   onEditWithData,
-  saveAsCaseFlowId,
+  onViewAsRan,
   onRerun,
 }: RunChipProps) {
   const navigate = useNavigate();
-  const [savingCase, setSavingCase] = useState(false);
   const running = progress?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
 
@@ -194,9 +191,7 @@ export function RunChip({
   }
 
   const detailsTo = runId ? `/runs/${runId}` : null;
-  // A test case is saved from what a run produced, so only from a finished one.
-  const canSaveCase = Boolean(saveAsCaseFlowId && runId && run && !isRunInFlight(status));
-  const hasActions = Boolean(onEditWithData || canSaveCase || onRerun);
+  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun);
 
   return (
     <div className="flex shrink-0 items-center">
@@ -271,21 +266,18 @@ export function RunChip({
               <p className="mt-1.5 text-sm leading-snug text-danger-ink">{error}</p>
             )}
           </div>
-          {/* V3: what can be done with a run being viewed. It is immutable, so
-              each of these leaves it as it is: edit the draft with its data,
-              keep it as a test case, or run the draft on it again. */}
+          {/* V3/W2: moving between the run as it ran and the one draft. A run is
+              immutable, so each leaves it as it is. Save as test case is the
+              header's while viewing (W1) and the drawer's otherwise. */}
           {hasActions && <MenuSeparator />}
           {onEditWithData && (
             <MenuItem icon={<Pencil className="h-4 w-4" aria-hidden />} onSelect={onEditWithData}>
-              Edit flow with this data
+              Edit the draft with this data
             </MenuItem>
           )}
-          {canSaveCase && (
-            <MenuItem
-              icon={<FlaskConical className="h-4 w-4" aria-hidden />}
-              onSelect={() => setSavingCase(true)}
-            >
-              Save as test case
+          {onViewAsRan && (
+            <MenuItem icon={<Eye className="h-4 w-4" aria-hidden />} onSelect={onViewAsRan}>
+              View this run as it ran
             </MenuItem>
           )}
           {onRerun && (
@@ -312,15 +304,6 @@ export function RunChip({
           )}
         </MenuContent>
       </Menu>
-      {/* Outside the menu: its items unmount the moment it closes. */}
-      {canSaveCase && (
-        <SaveRunAsCaseDialog
-          flowId={saveAsCaseFlowId as string}
-          runId={runId as string}
-          open={savingCase}
-          onClose={() => setSavingCase(false)}
-        />
-      )}
     </div>
   );
 }

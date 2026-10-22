@@ -13,6 +13,7 @@ import {
   CircleHelp,
   Download,
   FileCode2,
+  FlaskConical,
   History,
   LayoutDashboard,
   Maximize2,
@@ -71,6 +72,7 @@ import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
+import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
@@ -83,7 +85,7 @@ import {
   flowSuitesKey,
   pinsToDefaultCase,
 } from '../lib/evals';
-import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
+import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -491,6 +493,7 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  const [savingRunAsCase, setSavingRunAsCase] = useState(false);
   const viewedDefinition = useQuery({
     queryKey: ['run-definition', editorRun.runId],
     queryFn: () => getRunDefinition(editorRun.runId as string),
@@ -1091,6 +1094,14 @@ export function FlowEditorPage() {
       (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
     )?.params.input_schema as Record<string, unknown> | undefined) ?? null;
 
+  /* W1: a test case is saved from what a run produced, so from a finished
+     run only — and not for a crew, which has no whole-flow test cases. */
+  const canSaveViewedRunAsCase =
+    viewing &&
+    flow!.flow_type !== 'crew' &&
+    Boolean(pinnedRun.data) &&
+    !isRunInFlight(pinnedRun.data?.status);
+
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
   const viewedVersionLabel = viewedDefinition.data
@@ -1117,16 +1128,6 @@ export function FlowEditorPage() {
   const runCluster = (
     <>
       {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
-      {/* V4: editing with a run's data says so, and offers the way back to the
-          run as it ran. The canvas is the draft; the run supplies the data. */}
-      {editorRun.mode === 'edit' && editorRun.runId && (
-        <span className="flex shrink-0 items-center gap-1 text-sm text-ink-3" data-testid="editing-with-run">
-          {`Draft · using data from run #${shortRunId(editorRun.runId)}`}
-          <Button variant="ghost" size="sm" onClick={() => editorRun.setMode('view')}>
-            Back to run
-          </Button>
-        </span>
-      )}
       {/* Not while viewing a run: there is nothing to test on a run that already
           happened, and "Test with Run #x" beside it is what made a past run
           read as editable (V2). */}
@@ -1141,9 +1142,9 @@ export function FlowEditorPage() {
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
           readOnlyVersion={viewing ? viewedVersionLabel : undefined}
           onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
-          /* Both modes: the drawer's own button needs the drawer open, and a
-             finished run is worth keeping as a case whichever way it is shown. */
-          saveAsCaseFlowId={flowQuery.data?.flow_type !== 'crew' && editorRun.runId ? id : undefined}
+          /* W2: the draft with this run's data names the run once — in Test
+             with, as its data — and the way back to the run lives here. */
+          onViewAsRan={editorRun.mode === 'edit' ? () => editorRun.setMode('view') : undefined}
           /* V3: the draft, on this run's data — `?run=` is the Test with
              selection, which the run mutation reads. It pins the new run in
              edit mode, since it is a run of the draft. */
@@ -1183,6 +1184,26 @@ export function FlowEditorPage() {
             what it does". Kept as an explicit flush even with autosave on — the
             moment before Publish or Run, and the code-managed flow's only path
             in, since that flow never autosaves (see SaveStatus). */}
+        {/* W1: viewing a finished run, this slot keeps the one thing a run can
+            be saved as. A run is immutable and has no draft to save. */}
+        {viewing && canSaveViewedRunAsCase && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setSavingRunAsCase(true)}
+            icon={<FlaskConical className="h-4 w-4" aria-hidden />}
+          >
+            Save as test case
+          </Button>
+        )}
+        {canSaveViewedRunAsCase && (
+          <SaveRunAsCaseDialog
+            flowId={id}
+            runId={editorRun.runId as string}
+            open={savingRunAsCase}
+            onClose={() => setSavingRunAsCase(false)}
+          />
+        )}
         {/* V2: hidden while viewing a run. It would save the draft, which is
             not what is on screen, beside a run that cannot be saved at all. */}
         {!viewing && (

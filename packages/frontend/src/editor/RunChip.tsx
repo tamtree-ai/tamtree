@@ -60,6 +60,11 @@ export interface RunChipProps {
   onClear?: () => void;
   /** POST …/test-run itself failed, so there is no run to summarise. */
   triggerError?: string | null;
+  /** Run view modes (V2): the run is being *viewed*, on the definition that
+   *  ran — named here (`v7`, `draft`; empty while it loads). The chip then
+   *  reads `#ccbc70 · v7 · Done · … · Read-only`, so nothing on the bar
+   *  suggests the run can be edited or saved. */
+  readOnlyVersion?: string;
 }
 
 /**
@@ -93,7 +98,7 @@ function ChipProgress({ fraction, className }: { fraction: number; className?: s
   );
 }
 
-export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunChipProps) {
+export function RunChip({ progress, run, isLatest, onClear, triggerError, readOnlyVersion }: RunChipProps) {
   const navigate = useNavigate();
   const running = progress?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
@@ -181,6 +186,7 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
       >
         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
         {label && <span className="shrink-0">{`${label} · `}</span>}
+        {readOnlyVersion && <span className="shrink-0">{`${readOnlyVersion} · `}</span>}
         {/* Truncated rather than allowed to grow: `runSummary` names the step a
             run failed at, and a step can be named anything at all. */}
         <span className="truncate">{headline}</span>
@@ -193,6 +199,11 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
         {isLatest && (
           <span className="shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
             Latest
+          </span>
+        )}
+        {readOnlyVersion !== undefined && (
+          <span className="shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
+            Read-only
           </span>
         )}
       </span>

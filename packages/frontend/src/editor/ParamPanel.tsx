@@ -1671,6 +1671,8 @@ export interface ParamPanelProps {
    *  control would miss the CodeMirror expression surfaces, which are not form
    *  fields, and the pill inputs, which are contentEditable. */
   readOnly?: boolean;
+  /** Why `readOnly`, in a line above the fields. The Composer's by default. */
+  readOnlyNote?: string;
   /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
    *  drawer header owns running (Test step, Continue from here) and the Output
    *  pane owns Pin output, so the panel's own copies are not drawn. */
@@ -1723,6 +1725,7 @@ export function ParamPanel({
   overlayHost,
   onInsertDockOpenChange,
   readOnly,
+  readOnlyNote = 'The Composer is editing this flow — your changes are paused.',
   inWorkbench = false,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -2526,7 +2529,7 @@ export function ParamPanel({
 
       {readOnly && (
         <p className="border-b border-line bg-surface-2 px-4 py-2 text-sm text-ink-3">
-          The Composer is editing this flow — your changes are paused.
+          {readOnlyNote}
         </p>
       )}
 

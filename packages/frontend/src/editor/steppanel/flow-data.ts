@@ -151,12 +151,26 @@ export function useCaseName(flowId: string | undefined, selection: TestWithSelec
     .find((candidate) => candidate.id === selection.caseId)?.name;
 }
 
-/** The trigger payload the Test with case supplies, handed down by the
- *  workbench to the trigger's own card (`DataStrip`), which otherwise only
- *  knows the draft's pin. Absent outside the drawer. */
-export const CaseTriggerContext = createContext<
-  { name: string; items: Array<{ json: Record<string, unknown> }> } | undefined
->(undefined);
+/** The drawer's flow data, for the step's own surfaces inside it (the Code
+ *  catalogue), which otherwise know only the draft's pins. Since O14 a
+ *  trigger's test data lives in a test case, never in a pin. Absent outside
+ *  the drawer. */
+export const FlowDataContext = createContext<Record<string, StepData> | undefined>(undefined);
+
+/** Pins overlaid with the flow data's `main` items: what a step's upstream
+ *  handed on, for a reader that takes pins. */
+export function pinsWithFlowData(
+  pinnedData: PinnedData | undefined,
+  flowData: Record<string, StepData> | undefined,
+): PinnedData | undefined {
+  if (!flowData) return pinnedData;
+  const overlay = Object.fromEntries(
+    Object.entries(flowData)
+      .filter(([, data]) => (data.ports['main']?.length ?? 0) > 0)
+      .map(([id, data]) => [id, data.ports['main']]),
+  ) as PinnedData;
+  return { ...(pinnedData ?? {}), ...overlay };
+}
 
 export const ORIGIN_LABEL: Record<DataOrigin, string> = {
   test: 'last test',

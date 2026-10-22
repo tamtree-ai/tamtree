@@ -92,9 +92,9 @@ describe('DataStrip', () => {
 
     expect(screen.getByText('topic')).toBeInTheDocument();
     expect(screen.getByText('erosion')).toBeInTheDocument();
-    expect(screen.getByText('Entered by hand')).toBeInTheDocument();
-    // The lifetime sentence: saved with the draft, never used in production.
-    expect(screen.getByText(/saved with this draft/i)).toBeInTheDocument();
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+    // The lifetime sentence: where it is kept, never used in production.
+    expect(screen.getByText(/saved as the Default test case/i)).toBeInTheDocument();
   });
 
   it('clears the fixture', async () => {
@@ -243,21 +243,45 @@ describe('the source chip and the sources menu', () => {
       pointerType: 'mouse',
     });
 
-  it('names the run a fixture was taken from', () => {
+  /* O14: the test data is the Test with selection's, and the chip says which. */
+  it('names the run the data was recorded by, and that a change saves a new case', () => {
     render(
       <DataStrip
         items={[{ json: { n: 1 } }]}
-        source={{ kind: 'previous_run', run_id: 'run-01a00f', at: new Date().toISOString() }}
+        origin={{ kind: 'run', runId: 'run-01a00f', savesNewCase: true }}
         onChange={vi.fn()}
       />,
     );
 
-    expect(screen.getByText(/From run #01a00f/)).toBeInTheDocument();
+    expect(screen.getByText('Run #01a00f')).toBeInTheDocument();
+    expand();
+    expect(screen.getByText(/a change saves a new test case/i)).toBeInTheDocument();
+    // A run's data can't be cleared: it was never ours to clear.
+    expect(screen.queryByRole('button', { name: /^Clear$/ })).toBeNull();
   });
 
-  it('reads a fixture with no recorded source as hand entry', () => {
-    render(<DataStrip items={[{ json: { n: 1 } }]} onChange={vi.fn()} />);
-    expect(screen.getByText('Entered by hand')).toBeInTheDocument();
+  it('names the test case the data is kept in', () => {
+    render(
+      <DataStrip
+        items={[{ json: { n: 1 } }]}
+        origin={{ kind: 'case', caseName: 'Ada, inbound' }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Test case “Ada, inbound”')).toBeInTheDocument();
+    expand();
+    expect(screen.getByText(/saved in “Ada, inbound”/)).toBeInTheDocument();
+  });
+
+  it('names the Default case when nothing is selected in Test with', () => {
+    render(
+      <DataStrip
+        items={[{ json: { n: 1 } }]}
+        origin={{ kind: 'case', caseName: 'Default', isDefault: true }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Default test case')).toBeInTheDocument();
   });
 
   it('offers "catch a real one" only where there is a real sender', async () => {
@@ -313,7 +337,7 @@ describe('the strip’s collapse rule', () => {
     // The summary counts and names. Matched against `StepCard`'s title rather
     // than a bare `/\d+ fields/`, which the strip's own lifetime line also
     // satisfies — two matches is a failed query, not a stricter one.
-    expect(screen.getByText(/Pinned start · \d+ fields/i)).toBeInTheDocument();
+    expect(screen.getByText(/Test data · \d+ fields/i)).toBeInTheDocument();
     expect(screen.getByText(/email · roles · user_id/)).toBeInTheDocument();
   });
 
@@ -338,8 +362,8 @@ describe('the strip’s collapse rule', () => {
   it('rests open when there is nothing yet, and asks', () => {
     render(<DataStrip onChange={vi.fn()} />);
     expect(document.querySelector('details')).toBeNull();
-    expect(screen.getByText(/no start data pinned yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/later steps read this pin/i)).toBeInTheDocument();
+    expect(screen.getByText(/no test data yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/later steps read it with/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add sample data/i })).toBeInTheDocument();
   });
 

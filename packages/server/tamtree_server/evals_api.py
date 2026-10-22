@@ -1385,7 +1385,7 @@ async def default_case_from_pins(
         trigger = fixture.trigger or FixtureTrigger(items=[])
         for node_id, items in body.pins.items():
             if node_id in body.triggers:
-                trigger = FixtureTrigger(node=trigger.node, items=items)
+                trigger = FixtureTrigger(node=trigger.node or node_id, items=items)
             else:
                 mocks[node_id] = FixtureMock(port=body.ports.get(node_id, "main"), items=items)
         merged = fixture.model_copy(update={"mocks": mocks, "trigger": trigger})

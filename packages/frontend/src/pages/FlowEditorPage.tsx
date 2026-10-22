@@ -73,8 +73,9 @@ import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
+import { useTriggerTestData } from '../editor/use-trigger-test-data';
 import { TestWithMenu } from '../editor/TestWithMenu';
-import { selectionFrom } from '../editor/use-test-with';
+import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
   DEFAULT_CASE_NAME,
   type FlowSuites,
@@ -86,6 +87,7 @@ import type {
   FlowDefinition,
   FlowSettings,
   NodeManifest,
+  PinnedItem,
   VariableSpec,
 } from '../editor/types';
 import { usePageHeader } from '../layouts/AppShell';
@@ -100,6 +102,7 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getNodeOutput,
   getRun,
   listRuns,
   publishFlow,
@@ -223,10 +226,6 @@ function CodeManagedChip() {
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
 
-/** Whether Test with names a case or a run (6.2: otherwise the Default case). */
-function hasExplicitSelection(): boolean {
-  return selectionFrom(new URLSearchParams(window.location.search)).kind !== 'none';
-}
 
 export function FlowEditorPage() {
   const { id = '' } = useParams();
@@ -713,16 +712,22 @@ export function FlowEditorPage() {
     mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
       const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
       let runOptions = typeof target === 'object' ? target.options : undefined;
-      // 6.2 (D12): with nothing chosen in Test with, the Default case's mocks
-      // stand in for the steps it pins; the draft's trigger payload is still
-      // the input.
-      const explicitCase = Boolean(runOptions?.caseId);
-      if (!runOptions?.caseId && !runOptions?.sourceRunId && !hasExplicitSelection()) {
-        const defaultCase = queryClient
-          .getQueryData<FlowSuites>(flowSuitesKey(id))
-          ?.own?.cases.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
-        if (defaultCase) runOptions = { ...(runOptions ?? {}), caseId: defaultCase.id };
+      // O14: the run starts from the Test with selection, the one source of
+      // test data. A case (the chosen one, else the Default case) brings its
+      // trigger items and its mocks; a chosen past run brings its recorded
+      // trigger payload.
+      const selection = testWithRef.current;
+      if (!runOptions?.caseId && !runOptions?.sourceRunId) {
+        if (selection.kind === 'case') {
+          runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
+        } else if (selection.kind === 'none') {
+          const defaultCase = queryClient
+            .getQueryData<FlowSuites>(flowSuitesKey(id))
+            ?.own?.cases.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
+          if (defaultCase) runOptions = { ...(runOptions ?? {}), caseId: defaultCase.id };
+        }
       }
+      const explicitCase = Boolean(runOptions?.caseId);
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -737,14 +742,23 @@ export function FlowEditorPage() {
          the CLI, the webhook ingress and the poller already use — so a test run
          and a real one reach the first step by one path. */
       const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
-      // A test case brings its own trigger items (4.1); the draft's fixture
-      // is the input only when no case is the Test with source.
-      const started = await startTestRun(
-        id,
-        startNodeId,
-        explicitCase ? undefined : testRunInput(fixture?.items),
-        runOptions,
-      );
+      // A test case brings its own trigger items (4.1). A chosen run's payload
+      // is its trigger's recorded output. A trigger pin not yet moved into the
+      // Default case (6.2) is the input only when neither applies.
+      let input: Record<string, unknown> | undefined;
+      if (!explicitCase && selection.kind === 'run' && !runOptions?.sourceRunId && fixture) {
+        const recorded = await queryClient
+          .fetchQuery({
+            queryKey: ['node-output', selection.runId, fixture.nodeId],
+            queryFn: () => getNodeOutput(selection.runId, fixture.nodeId),
+            retry: false,
+          })
+          .catch(() => undefined);
+        input = testRunInput(recorded?.ports?.['main'] as PinnedItem[] | undefined);
+      } else if (!explicitCase) {
+        input = testRunInput(fixture?.items);
+      }
+      const started = await startTestRun(id, startNodeId, input, runOptions);
       return { started, definitionAtRun };
     },
     onSuccess: ({ started, definitionAtRun }) => {
@@ -819,6 +833,16 @@ export function FlowEditorPage() {
     if (!flow?.definition) return null;
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
+  /* O14: what the trigger starts a test with is the Test with selection's —
+     the selected case, else the Default case, else a selected run's payload. */
+  const triggerTestData = useTriggerTestData(
+    id,
+    triggerFixture(editorDefinition, manifests)?.nodeId,
+  );
+  // Read at run time, from the router rather than `window.location`.
+  const { selection: testWith } = useTestWith();
+  const testWithRef = useRef(testWith);
+  testWithRef.current = testWith;
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -927,7 +951,7 @@ export function FlowEditorPage() {
      6px dot answered "is a payload set?" only for whoever had already learned
      what the dot meant, and answered "which payload, from where?" never. */
   const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
-  const hasTestData = (fixture?.items.length ?? 0) > 0;
+  const hasTestData = triggerTestData.items.length > 0 || (fixture?.items.length ?? 0) > 0;
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -1398,6 +1422,7 @@ export function FlowEditorPage() {
           onMigratePins={async (body) => {
             await pinsToDefaultCase(id, {
               ports: body.ports,
+              triggers: body.triggers,
               pins: body.pins as unknown as Record<string, Array<Record<string, unknown>>>,
             });
             await queryClient.invalidateQueries({ queryKey: flowSuitesKey(id) });

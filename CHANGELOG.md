@@ -39,6 +39,14 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **A trigger's test data has one home: Test with.** The trigger card shows
+  and edits the selected test case's trigger data, or the flow's *Default*
+  case when nothing is selected (the first data entered creates it). A
+  selected past run's payload is shown read-only, and editing it saves a new
+  test case. A draft's trigger pin moves into the Default case when the
+  editor opens, as step pins already did. *Run* now starts from the selected
+  case or run too, where it used to send the trigger's pin.
+
 - **AWS role: *All* replaces *Both*.** *What the role is for* now offers
   *Lambda functions*, *Bedrock models*, *Storage (S3 buckets)* and *All*, in
   that order. *All* is one role with every purpose's permissions, from the new

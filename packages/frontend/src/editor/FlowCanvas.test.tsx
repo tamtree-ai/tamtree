@@ -3315,7 +3315,7 @@ describe('double-click opens the panel (D6)', () => {
 });
 
 describe('FlowCanvas pins (Step Workbench 6.2)', () => {
-  it("moves step pins into the Default case, keeps the trigger's, as one undo entry", async () => {
+  it("moves step and trigger pins into the Default case, as one undo entry (O14)", async () => {
     stubResizeObserver();
     const drafts: FlowDefinition[] = [];
     const onMigratePins = vi.fn().mockResolvedValue(undefined);
@@ -3329,7 +3329,7 @@ describe('FlowCanvas pins (Step Workbench 6.2)', () => {
       connections: [{ from_node: 'trigger_1', from_port: 'main', to_node: 'set_1', to_port: 'main' }],
       nodes_in_order: ['trigger_1', 'set_1'],
       pinned_data: {
-        trigger_1: [{ json: { topic: 'kept' } }],
+        trigger_1: [{ json: { topic: 'moved too' } }],
         set_1: [{ json: { greeting: 'moved' } }],
       },
     } as unknown as FlowDefinition;
@@ -3350,13 +3350,18 @@ describe('FlowCanvas pins (Step Workbench 6.2)', () => {
     );
     await waitFor(() =>
       expect(onMigratePins).toHaveBeenCalledWith({
-        pins: { set_1: [{ json: { greeting: 'moved' } }] },
-        ports: { set_1: 'main' },
+        pins: {
+          trigger_1: [{ json: { topic: 'moved too' } }],
+          set_1: [{ json: { greeting: 'moved' } }],
+        },
+        ports: { trigger_1: 'main', set_1: 'main' },
+        triggers: ['trigger_1'],
       }),
     );
-    await waitFor(() =>
-      expect(drafts.at(-1)?.pinned_data).toEqual({ trigger_1: [{ json: { topic: 'kept' } }] }),
-    );
+    await waitFor(() => {
+      expect(drafts.length).toBeGreaterThan(0);
+      expect(drafts.at(-1)?.pinned_data ?? {}).toEqual({});
+    });
     expect(onMigratePins).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
   });

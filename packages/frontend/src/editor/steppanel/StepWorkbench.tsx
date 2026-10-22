@@ -40,7 +40,7 @@ import type { VariableSpec } from '../types';
 import { InsertTargetProvider, useInsertTarget } from './insert-target';
 import { dataFields } from '../insertpicker/data-adapter';
 import {
-  CaseTriggerContext,
+  FlowDataContext,
   ORIGIN_LABEL,
   type StepData,
   recordStepData,
@@ -274,13 +274,6 @@ export function StepWorkbench({
   useEffect(() => setAttemptIndex(0), [attempts.length]);
   const shown = attempts[attemptIndex];
   const triggerData = isTrigger ? flowData[nodeId] : undefined;
-  const caseTrigger = useMemo(
-    () =>
-      triggerData?.origin === 'case' && caseName
-        ? { name: caseName, items: triggerData.ports.main ?? [] }
-        : undefined,
-    [triggerData, caseName],
-  );
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData
@@ -462,7 +455,7 @@ export function StepWorkbench({
   // The run banner is about the open run; while Output shows an attempt it
   // would sit above a different result, so it stays in Settings then.
   return (
-    <CaseTriggerContext.Provider value={caseTrigger}>
+    <FlowDataContext.Provider value={flowData}>
     <InsertTargetProvider resetKey={nodeId}>
     <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -594,7 +587,7 @@ export function StepWorkbench({
     </div>
     </RunBannerSlotContext.Provider>
     </InsertTargetProvider>
-    </CaseTriggerContext.Provider>
+    </FlowDataContext.Provider>
   );
 }
 

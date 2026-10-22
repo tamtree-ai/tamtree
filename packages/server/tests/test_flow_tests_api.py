@@ -343,6 +343,8 @@ async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.Asy
     fixture = first.json()["fixture"]
     assert first.json()["name"] == "Default"
     assert fixture["trigger"]["items"] == [{"json": {"order": 1}}]
+    # O14: the trigger the items belong to is recorded with them.
+    assert fixture["trigger"]["node"] == "start"
     assert fixture["mocks"] == {"greet": {"port": "main", "items": [{"json": {"greeting": "hi"}}]}}
 
     again = await api.post(

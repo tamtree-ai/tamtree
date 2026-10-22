@@ -577,8 +577,6 @@ export interface EditorSidePanelProps {
   /** Writes the selected node's pinned items (`null` clears) and where they
    *  came from — what the trigger's Test data card saves. */
   onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
-  /** The selected node's fixture provenance, when it has one. */
-  testDataSource?: TestDataSource;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -1153,7 +1151,6 @@ export function EditorSidePanel({
   runId,
   pinnedData,
   onPinnedChange,
-  testDataSource,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -1291,7 +1288,6 @@ export function EditorSidePanel({
       runId={runId}
       pinnedData={pinnedData}
       onPinnedChange={onPinnedChange}
-      testDataSource={testDataSource}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -1603,14 +1599,17 @@ export interface FlowCanvasProps {
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   /** Step Workbench 6.1: re-run one upstream step (`scope=step`) on the open
    *  run's data, so a stale input is refreshed and nothing downstream runs. */
-  /** Step Workbench 6.2 (D12): move step pins into the flow's Default test
-   *  case. Resolves once stored; the canvas then drops them from the draft. */
+  /** Step Workbench 6.2 (D12), O14: move pins (a trigger's too) into the
+   *  flow's Default test case. Resolves once stored; the canvas then drops
+   *  them from the draft. */
   /** Step Workbench 8.4: told whenever build progress changes, for the
    *  publish preflight. */
   onBuildProgress?: (progress: BuildProgress) => void;
   onMigratePins?: (body: {
     pins: Record<string, PinnedItem[]>;
     ports: Record<string, string>;
+    /** Which pinned steps are triggers: their pin is the case's trigger items. */
+    triggers: string[];
   }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
   onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
@@ -2714,32 +2713,41 @@ function FlowCanvasInner({
     );
   }, [pinnedData, caseMocked, setNodes]);
 
-  /* Step Workbench 6.2 (D12): a step's pin is case data now. On the first
-     load of a flow that still has step pins, they move into its Default test
-     case and leave the draft as one undo entry; they still read as Pinned,
-     only the storage moved. A trigger's pin stays: it is the trigger's test
-     payload, which its own editor still owns. Once per mount. */
+  /* Step Workbench 6.2 (D12) and O14: a pin is case data now. On the first
+     load of a flow that still has pins, they move into its Default test case
+     and leave the draft as one undo entry; a step's pin becomes a mock (it
+     still reads as Pinned), a trigger's pin becomes the case's trigger items,
+     which is where the trigger card reads and writes its test data. Once per
+     mount. */
   const migratedPins = useRef(false);
   useEffect(() => {
     if (migratedPins.current || !onMigratePins || composerBusy) return;
     const stepPins = Object.fromEntries(
       Object.entries(pinnedData).filter(([nodeId, items]) => {
         const node = nodes.find((candidate) => candidate.id === nodeId);
-        return items.length > 0 && node && node.data.manifest?.kind !== 'trigger';
+        return items.length > 0 && node;
       }),
     );
     if (Object.keys(stepPins).length === 0) return;
     migratedPins.current = true;
+    const triggers = Object.keys(stepPins).filter(
+      (nodeId) =>
+        nodes.find((candidate) => candidate.id === nodeId)?.data.manifest?.kind === 'trigger',
+    );
     const ports = Object.fromEntries(
       Object.keys(stepPins).map((nodeId) => {
         const node = nodes.find((candidate) => candidate.id === nodeId);
         return [nodeId, node?.data.instance.type === 'tamtree.if' ? 'true' : 'main'];
       }),
     );
-    void onMigratePins({ pins: stepPins, ports })
+    void onMigratePins({ pins: stepPins, ports, triggers })
       .then(() => {
         setPinnedData((current) =>
           Object.fromEntries(Object.entries(current).filter(([id]) => !(id in stepPins))),
+        );
+        // A trigger's recorded provenance belonged to its pin.
+        setTestDataSources((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => !triggers.includes(id))),
         );
         pendingCommit.current = true;
       })
@@ -7147,7 +7155,6 @@ function FlowCanvasInner({
             ? (items, source) => (items ? pinNode(panelId, items, source) : unpinNode(panelId))
             : undefined
         }
-        testDataSource={panelId ? testDataSources[panelId] : undefined}
         onParamChange={onParamChange}
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}

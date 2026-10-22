@@ -15,6 +15,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -86,7 +87,8 @@ import {
 import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
-import { DataStrip } from './steppanel/DataStrip';
+import { TriggerDataStrip } from './steppanel/DataStrip';
+import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
@@ -1580,8 +1582,6 @@ export interface ParamPanelProps {
    *  from — what the trigger's Test data card saves. Omitted by callers that
    *  cannot persist an edit, and then the card is a read-only display. */
   onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
-  /** This node's fixture provenance, when one was recorded. */
-  testDataSource?: TestDataSource;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1691,7 +1691,6 @@ export function ParamPanel({
   runId,
   pinnedData,
   onPinnedChange,
-  testDataSource,
   onChange,
   onInput,
   onCommit,
@@ -1904,10 +1903,14 @@ export function ParamPanel({
      inert for every node but the Code node: `useStepInput`'s query is the one
      the Input card already issues, and the rest is memoized arithmetic over
      props the panel is holding anyway. */
+  /* O14: in the drawer, what each upstream step handed on (a trigger's test
+     data is a test case's, not a pin), so Code's catalogue knows its fields. */
+  const flowData = useContext(FlowDataContext);
+  const codePins = useMemo(() => pinsWithFlowData(pinnedData, flowData), [pinnedData, flowData]);
   const codeData = useCodeData({
     upstreamSteps,
     runId,
-    pinnedData,
+    pinnedData: codePins,
     // The nearest ancestor's contract — the same step `useStepInput` reads
     // items from, so the declared shape and the observed one describe the one
     // thing that actually arrives. Lazy: `undefined` until the picker asks.
@@ -2600,8 +2603,7 @@ export function ParamPanel({
               picker is how those fields get into a param now, so the card is
               gone everywhere except here. */}
           {isTrigger && (
-            <DataStrip
-              items={pinnedData?.[instance.id]}
+            <TriggerDataStrip
               schema={schemaParam(values['input_schema'])}
               /* P3: the "Fields it sends to later steps" card used to mount
                  separately, below this one, describing the same payload — which
@@ -2616,8 +2618,8 @@ export function ParamPanel({
                 }
               }
               onSchemaChange={(next) => onChange('input_schema', next)}
-              onChange={onPinnedChange}
-              source={testDataSource}
+              /* O14: the test data is the Test with selection's, not a pin. */
+              readOnly={!onPinnedChange}
               flowId={flowId}
               nodeId={instance.id}
               nodeType={manifest.name}
@@ -2903,7 +2905,7 @@ export function ParamPanel({
           errorMarker={codeErrorMarker}
           upstreamSteps={upstreamSteps}
           runId={runId}
-          pinnedData={pinnedData}
+          pinnedData={codePins}
           data={codeData}
           catalog={codeCatalog}
           flowId={flowId}

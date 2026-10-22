@@ -504,9 +504,11 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
 
   it('pressing Run names the run it started, and keeps the params already there', async () => {
     stubApi(flow('pipeline'));
-    renderAt('/flows/flow-1/edit?node=root_1');
+    /* Not `?node=`: an open step's drawer carries its own run controls and
+       the floating Run pill steps aside (Step Workbench W7). */
+    renderAt('/flows/flow-1/edit?from=share');
     fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
-    await waitFor(() => expect(search()).toBe('?node=root_1&run=run-7'));
+    await waitFor(() => expect(search()).toBe('?from=share&run=run-7'));
   });
 
   /* A6 — never substitute. The failure mode this replaces is the whole bug in
@@ -685,6 +687,49 @@ describe('FlowEditorPage test data', () => {
     };
   }
 
+  /** O14: the flow's Default test case, holding the trigger's test data —
+   *  where a draft trigger pin lands once the editor opens. */
+  function withDefaultCase(json: Record<string, unknown>) {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const base = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/flows/flow-1/eval-suites')) {
+        const body = {
+          own: {
+            suite: { id: 's1', name: 'Tests', kind: 'flow_tests' },
+            cases: [
+              {
+                id: 'case-default',
+                suite_id: 's1',
+                name: 'Default',
+                input: {},
+                assertions: [],
+                weight: 1,
+                source: 'manual',
+                source_run_id: null,
+                fixture: { v: 1, scope: { kind: 'flow' }, trigger: { node: 'root_1', items: [{ json }] } },
+                last: null,
+              },
+            ],
+            run_only: false,
+            threshold: null,
+          },
+          gates: [],
+        };
+        return Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return base(input, init);
+    });
+  }
+
   /** The body of the POST …/test-run the page fired, if any. */
   function testRunBody(): unknown {
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
@@ -706,13 +751,58 @@ describe('FlowEditorPage test data', () => {
     });
   }
 
-  it('sends the trigger’s fixture with the next test run', async () => {
+  /* O14: a draft's trigger pin is not a second source. It moves into the
+     Default case when the editor opens, as step pins do (6.2). */
+  it('moves a pinned trigger’s data into the Default case', async () => {
     stubApi(withFixture({ topic: 'the water cycle' }));
     renderEditor();
 
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([input]) =>
+        String(input).endsWith('/api/flows/flow-1/test-cases/default-from-pins'),
+      );
+      expect(JSON.parse(String((call?.[1] as RequestInit | undefined)?.body))).toEqual({
+        ports: { root_1: 'main' },
+        triggers: ['root_1'],
+        pins: { root_1: [{ json: { topic: 'the water cycle' } }] },
+      });
+    });
+  });
+
+  /* O14: the Test with selection is the one source — with nothing chosen, the
+     Default case, whose trigger items the server stages. No input rides along
+     to outrank it. */
+  it('starts the run from the Default case, not a payload of its own', async () => {
+    stubApi(flow('pipeline'));
+    withDefaultCase({ topic: 'the water cycle' });
+    renderEditor();
+    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
+
     fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
 
-    await waitFor(() => expect(testRunBody()).toEqual({ input: { topic: 'the water cycle' } }));
+    await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-default' }));
+  });
+
+  it('starts the run from the case chosen in Test with', async () => {
+    stubApi(flow('pipeline'));
+    withDefaultCase({ topic: 'default' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/flows/flow-1/edit?case=case-7']}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+
+    await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-7' }));
   });
 
   it('sends no payload when the trigger has no test data', async () => {
@@ -730,7 +820,8 @@ describe('FlowEditorPage test data', () => {
   });
 
   it('names the fixture on the run control, rather than marking it with a dot', async () => {
-    stubApi(withFixture({ topic: 'erosion' }));
+    stubApi(flow('pipeline'));
+    withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
     expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();

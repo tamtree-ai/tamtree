@@ -37,7 +37,7 @@ import {
   getFlowSuites,
   triggerDraftEvalRun,
 } from '../lib/evals';
-import { CaseFileActions, errorLines } from './CaseFileActions';
+import { CaseFileActions, errorLines } from '../components/evals/CaseFileActions';
 import { FlowCaseEditor } from './FlowCaseEditor';
 import { valueText } from './flow-case-form';
 

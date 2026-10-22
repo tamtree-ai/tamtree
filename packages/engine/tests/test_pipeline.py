@@ -1365,6 +1365,7 @@ async def test_a_case_s_step_overrides_change_that_step_for_this_run_only(client
     assert result.status == "succeeded"
     assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hi Grace"}]
     staged = await store.get_json(draft_definition_key("ws-1", "run-overrides"))
+    assert staged is not None
     assert staged["nodes"][0]["params"] == {"value": "Ada"}
 
 

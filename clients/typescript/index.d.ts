@@ -3240,6 +3240,8 @@ export interface components {
         EvalCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -3258,6 +3260,8 @@ export interface components {
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suite Id */
             suite_id: string;
             /** Weight */
@@ -3613,6 +3617,8 @@ export interface components {
         FlowCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -3632,6 +3638,8 @@ export interface components {
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suite Id */
             suite_id: string;
             /** Weight */
@@ -7380,6 +7388,10 @@ export interface components {
         SeededEvalCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
+            /** Checked Step */
+            checked_step?: string | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -7392,12 +7404,16 @@ export interface components {
             };
             /** Name */
             name: string;
+            /** Output Step */
+            output_step?: string | null;
             /** Source */
             source: string;
             /** Source Run Id */
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suggested Checks */
             suggested_checks?: {
                 [key: string]: unknown;
@@ -8320,6 +8336,30 @@ export interface components {
              * @default 0
              */
             unpriced_steps: number;
+        };
+        /** SuiteImport */
+        SuiteImport: {
+            /** Content */
+            content: string;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /** SuiteImportOut */
+        SuiteImportOut: {
+            /** Created */
+            created?: string[];
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Updated */
+            updated?: string[];
+            /** Warnings */
+            warnings?: string[];
         };
         /** SwitchWorkspaceBody */
         SwitchWorkspaceBody: {

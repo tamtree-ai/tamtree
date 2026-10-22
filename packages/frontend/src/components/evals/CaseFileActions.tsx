@@ -12,14 +12,14 @@ import { useMutation } from '@tanstack/react-query';
 import { Download, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { Button, Modal } from '../components/ui';
-import { ApiError } from '../lib/api';
+import { Button, Modal } from '../ui';
+import { ApiError } from '../../lib/api';
 import {
   type SuiteImportResult,
   downloadFlowCaseTemplate,
   downloadSuiteExport,
   importSuiteCases,
-} from '../lib/evals';
+} from '../../lib/evals';
 
 /** An error's message and, from a 422, each problem the server listed. */
 export function errorLines(error: unknown): { message: string; detail: string[] } {

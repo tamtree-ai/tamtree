@@ -620,6 +620,8 @@ from .studio_test_run_in_scope_type_0 import StudioTestRunInScopeType0
 from .studio_test_run_out import StudioTestRunOut
 from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
 from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
+from .suite_import import SuiteImport
+from .suite_import_out import SuiteImportOut
 from .switch_workspace_body import SwitchWorkspaceBody
 from .sync_import_body import SyncImportBody
 from .sync_import_out import SyncImportOut
@@ -1319,6 +1321,8 @@ __all__ = (
     "StudioTestRunOut",
     "StudioTestRunOutErrorType0",
     "StudioTestRunOutMetadataType0",
+    "SuiteImport",
+    "SuiteImportOut",
     "SwitchWorkspaceBody",
     "SyncImportBody",
     "SyncImportOut",

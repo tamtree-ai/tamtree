@@ -389,6 +389,8 @@ const ALLOW: Record<string, string[]> = {
   ],
   'raw-input': [
     'src/components/attachments/AttachmentPicker.tsx',
+    // A hidden file picker behind the Import button, as in ImportSourceDialog.
+    'src/components/evals/CaseFileActions.tsx',
     'src/components/attachments/PickerDialog.tsx',
     'src/components/knowledge/ExtensionConfigForm.tsx',
     'src/components/knowledge/SearchPlayground.tsx',

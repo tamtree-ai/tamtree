@@ -27,9 +27,11 @@ class FlowCaseOut:
         source_run_id (Union[None, str]):
         suite_id (str):
         weight (float):
+        basis_changed (Union[None, Unset, bool]):
         fixture (Union['FlowCaseOutFixtureType0', None, Unset]):
         last (Union['CaseLastResult', None, Unset]):
         stale (Union[Unset, list[str]]):
+        stale_variables (Union[Unset, list[str]]):
     """
 
     assertions: list[Any]
@@ -40,9 +42,11 @@ class FlowCaseOut:
     source_run_id: Union[None, str]
     suite_id: str
     weight: float
+    basis_changed: Union[None, Unset, bool] = UNSET
     fixture: Union["FlowCaseOutFixtureType0", None, Unset] = UNSET
     last: Union["CaseLastResult", None, Unset] = UNSET
     stale: Union[Unset, list[str]] = UNSET
+    stale_variables: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +70,12 @@ class FlowCaseOut:
 
         weight = self.weight
 
+        basis_changed: Union[None, Unset, bool]
+        if isinstance(self.basis_changed, Unset):
+            basis_changed = UNSET
+        else:
+            basis_changed = self.basis_changed
+
         fixture: Union[None, Unset, dict[str, Any]]
         if isinstance(self.fixture, Unset):
             fixture = UNSET
@@ -86,6 +96,10 @@ class FlowCaseOut:
         if not isinstance(self.stale, Unset):
             stale = self.stale
 
+        stale_variables: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.stale_variables, Unset):
+            stale_variables = self.stale_variables
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -100,12 +114,16 @@ class FlowCaseOut:
                 "weight": weight,
             }
         )
+        if basis_changed is not UNSET:
+            field_dict["basis_changed"] = basis_changed
         if fixture is not UNSET:
             field_dict["fixture"] = fixture
         if last is not UNSET:
             field_dict["last"] = last
         if stale is not UNSET:
             field_dict["stale"] = stale
+        if stale_variables is not UNSET:
+            field_dict["stale_variables"] = stale_variables
 
         return field_dict
 
@@ -136,6 +154,15 @@ class FlowCaseOut:
         suite_id = d.pop("suite_id")
 
         weight = d.pop("weight")
+
+        def _parse_basis_changed(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        basis_changed = _parse_basis_changed(d.pop("basis_changed", UNSET))
 
         def _parse_fixture(data: object) -> Union["FlowCaseOutFixtureType0", None, Unset]:
             if data is None:
@@ -173,6 +200,8 @@ class FlowCaseOut:
 
         stale = cast(list[str], d.pop("stale", UNSET))
 
+        stale_variables = cast(list[str], d.pop("stale_variables", UNSET))
+
         flow_case_out = cls(
             assertions=assertions,
             id=id,
@@ -182,9 +211,11 @@ class FlowCaseOut:
             source_run_id=source_run_id,
             suite_id=suite_id,
             weight=weight,
+            basis_changed=basis_changed,
             fixture=fixture,
             last=last,
             stale=stale,
+            stale_variables=stale_variables,
         )
 
         flow_case_out.additional_properties = d

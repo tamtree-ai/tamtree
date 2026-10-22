@@ -5,10 +5,14 @@
  * Kept in the URL, beside the pinned run: `?case=<id>` is a test case of the
  * flow's own suite, `?run=<id>` a past run. Choosing one clears the other, so
  * the editor never has two answers to "what data am I testing with".
+ *
+ * Choosing a run here is *editing with its data* (run view modes, V1): the
+ * draft stays on the canvas, editable, so it writes `?mode=edit` too. Opening
+ * a run anywhere else views it read-only.
  */
 import { useCallback, useMemo } from 'react';
 
-import { RUN_PARAM, useEditorParams } from './use-editor-run';
+import { MODE_PARAM, RUN_PARAM, runParams, useEditorParams } from './use-editor-run';
 
 export const CASE_PARAM = 'case';
 
@@ -29,13 +33,13 @@ export function useTestWith() {
   const { params, setParams } = useEditorParams();
   const selection = useMemo(() => selectionFrom(params), [params]);
   const chooseCase = useCallback(
-    (caseId: string) => setParams({ [CASE_PARAM]: caseId, [RUN_PARAM]: null }),
+    (caseId: string) => setParams({ [CASE_PARAM]: caseId, [RUN_PARAM]: null, [MODE_PARAM]: null }),
     [setParams],
   );
   const chooseRun = useCallback(
-    (runId: string) => setParams({ [RUN_PARAM]: runId, [CASE_PARAM]: null }),
+    (runId: string) => setParams({ ...runParams(runId, 'edit'), [CASE_PARAM]: null }),
     [setParams],
   );
-  const clear = useCallback(() => setParams({ [RUN_PARAM]: null, [CASE_PARAM]: null }), [setParams]);
+  const clear = useCallback(() => setParams({ ...runParams(null), [CASE_PARAM]: null }), [setParams]);
   return { selection, chooseCase, chooseRun, clear };
 }

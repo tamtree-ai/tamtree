@@ -774,8 +774,10 @@ export function FlowEditorPage() {
          navigation — Back should return to wherever the reader came from, not
          to the same editor one run ago. This is the *only* place a started run
          reaches the URL: the stream's terminal event, every poll and every
-         invalidate deliberately leave it alone (see `use-editor-run.ts`). */
-      editorRun.pin(started.id, { replace: true });
+         invalidate deliberately leave it alone (see `use-editor-run.ts`).
+         In edit mode: the run is of the draft on screen, which the person was
+         just editing and will most likely keep editing (run view modes). */
+      editorRun.pin(started.id, { replace: true, mode: 'edit' });
     },
   });
 

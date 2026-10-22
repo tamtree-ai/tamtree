@@ -13,7 +13,7 @@
  *   including checks on what the step sent.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Pin, Save } from 'lucide-react';
+import { ChevronDown, ListChecks, Pin, Save } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -200,7 +200,7 @@ export function CaseControls({
 
   return (
     <div className="flex flex-col gap-2" data-testid="case-controls">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1">
         {canSave && (
           <span className="flex items-center">
             <Button
@@ -208,17 +208,20 @@ export function CaseControls({
               variant="secondary"
               onClick={() => save.mutate({ update: Boolean(selectedCase) })}
               aria-label={selectedCase ? `Update "${selectedCase.name || 'case'}"` : undefined}
-              title={selectedCase ? `Update the test case "${selectedCase.name || 'case'}" with this attempt` : undefined}
+              title={selectedCase ? `Update the test case "${selectedCase.name || 'case'}" with this attempt` : 'Save this attempt as a test case'}
               disabled={save.isPending}
               data-testid="save-case"
+              className={selectedCase ? 'rounded-r-none' : undefined}
             >
               <Save className="h-4 w-4" aria-hidden />
-              {selectedCase ? 'Update case' : 'Save as test case'}
+              <span className="@max-[300px]/actions:sr-only">
+                {selectedCase ? 'Update case' : 'Save as test case'}
+              </span>
             </Button>
             {selectedCase && (
               <Menu>
                 <MenuTrigger asChild>
-                  <Button size="sm" variant="secondary" aria-label="More ways to save">
+                  <Button size="sm" variant="secondary" aria-label="More ways to save" className="-ml-px rounded-l-none px-1.5">
                     <ChevronDown className="h-3.5 w-3.5" aria-hidden />
                   </Button>
                 </MenuTrigger>
@@ -248,10 +251,9 @@ export function CaseControls({
         ) : (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step">
+              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step" className="gap-0.5 px-1.5">
                 <Pin className="h-4 w-4" aria-hidden />
-                Pin
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
@@ -275,10 +277,12 @@ export function CaseControls({
           <Button
             size="sm"
             variant="ghost"
-            title="Add expectation: a check this case asserts on the output"
+            aria-label="Add check"
+            title="Add check: an expectation this case asserts on the output"
             onClick={() => setRule({ type: 'equals', path: '', value: '' })}
+            className="px-1.5"
           >
-            Add check
+            <ListChecks className="h-4 w-4" aria-hidden />
           </Button>
         )}
       </div>

@@ -13,7 +13,7 @@
  * their request and skip the call), **Send for real** (confirmed once per
  * session, naming the step), **Use pinned output**.
  */
-import { ChevronDown, Loader2, Play, StepForward } from 'lucide-react';
+import { ChevronDown, Loader2, Pin, Play, Send, ShieldCheck, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
@@ -24,6 +24,7 @@ import {
   MenuItem,
   MenuTrigger,
 } from '../../components/ui';
+import { cn } from '../../lib/utils';
 import { type PlanStep, type TestStepMode, getRunPlan } from '../../lib/flows';
 import type { TestWithSelection } from '../use-test-with';
 
@@ -32,6 +33,10 @@ const MODE_LABEL: Record<TestStepMode, string> = {
   live: 'Send for real',
   pinned: 'Use pinned output',
 };
+
+/** Each mode's mark. "Send for real" is the one that matters to see, so it
+ *  also takes the danger tint on the button that shows it. */
+const MODE_ICON: Record<TestStepMode, typeof Play> = { dry_run: ShieldCheck, live: Send, pinned: Pin };
 
 const confirmedKey = (nodeId: string) => `tamtree.workbench.live.${nodeId}`;
 
@@ -146,13 +151,21 @@ export function WorkbenchHeader({
   const planTitle = (scope: 'step' | 'from') =>
     plan?.scope === scope && plan.lines.length > 0 ? plan.lines.join('\n') : undefined;
 
+  const ModeIcon = MODE_ICON[mode];
   return (
     <div className="flex items-center gap-2" data-testid="workbench-header">
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" data-testid="test-mode">
-            {MODE_LABEL[mode]}
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="test-mode"
+            title="How Test step runs: dry run, for real, or from the pin"
+            className={cn('gap-1.5', mode === 'live' && 'bg-danger-soft text-danger-ink hover:bg-danger-soft')}
+          >
+            <ModeIcon className="h-4 w-4" aria-hidden />
+            <span className="@max-[720px]/bar:sr-only">{MODE_LABEL[mode]}</span>
+            <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
           </Button>
         </MenuTrigger>
         <MenuContent align="end">
@@ -190,7 +203,8 @@ export function WorkbenchHeader({
           data-testid="continue-from-here"
         >
           <StepForward className="h-4 w-4" aria-hidden />
-          Continue from here
+          {/* A narrow bar keeps the icon; the name stays for screen readers. */}
+          <span className="@max-[860px]/bar:sr-only">Continue from here</span>
         </Button>
       )}
       <ConfirmDialog

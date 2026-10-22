@@ -38,7 +38,7 @@ export function BuildProgressPill({
         >
           <ListChecks className="h-3.5 w-3.5" aria-hidden />
           {progress.tested} of {progress.total} steps tested
-          {progress.stale.length > 0 && <span className="text-warning-ink">· {progress.stale.length} ⟳</span>}
+          {progress.stale.length > 0 && <span className="text-warn-ink">· {progress.stale.length} ⟳</span>}
           {progress.failed.length > 0 && <span className="text-danger-ink">· {progress.failed.length} ✗</span>}
         </button>
       </MenuTrigger>
@@ -55,7 +55,7 @@ export function BuildProgressPill({
         {progress.onlyDryRun.length > 0 && (
           <>
             <MenuSeparator />
-            <p className="px-4 py-2 text-xs text-warning-ink">
+            <p className="px-4 py-2 text-xs text-warn-ink">
               Only ever dry-run: {progress.onlyDryRun.join(', ')}
             </p>
           </>

@@ -862,15 +862,19 @@ function PanelTabButton({
  *   reported upward would be the same width in two places, disagreeing for one
  *   frame on every drag.
  */
-/** Step Workbench 3.3 (D10): the drawer's width as a utility, the CSS twin
- *  of `workbenchWidthPx` — 88 % of the editor, at least 960 px, all of it
- *  below 1100 px. */
-/* The drawer covers the canvas column and leaves a strip of canvas showing;
-   it never covers the Composer (`--editor-left` is that column's width). */
-const WORKBENCH_STRIP_PX = 40;
+/** Step Workbench 3.3 (D10): the drawer's width as a utility — the whole
+ *  canvas column, and the whole editor below 1100 px. */
+/* The drawer is a sheet over the whole canvas column: opaque, edge to edge,
+   so no tile, edge, Add step pill or run dock shows through or around it. It
+   never covers the Composer (`--editor-left` is that column's width). The
+   40 px strip of canvas it used to leave read as the drawer sitting *on top
+   of* the flow rather than replacing it; the step rail in the drawer's header
+   is the orientation that strip was for. */
 // Spelled out: Tailwind only compiles class names it can read whole.
-const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]';
-const WORKBENCH_RIGHT = `calc(100% - ${WORKBENCH_STRIP_PX}px)`;
+const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[calc(100%-var(--editor-left,0px))]';
+/** The drawer's tray: the ground the three panes sit on. */
+const WORKBENCH_TRAY_CLASS = 'pointer-events-auto bg-surface-2 border-l border-line-2';
+const WORKBENCH_RIGHT = '100%';
 /** Step Workbench 6.1: the stable "nothing changed" answer. */
 const NO_CHANGES: ReadonlySet<string> = new Set<string>();
 
@@ -1329,7 +1333,6 @@ export function EditorSidePanel({
       downstreamCount={downstreamCount}
       onRunScopeHover={onRunScopeHover}
       proposedEdit={proposedEdit}
-      onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
       inboundSources={inboundSources}
       overlayHost={overlayHost}
       onInsertDockOpenChange={onInsertDockOpenChange}
@@ -1441,7 +1444,7 @@ export function EditorSidePanel({
                  the focus-mode pills (`z-40`) too. Under them, the run pill
                  landed on the drawer's header and hid the step's name; the
                  drawer's header carries Test with and the run controls. */
-              inspectorOpen && stepPanel && 'z-50',
+              inspectorOpen && stepPanel && cn('z-50', WORKBENCH_TRAY_CLASS),
             )}
           >
             {/* C7: the grip, over the card's own left edge rather than at the
@@ -1515,6 +1518,7 @@ export function EditorSidePanel({
                   variables={variables}
                   onEditVariables={onEditVariables}
                   isTrigger={selected?.data.manifest?.kind === 'trigger'}
+                  onClose={() => setInspectorOpen(false)}
                 >
                   {inspector}
                 </StepWorkbench>

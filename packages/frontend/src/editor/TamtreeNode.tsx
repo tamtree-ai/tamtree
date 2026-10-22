@@ -654,7 +654,7 @@ export const TamtreeNode = memo(function TamtreeNode({
             title="Changed since this run: its output is not what it would do now"
             ariaLabel="Changed since this run"
             role="img"
-            className="border-page bg-surface text-warning-ink"
+            className="border-page bg-surface text-warn-ink"
           >
             <span aria-hidden="true" className="text-xs font-[750]">⟳</span>
           </Badge>

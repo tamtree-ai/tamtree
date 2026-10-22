@@ -230,7 +230,7 @@ function FieldRow({
     return (
       <li className="flex min-w-0 items-start gap-1.5 px-3 py-1.5">
         <span title={typeLabel} className="mt-0.5 shrink-0">
-          <TypeGlyph type={type} compact accent />
+          <TypeGlyph type={type} compact />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           {onInsert ? (
@@ -255,7 +255,9 @@ function FieldRow({
   const body = (
     <>
       <span title={typeLabel} className="row-span-2 shrink-0 @[320px]/record:row-span-1">
-        <TypeGlyph type={type} compact accent={present} />
+        {/* Neutral: a value is data, and orange is what you can act on. An
+            absent field is told by its greyed name. */}
+        <TypeGlyph type={type} compact className={present ? undefined : 'opacity-50'} />
       </span>
       <code
         title={name}

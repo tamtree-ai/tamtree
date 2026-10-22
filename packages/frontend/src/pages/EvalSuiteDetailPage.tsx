@@ -159,9 +159,13 @@ export function EvalSuiteDetailPage() {
             <MetaBar
               items={[
                 <Badge key="checks" tone={suiteTone(suite) === 'warn' ? 'warn' : 'neutral'}>
-                  {suite.case_count === 0
-                    ? 'No checks'
-                    : `${suite.case_count} check${suite.case_count === 1 ? '' : 's'}`}
+                  {flowId
+                    ? suite.case_count === 0
+                      ? 'No test cases'
+                      : `${suite.case_count} test case${suite.case_count === 1 ? '' : 's'}`
+                    : suite.case_count === 0
+                      ? 'No checks'
+                      : `${suite.case_count} check${suite.case_count === 1 ? '' : 's'}`}
                 </Badge>,
                 suite.judge_profile_name
                   ? `Graded by ${suite.judge_profile_name}`

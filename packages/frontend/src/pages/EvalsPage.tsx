@@ -347,11 +347,17 @@ export function EvalsPage() {
                 />
               }
               title={suite.name}
-              badge={suite.flow_id ? <Badge tone="neutral">Flow tests</Badge> : undefined}
               description={suiteDescription(suite)}
-              chips={suiteChips(suite).map((chip) => (
-                <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
-              ))}
+              chips={
+                /* In the chips row, not the title's badge slot: the pin and
+                   actions overlay the card's top-right corner. */
+                <>
+                  {suite.flow_id && <Badge tone="neutral">Flow tests</Badge>}
+                  {suiteChips(suite).map((chip) => (
+                    <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
+                  ))}
+                </>
+              }
               footer={
                 <span className="truncate">
                   {suite.judge_profile_name

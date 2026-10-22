@@ -126,8 +126,9 @@ describe('CaseControls (5.1/5.2)', () => {
   });
 
   it('names a new case after its step, result and time', () => {
+    // The time is the viewer's locale's (14:05 or 02:05 PM).
     expect(newCaseName('draft', 'succeeded', new Date(2026, 9, 23, 14, 5))).toMatch(
-      /^draft · succeeded · 0?2?14?:05/,
+      /^draft · succeeded · (14|0?2):05/,
     );
   });
 

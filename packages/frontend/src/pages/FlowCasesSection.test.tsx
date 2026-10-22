@@ -144,6 +144,7 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     expect(heading).toBeTruthy();
     expect(screen.getByRole('link', { name: /Open workflow/ })).toHaveAttribute('href', '/flows/flow-1/edit');
     expect(screen.queryByText(/Test conversations/)).not.toBeInTheDocument();
+    expect(screen.getByText('2 test cases')).toBeTruthy();
   });
 
   it('shows each case as payload, pins, checks and last result', async () => {

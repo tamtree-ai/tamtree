@@ -8,8 +8,13 @@ FLOW = FlowDefinition.model_validate(
         "api_version": "tamtree.dev/v1",
         "flow_type": "pipeline",
         "nodes": [
-            {"id": "start", "type": "tamtree.manual_trigger"},
-            {"id": "draft", "type": "tamtree.set", "params": {"fields": {"a": "1"}, "keep": True}},
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0, 0]},
+            {
+                "id": "draft",
+                "type": "tamtree.set",
+                "params": {"fields": {"a": "1"}, "keep": True},
+                "position": [1, 0],
+            },
         ],
         "connections": [{"from_node": "start", "to_node": "draft"}],
         "nodes_in_order": ["start", "draft"],

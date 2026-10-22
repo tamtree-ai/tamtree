@@ -108,6 +108,17 @@ describe('EvalsPage', () => {
     expect(screen.getByText('check')).toBeTruthy();
   });
 
+  it("marks a flow's own suite as Flow tests and says what it holds", async () => {
+    stubApi([
+      suite(),
+      suite({ id: 's2', name: 'Tests · Invoice reminders', description: '', kind: 'flow_tests', flow_id: 'f1' }),
+    ]);
+    mount();
+    expect(await screen.findByText('Tests · Invoice reminders')).toBeTruthy();
+    expect(screen.getAllByText('Flow tests')).toHaveLength(1);
+    expect(screen.getByText('Test cases saved from this workflow’s editor')).toBeTruthy();
+  });
+
   /* An empty suite passes every gate it is attached to, silently — the one
      state that looks like protection and provides none. It says so in words,
      not just in a tone. */

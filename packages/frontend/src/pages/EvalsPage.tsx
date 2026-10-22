@@ -27,7 +27,7 @@ import { MoreVertical, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, FilterChip, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Badge, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, Field, FilterChip, IdentityTile, Input, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   suiteChips,
   suiteMatchesSearch,
@@ -52,6 +52,13 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'ready', label: 'Has checks' },
   { key: 'empty', label: 'No checks yet' },
 ];
+
+/** A flow's own suite has no description of its own; say what it holds. */
+function suiteDescription(suite: EvalSuite) {
+  if (suite.description) return suite.description;
+  if (suite.flow_id) return 'Test cases saved from this workflow’s editor';
+  return <span className="italic">No description yet</span>;
+}
 
 function matchesTab(suite: EvalSuite, tab: TabKey): boolean {
   if (tab === 'all') return true;
@@ -340,9 +347,8 @@ export function EvalsPage() {
                 />
               }
               title={suite.name}
-              description={
-                suite.description || <span className="italic">No description yet</span>
-              }
+              badge={suite.flow_id ? <Badge tone="neutral">Flow tests</Badge> : undefined}
+              description={suiteDescription(suite)}
               chips={suiteChips(suite).map((chip) => (
                 <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />
               ))}
@@ -406,6 +412,7 @@ export function EvalsPage() {
                         tone={suiteTone(suite) === 'warn' ? 'warn' : undefined}
                       />
                       <span className="truncate">{suite.name}</span>
+                      {suite.flow_id && <Badge tone="neutral">Flow tests</Badge>}
                       {pinned.has(suite.id) && (
                         <>
                           <Pin size={13} aria-hidden fill="currentColor" className="shrink-0 text-brand" />
@@ -416,7 +423,7 @@ export function EvalsPage() {
                   </TdTitle>
                   <Td>
                     <span className="block max-w-xs truncate text-ink-3">
-                      {suite.description || <span className="italic">No description yet</span>}
+                      {suiteDescription(suite)}
                     </span>
                   </Td>
                   {/* Zero is the honest number here — a suite really does hold

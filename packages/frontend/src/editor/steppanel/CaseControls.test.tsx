@@ -15,7 +15,7 @@ vi.mock('../../lib/evals', async (importActual) => ({
   saveFlowCaseFromAttempt: (...args: unknown[]) => saveFlowCaseFromAttempt(...args),
 }));
 
-const { CaseControls } = await import('./CaseControls');
+const { CaseControls, newCaseName } = await import('./CaseControls');
 
 const FIXTURE = { v: 1 as const, scope: { kind: 'step' as const, node: 'draft' }, mocks: {} };
 const CASE = {
@@ -123,5 +123,46 @@ describe('CaseControls (5.1/5.2)', () => {
         ],
       }),
     );
+  });
+
+  it('names a new case after its step, result and time', () => {
+    expect(newCaseName('draft', 'succeeded', new Date(2026, 9, 23, 14, 5))).toMatch(
+      /^draft · succeeded · 0?2?14?:05/,
+    );
+  });
+
+  it('saves a new case with that name, and renames it from the Saved dialog without keeping checks', async () => {
+    saveFlowCaseFromAttempt.mockResolvedValue({
+      ...CASE,
+      id: 'c9',
+      name: 'draft · succeeded · 14:05',
+      assertions: [],
+      suggested_checks: [{ type: 'step_status', step: 'draft', status: 'succeeded' }],
+    });
+    renderControls({ selection: { kind: 'none' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Save as test case/ }));
+    await waitFor(() =>
+      expect(saveFlowCaseFromAttempt).toHaveBeenCalledWith(
+        'f1',
+        expect.objectContaining({ name: expect.stringMatching(/^draft · succeeded · /) }),
+      ),
+    );
+    const name = await screen.findByTestId('saved-case-name');
+    expect(name).toHaveValue('draft · succeeded · 14:05');
+    fireEvent.change(name, { target: { value: 'Customer has no email' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep no checks' }));
+    await waitFor(() =>
+      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c9', { name: 'Customer has no email' }),
+    );
+  });
+
+  it('closes the Saved dialog without a write when nothing changed and no checks are kept', async () => {
+    saveFlowCaseFromAttempt.mockResolvedValue({ ...CASE, suggested_checks: [] });
+    renderControls();
+    fireEvent.click(await screen.findByRole('button', { name: 'Update "no email"' }));
+    await screen.findByTestId('saved-case-name');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep no checks' }));
+    await waitFor(() => expect(screen.queryByTestId('saved-case-name')).not.toBeInTheDocument());
+    expect(updateEvalCase).not.toHaveBeenCalled();
   });
 });

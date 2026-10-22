@@ -17,6 +17,27 @@ describe('assertionClause', () => {
     expect(assertionClause({ type: 'judge', rubric: 'Stays calm\nmore' })).toBe('judged: Stays calm');
   });
 
+  it('names where each check looks and what it expects', () => {
+    expect(assertionClause({ type: 'equals', path: 'greeting', value: 'Hello Ada' })).toBe(
+      'greeting = "Hello Ada"',
+    );
+    expect(assertionClause({ type: 'equals', value: { a: 1 } })).toBe('output = {"a":1}');
+    expect(
+      assertionClause({ type: 'equals', step: 'send', source: 'sent', path: 'body.to', value: 'a@b.c' }),
+    ).toBe('send sent → body.to = "a@b.c"');
+    expect(assertionClause({ type: 'contains', step: 'draft', value: 'overdue' })).toBe(
+      'draft must say “overdue”',
+    );
+    expect(assertionClause({ type: 'step_status', step: 'send', status: 'succeeded' })).toBe(
+      'send succeeded',
+    );
+    expect(assertionClause({ type: 'item_count', step: 'split', eq: 3 })).toBe('split gives 3 items');
+    expect(assertionClause({ type: 'branch_taken', step: 'has_email', port: 'false' })).toBe(
+      'has_email takes false',
+    );
+    expect(assertionClause({ type: 'equals', value: 'x'.repeat(80) })).toHaveLength('output = '.length + 60);
+  });
+
   it('falls back to the type tag for the nine assertion types the builder cannot write', () => {
     expect(assertionClause({ type: 'cost_under' })).toBe('cost under');
   });

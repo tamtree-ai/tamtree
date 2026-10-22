@@ -11,15 +11,49 @@
 
 import type { EvalAssertion, EvalRun, EvalSuite } from './evals';
 
-/** One assertion as a plain-language clause (evals.html "What must be true"). */
+/** A value as a short literal: text quoted, anything else as JSON, clipped. */
+function shortValue(value: unknown): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
+}
+
+/** Where a check looks: a step (or what it sent), then a field path. Empty
+ *  for the flow's final output as a whole. */
+function checkTarget(assertion: EvalAssertion): string {
+  const step = typeof assertion.step === 'string' ? assertion.step : null;
+  const path = typeof assertion.path === 'string' && assertion.path ? assertion.path : null;
+  const sent = assertion.source === 'sent';
+  const where = step ? (sent ? `${step} sent` : step) : null;
+  if (where && path) return `${where} → ${path}`;
+  return where ?? path ?? '';
+}
+
+/** One assertion as a plain-language clause (evals.html "What must be true"),
+ *  naming where it looks and what it expects, so two checks of one type read
+ *  as two different things. */
 export function assertionClause(assertion: EvalAssertion): string {
+  const target = checkTarget(assertion);
+  const on = target ? `${target} ` : '';
+  const step = typeof assertion.step === 'string' ? assertion.step : '';
   switch (assertion.type) {
+    case 'equals':
+      return `${target || 'output'} = ${shortValue(assertion.value)}`;
     case 'contains':
-      return `must say “${assertion.value ?? ''}”`;
+      return `${on}must say “${assertion.value ?? ''}”`;
     case 'not_contains':
-      return `must not say “${assertion.value ?? ''}”`;
+      return `${on}must not say “${assertion.value ?? ''}”`;
+    case 'regex':
+      return `${target || 'output'} matches /${String(assertion.value ?? assertion.pattern ?? '')}/`;
+    case 'json_schema':
+      return `${target || 'output'} fits a schema`;
     case 'judge':
       return `judged: ${(assertion.rubric ?? '').split('\n')[0]}`;
+    case 'step_status':
+      return `${step || 'step'} ${String(assertion.status ?? 'succeeded')}`;
+    case 'item_count':
+      return `${step || 'step'} gives ${String(assertion.eq ?? '?')} item${assertion.eq === 1 ? '' : 's'}`;
+    case 'branch_taken':
+      return `${step || 'step'} takes ${String(assertion.port ?? '?')}`;
     default:
       return assertion.type.replaceAll('_', ' ');
   }

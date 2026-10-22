@@ -57,6 +57,10 @@ export interface InsertTarget {
    *  is the insert picker laid flat, and its rows hand over text, not a
    *  `RefSource`. */
   insertText?: (raw: string) => void;
+  /** Insert a picked field by its `stepId::fieldId` key, spelled by this
+   *  field's own catalogue (Code writes code, an expression field `{{ }}`).
+   *  False when the key is not in it; the caller then falls back to text. */
+  insertKey?: (key: string) => boolean;
 }
 
 interface InsertTargetValue {
@@ -130,6 +134,7 @@ export function useInsertTargetClaim(
   label: string,
   insert: InsertRef,
   insertText?: (raw: string) => void,
+  insertKey?: (key: string) => boolean,
 ) {
   const context = useContext(InsertTargetContext);
   /* The claim carries the *current* insert closure, but the identity handed to
@@ -141,18 +146,21 @@ export function useInsertTargetClaim(
   live.current = insert;
   const liveText = useRef(insertText);
   liveText.current = insertText;
+  const liveKey = useRef(insertKey);
+  liveKey.current = insertKey;
 
   const stableInsert = useRef<InsertRef>((nodeId, expression) =>
     live.current(nodeId, expression),
   ).current;
   const stableInsertText = useRef((raw: string) => liveText.current?.(raw)).current;
+  const stableInsertKey = useRef((key: string) => liveKey.current?.(key) ?? false).current;
 
   const claim = context?.claim;
   const release = context?.release;
 
   const onFocus = useCallback(() => {
-    claim?.({ id, label, insert: stableInsert, insertText: stableInsertText });
-  }, [claim, id, label, stableInsert, stableInsertText]);
+    claim?.({ id, label, insert: stableInsert, insertText: stableInsertText, insertKey: stableInsertKey });
+  }, [claim, id, label, stableInsert, stableInsertText, stableInsertKey]);
 
   // Deliberately **not** released on blur — that is the whole point. Clicking
   // the card blurs the field, and a target that died on blur would be gone by

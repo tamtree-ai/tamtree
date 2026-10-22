@@ -409,6 +409,7 @@ function PickerBody({
   pointerFine,
   fillHeight,
   hideHeader = false,
+  onPickField,
 }: {
   flowId: string;
   catalog: Catalog;
@@ -429,6 +430,9 @@ function PickerBody({
   /** The inline frame: its host pane already says what it is and is never
    *  closed, so the "Insert data · ✕" row would be chrome about nothing. */
   hideHeader?: boolean;
+  /** Offered the picked field first; true means it was inserted, spelled by
+   *  the receiving field's own catalogue, and `onInsert` is skipped. */
+  onPickField?: (step: CatalogStep, field: CatalogField) => boolean;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PickerTab>('all');
@@ -535,6 +539,10 @@ function PickerBody({
   const highlightedId = highlightedRow ? rowId(highlightedRow) : null;
 
   const commit = (row: Row) => {
+    if (onPickField?.(row.step, row.field)) {
+      setRecents(pushRecentField(flowId, fieldRef(row)));
+      return;
+    }
     const result = commitField(row.step, row.field, strategy);
     if (!result) return;
     onInsert(result.text);
@@ -817,7 +825,10 @@ export function InsertPanel({
   onInsert,
   loading = false,
   targetLabel,
-}: Pick<InsertPickerProps, 'flowId' | 'catalog' | 'strategy' | 'onInsert' | 'loading' | 'targetLabel'>) {
+  onPickField,
+}: Pick<InsertPickerProps, 'flowId' | 'catalog' | 'strategy' | 'onInsert' | 'loading' | 'targetLabel'> & {
+  onPickField?: (step: CatalogStep, field: CatalogField) => boolean;
+}) {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const pointerFine = useMediaMatches('(pointer: fine)');
   return (
@@ -834,6 +845,7 @@ export function InsertPanel({
       pointerFine={pointerFine}
       fillHeight
       hideHeader
+      onPickField={onPickField}
     />
   );
 }

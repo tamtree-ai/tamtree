@@ -20,7 +20,11 @@ import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { parseSegments } from './expression-pills';
-import { FIELD_DRAG_MIME, resolveFieldDragKey, type Catalog } from './insertpicker/catalog';
+import {
+  FIELD_DRAG_MIME,
+  resolveFieldDragKeyLoose,
+  type Catalog,
+} from './insertpicker/catalog';
 import { buildExpressionCatalog, VARIABLES_GROUP_ID } from './insertpicker/expression-adapter';
 import {
   commitField,
@@ -349,7 +353,7 @@ export function ExpressionModeField({
     if (!isFieldDrag(event)) return;
     event.preventDefault();
     setDropping(false);
-    const resolved = resolveFieldDragKey(catalog, event.dataTransfer.getData(FIELD_DRAG_MIME));
+    const resolved = resolveFieldDragKeyLoose(catalog, event.dataTransfer.getData(FIELD_DRAG_MIME));
     // A key from a stale catalogue (the step or field it names is gone) is the
     // same no-op a click on a row that has since vanished would be — unless the
     // drag spelled its own reference: the workbench's Input pane (3.4) drags
@@ -402,7 +406,14 @@ export function ExpressionModeField({
      click-to-insert writes. `ariaLabel` is both the identity and the name the
      card prints — two fields in one panel cannot share a label without already
      being ambiguous to a screen reader. */
-  const insertClaim = useInsertTargetClaim(ariaLabel, ariaLabel, insertRef, insertText);
+  const insertKey = (key: string) => {
+    const resolved = resolveFieldDragKeyLoose(catalog, key);
+    const result = resolved && commitField(resolved.step, resolved.field, strategy);
+    if (!result) return false;
+    insertText(result.text);
+    return true;
+  };
+  const insertClaim = useInsertTargetClaim(ariaLabel, ariaLabel, insertRef, insertText, insertKey);
 
   const hasMapping = fxMode || text.includes('{{');
   const showInlineToolbar = toolbarReveal !== 'focus' || hasMapping || focused;

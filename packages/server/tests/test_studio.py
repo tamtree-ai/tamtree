@@ -1685,6 +1685,16 @@ async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient
     assert tested.json()["ports"]["main"][0]["json"] == {"seed": "s1"}
 
 
+async def test_test_step_on_a_pinned_trigger_hands_on_its_pin(api: httpx.AsyncClient) -> None:
+    """Testing the trigger itself (default mode) outputs its test data, the
+    same items the next step receives; it used to emit one empty item."""
+    flow = await _create_pinned_flow(api)
+    tested = await api.post(f"/api/flows/{flow['id']}/nodes/start/test-step", json={}, headers=CSRF)
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["status"] == "succeeded"
+    assert tested.json()["ports"]["main"][0]["json"] == {"seed": "s1"}
+
+
 # -- Step Workbench 3.1: live preview ---------------------------------------------
 
 

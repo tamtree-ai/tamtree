@@ -155,3 +155,57 @@ test('existing flow shots', async ({ page }) => {
     await shot(page, `u${index + 1}-${step}`);
   }
 });
+
+/** Dilhan's report (2026-10-22): a pinned Manual Trigger, a Code step after
+ *  it, Test with a past run. */
+test('pinned trigger into code', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard');
+  const definition = {
+    api_version: 'tamtree.dev/v1',
+    flow_type: 'pipeline',
+    nodes: [
+      { id: 'manual_trigger_1', type: 'tamtree.manual_trigger', position: [0, 0] },
+      {
+        id: 'code_1',
+        type: 'tamtree.code',
+        position: [300, 0],
+        params: { language: 'python', code: "items = [{'json': {'sum': 1}}]\n" },
+      },
+    ],
+    connections: [{ from_node: 'manual_trigger_1', to_node: 'code_1' }],
+    nodes_in_order: ['manual_trigger_1', 'code_1'],
+    pinned_data: { manual_trigger_1: [{ json: { number1: 5, number2: 7 } }] },
+  };
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `bench pinned ${Date.now()}`, definition },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id;
+  await page.goto(`/flows/${flowId}/edit`);
+  await openStep(page, 'manual_trigger_1');
+  await shot(page, 'p1-trigger-open');
+  await page.getByTestId('test-step').click();
+  await expect(page.getByTestId('output-status')).toContainText(/Succeeded|Failed/, { timeout: 30_000 });
+  await page.waitForTimeout(400);
+  await shot(page, 'p2-trigger-tested');
+  await openStep(page, 'code_1');
+  await page.waitForTimeout(1200);
+  await shot(page, 'p3-code-open');
+  await page.getByTestId('code-editor').locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  await page.getByTestId('input-fields').getByTitle(/number1/).first().click();
+  await page.waitForTimeout(500);
+  await shot(page, 'p4-code-inserted');
+  const code = await page.getByTestId('code-editor').locator('.cm-content').textContent();
+  expect(code).not.toContain('{{');
+  expect(code).toContain('number1');
+});

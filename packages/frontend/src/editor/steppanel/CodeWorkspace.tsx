@@ -38,7 +38,7 @@ import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '.
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../upstream-ref';
-import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
+import { resolveFieldDragKeyLoose, type Catalog } from '../insertpicker/catalog';
 import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
 import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import type { PinnedData, PinnedItem } from '../types';
@@ -229,7 +229,7 @@ export function CodeWorkspace({
   // See `CodePane`'s own `onFieldDrop` for the reasoning — identical here.
   const onFieldDrop = ({ key, pos }: { key: string; pos: number }) => {
     if (!catalog) return;
-    const resolved = resolveFieldDragKey(catalog, key);
+    const resolved = resolveFieldDragKeyLoose(catalog, key);
     if (!resolved) return;
     const result = commitField(resolved.step, resolved.field, strategy);
     if (!result) return;

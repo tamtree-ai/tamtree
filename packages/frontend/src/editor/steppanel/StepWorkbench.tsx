@@ -28,7 +28,7 @@ import {
   testStep,
 } from '../../lib/flows';
 import { cn } from '../../lib/utils';
-import type { Catalog } from '../insertpicker/catalog';
+import { type Catalog, fieldDragKey } from '../insertpicker/catalog';
 import { buildExpressionCatalog, VARIABLES_GROUP_ID } from '../insertpicker/expression-adapter';
 import { InsertPanel } from '../insertpicker/InsertPicker';
 import { expressionInsertStrategy } from '../insertpicker/insert-strategy';
@@ -434,7 +434,11 @@ export function StepWorkbench({
       <div className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
         <div className="min-w-0 flex-1">{stepTitle}</div>
         <div className="flex shrink-0 items-center gap-2">
-        <TestWithMenu flowId={flowId} triggerSchema={triggerSchema} />
+        <TestWithMenu
+          flowId={flowId}
+          triggerSchema={triggerSchema}
+          hasPins={Object.values(pinnedData ?? {}).some((items) => (items?.length ?? 0) > 0)}
+        />
         <WorkbenchHeader
           flowId={flowId}
           nodeId={nodeId}
@@ -893,8 +897,11 @@ function InputPane({
               startIndex={index + 1}
               label="Input item"
               onInsertField={
-                refSource && target?.insertText
-                  ? (name) => target.insertText!(inputFieldRef(refSource.id, refSource.port, name).text)
+                refSource && target
+                  ? (name) => {
+                      const ref = inputFieldRef(refSource.id, refSource.port, name);
+                      if (!target.insertKey?.(ref.key)) target.insertText?.(ref.text);
+                    }
                   : undefined
               }
               insertLabel={target ? `Insert into ${target.label}` : undefined}
@@ -950,6 +957,7 @@ function InputFields({
           strategy={strategy}
           loading={loading}
           targetLabel={target?.label}
+          onPickField={(step, field) => Boolean(target?.insertKey?.(fieldDragKey(step.id, field.id)))}
           onInsert={(text) => {
             if (target?.insertText) {
               target.insertText(text);

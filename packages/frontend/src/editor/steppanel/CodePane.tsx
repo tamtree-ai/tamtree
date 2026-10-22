@@ -44,7 +44,8 @@ import {
   SelectValue,
 } from '../../components/ui';
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
-import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
+import { resolveFieldDragKeyLoose, type Catalog } from '../insertpicker/catalog';
+import { useInsertTargetClaim } from './insert-target';
 import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
 import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import { AccessorChip } from './AccessorChip';
@@ -316,7 +317,7 @@ export function CodePane({
   // indirect pick.
   const onFieldDrop = ({ key, pos }: { key: string; pos: number }) => {
     if (!catalog) return;
-    const resolved = resolveFieldDragKey(catalog, key);
+    const resolved = resolveFieldDragKeyLoose(catalog, key);
     if (!resolved) return;
     const result = commitField(resolved.step, resolved.field, strategy);
     if (!result) return;
@@ -325,6 +326,28 @@ export function CodePane({
       onIndirectInsert?.({ field: resolved.field, step: resolved.step, sideEffect: result.sideEffect });
     }
   };
+
+  /* The workbench's Input pane inserts into the field that last held the
+     caret. With the caret here, a picked field is resolved in Code's own
+     catalogue and spelled as code (adding an Inputs row when it must),
+     exactly as this pane's own Insert data would — never as `{{ }}`. */
+  const insertKey = (key: string) => {
+    const resolved = catalog ? resolveFieldDragKeyLoose(catalog, key) : null;
+    const result = resolved && commitField(resolved.step, resolved.field, strategy);
+    if (!resolved || !result) return false;
+    insert(result.text);
+    if (result.sideEffect) {
+      onIndirectInsert?.({ field: resolved.field, step: resolved.step, sideEffect: result.sideEffect });
+    }
+    return true;
+  };
+  const insertClaim = useInsertTargetClaim(
+    `code:${label ?? 'Code'}`,
+    'Code',
+    () => undefined,
+    undefined,
+    insertKey,
+  );
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -396,7 +419,11 @@ export function CodePane({
           )}
         </div>
       )}
-      <div style={{ height }} className={cn(!resizing && 'transition-[height] duration-short ease-standard')}>
+      <div
+        style={{ height }}
+        className={cn(!resizing && 'transition-[height] duration-short ease-standard')}
+        onFocus={insertClaim.onFocus}
+      >
         <CodeEditor
           className="h-full"
           language={language}

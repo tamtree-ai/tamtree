@@ -32,7 +32,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -2224,6 +2224,38 @@ async def preview_expressions(
 _STEP_TEST_TIMEOUT = timedelta(minutes=6)
 
 
+async def _test_step_trigger_items(
+    deps: Any,
+    workspace_id: str,
+    definition: FlowDefinition,
+    manifests: Mapping[str, Any],
+    node_id: str,
+    case_fixture: Any,
+    source_run_id: str | None,
+) -> list[dict[str, Any]] | None:
+    """What the trigger hands on in a Test step, in the order a run's planner
+    trusts a step it does not run: the case's payload, then the trigger's pin,
+    then the source run's recorded output. Testing the trigger itself used to
+    get none of these (only a case payload was staged), so a pinned trigger
+    emitted one empty item."""
+    if case_fixture is not None and case_fixture.trigger is not None:
+        return list(case_fixture.trigger.items)
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    manifest = manifests.get(node.type) if node is not None else None
+    if manifest is None or manifest.kind != "trigger":
+        return None
+    pin = definition.pinned_data.get(node_id)
+    if pin:
+        return [item.model_dump(mode="json", by_alias=True) for item in pin]
+    if source_run_id is not None:
+        recorded = await deps.object_store.get_json(
+            step_output_key(workspace_id, source_run_id, node_id)
+        )
+        if isinstance(recorded, dict) and recorded.get("main"):
+            return list(recorded["main"])
+    return None
+
+
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-step")
 async def test_step(
     flow_id: str,
@@ -2345,9 +2377,12 @@ async def test_step(
         plan=plan,
         inputs=body.inputs,
     )
-    if case_fixture is not None and case_fixture.trigger is not None:
+    trigger_items = await _test_step_trigger_items(
+        deps, ctx.workspace_id, definition, manifests, node_id, case_fixture, options.source_run_id
+    )
+    if trigger_items is not None:
         await deps.object_store.put_json(
-            trigger_input_key(ctx.workspace_id, test_id), {"main": case_fixture.trigger.items}
+            trigger_input_key(ctx.workspace_id, test_id), {"main": trigger_items}
         )
     outcome: StepTestOutcome = await deps.temporal.execute_workflow(
         StepTestWorkflow.run,
@@ -2403,11 +2438,11 @@ async def test_step(
     produced = {r.node_id: r.output_ref for r in outcome.results if r.output_ref}
     upstream_outputs: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for ancestor in ancestor_ids(definition, node_id):
-        doc = await deps.object_store.get_json(
+        handed_on = await deps.object_store.get_json(
             produced.get(ancestor) or step_output_key(ctx.workspace_id, test_id, ancestor)
         )
-        if isinstance(doc, dict):
-            upstream_outputs[ancestor] = doc
+        if isinstance(handed_on, dict):
+            upstream_outputs[ancestor] = handed_on
     upstream = [
         StepTestStepOut(
             node_id=r.node_id,

@@ -47,6 +47,9 @@ export interface TestWithMenuProps {
   flowId: string;
   /** The trigger's declared input schema, for "Generate from the trigger's schema". */
   triggerSchema?: Record<string, unknown> | null;
+  /** The draft has pinned data, which is what a test uses when nothing is
+   *  chosen; the label says so rather than "No test data yet". */
+  hasPins?: boolean;
 }
 
 export { flowSuitesKey };
@@ -75,7 +78,7 @@ function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
   return Object.keys(testCase.input ?? {}).length > 0 ? testCase.input : null;
 }
 
-export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
+export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWithMenuProps) {
   const queryClient = useQueryClient();
   const { selection, chooseCase, chooseRun, clear } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
@@ -146,9 +149,11 @@ export function TestWithMenu({ flowId, triggerSchema }: TestWithMenuProps) {
       ? (selectedCase?.name || 'Test case')
       : selection.kind === 'run'
         ? `Run #${shortRunId(selection.runId)}`
-        : empty
-          ? 'No test data yet'
-          : 'Choose test data';
+        : hasPins
+          ? 'Pinned data'
+          : empty
+            ? 'No test data yet'
+            : 'Choose test data';
 
   const openDraft = (synthetic: boolean, payload?: unknown) => {
     setDraftError(null);

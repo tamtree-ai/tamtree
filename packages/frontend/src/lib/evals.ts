@@ -17,6 +17,8 @@ export interface EvalSuite {
    *  gate auto-attaches once the workspace has a mandatory policy (P7.5).
    *  An empty suite is skipped by the gate, so `case_count` matters too. */
   kind: string;
+  /** Step Workbench 2.1: set on a flow's own `flow_tests` suite. */
+  flow_id?: string | null;
 }
 
 export interface EvalCase {

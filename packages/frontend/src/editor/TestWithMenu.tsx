@@ -12,10 +12,14 @@
  *   schema (labelled *synthetic*).
  *
  * A fresh flow with nothing to choose opens on "No test data yet".
+ *
+ * **Manage tests…** opens the flow's own suite on its Evals page, where cases
+ * are renamed, edited and deleted (flow-test-management T1).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FlaskConical, Plus, Sparkles } from 'lucide-react';
+import { ChevronDown, FlaskConical, ListChecks, Plus, Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import {
   Button,
@@ -80,6 +84,7 @@ function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
 
 export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWithMenuProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const { selection, chooseCase, chooseRun, clear } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
   const runs = useQuery({
@@ -127,6 +132,7 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
   });
 
   const own = suites.data?.own?.cases ?? [];
+  const ownSuiteId = suites.data?.own?.suite.id;
   const gatePayloads = (suites.data?.gates ?? [])
     .filter((suite) => suite.run_only)
     .flatMap((suite) =>
@@ -280,6 +286,18 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
             <>
               <MenuSeparator />
               <MenuItem onSelect={clear}>Stop testing with this</MenuItem>
+            </>
+          )}
+          {ownSuiteId && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={<ListChecks className="h-4 w-4" />}
+                onSelect={() => navigate(`/evals/${ownSuiteId}`)}
+                data-testid="manage-tests"
+              >
+                Manage tests…
+              </MenuItem>
             </>
           )}
         </MenuContent>

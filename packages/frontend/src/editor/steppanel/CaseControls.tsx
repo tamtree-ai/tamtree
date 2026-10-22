@@ -9,6 +9,8 @@
  * - **Save as test case / Update "<case>"** — from the attempt on screen (or
  *   the run open in the editor). Always into the flow's own suite. The
  *   suggested checks come back unsaved and the author keeps the ones they want.
+ *   A new case is named after its step, result and time, and the Saved dialog
+ *   lets the author rename it (flow-test-management T2).
  * - **Add expectation** — a small rule builder over the step-level checks,
  *   including checks on what the step sent.
  */
@@ -65,6 +67,13 @@ function firstPort(ports: Ports): { port: string; items: Array<Record<string, un
   return entry ? { port: entry[0], items: entry[1] } : { port: 'main', items: [] };
 }
 
+/** A new case's name: its step, how the attempt ended and when, so repeated
+ *  saves of one step don't read as identical rows. */
+export function newCaseName(nodeId: string, outcome: string, now: Date = new Date()): string {
+  const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${nodeId} · ${outcome} · ${time}`;
+}
+
 export function CaseControls({
   flowId,
   nodeId,
@@ -118,6 +127,7 @@ export function CaseControls({
   // -- Save as test case / Update (5.2) --------------------------------------
   const [seeded, setSeeded] = useState<SeededCase | null>(null);
   const [keep, setKeep] = useState<boolean[]>([]);
+  const [caseName, setCaseName] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const save = useMutation({
@@ -131,18 +141,19 @@ export function CaseControls({
           status: attempt.result.status,
           ...(attempt.inputs ? { inputs: attempt.inputs } : {}),
           suggest_checks: true,
-          ...(caseId ? { case_id: caseId } : {}),
+          ...(caseId ? { case_id: caseId } : { name: newCaseName(nodeId, attempt.result.status) }),
         });
       }
       return saveFlowCaseFromRun(flowId, runId!, {
         scope: { kind: 'step', node: nodeId },
         suggest_checks: true,
-        ...(caseId ? { case_id: caseId } : {}),
+        ...(caseId ? { case_id: caseId } : { name: newCaseName(nodeId, 'from run') }),
       });
     },
     onSuccess: async (result) => {
       setSaveError(null);
       setSeeded(result);
+      setCaseName(result.name);
       setKeep(result.suggested_checks.map(() => true));
       await refresh();
     },
@@ -151,11 +162,17 @@ export function CaseControls({
   });
 
   const confirmChecks = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (withChecks: boolean) => {
       if (!seeded) return;
+      const name = caseName.trim();
+      const renamed = name !== '' && name !== seeded.name;
+      if (!withChecks && !renamed) return;
       const chosen = seeded.suggested_checks.filter((_, index) => keep[index]);
       const others = seeded.assertions.filter((assertion) => assertion.step !== nodeId);
-      await updateEvalCase(seeded.suite_id, seeded.id, { assertions: [...others, ...chosen] });
+      await updateEvalCase(seeded.suite_id, seeded.id, {
+        ...(withChecks ? { assertions: [...others, ...chosen] } : {}),
+        ...(renamed ? { name } : {}),
+      });
       await refresh();
     },
     onSuccess: () => setSeeded(null),
@@ -364,18 +381,29 @@ export function CaseControls({
         isOpen={seeded !== null}
         onClose={() => setSeeded(null)}
         title={`Saved "${seeded?.name ?? ''}"`}
-        description="Keep the checks you want on this step. They are not saved until you confirm."
+        description="Name it, and keep the checks you want on this step. Checks are not saved until you confirm."
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setSeeded(null)}>
+            <Button
+              variant="ghost"
+              onClick={() => confirmChecks.mutate(false)}
+              disabled={confirmChecks.isPending}
+            >
               Keep no checks
             </Button>
-            <Button onClick={() => confirmChecks.mutate()} disabled={confirmChecks.isPending}>
+            <Button onClick={() => confirmChecks.mutate(true)} disabled={confirmChecks.isPending}>
               Keep checked
             </Button>
           </div>
         }
       >
+        <Input
+          aria-label="Test case name"
+          className="mb-3"
+          value={caseName}
+          onChange={(event) => setCaseName(event.target.value)}
+          data-testid="saved-case-name"
+        />
         <ul className="flex flex-col gap-1 text-sm" data-testid="suggested-checks">
           {seeded?.suggested_checks.map((check, index) => (
             <li key={index}>

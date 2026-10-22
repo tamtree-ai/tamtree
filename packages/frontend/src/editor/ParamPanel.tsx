@@ -2512,7 +2512,8 @@ export function ParamPanel({
             : undefined
         }
         nav={
-          onSelectStep && (
+          onSelectStep &&
+          !inWorkbench && (
             <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
           )
         }

@@ -20,7 +20,16 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../lib/flows';
 import { cn } from '../../lib/utils';
-import { FIELD_DRAG_MIME } from '../insertpicker/catalog';
+import type { Catalog } from '../insertpicker/catalog';
+import { buildExpressionCatalog, VARIABLES_GROUP_ID } from '../insertpicker/expression-adapter';
+import { InsertPanel } from '../insertpicker/InsertPicker';
+import { expressionInsertStrategy } from '../insertpicker/insert-strategy';
+import { refKey } from '../pill-types';
+import { TestWithMenu } from '../TestWithMenu';
+import { upstreamPorts } from '../upstream-ref';
+import { useStepContracts } from '../use-step-contract';
+import type { VariableSpec } from '../types';
+import { InsertTargetProvider, useInsertTarget } from './insert-target';
 import type { PinnedData, PinnedItem } from '../types';
 import type { InboundSource } from './MergeInputsCard';
 import type { UpstreamRef } from '../upstream-ref';
@@ -47,13 +56,10 @@ import {
   type PaneLayout,
   PANE_SPINE_PX,
   type ShapeDelta,
-  describeDelta,
   inputFieldRef,
-  inputShape,
   JSON_PREVIEW_LIMIT,
   jsonPreview,
   paneForShortcut,
-  samplePreview,
   shapeDelta,
   readPaneLayout,
   togglePane,
@@ -95,6 +101,15 @@ export interface StepWorkbenchProps {
   changedSinceRun?: boolean;
   inputStale?: boolean;
   onRefreshInput?: (sourceNodeId: string) => void;
+  /** The flow's variables, for the Input pane's Variables group — the same
+   *  catalogue an `{ } Insert data` chip opens. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  /** A trigger starts the flow: nothing flows into it, so its Input pane
+   *  starts collapsed rather than taking a third of the drawer to say so. */
+  isTrigger?: boolean;
+  /** For Test with's "Generate from the trigger's schema". */
+  triggerSchema?: Record<string, unknown> | null;
 }
 
 export function StepWorkbench({
@@ -119,15 +134,36 @@ export function StepWorkbench({
   inputStale = false,
   onRefreshInput,
   inboundSources = [],
+  variables,
+  onEditVariables,
+  isTrigger = false,
+  triggerSchema: triggerSchemaProp,
 }: StepWorkbenchProps) {
-  const [layout, setLayout] = useState<PaneLayout>(readPaneLayout);
-  const toggle = useCallback((pane: PaneId) => {
-    setLayout((current) => {
-      const next = togglePane(current, pane);
-      writePaneLayout(next);
-      return next;
-    });
-  }, []);
+  const triggerSchema = useMemo(
+    () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
+    // The draft's schema, read once per step opened.
+    [triggerSchemaProp, nodeId],
+  );
+  const [storedLayout, setLayout] = useState<PaneLayout>(readPaneLayout);
+  // A step with nothing wired in has no input to show: its Input pane starts
+  // as a spine, opened only on request and never written to the remembered
+  // layout (the next step with an input should still get its pane).
+  const [emptyInputOpen, setEmptyInputOpen] = useState(false);
+  const layout: PaneLayout = isFirstStep ? { ...storedLayout, input: emptyInputOpen } : storedLayout;
+  const toggle = useCallback(
+    (pane: PaneId) => {
+      if (pane === 'input' && isFirstStep) {
+        setEmptyInputOpen((open) => !open);
+        return;
+      }
+      setLayout((current) => {
+        const next = togglePane(current, pane);
+        writePaneLayout(next);
+        return next;
+      });
+    },
+    [isFirstStep],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -155,6 +191,7 @@ export function StepWorkbench({
     : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
   const joinPorts = useJoinInputs(inboundSources, rail, runId, pinnedData);
+  const fields = useInputCatalog({ flowId, runId, upstreamSteps, variables, onEditVariables });
   // What a Test step is tested on, by input port, kept with the attempt so
   // Save as test case can pin it on the steps feeding this one.
   const testedInputs: Record<string, Array<Record<string, unknown>>> | undefined = carried
@@ -217,7 +254,9 @@ export function StepWorkbench({
 
   const summaries: Record<PaneId, string> = {
     input: isFirstStep
-      ? 'first step'
+      ? isTrigger
+        ? 'trigger · no input'
+        : 'nothing wired in'
       : input.isLoading
         ? '…'
         : `${input.items.length} item${input.items.length === 1 ? '' : 's'}`,
@@ -256,10 +295,27 @@ export function StepWorkbench({
     return () => window.removeEventListener('keydown', onKey);
   }, [rail, onMoveTo, moveTo]);
 
+  const railShown = Boolean(rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0));
+  const stepTitle = railShown ? (
+    <RailBar
+      flowId={flowId}
+      current={stepName ?? nodeId}
+      rail={rail!}
+      latestStatus={attempts[0]?.result.status}
+      onMove={moveTo}
+    />
+  ) : (
+    <p className="truncate text-sm font-[750] text-ink-1">{stepName ?? nodeId}</p>
+  );
+  // One bar: where you are on the flow, what data the test uses, and the
+  // run controls. The rail used to be a second bar under this one, and the
+  // Settings card a third place naming the step and its neighbours.
   const header =
     flowId !== undefined ? (
       <div className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
-        <p className="truncate text-sm font-[750] text-ink-1">{stepName ?? nodeId}</p>
+        <div className="min-w-0 flex-1">{stepTitle}</div>
+        <div className="flex shrink-0 items-center gap-2">
+        <TestWithMenu flowId={flowId} triggerSchema={triggerSchema} />
         <WorkbenchHeader
           flowId={flowId}
           nodeId={nodeId}
@@ -272,24 +328,21 @@ export function StepWorkbench({
           onTestStep={(mode) => test.mutate(mode)}
           onContinue={onContinue}
         />
+        </div>
+      </div>
+    ) : railShown ? (
+      <div className="pointer-events-auto mb-2 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
+        {stepTitle}
       </div>
     ) : null;
 
   // The run banner is about the open run; while Output shows an attempt it
   // would sit above a different result, so it stays in Settings then.
   return (
+    <InsertTargetProvider resetKey={nodeId}>
     <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
-    {rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0) && (
-      <RailBar
-        flowId={flowId}
-        current={stepName ?? nodeId}
-        rail={rail}
-        latestStatus={attempts[0]?.result.status}
-        onMove={moveTo}
-      />
-    )}
     {testError && (
       <p className="pointer-events-auto mb-2 rounded bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
         {testError}
@@ -330,6 +383,10 @@ export function StepWorkbench({
               }
               loading={input.isLoading}
               isFirstStep={isFirstStep}
+              isTrigger={isTrigger}
+              flowId={flowId}
+              catalog={fields.catalog}
+              catalogLoading={fields.loading}
               pinned={input.hasPin}
               ports={carried ? undefined : joinPorts}
               sourceId={carried ? carried.from : input.source?.id}
@@ -401,7 +458,18 @@ export function StepWorkbench({
     {flowId && <CaseStrip flowId={flowId} getDefinition={getDefinition} />}
     </div>
     </RunBannerSlotContext.Provider>
+    </InsertTargetProvider>
   );
+}
+
+/** The trigger's declared input schema, from the draft — what Test with's
+ *  "Generate from the trigger's schema" builds a payload from. */
+function draftTriggerSchema(definition: unknown): Record<string, unknown> | null {
+  const nodes = (definition as { nodes?: Array<{ params?: Record<string, unknown> }> } | undefined)?.nodes;
+  const schema = nodes?.find(
+    (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
+  )?.params?.input_schema;
+  return (schema as Record<string, unknown> | undefined) ?? null;
 }
 
 /** An attempt as the Output pane reads it (4.2/4.4). */
@@ -523,13 +591,17 @@ function Tabs<T extends string>({
   );
 }
 
-const INPUT_TABS = ['schema', 'records', 'json'] as const;
+const INPUT_TABS = ['fields', 'records', 'json'] as const;
 
 function InputPane({
   items: mainItems,
   sourceName,
   loading,
   isFirstStep,
+  isTrigger,
+  flowId,
+  catalog,
+  catalogLoading,
   pinned,
   ports,
   sourceId,
@@ -539,6 +611,12 @@ function InputPane({
   sourceName?: string;
   loading: boolean;
   isFirstStep?: boolean;
+  isTrigger?: boolean;
+  flowId?: string;
+  /** Everything this step can read — every step before it, nearest first,
+   *  and the flow's variables: the insert picker's own catalogue. */
+  catalog: Catalog;
+  catalogLoading: boolean;
   pinned: boolean;
   /** 3.4: a join's items per input port; one tab each. */
   ports?: Record<string, JoinPort>;
@@ -557,34 +635,31 @@ function InputPane({
       : sourceId
         ? { id: sourceId, port: sourcePort }
         : null;
-  const [tab, setTab] = useState<(typeof INPUT_TABS)[number]>('schema');
+  const [tab, setTab] = useState<(typeof INPUT_TABS)[number]>('fields');
+  const target = useInsertTarget();
   const [index, setIndex] = useState(0);
-  const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => setIndex((current) => (current < items.length ? current : 0)), [items.length]);
-  const shape = useMemo(
-    () => inputShape(items).map((field) => ({ ...field, preview: samplePreview(field.sample) })),
-    [items],
-  );
 
   if (isFirstStep) {
     return (
-      <p className="text-sm text-ink-3">
-        This is the first step: its data is the trigger's test data, set from Test with.
-      </p>
-    );
-  }
-  if (loading) return <p className="text-sm text-ink-3">Loading the input…</p>;
-  if (items.length === 0) {
-    return (
-      <p className="text-sm text-ink-3">
-        No input yet. Run the flow, open a past run, or test the step before this one.
+      <p className="text-sm text-ink-3" data-testid="input-none">
+        {isTrigger
+          ? 'A trigger starts the flow, so nothing flows into it. What it hands the next step is its test data: set it in Settings, see it in Output.'
+          : 'Nothing is wired into this step yet, so it receives no data. Connect a step before it.'}
       </p>
     );
   }
   const item = items[index];
+  const noItems = (
+    <p className="text-sm text-ink-3">
+      {loading
+        ? 'Loading the input…'
+        : 'No items yet. Test the step before this one, pick a past run in Test with, or pin its output. Fields shows what each step is declared to send.'}
+    </p>
+  );
   return (
-    <div className="flex flex-col gap-2 text-sm">
-      {portNames.length > 1 && (
+    <div className="flex h-full min-h-0 flex-col gap-2 text-sm">
+      {portNames.length > 1 && tab !== 'fields' && (
         <div role="tablist" aria-label="Input ports" className="flex flex-wrap gap-1" data-testid="input-ports">
           {portNames.map((name) => (
             <button
@@ -605,94 +680,160 @@ function InputPane({
         </div>
       )}
       <Tabs tabs={INPUT_TABS} value={tab} onChange={setTab} />
-      <div className="flex items-center justify-between text-xs text-ink-3">
-        <span>
-          {items.length} item{items.length === 1 ? '' : 's'}
-          {sourceName ? ` · from "${sourceName}"` : ''}
-          {pinned ? ' · pinned' : ''}
-        </span>
-        {tab !== 'schema' && items.length > 1 && (
-          <span className="flex items-center gap-1" data-testid="input-item-stepper">
-            <button
-              type="button"
-              aria-label="Previous item"
-              disabled={index === 0}
-              onClick={() => setIndex(index - 1)}
-              className="rounded px-1 disabled:opacity-40"
-            >
-              ◂
-            </button>
-            item {index + 1}/{items.length}
-            <button
-              type="button"
-              aria-label="Next item"
-              disabled={index >= items.length - 1}
-              onClick={() => setIndex(index + 1)}
-              className="rounded px-1 disabled:opacity-40"
-            >
-              ▸
-            </button>
-          </span>
-        )}
-      </div>
-      {tab === 'schema' && (
-        <div
-          role="list"
-          className="grid grid-cols-[auto_auto_auto_minmax(0,1fr)] text-xs"
-          data-testid="input-schema"
-        >
-            {shape.map((field) => {
-              const ref = refSource ? inputFieldRef(refSource.id, refSource.port, field.name) : null;
-              return (
-              <div
-                key={field.name}
-                role="listitem"
-                className="col-span-4 grid grid-cols-subgrid border-b border-line-1 last:border-0"
-              >
-                <span className="py-1 pr-2 font-mono text-ink-1">
-                  {ref ? (
-                    <button
-                      type="button"
-                      draggable
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData(FIELD_DRAG_MIME, ref.key);
-                        event.dataTransfer.setData('text/plain', ref.text);
-                        event.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(ref.text);
-                        setCopied(field.name);
-                      }}
-                      title={`Drag into a field, or click to copy ${ref.text}`}
-                      className="cursor-grab rounded px-0.5 text-left hover:bg-surface-2"
-                      data-testid="input-field"
-                    >
-                      {field.name}
-                      {copied === field.name && <span className="ml-1 font-sans text-ink-3">copied</span>}
-                    </button>
-                  ) : (
-                    field.name
-                  )}
-                </span>
-                <span className="py-1 pr-2 text-ink-3">
-                  {field.types.join(' | ')}
-                  {field.length !== undefined ? `[${field.length}]` : ''}
-                </span>
-                <span className="py-1 pr-2 text-ink-3">
-                  {field.seen < items.length ? `seen in ${field.seen} of ${items.length}` : ''}
-                </span>
-                <span className="truncate py-1 font-mono text-ink-2">{field.preview}</span>
-              </div>
-              );
-            })}
-        </div>
+      {tab === 'fields' ? (
+        <InputFields flowId={flowId} catalog={catalog} loading={catalogLoading} />
+      ) : items.length === 0 ? (
+        noItems
+      ) : (
+        <>
+          <div className="flex items-center justify-between text-xs text-ink-3">
+            <span>
+              {items.length} item{items.length === 1 ? '' : 's'}
+              {sourceName ? ` · from "${sourceName}"` : ''}
+              {pinned ? ' · pinned' : ''}
+            </span>
+            {items.length > 1 && (
+              <span className="flex items-center gap-1" data-testid="input-item-stepper">
+                <button
+                  type="button"
+                  aria-label="Previous item"
+                  disabled={index === 0}
+                  onClick={() => setIndex(index - 1)}
+                  className="rounded px-1 disabled:opacity-40"
+                >
+                  ◂
+                </button>
+                item {index + 1}/{items.length}
+                <button
+                  type="button"
+                  aria-label="Next item"
+                  disabled={index >= items.length - 1}
+                  onClick={() => setIndex(index + 1)}
+                  className="rounded px-1 disabled:opacity-40"
+                >
+                  ▸
+                </button>
+              </span>
+            )}
+          </div>
+          {tab === 'records' && (
+            <ItemRecords
+              items={[item]}
+              startIndex={index + 1}
+              label="Input item"
+              onInsertField={
+                refSource && target?.insertText
+                  ? (name) => target.insertText!(inputFieldRef(refSource.id, refSource.port, name).text)
+                  : undefined
+              }
+              insertLabel={target ? `Insert into ${target.label}` : undefined}
+            />
+          )}
+          {tab === 'json' && <JsonView value={item.json} />}
+        </>
       )}
-      {tab === 'records' && (
-        <ItemRecords items={[item]} startIndex={index + 1} label="Input item" />
-      )}
-      {tab === 'json' && <JsonView value={item.json} />}
     </div>
   );
+}
+
+/** The Fields tab: the insert picker's list, laid flat in the pane. A click
+ *  inserts into the Settings field that last held the caret (named here, so
+ *  nothing lands somewhere unseen); with none yet, it copies. Rows drag too. */
+function InputFields({
+  flowId,
+  catalog,
+  loading,
+}: {
+  flowId?: string;
+  catalog: Catalog;
+  loading: boolean;
+}) {
+  const target = useInsertTarget();
+  const strategy = useMemo(() => expressionInsertStrategy(), []);
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => setCopied(null), [target]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <p className="text-xs text-ink-3" data-testid="input-insert-target">
+        {target ? (
+          <>
+            Click a field to insert it into <span className="font-[650] text-ink-1">{target.label}</span>, or drag it
+            into any field.
+          </>
+        ) : copied ? (
+          <>
+            Copied <span className="font-mono text-ink-2">{copied}</span>. Put the caret in a Settings field to
+            insert straight into it.
+          </>
+        ) : (
+          'Put the caret in a Settings field, then click a field here to insert it, or drag it across.'
+        )}
+      </p>
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line-2"
+        data-testid="input-fields"
+      >
+        <InsertPanel
+          flowId={flowId ?? ''}
+          catalog={catalog}
+          strategy={strategy}
+          loading={loading}
+          targetLabel={target?.label}
+          onInsert={(text) => {
+            if (target?.insertText) {
+              target.insertText(text);
+              return;
+            }
+            void navigator.clipboard?.writeText(text);
+            setCopied(text);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** What the Input pane's Fields tab lists: the same catalogue every
+ *  `{ } Insert data` chip in Settings opens — each step before this one,
+ *  per output port, then the flow's variables. Fetched as soon as the drawer
+ *  opens: the pane is on screen, so the data is wanted. */
+function useInputCatalog({
+  flowId,
+  runId,
+  upstreamSteps,
+  variables,
+  onEditVariables,
+}: {
+  flowId?: string;
+  runId?: string;
+  upstreamSteps: UpstreamRef[];
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+}): { catalog: Catalog; loading: boolean } {
+  const reads = useMemo(() => upstreamPorts(upstreamSteps), [upstreamSteps]);
+  const queries = useStepContracts(
+    reads.map((step) => ({ flowId, nodeId: step.id, port: step.port, runId, enabled: Boolean(flowId) })),
+  );
+  const contractData = queries.map((query) => query.data);
+  const contracts = useMemo(() => {
+    const byRead: Record<string, (typeof contractData)[number]> = {};
+    reads.forEach((step, i) => {
+      byRead[refKey(step.id, step.port)] = contractData[i];
+    });
+    return byRead;
+  }, [reads, ...contractData]);
+  const catalog = useMemo(() => {
+    const built = buildExpressionCatalog({ upstreamSteps: reads, contracts, variables });
+    const varsEmpty = built.steps.some(
+      (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
+    );
+    if (!onEditVariables || !varsEmpty) return built;
+    return {
+      ...built,
+      snippets: [{ id: 'declare-variable', label: 'Declare one in Flow settings', onSelect: onEditVariables }],
+    };
+  }, [reads, contracts, variables, onEditVariables]);
+  return { catalog, loading: queries.some((query) => query.isFetching && !query.isError) };
 }
 
 /** 3.4: an item's JSON, cut at `JSON_PREVIEW_LIMIT` characters so a large
@@ -770,7 +911,7 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
   };
 }
 
-const OUTPUT_TABS = ['output', 'sent', 'logs', 'Δ'] as const;
+const OUTPUT_TABS = ['output', 'sent', 'logs', 'compare'] as const;
 
 interface AttemptNav {
   current: Attempt;
@@ -822,11 +963,7 @@ function OutputPane({
         </p>
       )}
       <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
-      {delta && (
-        <p className="text-xs text-ink-3" data-testid="shape-delta">
-          {describeDelta(delta)}
-        </p>
-      )}
+      {delta && <DeltaLine delta={delta} />}
       {attempt && (
         <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
           <button
@@ -905,7 +1042,7 @@ function OutputPane({
         ) : (
           <p className="text-sm text-ink-3">This step reported nothing it sent.</p>
         ))}
-      {tab === 'Δ' && <DeltaView attempt={attempt} />}
+      {tab === 'compare' && <DeltaView attempt={attempt} />}
       {tab === 'logs' &&
         (state.logs && state.logs.length > 0 ? (
           <pre className="overflow-auto whitespace-pre-wrap rounded bg-surface-2 p-2 font-mono text-xs">
@@ -918,6 +1055,23 @@ function OutputPane({
   );
 }
 
+/** 8.2: how the step reshapes its items, with field names set as code. */
+function DeltaLine({ delta }: { delta: ShapeDelta }) {
+  const names = (list: string[]) =>
+    list.map((name, i) => (
+      <span key={name}>
+        {i > 0 && ', '}
+        <code className="rounded bg-surface-2 px-1 font-mono text-ink-2">{name}</code>
+      </span>
+    ));
+  return (
+    <p className="text-xs leading-relaxed text-ink-3" data-testid="shape-delta">
+      {delta.added.length > 0 ? <>Adds {names(delta.added)}</> : 'Adds nothing'}
+      {' · '}passes {delta.passed.length} through{' · '}
+      {delta.dropped.length > 0 ? <>drops {names(delta.dropped)}</> : 'drops none'}
+    </p>
+  );
+}
 
 /** 4.3: ◂ previous · current · next ▸. A branch or join is a choice by port. */
 function RailBar({
@@ -935,7 +1089,7 @@ function RailBar({
 }) {
   const side = (direction: 'previous' | 'next') => {
     const steps = rail[direction];
-    if (steps.length === 0) return <span className="text-xs text-ink-3">{direction === 'previous' ? 'start' : 'end'}</span>;
+    if (steps.length === 0) return null;
     return (
       <span className="flex flex-wrap items-center gap-1">
         {steps.map((step) => {
@@ -961,13 +1115,10 @@ function RailBar({
     );
   };
   return (
-    <nav
-      aria-label="Step rail"
-      className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-1.5 shadow-pop"
-    >
+    <nav aria-label="Step rail" className="flex min-w-0 items-center gap-2">
       {side('previous')}
-      <span className="truncate text-xs font-[750] text-ink-1">
-        ● {current}
+      <span className="truncate text-sm font-[750] text-ink-1">
+        {current}
         {latestStatus === 'succeeded' && <span className="text-success-ink"> ✓</span>}
         {latestStatus === 'failed' && <span className="text-danger-ink"> ✗</span>}
       </span>

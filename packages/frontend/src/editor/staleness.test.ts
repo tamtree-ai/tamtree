@@ -23,6 +23,16 @@ describe('staleness (6.1)', () => {
     expect([...changedSince(ran, draft)].sort()).toEqual(['b', 'd']);
   });
 
+  it('ignores key order and empty values, as a run snapshot read back from JSONB has them', () => {
+    const ran = {
+      nodes: [{ ...node('a', { b: 1, a: { y: 2, x: 1 } }), settings: undefined, credentials: undefined }],
+    } as unknown as FlowDefinition;
+    const draft = {
+      nodes: [{ ...node('a', { a: { x: 1, y: 2 }, b: 1 }), settings: {}, credentials: {} }],
+    } as unknown as FlowDefinition;
+    expect([...changedSince(ran, draft)]).toEqual([]);
+  });
+
   it('everything downstream of a changed step has a stale input', () => {
     const edges = [
       { from_node: 'a', to_node: 'b' },

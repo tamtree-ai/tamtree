@@ -7,17 +7,27 @@ import type { StepTestResult } from '../../lib/flows';
 
 const testStep = vi.fn();
 const getRunPlan = vi.fn();
+const getStepContract = vi.fn();
 
 vi.mock('../../lib/flows', async (importActual) => ({
   ...(await importActual<typeof import('../../lib/flows')>()),
   testStep: (...args: unknown[]) => testStep(...args),
   getRunPlan: (...args: unknown[]) => getRunPlan(...args),
+  getStepContract: (...args: unknown[]) => getStepContract(...args),
 }));
 
 const { StepWorkbench } = await import('./StepWorkbench');
 const { clearAttempts } = await import('./attempts');
 const { planSummary } = await import('./WorkbenchHeader');
 const { InRunBannerSlot } = await import('./run-banner-slot');
+const { useInsertTargetClaim } = await import('./insert-target');
+
+/** A Settings field as far as the Input pane cares: it claims the insert
+ *  target on focus and takes the spelled text. */
+function ClaimingField({ onText }: { onText: (raw: string) => void }) {
+  const claim = useInsertTargetClaim('Prompt', 'Prompt', () => undefined, onText);
+  return <input aria-label="Prompt" onFocus={claim.onFocus} />;
+}
 
 function result(overrides: Partial<StepTestResult> = {}): StepTestResult {
   return {
@@ -74,6 +84,8 @@ describe('StepWorkbench (3.3-4.4)', () => {
     testStep.mockReset();
     getRunPlan.mockReset();
     getRunPlan.mockResolvedValue({ plan: [] });
+    getStepContract.mockReset();
+    getStepContract.mockRejectedValue(new Error('not mocked'));
   });
   afterEach(() => clearAttempts());
 
@@ -161,10 +173,10 @@ describe('StepWorkbench (3.3-4.4)', () => {
     fireEvent.click(screen.getByTestId('test-step'));
     await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
     const output = screen.getByRole('region', { name: 'Output' });
-    fireEvent.click(within(output).getByRole('tab', { name: 'Δ' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
     expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');
     fireEvent.click(within(output).getByRole('button', { name: 'Older attempt' }));
-    fireEvent.click(within(output).getByRole('tab', { name: 'Δ' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
     expect(output).toHaveTextContent('This is the first attempt.');
     fireEvent.click(within(output).getByRole('button', { name: 'Newer attempt' }));
     fireEvent.click(within(output).getByTestId('restore-config'));
@@ -192,27 +204,64 @@ describe('StepWorkbench (3.3-4.4)', () => {
       },
       onMoveTo: vi.fn(),
     });
+    fireEvent.click(screen.getByRole('tab', { name: 'records' }));
     const ports = screen.getByTestId('input-ports');
     expect(within(ports).getByRole('tab', { name: /main · 2/ })).toBeInTheDocument();
     fireEvent.click(within(ports).getByRole('tab', { name: /secondary · 1/ }));
-    expect(screen.getByTestId('input-schema')).toHaveTextContent('name');
+    expect(screen.getByRole('region', { name: 'Input' })).toHaveTextContent('Ada');
   });
 
-  it('lets a schema field be dragged as a reference to its source step (3.4)', () => {
+  it('lists what every step before this one sends, like the insert picker', async () => {
+    getStepContract.mockImplementation(async (_flow: string, nodeId: string) => ({
+      node_id: nodeId,
+      port: 'main',
+      provenance: null,
+      json_schema: {},
+      fields: [
+        { name: nodeId === 'orders' ? 'total' : 'email', path: nodeId === 'orders' ? 'total' : 'email', expression: '', type: 'string', required: true, sample: null },
+      ],
+      drift: [],
+      sources: [],
+      sample_source: null,
+      run_id: null,
+    }));
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [
+        { id: 'orders', name: 'orders' } as never,
+        { id: 'webhook', name: 'webhook' } as never,
+      ],
+      variables: [],
+    });
+    const fields = screen.getByTestId('input-fields');
+    expect(await within(fields).findByText('total')).toBeInTheDocument();
+    expect(within(fields).getByText('email')).toBeInTheDocument();
+    expect(within(fields).getByText('Variables')).toBeInTheDocument();
+  });
+
+  it('inserts a picked field into the Settings field that last held the caret', async () => {
+    getStepContract.mockResolvedValue({
+      node_id: 'orders', port: 'main', provenance: null, json_schema: {}, drift: [], sources: [],
+      sample_source: null, run_id: null,
+      fields: [{ name: 'total', path: 'total', expression: '', type: 'number', required: true, sample: null }],
+    });
+    const onText = vi.fn();
     renderBench({
       isFirstStep: false,
       upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
-      pinnedData: { orders: [{ json: { total: 5 } }] },
-      rail: { previous: [{ id: 'orders', port: 'main' }], next: [] },
-      onMoveTo: vi.fn(),
+      children: <ClaimingField onText={onText} />,
     });
-    const field = screen.getByTestId('input-field');
-    const data = new Map<string, string>();
-    fireEvent.dragStart(field, {
-      dataTransfer: { setData: (type: string, value: string) => data.set(type, value), effectAllowed: '' },
-    });
-    expect(data.get('application/x-tamtree-field')).toBe('orders::["total"]');
-    expect(data.get('text/plain')).toBe('{{ $node("orders").json["total"] }}');
+    fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
+    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert it into Prompt');
+    fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
+    expect(onText).toHaveBeenCalledWith(expect.stringContaining('total'));
+  });
+
+  it('starts a trigger with its Input pane folded away', () => {
+    renderBench({ isTrigger: true });
+    expect(screen.getByTestId('workbench-spine-input')).toHaveTextContent('trigger · no input');
+    fireEvent.click(screen.getByTestId('workbench-spine-input'));
+    expect(screen.getByTestId('input-none')).toHaveTextContent('A trigger starts the flow');
   });
 
   it('shows the Settings pane\'s run banner at the top of Output (5.4)', () => {
@@ -232,7 +281,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
   });
 
   it('collapses a pane to a spine and keeps at least one open', () => {
-    renderBench();
+    renderBench({ isFirstStep: false });
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Input' }));
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Output' }));
     expect(screen.getByTestId('workbench-spine-input')).toBeInTheDocument();

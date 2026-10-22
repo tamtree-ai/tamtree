@@ -1436,6 +1436,11 @@ export function EditorSidePanel({
                  88 % of the editor (at least 960 px, all of it below 1100 px),
                  not a 360-560 px form. */
               inspectorOpen ? (stepPanel ? WORKBENCH_WIDTH_CLASS : INSPECTOR_WIDTH_CLASS) : 'w-0',
+              /* Step Workbench: the drawer covers the canvas, so it sits above
+                 the focus-mode pills (`z-40`) too. Under them, the run pill
+                 landed on the drawer's header and hid the step's name; the
+                 drawer's header carries Test with and the run controls. */
+              inspectorOpen && stepPanel && 'z-50',
             )}
           >
             {/* C7: the grip, over the card's own left edge rather than at the
@@ -1506,6 +1511,9 @@ export function EditorSidePanel({
                   inboundSources={inboundSources}
                   inputStale={inputStale}
                   onRefreshInput={onRefreshInput}
+                  variables={variables}
+                  onEditVariables={onEditVariables}
+                  isTrigger={selected?.data.manifest?.kind === 'trigger'}
                 >
                   {inspector}
                 </StepWorkbench>

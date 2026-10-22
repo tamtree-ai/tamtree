@@ -53,6 +53,10 @@ export interface InsertTarget {
   /** What the field is called, printed on the card. */
   label: string;
   insert: InsertRef;
+  /** Writes text the picker has already spelled. The workbench's Input pane
+   *  is the insert picker laid flat, and its rows hand over text, not a
+   *  `RefSource`. */
+  insertText?: (raw: string) => void;
 }
 
 interface InsertTargetValue {
@@ -71,6 +75,15 @@ export interface InsertTargetProviderProps {
 }
 
 export function InsertTargetProvider({ resetKey, children }: InsertTargetProviderProps) {
+  /* Step Workbench: the drawer's Input pane sits beside Settings, not inside
+     it, so the drawer owns the provider and ParamPanel's own one defers to it.
+     Two providers would give the pane a target the fields never claim. */
+  const outer = useContext(InsertTargetContext);
+  if (outer) return <>{children}</>;
+  return <OwnInsertTargetProvider resetKey={resetKey}>{children}</OwnInsertTargetProvider>;
+}
+
+function OwnInsertTargetProvider({ resetKey, children }: InsertTargetProviderProps) {
   const [target, setTarget] = useState<InsertTarget | null>(null);
 
   const claim = useCallback((next: InsertTarget) => setTarget(next), []);
@@ -106,7 +119,12 @@ export function useInsertTarget(): InsertTarget | null {
  * owns `focus-within`, instead of adding a div that would break the field's
  * layout to catch an event that element already sees.
  */
-export function useInsertTargetClaim(id: string, label: string, insert: InsertRef) {
+export function useInsertTargetClaim(
+  id: string,
+  label: string,
+  insert: InsertRef,
+  insertText?: (raw: string) => void,
+) {
   const context = useContext(InsertTargetContext);
   /* The claim carries the *current* insert closure, but the identity handed to
      `claim` must not change on every keystroke — `insertRef` closes over the
@@ -115,17 +133,20 @@ export function useInsertTargetClaim(id: string, label: string, insert: InsertRe
      body on each character typed. */
   const live = useRef(insert);
   live.current = insert;
+  const liveText = useRef(insertText);
+  liveText.current = insertText;
 
   const stableInsert = useRef<InsertRef>((nodeId, expression) =>
     live.current(nodeId, expression),
   ).current;
+  const stableInsertText = useRef((raw: string) => liveText.current?.(raw)).current;
 
   const claim = context?.claim;
   const release = context?.release;
 
   const onFocus = useCallback(() => {
-    claim?.({ id, label, insert: stableInsert });
-  }, [claim, id, label, stableInsert]);
+    claim?.({ id, label, insert: stableInsert, insertText: stableInsertText });
+  }, [claim, id, label, stableInsert, stableInsertText]);
 
   // Deliberately **not** released on blur — that is the whole point. Clicking
   // the card blurs the field, and a target that died on blur would be gone by

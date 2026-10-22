@@ -400,7 +400,7 @@ export function ExpressionModeField({
      click-to-insert writes. `ariaLabel` is both the identity and the name the
      card prints — two fields in one panel cannot share a label without already
      being ambiguous to a screen reader. */
-  const insertClaim = useInsertTargetClaim(ariaLabel, ariaLabel, insertRef);
+  const insertClaim = useInsertTargetClaim(ariaLabel, ariaLabel, insertRef, insertText);
 
   const hasMapping = fxMode || text.includes('{{');
   const showInlineToolbar = toolbarReveal !== 'focus' || hasMapping || focused;

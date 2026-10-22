@@ -9,14 +9,33 @@
  */
 import type { FlowDefinition, NodeInstance } from './types';
 
-/** The parts of a step that change what it does. Position and notes do not. */
+/** The parts of a step that change what it does. Position and notes do not.
+ *  Key order is not behaviour: the run's snapshot comes back from a JSONB
+ *  column, which re-sorts every object's keys, so a plain `JSON.stringify`
+ *  flagged untouched steps as changed. Empty, null and absent are one value
+ *  for the same reason (`settings: {}` against no `settings`). */
 function behaviour(node: NodeInstance): string {
-  return JSON.stringify({
-    type: node.type,
-    params: node.params,
-    settings: node.settings,
-    credentials: node.credentials,
-  });
+  return JSON.stringify(
+    canonical({
+      type: node.type,
+      params: node.params,
+      settings: node.settings,
+      credentials: node.credentials,
+    }),
+  );
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    const inner = canonical((value as Record<string, unknown>)[key]);
+    if (inner === undefined || inner === null) continue;
+    if (typeof inner === 'object' && !Array.isArray(inner) && Object.keys(inner).length === 0) continue;
+    out[key] = inner;
+  }
+  return out;
 }
 
 export function changedSince(ran: FlowDefinition, draft: FlowDefinition): Set<string> {

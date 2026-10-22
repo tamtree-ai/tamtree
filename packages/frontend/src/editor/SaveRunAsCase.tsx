@@ -23,6 +23,17 @@ import {
 } from '../lib/evals';
 import { shortRunId } from './use-editor-run';
 
+/** E2: why the suggested checks don't read the run's last step — it is
+ *  stubbed in the case, and a check on a stub only reads the stub back. */
+export function stubNote(saved: SeededCase): string | null {
+  const { output_step: output, checked_step: checked } = saved;
+  if (!output || checked === output) return null;
+  if (checked) {
+    return `${output} is stubbed in this case, so a check on it would only read its stub back. These checks read ${checked}, the nearest step before it that really runs.`;
+  }
+  return `Every step that leads to ${output} is stubbed in this case, so nothing is under test. Unstub a step on the test case before adding checks.`;
+}
+
 export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -118,6 +129,11 @@ export function SaveRunAsCase({ flowId, runId }: { flowId: string; runId: string
           )
         }
       >
+        {saved && stubNote(saved) && (
+          <p className="mb-2 rounded bg-warn-soft px-3 py-2 text-sm text-warn-ink" data-testid="stubbed-output-note">
+            {stubNote(saved)}
+          </p>
+        )}
         {saved ? (
           saved.suggested_checks.length === 0 ? (
             <p className="text-sm text-ink-3">

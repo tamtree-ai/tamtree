@@ -19,7 +19,8 @@ import json
 from pathlib import Path
 from typing import Any, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
+from tamtree_evals import AnyAssertion, FlowFixture
 from tamtree_kernel import (
     RESOURCE_API_VERSION,
     AgentSpec,
@@ -73,6 +74,33 @@ def _hoist_defs(schema: dict[str, Any], root_defs: dict[str, Any]) -> dict[str, 
     return schema
 
 
+def _merge_defs(root_defs: dict[str, Any], nested: dict[str, Any]) -> None:
+    """Add a schema's `$defs` to the root, refusing a name two models define
+    differently (one would silently describe the other)."""
+    for name, definition in nested.items():
+        if name in root_defs and root_defs[name] != definition:
+            raise SystemExit(f"two models both define $defs/{name}")
+        root_defs[name] = definition
+
+
+def _type_eval_cases(root_defs: dict[str, Any]) -> None:
+    """flow-test-management E1: an `EvalSuite` case's `fixture` and
+    `assertions`, described. The kernel keeps both open (it sits below
+    `tamtree_evals`, which owns their shape); the authored-YAML contract
+    should not, or a hand-written case is checked only when it is imported."""
+    fixture = FlowFixture.model_json_schema()
+    _merge_defs(root_defs, fixture.pop("$defs", {}))
+    # A model validator's rule, which pydantic can't put in the schema: a
+    # whole-flow case says what its trigger emits (its items may be empty).
+    fixture["required"] = ["trigger"]
+    root_defs["FlowFixture"] = fixture
+    assertion = TypeAdapter(AnyAssertion).json_schema()
+    _merge_defs(root_defs, assertion.pop("$defs", {}))
+    case = root_defs["EvalCaseSpec"]["properties"]
+    case["fixture"]["anyOf"] = [{"$ref": "#/$defs/FlowFixture"}, {"type": "null"}]
+    case["assertions"]["items"] = assertion
+
+
 def build_schema(kind: str) -> dict[str, Any]:
     root_defs: dict[str, Any] = {}
     metadata = _hoist_defs(ResourceMeta.model_json_schema(), root_defs)
@@ -84,6 +112,8 @@ def build_schema(kind: str) -> dict[str, Any]:
         }
     else:
         spec = _hoist_defs(spec_model.model_json_schema(), root_defs)
+    if kind == "EvalSuite":
+        _type_eval_cases(root_defs)
 
     schema: dict[str, Any] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

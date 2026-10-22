@@ -5,7 +5,7 @@
  * sampling settings. Field names mirror the server's Pydantic models.
  */
 
-import { api } from './api';
+import { api, ApiError, type ApiErrorBody } from './api';
 
 export interface EvalSuite {
   id: string;
@@ -34,6 +34,11 @@ export interface EvalCase {
   fixture?: FlowFixture | null;
   /** Step ids the fixture names that the flow no longer has. */
   stale?: string[];
+  /** flow-test-management E2: variables the fixture sets that the draft no longer declares. */
+  stale_variables?: string[];
+  /** Whether the draft changed since the flow the case was written against
+   *  (`fixture.basis`); null when the case has no basis or the draft doesn't validate. */
+  basis_changed?: boolean | null;
 }
 
 /** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */
@@ -46,13 +51,15 @@ export interface FlowFixture {
   /** Step settings this case runs with instead of the flow's: `{step: {param: value}}`. */
   overrides?: Record<string, Record<string, unknown>>;
   live?: string[];
+  /** E1: the flow the case was written against (null `flow_version`: a draft). */
+  basis?: { flow_version: number | null; definition_hash: string } | null;
 }
 
 /** The WS4 catalog is wider (12 types); the UI builder writes these three
  *  and renders any other type read-only by its `type` tag. */
 export interface EvalAssertion {
   type: string;
-  value?: string;
+  value?: unknown;
   rubric?: string;
   threshold?: number;
   [key: string]: unknown;
@@ -188,6 +195,11 @@ export const updateEvalCase = (
 
 export interface SeededCase extends EvalCase {
   suggested_checks: EvalAssertion[];
+  /** E2: the step that produced the run's final output, and the step the
+   *  suggested checks read. They differ when the first is stubbed in the case;
+   *  `checked_step` is null when every step before it is stubbed. */
+  output_step?: string | null;
+  checked_step?: string | null;
 }
 
 export const seedFlowCaseFromRun = (
@@ -248,3 +260,32 @@ export const DEFAULT_CASE_NAME = 'Default';
 
 /** The query key every flow-tests surface shares. */
 export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
+
+/** E3: download the flow's test-case template (YAML), named by the server. */
+export async function downloadFlowCaseTemplate(flowId: string): Promise<void> {
+  const response = await fetch(`/api/flows/${flowId}/test-cases/template`, {
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    let body: ApiErrorBody = { code: 'internal', message: response.statusText };
+    try {
+      const parsed = (await response.json()) as { error?: ApiErrorBody };
+      if (parsed.error?.code) body = parsed.error;
+    } catch {
+      // non-JSON error body: keep the status-text fallback
+    }
+    throw new ApiError(response.status, body);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'tests.yaml';
+  if (typeof URL?.createObjectURL !== 'function') return;
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

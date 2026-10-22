@@ -10,7 +10,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ExternalLink, FlaskConical, Pencil, Play, Trash2, X } from 'lucide-react';
+import { Check, Download, ExternalLink, FlaskConical, Pencil, Play, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -31,6 +31,7 @@ import {
   type FlowCase,
   type FlowFixture,
   deleteEvalCase,
+  downloadFlowCaseTemplate,
   flowSuitesKey,
   getEvalRun,
   getFlowSuites,
@@ -66,6 +67,21 @@ export function configLine(fixture: FlowFixture | null | undefined): string[] {
     Object.entries(params).map(([param, value]) => `${step}.${param} = ${valueText(value)}`),
   );
   return [...variables, ...overrides];
+}
+
+/** What a stale case names that the draft no longer has (steps, then variables). */
+export function staleLine(testCase: FlowCase): string | null {
+  const steps = testCase.stale ?? [];
+  const variables = (testCase.stale_variables ?? []).map((name) => `$vars.${name}`);
+  const gone = [...steps, ...variables];
+  return gone.length > 0 ? `The workflow no longer has: ${gone.join(', ')}` : null;
+}
+
+/** flow-test-management E2: the flow has moved on since the case was written. */
+export function basisLine(fixture: FlowFixture | null | undefined): string {
+  const version = fixture?.basis?.flow_version;
+  const against = version ? `version ${version}` : 'an earlier draft';
+  return `Written against ${against}; the workflow has changed since. Check its input, configuration and checks still fit.`;
 }
 
 function LastResult({ testCase, running }: { testCase: FlowCase; running: boolean }) {
@@ -131,6 +147,8 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
     onSettled: refresh,
   });
 
+  const template = useMutation({ mutationFn: () => downloadFlowCaseTemplate(flowId) });
+
   const runOne = useMutation({
     mutationFn: (caseId: string) => triggerDraftEvalRun(suite.id, flowId, [caseId]),
     onSuccess: (evalRun, caseId) => setRunning({ caseId, evalRunId: evalRun.id }),
@@ -160,7 +178,25 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
       title="Test cases"
       count={cases.length > 0 ? `· ${cases.length}` : undefined}
       description="Each case runs the whole workflow with an input and a configuration, and checks what it produces."
+      actions={
+        /* E3: a YAML file to write cases in by hand, its steps and variables
+           named in comments. */
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Download className="h-4 w-4" aria-hidden />}
+          onClick={() => template.mutate()}
+          disabled={template.isPending}
+        >
+          Download template
+        </Button>
+      }
     >
+      {template.isError && (
+        <p className="px-4 pt-3 text-sm text-danger-ink">
+          {template.error instanceof Error ? template.error.message : 'Couldn’t download the template.'}
+        </p>
+      )}
       {suites.isLoading && (
         <div className="flex flex-col gap-2 p-4">
           <Skeleton className="h-14 w-full" />
@@ -213,10 +249,17 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
                         {label}
                       </button>
                       <LastResult testCase={testCase} running={isRunning} />
-                      {(testCase.stale?.length ?? 0) > 0 && (
-                        <Tooltip content={`The flow no longer has: ${testCase.stale!.join(', ')}`}>
+                      {staleLine(testCase) && (
+                        <Tooltip content={staleLine(testCase)}>
                           <span>
                             <Badge tone="warn">Stale</Badge>
+                          </span>
+                        </Tooltip>
+                      )}
+                      {testCase.basis_changed && (
+                        <Tooltip content={basisLine(testCase.fixture)}>
+                          <span>
+                            <Badge tone="neutral">Workflow changed</Badge>
                           </span>
                         </Tooltip>
                       )}

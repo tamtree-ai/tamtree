@@ -9,28 +9,36 @@
   actually emitted on. Steps before the scope always become mocks (they are
   the case's data); inside the scope, side-effecting steps are mocked by
   default (`mock: "side_effecting"`), or a named list, or none;
-- **variables** come from the snapshot of the last step before the scope.
+- **variables** come from the snapshot of the last step before the scope;
+- **basis** is the run's flow version and `definition_hash` (E1), what the
+  case reads "changed since" against.
 
 Step inputs are not stored (`run_steps` keeps outputs), so a step's input is
 rebuilt from its upstream outputs: that is exactly what the mocks are.
 `suggest_flow_checks` proposes checks on the flow's final output, which the
-editor confirms before saving.
+editor confirms before saving — or, when the step that produced it is stubbed
+in the case, on the nearest step before it that really runs (`checked_step`,
+E2): a check on a stub only compares the stub with itself.
 """
 
-from collections.abc import Mapping, Sequence
+import hashlib
+import json
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import draft_definition_key, partial_run_nodes, step_output_key
 from tamtree_engine import trigger_input_key as _trigger_input_key
-from tamtree_evals import FixtureMock, FixtureScope, FixtureTrigger, FlowFixture
+from tamtree_evals import FixtureBasis, FixtureMock, FixtureScope, FixtureTrigger, FlowFixture
 from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
 __all__ = [
     "MockChoice",
     "SeedError",
+    "checked_step",
+    "definition_hash",
     "emitted_port",
     "fixture_from_run",
     "merge_assertions",
@@ -60,6 +68,55 @@ def emitted_port(doc: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         if isinstance(items, list) and items:
             return str(port), items
     return "main", []
+
+
+def definition_hash(definition: FlowDefinition) -> str:
+    """A flow definition's fingerprint, for "changed since" (E1). Only what
+    changes what the flow does: a step's canvas position, its note and the
+    editor's pinned data move nothing a test case would notice."""
+    doc = definition.model_dump(mode="json", exclude={"pinned_data"})
+    for node in doc.get("nodes", []):
+        node.pop("position", None)
+        node.pop("note", None)
+    canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def checked_step(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    output_step: str,
+    stubbed: Collection[str],
+) -> str | None:
+    """Where a check on the flow's output should read (E2). `output_step`
+    when it really runs in the case; else the nearest step upstream of it
+    that does — breadth-first, so "nearest" is fewest connections away — or
+    `None` when every step before it is stubbed or a trigger, and the case
+    has nothing under test."""
+    if output_step not in stubbed:
+        return output_step
+    nodes = {node.id: node for node in definition.nodes}
+    upstream: dict[str, list[str]] = {}
+    for connection in definition.connections:
+        upstream.setdefault(connection.to_node, []).append(connection.from_node)
+    seen = {output_step}
+    frontier = [output_step]
+    while frontier:
+        following: list[str] = []
+        for node_id in frontier:
+            for parent in upstream.get(node_id, []):
+                if parent in seen:
+                    continue
+                seen.add(parent)
+                node = nodes.get(parent)
+                manifest = manifests.get(node.type) if node is not None else None
+                if manifest is not None and manifest.kind == "trigger":
+                    continue
+                if parent not in stubbed:
+                    return parent
+                following.append(parent)
+        frontier = following
+    return None
 
 
 async def load_run_definition(
@@ -169,7 +226,12 @@ async def fixture_from_run(
         from tamtree_server.run_plan import _variables_before
 
         variables = await _variables_before(conn, run_id, definition, set(mocks))
-    return FlowFixture(scope=scope, trigger=trigger, mocks=mocks, variables=variables)
+    run = (
+        await conn.execute(text("SELECT flow_version FROM runs WHERE id = :id"), {"id": run_id})
+    ).first()
+    version = int(run.flow_version) if run is not None else 0
+    basis = FixtureBasis(flow_version=version or None, definition_hash=definition_hash(definition))
+    return FlowFixture(scope=scope, trigger=trigger, mocks=mocks, variables=variables, basis=basis)
 
 
 #: The most fields of the final output a suggestion checks one by one.

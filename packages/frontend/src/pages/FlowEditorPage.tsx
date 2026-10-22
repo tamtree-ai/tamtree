@@ -478,10 +478,18 @@ export function FlowEditorPage() {
      a run with no record of what ran (a pruned version, a pre-snapshot draft
      run): its results are still shown, without a canvas. */
   /* A run that 404s or belongs to another flow is not viewed: the draft canvas
-     mounts as before, and its own A1 effect drops the bad `?run=` with a toast. */
-  const unknownRun =
+     mounts as before, and its own A1 effect drops the bad `?run=` with a toast.
+     Sticky per run id: that canvas's own query refetches on mount, and reading
+     the passing `pending` as "maybe viewable" would swap the canvas back out,
+     unmounting the very effect that clears the link — round and round. */
+  const runIsUnknown =
     (pinnedRun.error instanceof ApiError && pinnedRun.error.status === 404) ||
     Boolean(pinnedRun.data && pinnedRun.data.flow_id !== id);
+  const [unknownRunId, setUnknownRunId] = useState<string | null>(null);
+  useEffect(() => {
+    if (runIsUnknown && editorRun.runId) setUnknownRunId(editorRun.runId);
+  }, [runIsUnknown, editorRun.runId]);
+  const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
   const viewedDefinition = useQuery({
     queryKey: ['run-definition', editorRun.runId],

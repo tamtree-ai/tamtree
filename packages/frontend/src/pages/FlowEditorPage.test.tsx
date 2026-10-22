@@ -145,6 +145,14 @@ function stubApi(
       /* A4/A6: the pinned run's record, which the toolbar chip names it from —
          and which the guard checks belongs to this flow. `run-elsewhere` is
          the one that does not, so a test can walk that path. */
+      /* Run view modes (V2): a viewed run is drawn on the definition that ran.
+         These fixtures' runs ran the flow as it stands; `run-missing` has no
+         record of anything. */
+      const ran = /\/api\/runs\/([\w-]+)\/definition$/.exec(url);
+      if (ran) {
+        if (ran[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        return json({ source: 'snapshot', flow_version: 0, definition: current.definition });
+      }
       const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
       if (pinned) {
         if (pinned[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
@@ -508,7 +516,8 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
        the floating Run pill steps aside (Step Workbench W7). */
     renderAt('/flows/flow-1/edit?from=share');
     fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
-    await waitFor(() => expect(search()).toBe('?from=share&run=run-7'));
+    // In edit mode: the run is of the draft on screen (run view modes, V1).
+    await waitFor(() => expect(search()).toBe('?from=share&run=run-7&mode=edit'));
   });
 
   /* A6 — never substitute. The failure mode this replaces is the whole bug in

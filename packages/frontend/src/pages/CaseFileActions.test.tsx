@@ -64,7 +64,7 @@ describe('CaseFileActions', () => {
     expect(screen.getByText('Written against another version')).toBeInTheDocument();
     expect(importSuiteCases).toHaveBeenCalledWith('s1', 'apiVersion: tamtree.dev/v1', true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import cases' }));
     await waitFor(() => expect(onImported).toHaveBeenCalled());
     expect(importSuiteCases).toHaveBeenLastCalledWith('s1', 'apiVersion: tamtree.dev/v1', false);
   });
@@ -82,6 +82,6 @@ describe('CaseFileActions', () => {
 
     expect(await screen.findByText('the file has problems; nothing was imported')).toBeInTheDocument();
     expect(screen.getByText('cases[1] "A" → name: same name')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import cases' })).toBeDisabled();
   });
 });

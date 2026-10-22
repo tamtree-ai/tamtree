@@ -152,7 +152,7 @@ export function CaseFileActions({
               onClick={() => commit.mutate()}
               disabled={!preview || commit.isPending || preview.created.length + preview.updated.length === 0}
             >
-              Import
+              Import cases
             </Button>
           </div>
         }

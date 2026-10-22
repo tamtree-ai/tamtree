@@ -58,6 +58,7 @@ import { useStepInput } from './InputCard';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
+import { shortRunId } from '../use-editor-run';
 import { CaseStrip } from './CaseStrip';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
@@ -274,6 +275,22 @@ export function StepWorkbench({
   useEffect(() => setAttemptIndex(0), [attempts.length]);
   const shown = attempts[attemptIndex];
   const triggerData = isTrigger ? flowData[nodeId] : undefined;
+  /* W3: the run's output is what this pane would fall back to (no attempt
+     shown), but the step — or one before it — changed since that run, so it is
+     not what this configuration produces. Withheld rather than flagged: a past
+     output only ever sits next to the config that made it. */
+  const withheldOutput =
+    !shown && runId && (changedSinceRun || inputStale)
+      ? changedSinceRun
+        ? {
+            title: `Changed since run #${shortRunId(runId)}`,
+            detail: 'This step’s settings changed after that run, so its output there isn’t what it produces now. Test step to see.',
+          }
+        : {
+            title: `An earlier step changed since run #${shortRunId(runId)}`,
+            detail: 'This step’s input from that run is out of date, so its output there may not be what it produces now. Test step to see.',
+          }
+      : null;
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData
@@ -524,6 +541,7 @@ export function StepWorkbench({
             <>
             <div ref={setBannerSlot} className="mb-2 empty:hidden" data-testid="run-banner-slot" />
             <OutputPane
+              withheld={withheldOutput}
               changedSinceRun={changedSinceRun && !shown}
               delta={shapeDelta(input.items, output.ports.main ?? [])}
               controls={
@@ -1147,6 +1165,7 @@ function OutputPane({
   onTest,
   testing,
   sourceLabel,
+  withheld,
 }: {
   state: OutputState;
   hasRun: boolean;
@@ -1161,18 +1180,27 @@ function OutputPane({
   testing?: boolean;
   /** What a test runs on, for the empty state ("Ada, inbound · dry run"). */
   sourceLabel?: string;
+  /** Run view modes (W3): the run's output is not shown, and why — the step,
+   *  or one before it, changed since that run, so the output is not what this
+   *  configuration produces. A past output only ever sits next to the config
+   *  that made it. */
+  withheld?: { title: string; detail: string } | null;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
-  if (!hasRun) {
+  if (!hasRun || withheld) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="output-empty">
+      <div
+        className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
+        data-testid={withheld ? 'output-withheld' : 'output-empty'}
+      >
         <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
           <Play className="size-5" aria-hidden />
         </span>
-        <p className="text-sm font-[650] text-ink-1">See what this step produces</p>
+        <p className="text-sm font-[650] text-ink-1">{withheld?.title ?? 'See what this step produces'}</p>
         <p className="max-w-[34ch] text-xs text-ink-3">
-          Test step runs it on {sourceLabel ?? 'your test data'}, with every earlier step it needs. Nothing is sent
-          for real in a dry run.
+          {withheld
+            ? withheld.detail
+            : `Test step runs it on ${sourceLabel ?? 'your test data'}, with every earlier step it needs. Nothing is sent for real in a dry run.`}
         </p>
         {onTest && (
           <Button size="sm" onClick={onTest} disabled={testing} data-testid="output-test-step">

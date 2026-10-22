@@ -3143,7 +3143,30 @@ function FlowCanvasInner({
      graph, and the graph decides which steps to draw as never having run. Two
      call sites would be two derivations of one rule — which is the disagreement
      E1/E2 exist to prevent, so it is not repeated here. */
-  const runGraphState = runTree.graph;
+  /* W3: on the draft, a step changed since the run on screen — or downstream
+     of one — is not painted with that run's outcome, and neither is what flows
+     out of it: that outcome belongs to a configuration the draft no longer
+     has. Empty in view mode (the canvas *is* the run's definition) and in build
+     mode (no run), so this only ever trims the draft-with-a-run's-data case. */
+  const invalidSinceRun = useMemo(
+    () => new Set([...changedSinceRun, ...staleInputs]),
+    [changedSinceRun, staleInputs],
+  );
+  const runGraphState = useMemo(() => {
+    const graph = runTree.graph;
+    if (invalidSinceRun.size === 0) return graph;
+    return {
+      ...graph,
+      nodes: Object.fromEntries(
+        Object.entries(graph.nodes).filter(([nodeId]) => !invalidSinceRun.has(nodeId)),
+      ),
+      edges: Object.fromEntries(
+        Object.entries(graph.edges).filter(
+          ([edgeId]) => !invalidSinceRun.has(edges.find((edge) => edge.id === edgeId)?.source ?? ''),
+        ),
+      ),
+    };
+  }, [runTree.graph, invalidSinceRun, edges]);
 
   /* The graph's verdict → the tile's border and badge. Its own effect rather
      than folded into the live-status one above, because the two have different

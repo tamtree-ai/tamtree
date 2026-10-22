@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.eval_case_update_fixture_type_0 import EvalCaseUpdateFixtureType0
     from ..models.eval_case_update_input_type_0 import EvalCaseUpdateInputType0
 
 
@@ -18,18 +19,21 @@ class EvalCaseUpdate:
     """
     Attributes:
         assertions (Union[None, Unset, list[Any]]):
+        fixture (Union['EvalCaseUpdateFixtureType0', None, Unset]):
         input_ (Union['EvalCaseUpdateInputType0', None, Unset]):
         name (Union[None, Unset, str]):
         weight (Union[None, Unset, float]):
     """
 
     assertions: Union[None, Unset, list[Any]] = UNSET
+    fixture: Union["EvalCaseUpdateFixtureType0", None, Unset] = UNSET
     input_: Union["EvalCaseUpdateInputType0", None, Unset] = UNSET
     name: Union[None, Unset, str] = UNSET
     weight: Union[None, Unset, float] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.eval_case_update_fixture_type_0 import EvalCaseUpdateFixtureType0
         from ..models.eval_case_update_input_type_0 import EvalCaseUpdateInputType0
 
         assertions: Union[None, Unset, list[Any]]
@@ -40,6 +44,14 @@ class EvalCaseUpdate:
 
         else:
             assertions = self.assertions
+
+        fixture: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.fixture, Unset):
+            fixture = UNSET
+        elif isinstance(self.fixture, EvalCaseUpdateFixtureType0):
+            fixture = self.fixture.to_dict()
+        else:
+            fixture = self.fixture
 
         input_: Union[None, Unset, dict[str, Any]]
         if isinstance(self.input_, Unset):
@@ -66,6 +78,8 @@ class EvalCaseUpdate:
         field_dict.update({})
         if assertions is not UNSET:
             field_dict["assertions"] = assertions
+        if fixture is not UNSET:
+            field_dict["fixture"] = fixture
         if input_ is not UNSET:
             field_dict["input"] = input_
         if name is not UNSET:
@@ -77,6 +91,7 @@ class EvalCaseUpdate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.eval_case_update_fixture_type_0 import EvalCaseUpdateFixtureType0
         from ..models.eval_case_update_input_type_0 import EvalCaseUpdateInputType0
 
         d = dict(src_dict)
@@ -97,6 +112,23 @@ class EvalCaseUpdate:
             return cast(Union[None, Unset, list[Any]], data)
 
         assertions = _parse_assertions(d.pop("assertions", UNSET))
+
+        def _parse_fixture(data: object) -> Union["EvalCaseUpdateFixtureType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                fixture_type_0 = EvalCaseUpdateFixtureType0.from_dict(data)
+
+                return fixture_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["EvalCaseUpdateFixtureType0", None, Unset], data)
+
+        fixture = _parse_fixture(d.pop("fixture", UNSET))
 
         def _parse_input_(data: object) -> Union["EvalCaseUpdateInputType0", None, Unset]:
             if data is None:
@@ -135,6 +167,7 @@ class EvalCaseUpdate:
 
         eval_case_update = cls(
             assertions=assertions,
+            fixture=fixture,
             input_=input_,
             name=name,
             weight=weight,

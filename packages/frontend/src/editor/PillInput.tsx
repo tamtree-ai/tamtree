@@ -124,7 +124,11 @@ function paintRef(
     ? `Unknown step "${seg.nodeId}" — ${seg.raw}`
     : fieldMissing
       ? `${name} doesn't produce ${seg.field} — ${seg.raw}`
-      : `${seg.field}${type ? ` · ${type}` : ''} · ${name}\n${seg.raw}`;
+      : `${seg.field}${type ? ` · ${type}` : ''} · ${name}${
+          // Step Workbench 8.1: what it held last time, so a mapping is
+          // checked against data, not remembered.
+          info?.sample != null ? `\ne.g. ${info.sample}` : ''
+        }\n${seg.raw}`;
 
   span.replaceChildren();
   if (!stepKnown || fieldMissing) {

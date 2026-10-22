@@ -167,6 +167,7 @@ from tamtree_plugin_sdk.plugin_manifest import (
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+from tamtree_plugin_sdk.sent import SentLog, dry_run_json, http_sent, send_or_dry_run
 from tamtree_plugin_sdk.suspension import (
     STATE_MAX_BYTES,
     CallbackWait,
@@ -352,6 +353,7 @@ __all__ = [
     "S3Source",
     "SafeHttpClient",
     "ScoredChunk",
+    "SentLog",
     "SetupBlock",
     "SetupChoice",
     "SetupChoiceOption",
@@ -379,13 +381,16 @@ __all__ = [
     "can_poll",
     "can_resume",
     "canonical_source",
+    "dry_run_json",
     "extension_manifest_of",
     "get_bounded",
+    "http_sent",
     "looks_like_spdx",
     "plugin_settings_prefix",
     "render_template",
     "request_bounded",
     "rrf_fuse",
+    "send_or_dry_run",
     "source_signature",
     "source_signature_valid",
     "validate_schema",

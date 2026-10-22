@@ -9,6 +9,19 @@
           "title": "Assertions",
           "type": "array"
         },
+        "fixture": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fixture"
+        },
         "input": {
           "additionalProperties": true,
           "title": "Input",
@@ -113,6 +126,18 @@
           "default": "",
           "title": "Description",
           "type": "string"
+        },
+        "flow": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flow"
         },
         "gates": {
           "items": {

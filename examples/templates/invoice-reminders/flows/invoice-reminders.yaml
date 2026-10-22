@@ -1,0 +1,69 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: invoice-reminders
+  display_name: Invoice reminders
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  variables:
+    - name: webhook_url
+      type: string
+      default: https://example.com/replace-with-your-webhook
+      description: Where reminders are posted — your email service or chat webhook.
+  nodes:
+    # An overdue invoice arrives on the manual trigger, e.g.
+    #   {"invoice": "INV-1042", "amount": 1250, "days_overdue": 9,
+    #    "customer": {"name": "Ada Lovelace", "email": "ada@example.com"}}
+    - id: invoice
+      type: tamtree.manual_trigger
+      position: [0.0, 0.0]
+      params: {}
+
+    - id: draft_reminder
+      type: tamtree.set
+      position: [220.0, 0.0]
+      params:
+        keep_only_set: true
+        fields:
+          invoice: "{{ $json['invoice'] }}"
+          to: "{{ $json['customer']['email'] or '' }}"
+          subject: "{{ 'Reminder: invoice ' + $json['invoice'] + ' is ' + str($json['days_overdue']) + ' days overdue' }}"
+          message: "{{ 'Hi ' + $json['customer']['name'] + ', invoice ' + $json['invoice'] + ' for ' + str($json['amount']) + ' is still open. Could you take a look this week?' }}"
+
+    - id: has_email
+      type: tamtree.if
+      position: [440.0, 0.0]
+      params:
+        condition: "{{ $json['to'] != '' }}"
+
+    # The one step that reaches outside Tamtree. In a test it dry-runs: the
+    # request is built and shown as Sent, and nothing goes out.
+    - id: send_reminder
+      type: tamtree.http_request
+      position: [660.0, -100.0]
+      params:
+        method: POST
+        url: "{{ $vars['webhook_url'] }}"
+        body:
+          to: "{{ $json['to'] }}"
+          subject: "{{ $json['subject'] }}"
+          text: "{{ $json['message'] }}"
+
+    - id: flag_missing_email
+      type: tamtree.set
+      position: [660.0, 100.0]
+      params:
+        keep_only_set: true
+        fields:
+          invoice: "{{ $json['invoice'] }}"
+          queue: fix-contact-details
+          note: No email on file — add one, then re-run this invoice.
+
+  connections:
+    - {from_node: invoice, to_node: draft_reminder}
+    - {from_node: draft_reminder, to_node: has_email}
+    - {from_node: has_email, from_port: "true", to_node: send_reminder}
+    - {from_node: has_email, from_port: "false", to_node: flag_missing_email}
+
+  nodes_in_order: [invoice, draft_reminder, has_email, send_reminder, flag_missing_email]

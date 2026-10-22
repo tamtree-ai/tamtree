@@ -369,3 +369,42 @@ async def test_the_credential_is_read_once_for_all_items() -> None:
     await HttpRequestNode().execute(ctx)
     assert reads == 1
     assert [request.headers["authorization"] for request in kit.requests] == ["k1"] * 3
+
+
+# -- Step Workbench 1.4/1.5 (O4, D8) --------------------------------------------
+
+
+def test_http_is_side_effecting_except_get_and_head() -> None:
+    manifest = HttpRequestNode.manifest
+    assert not manifest.is_side_effecting({"method": "GET"})
+    assert not manifest.is_side_effecting({"method": "head"})
+    assert not manifest.is_side_effecting({})  # the default method is GET
+    assert manifest.is_side_effecting({"method": "POST"})
+    # An expression could resolve to anything, so it stays guarded.
+    assert manifest.is_side_effecting({"method": "{{ $json['verb'] }}"})
+
+
+async def test_http_dry_run_builds_the_request_and_skips_the_call() -> None:
+    kit = (
+        NodeTestKit(HttpRequestNode())
+        .params(
+            method="POST",
+            url="https://api.example.com/orders",
+            query={"draft": "1"},
+            headers={"X-Trace": "t"},
+            body={"sku": "A-1"},
+        )
+        .responses([])
+        .dry_run()
+    )
+    outputs = await kit.run()
+    assert kit.requests == []
+    assert outputs["main"][0].json_ == {"status": "dry_run", "headers": {}, "body": None}
+    assert kit.sent is not None
+    assert (kit.sent["method"], kit.sent["url"], kit.sent["query"]) == (
+        "POST",
+        "https://api.example.com/orders",
+        {"draft": "1"},
+    )
+    assert kit.sent["body"] == {"sku": "A-1"}
+    assert kit.sent["headers"]["x-trace"] == "t"

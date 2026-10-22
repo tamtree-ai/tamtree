@@ -13,10 +13,20 @@ from tamtree_evals.assertions import (
     CaseResult,
     EvalContext,
     RunResult,
+    StepResult,
     ToolCall,
     evaluate_case,
+    mentioned_steps,
     parse_assertions,
     suite_score,
+)
+from tamtree_evals.fixture import (
+    FixtureMock,
+    FixtureScope,
+    FixtureTrigger,
+    FlowFixture,
+    fixture_node_ids,
+    stale_steps,
 )
 from tamtree_evals.judge import LlmJudge
 
@@ -28,11 +38,19 @@ __all__ = [
     "AssertionResult",
     "CaseResult",
     "EvalContext",
+    "FixtureMock",
+    "FixtureScope",
+    "FixtureTrigger",
+    "FlowFixture",
     "LlmJudge",
     "RunResult",
+    "StepResult",
     "ToolCall",
     "evaluate_case",
+    "fixture_node_ids",
+    "mentioned_steps",
     "parse_assertions",
+    "stale_steps",
     "suite_score",
 ]
 

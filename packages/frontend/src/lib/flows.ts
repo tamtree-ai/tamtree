@@ -313,6 +313,9 @@ export interface NodeOutput {
   node_id: string;
   output_ref: string | null;
   ports: Record<string, Array<{ json: Record<string, unknown> }>>;
+  /** Step Workbench 1.4: what the step sent, or in a dry run would have sent
+   *  (redacted by the engine). Absent for a step that reports nothing. */
+  sent?: Record<string, unknown> | null;
 }
 
 export interface RunOutput {
@@ -622,10 +625,16 @@ export const startTestRun = (
   flowId: string,
   startNodeId?: string,
   input?: Record<string, unknown>,
+  options: TestRunOptions = {},
 ) => {
   const body = {
     ...(startNodeId ? { start_node_id: startNodeId } : {}),
     ...(input ? { input } : {}),
+    ...(options.scope ? { scope: options.scope } : {}),
+    ...(options.sourceRunId ? { source_run_id: options.sourceRunId } : {}),
+    ...(options.caseId ? { case_id: options.caseId } : {}),
+    ...(options.dryRun ? { dry_run: true } : {}),
+    ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
   };
   return api<StudioRun>(`/api/flows/${flowId}/test-run`, {
     method: 'POST',
@@ -774,3 +783,143 @@ export const runStreamUrl = (runId: string, after?: string) => {
   const base = `/api/runs/${runId}/stream`;
   return after ? `${base}?after=${encodeURIComponent(after)}` : base;
 };
+
+/** Step Workbench 3.1: what one field resolves to against one input item,
+ *  by the engine's evaluator (server `FieldPreview`). `static` is a value with
+ *  no expression; `warning` resolved but looks wrong (a field the item does
+ *  not have, with `suggestion`, or a type the param does not take). */
+export interface FieldPreview {
+  status: 'ok' | 'warning' | 'error' | 'static';
+  value?: unknown;
+  type?: string | null;
+  message?: string | null;
+  suggestion?: string | null;
+}
+
+export interface PreviewResult {
+  fields: Record<string, FieldPreview>;
+  item: number;
+  items: number;
+}
+
+export const previewExpressions = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    fields: Record<string, unknown>;
+    run_id?: string;
+    item?: number;
+    sample_items?: Array<Record<string, unknown>>;
+  },
+) =>
+  api<PreviewResult>(`/api/flows/${flowId}/nodes/${nodeId}/preview`, {
+    method: 'POST',
+    body,
+  });
+
+/** Step Workbench 1.2-1.6: what a scoped run or a Test step covers. */
+export interface TestRunOptions {
+  scope?: 'flow' | 'step' | 'from';
+  sourceRunId?: string;
+  caseId?: string;
+  dryRun?: boolean;
+  live?: string[];
+}
+
+/** One step of a run plan (server `PlanStepOut`). */
+export interface PlanStep {
+  node_id: string;
+  node_type: string;
+  name: string;
+  how: 'run' | 'pinned' | 'mocked' | 'recorded' | 'skipped';
+  from_run_id: string | null;
+  side_effecting: boolean;
+  mode: 'live' | 'dry_run' | 'blocked' | null;
+}
+
+export const getRunPlan = (flowId: string, startNodeId: string, options: TestRunOptions = {}) =>
+  api<{ plan: PlanStep[] }>(`/api/flows/${flowId}/run-plan`, {
+    method: 'POST',
+    body: {
+      start_node_id: startNodeId,
+      ...(options.scope ? { scope: options.scope } : {}),
+      ...(options.sourceRunId ? { source_run_id: options.sourceRunId } : {}),
+      ...(options.caseId ? { case_id: options.caseId } : {}),
+      ...(options.dryRun ? { dry_run: true } : {}),
+      ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
+    },
+  });
+
+export type TestStepMode = 'dry_run' | 'live' | 'pinned';
+
+/** The ephemeral Test step's answer (server `StepTestOut`): not a run. */
+export interface StepTestResult {
+  node_id: string;
+  status: 'succeeded' | 'failed' | 'needs_run';
+  ports: Record<string, Array<{ json: Record<string, unknown> }>>;
+  logs: string[] | null;
+  sent: Record<string, unknown> | null;
+  dry_run: boolean;
+  duration_ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number | null;
+  error: string | null;
+  error_field: string | null;
+  pinned: boolean;
+  upstream: Array<{ node_id: string; status: string; duration_ms: number; error: string | null; dry_run: boolean }>;
+  /** Every earlier step's output this test used or produced, by node id then port. */
+  upstream_outputs?: Record<string, Record<string, Array<{ json: Record<string, unknown> }>>>;
+  plan: PlanStep[];
+}
+
+export const testStep = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    definition?: unknown;
+    source?: { run_id?: string; case_id?: string };
+    inputs?: Record<string, Array<Record<string, unknown>>>;
+    mode?: TestStepMode;
+    item?: number;
+    live?: string[];
+  },
+) =>
+  api<StepTestResult>(`/api/flows/${flowId}/nodes/${nodeId}/test-step`, {
+    method: 'POST',
+    body,
+  });
+
+/** Step Workbench 9.1: new params for the step so its output looks like `target_output`. */
+export const proposeStepChange = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    target_output: unknown;
+    instruction?: string;
+    params: Record<string, unknown>;
+    input_sample?: Array<Record<string, unknown>>;
+    current_output?: unknown;
+  },
+) =>
+  api<{ params: Record<string, unknown>; summary: string }>(
+    `/api/flows/${flowId}/nodes/${nodeId}/propose`,
+    { method: 'POST', body },
+  );
+
+/** Step Workbench 9.3: what the step did, or why it failed. */
+export const explainStep = (
+  flowId: string,
+  nodeId: string,
+  body: {
+    params: Record<string, unknown>;
+    input_sample?: Array<Record<string, unknown>>;
+    sent?: Record<string, unknown> | null;
+    output?: unknown;
+    error?: string | null;
+  },
+) =>
+  api<{ explanation: string }>(`/api/flows/${flowId}/nodes/${nodeId}/explain`, {
+    method: 'POST',
+    body,
+  });

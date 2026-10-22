@@ -36,6 +36,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import scan_skill_markdown
+from tamtree_evals import FlowFixture
 from tamtree_kernel import (
     AppRequirement,
     CredentialSlot,
@@ -155,6 +156,9 @@ class InstallResult:
     # 'updated'`). Like `reused`, the workspace owned them first.
     updated: set[tuple[str, str]] = field(default_factory=set)
     eval_suites: dict[str, str] = field(default_factory=dict)  # W3.2
+    # Step Workbench 7.3: flow slug -> the first case its own shipped suite
+    # installed, so "Open the workflow" lands on Test with that case.
+    test_cases: dict[str, str] = field(default_factory=dict)
     assets: dict[str, str] = field(default_factory=dict)  # W4.1
     # W4.2: package sets the imported Code steps declare that are now
     # `resolving` — the API dispatches their resolution after commit.
@@ -298,9 +302,40 @@ def _package_from_files(files: dict[str, bytes]) -> TemplatePackage:
         resources.append((safe, resource))
     if not any(resource.kind == "Flow" for _, resource in resources):
         raise TemplateError("template_invalid", "a template must contain at least one Flow")
+    _check_flow_test_suites(resources)
     return TemplatePackage(
         manifest=manifest, resources=resources, files=_asset_members(resources, files)
     )
+
+
+def _check_flow_test_suites(resources: list[tuple[str, ResourceEnvelope]]) -> None:
+    """Step Workbench 7.1: a `flow_tests` suite names a Flow in this package,
+    and each case's `fixture` is a valid `FlowFixture`. The kernel's spec
+    model checks the rest; it cannot see `tamtree_evals`, so this is where the
+    fixture's shape is held to the one the API and the eval gateway use. Step
+    ids the flow no longer has are not an error here — the case reads stale."""
+    flows = {resource.metadata.name for _, resource in resources if resource.kind == "Flow"}
+    for path, resource in resources:
+        if resource.kind != "EvalSuite":
+            continue
+        flow = resource.spec.get("flow")
+        if flow is not None and flow not in flows:
+            raise TemplateError(
+                "template_invalid",
+                f"{path}: `flow` names {flow!r}, which this package has no Flow for",
+            )
+        for n, case in enumerate(resource.spec.get("cases") or []):
+            fixture = case.get("fixture")
+            if fixture is None:
+                continue
+            try:
+                FlowFixture.model_validate(fixture)
+            except ValidationError as error:
+                label = case.get("name") or f"#{n + 1}"
+                raise TemplateError(
+                    "template_invalid",
+                    f"{path}: case {label!r}: invalid fixture: {error.errors()[0]['msg']}",
+                ) from error
 
 
 ASSET_DIR = "assets"
@@ -1215,25 +1250,29 @@ async def export_flow_package(
 
     # 7b. W3.1: the evaluation suites gating these flows, when asked for (D4 —
     # opt-in, because cases can hold real data; the secret scan below covers
-    # them like every other spec).
+    # them like every other spec). Step Workbench 7.2: and each flow's own
+    # `flow_tests` suite, gate or not, carrying its fixtures.
     if include_evals:
-        gate_rows = await _rows(
-            "SELECT g.flow_id, g.threshold, s.id, s.name, s.description, s.kind,"
-            " s.judge_profile_name FROM promotion_gates g"
-            " JOIN eval_suites s ON s.id = g.suite_id"
-            " WHERE g.flow_id = ANY(CAST(:ids AS uuid[])) ORDER BY s.name",
+        suite_rows = await _rows(
+            "SELECT s.id, s.name, s.description, s.kind, s.judge_profile_name, s.flow_id,"
+            " g.flow_id AS gate_flow_id, g.threshold FROM eval_suites s"
+            " LEFT JOIN promotion_gates g ON g.suite_id = s.id"
+            " AND g.flow_id = ANY(CAST(:ids AS uuid[]))"
+            " WHERE g.flow_id IS NOT NULL"
+            " OR (s.kind = 'flow_tests' AND s.flow_id = ANY(CAST(:ids AS uuid[])))"
+            " ORDER BY s.name, g.flow_id",
             list(flow_rows),
         )
         suites: dict[str, dict[str, Any]] = {}
         suite_names: dict[str, str] = {}
-        for gate in gate_rows:
-            suite_id = str(gate.id)
+        for row in suite_rows:
+            suite_id = str(row.id)
             if suite_id not in suites:
-                judge = gate.judge_profile_name
-                suite_names[suite_id] = str(gate.name)
+                judge = row.judge_profile_name
+                suite_names[suite_id] = str(row.name)
                 suites[suite_id] = {
-                    "description": gate.description or "",
-                    "suite_kind": str(gate.kind or "standard"),
+                    "description": row.description or "",
+                    "suite_kind": str(row.kind or "standard"),
                     "judge_model_slot": (
                         _model_slot(str(judge), capability="chat")
                         if judge and str(judge) in known_profile_names
@@ -1242,22 +1281,27 @@ async def export_flow_package(
                     "gates": [],
                     "cases": [],
                 }
-            suites[suite_id]["gates"].append(
-                {"flow": flow_slugs[str(gate.flow_id)], "threshold": float(gate.threshold)}
-            )
+                if row.kind == "flow_tests":
+                    suites[suite_id]["flow"] = flow_slugs[str(row.flow_id)]
+            if row.gate_flow_id is not None:
+                suites[suite_id]["gates"].append(
+                    {"flow": flow_slugs[str(row.gate_flow_id)], "threshold": float(row.threshold)}
+                )
         for case in await _rows(
-            "SELECT suite_id, name, input, assertions, weight FROM eval_cases"
+            "SELECT suite_id, name, input, assertions, weight, fixture FROM eval_cases"
             " WHERE suite_id = ANY(CAST(:ids AS uuid[])) ORDER BY created_at, id",
             list(suites),
         ):
-            suites[str(case.suite_id)]["cases"].append(
-                {
-                    "name": case.name or "",
-                    "input": case.input if isinstance(case.input, dict) else {},
-                    "assertions": list(case.assertions or []),
-                    "weight": float(case.weight),
-                }
-            )
+            case_spec: dict[str, Any] = {
+                "name": case.name or "",
+                "input": case.input if isinstance(case.input, dict) else {},
+                "assertions": list(case.assertions or []),
+                "weight": float(case.weight),
+            }
+            fixture = json.loads(case.fixture) if isinstance(case.fixture, str) else case.fixture
+            if isinstance(fixture, dict):
+                case_spec["fixture"] = fixture
+            suites[str(case.suite_id)]["cases"].append(case_spec)
         suite_slug_taken: set[str] = set()
         for suite_id, spec in suites.items():
             name = suite_names[suite_id]
@@ -2240,7 +2284,22 @@ async def _install_eval_suites(
         judge = profile_names.get(str(judge_slot)) if judge_slot else None
         entry = plan.get(("EvalSuite", suite.metadata.name))
         write_cases = True
-        if entry is not None and entry.action == "reuse":
+        if spec.get("suite_kind") == "flow_tests":
+            # Step Workbench 7.2: a flow's own suite is found by its flow, not
+            # its name (the name is unique only among shared suites), so it
+            # never collides. A flow updated by promoting already has one; the
+            # package's cases replace its cases, as they replace its draft.
+            suite_id = await _flow_test_suite(
+                conn,
+                workspace_id,
+                _resolve_ref(suite.metadata.name, str(spec.get("flow")), result.flows, "flow"),
+                description=str(spec.get("description") or ""),
+                judge=judge,
+            )
+            await conn.execute(
+                text("DELETE FROM eval_cases WHERE suite_id = :id"), {"id": suite_id}
+            )
+        elif entry is not None and entry.action == "reuse":
             suite_id = str(entry.target_id)
             result.reused.add(("EvalSuite", suite.metadata.name))
             write_cases = False
@@ -2281,21 +2340,29 @@ async def _install_eval_suites(
             )
         if write_cases:
             for case in spec.get("cases") or []:
+                case_id = str(uuid7())
+                if spec.get("suite_kind") == "flow_tests":
+                    result.test_cases.setdefault(str(spec.get("flow")), case_id)
                 await conn.execute(
                     text(
                         "INSERT INTO eval_cases"
-                        " (id, workspace_id, suite_id, name, input, assertions, weight, source)"
-                        " VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
-                        " CAST(:assertions AS jsonb), :weight, 'manual')"
+                        " (id, workspace_id, suite_id, name, input, assertions, weight, source,"
+                        " fixture) VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
+                        " CAST(:assertions AS jsonb), :weight, 'manual', CAST(:fixture AS jsonb))"
                     ),
                     {
-                        "id": str(uuid7()),
+                        "id": case_id,
                         "ws": workspace_id,
                         "suite_id": suite_id,
                         "name": str(case.get("name") or ""),
                         "input": json.dumps(case.get("input") or {}),
                         "assertions": json.dumps(case.get("assertions") or []),
                         "weight": float(case.get("weight") or 1),
+                        "fixture": (
+                            FlowFixture.model_validate(case["fixture"]).model_dump_json()
+                            if case.get("fixture") is not None
+                            else None
+                        ),
                     },
                 )
         for gate in spec.get("gates") or []:
@@ -2314,6 +2381,41 @@ async def _install_eval_suites(
                 },
             )
         result.eval_suites[suite.metadata.name] = suite_id
+
+
+async def _flow_test_suite(
+    conn: AsyncConnection, workspace_id: str, flow_id: str, *, description: str, judge: str | None
+) -> str:
+    """The installed flow's `flow_tests` suite id, created when it has none —
+    named as the editor names it on first save ("Tests · <flow>")."""
+    flow_name = (
+        await conn.execute(text("SELECT name FROM flows WHERE id = :id"), {"id": flow_id})
+    ).scalar_one()
+    await conn.execute(
+        text(
+            "INSERT INTO eval_suites"
+            " (id, workspace_id, name, description, judge_profile_name, kind, flow_id)"
+            " VALUES (:id, :ws, :name, :description, :judge, 'flow_tests', :flow_id)"
+            " ON CONFLICT (flow_id) WHERE kind = 'flow_tests' DO UPDATE"
+            " SET description = EXCLUDED.description,"
+            " judge_profile_name = EXCLUDED.judge_profile_name, updated_at = now()"
+        ),
+        {
+            "id": str(uuid7()),
+            "ws": workspace_id,
+            "name": f"Tests · {flow_name}",
+            "description": description,
+            "judge": judge,
+            "flow_id": flow_id,
+        },
+    )
+    suite_id = (
+        await conn.execute(
+            text("SELECT id FROM eval_suites WHERE flow_id = :id AND kind = 'flow_tests'"),
+            {"id": flow_id},
+        )
+    ).scalar_one()
+    return str(suite_id)
 
 
 def _resolve_flow_ref(owner: str, ref: str, flows: dict[str, str]) -> str:

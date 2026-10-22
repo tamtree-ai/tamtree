@@ -18,6 +18,7 @@ class EvalSuiteOut:
         id (str):
         judge_profile_name (Union[None, str]):
         name (str):
+        flow_id (Union[None, Unset, str]):
         kind (Union[Unset, str]):  Default: 'standard'.
     """
 
@@ -26,6 +27,7 @@ class EvalSuiteOut:
     id: str
     judge_profile_name: Union[None, str]
     name: str
+    flow_id: Union[None, Unset, str] = UNSET
     kind: Union[Unset, str] = "standard"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,6 +43,12 @@ class EvalSuiteOut:
 
         name = self.name
 
+        flow_id: Union[None, Unset, str]
+        if isinstance(self.flow_id, Unset):
+            flow_id = UNSET
+        else:
+            flow_id = self.flow_id
+
         kind = self.kind
 
         field_dict: dict[str, Any] = {}
@@ -54,6 +62,8 @@ class EvalSuiteOut:
                 "name": name,
             }
         )
+        if flow_id is not UNSET:
+            field_dict["flow_id"] = flow_id
         if kind is not UNSET:
             field_dict["kind"] = kind
 
@@ -77,6 +87,15 @@ class EvalSuiteOut:
 
         name = d.pop("name")
 
+        def _parse_flow_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        flow_id = _parse_flow_id(d.pop("flow_id", UNSET))
+
         kind = d.pop("kind", UNSET)
 
         eval_suite_out = cls(
@@ -85,6 +104,7 @@ class EvalSuiteOut:
             id=id,
             judge_profile_name=judge_profile_name,
             name=name,
+            flow_id=flow_id,
             kind=kind,
         )
 

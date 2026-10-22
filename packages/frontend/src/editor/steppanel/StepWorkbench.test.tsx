@@ -1,0 +1,310 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { StepTestResult } from '../../lib/flows';
+
+const testStep = vi.fn();
+const getRunPlan = vi.fn();
+const getStepContract = vi.fn();
+
+vi.mock('../../lib/flows', async (importActual) => ({
+  ...(await importActual<typeof import('../../lib/flows')>()),
+  testStep: (...args: unknown[]) => testStep(...args),
+  getRunPlan: (...args: unknown[]) => getRunPlan(...args),
+  getStepContract: (...args: unknown[]) => getStepContract(...args),
+}));
+
+const { StepWorkbench } = await import('./StepWorkbench');
+const { clearAttempts } = await import('./attempts');
+const { planSummary } = await import('./WorkbenchHeader');
+const { InRunBannerSlot } = await import('./run-banner-slot');
+const { useInsertTargetClaim } = await import('./insert-target');
+
+/** A Settings field as far as the Input pane cares: it claims the insert
+ *  target on focus and takes the spelled text. */
+function ClaimingField({ onText }: { onText: (raw: string) => void }) {
+  const claim = useInsertTargetClaim('Prompt', 'Prompt', () => undefined, onText);
+  return <input aria-label="Prompt" onFocus={claim.onFocus} />;
+}
+
+function result(overrides: Partial<StepTestResult> = {}): StepTestResult {
+  return {
+    node_id: 'send',
+    status: 'succeeded',
+    ports: { main: [{ json: { status: 'dry_run' } }] },
+    logs: null,
+    sent: { kind: 'email', to: 'ada@acme.io', dry_run: true },
+    dry_run: true,
+    duration_ms: 412,
+    tokens_in: 0,
+    tokens_out: 0,
+    cost_usd: null,
+    error: null,
+    error_field: null,
+    pinned: false,
+    upstream: [],
+    plan: [],
+    ...overrides,
+  };
+}
+
+function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+        <StepWorkbench
+          nodeId="send"
+          upstreamSteps={[]}
+          isFirstStep
+          flowId="f1"
+          stepName="send"
+          params={{ to: '{{ $json.email }}' }}
+          hasDownstream
+          sideEffecting
+          getDefinition={() => ({ nodes: [] })}
+          onContinue={vi.fn()}
+          {...props}
+        >
+          {props.children ?? <div>settings</div>}
+        </StepWorkbench>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('StepWorkbench (3.3-4.4)', () => {
+  beforeEach(async () => {
+    clearAttempts();
+    (await import('./step-rail')).clearCarriedInputs();
+    localStorage.clear();
+    sessionStorage.clear();
+    testStep.mockReset();
+    getRunPlan.mockReset();
+    getRunPlan.mockResolvedValue({ plan: [] });
+    getStepContract.mockReset();
+    getStepContract.mockRejectedValue(new Error('not mocked'));
+  });
+  afterEach(() => clearAttempts());
+
+  it('Test step runs on the Test with case, as a dry run, and keeps the attempt', async () => {
+    testStep.mockResolvedValue(result());
+    renderBench();
+
+    fireEvent.click(screen.getByTestId('test-step'));
+
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 1'));
+    expect(testStep).toHaveBeenCalledWith('f1', 'send', {
+      mode: 'dry_run',
+      definition: { nodes: [] },
+      source: { case_id: 'c1' },
+    });
+    const output = screen.getByRole('region', { name: 'Output' });
+    expect(within(output).getByTestId('output-status')).toHaveTextContent('Dry run');
+    fireEvent.click(within(output).getByRole('tab', { name: 'sent' }));
+    expect(within(output).getByTestId('output-sent')).toHaveTextContent('ada@acme.io');
+  });
+
+  it('steps back through attempts, newest first', async () => {
+    testStep.mockResolvedValueOnce(result({ duration_ms: 1 }));
+    testStep.mockResolvedValueOnce(result({ duration_ms: 2 }));
+    renderBench();
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => screen.getByTestId('attempt-nav'));
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Older attempt' }));
+    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 2');
+  });
+
+  it('asks once before sending for real, naming the step', async () => {
+    testStep.mockResolvedValue(result({ dry_run: false, sent: { kind: 'email' } }));
+    renderBench();
+    // Radix opens its menu on pointer-down (a click alone does nothing in jsdom).
+    fireEvent.pointerDown(screen.getByTestId('test-mode'), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /send for real/i }));
+    fireEvent.click(screen.getByTestId('test-step'));
+    expect(await screen.findByText('Send for real from "send"?')).toBeInTheDocument();
+    expect(testStep).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
+    await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
+    expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'live' });
+  });
+
+  it('carries the attempt to the next step, which reads it as its input', async () => {
+    testStep.mockResolvedValue(result({ ports: { main: [{ json: { greeting: 'hi' } }] } }));
+    const onMoveTo = vi.fn();
+    renderBench({ rail: { previous: [], next: [{ id: 'log', port: 'main' }] }, onMoveTo });
+    fireEvent.click(screen.getByTestId('test-step'));
+    fireEvent.click(await screen.findByTestId('open-next-step'));
+    expect(onMoveTo).toHaveBeenCalledWith('log');
+    const { carriedInput } = await import('./step-rail');
+    expect(carriedInput('f1', 'log')).toEqual({
+      from: 'send',
+      dryRun: true,
+      items: [{ json: { greeting: 'hi' } }],
+    });
+  });
+
+  it('compares an attempt with the one before, and restores its config', async () => {
+    testStep.mockResolvedValue(result());
+    const onRestoreConfig = vi.fn();
+    const view = renderBench({ onRestoreConfig, params: { subject: 'One' } });
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => screen.getByTestId('attempt-nav'));
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+          <StepWorkbench
+            nodeId="send"
+            upstreamSteps={[]}
+            isFirstStep
+            flowId="f1"
+            params={{ subject: 'Two' }}
+            onRestoreConfig={onRestoreConfig}
+          >
+            <div>settings</div>
+          </StepWorkbench>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId('test-step'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    const output = screen.getByRole('region', { name: 'Output' });
+    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
+    expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');
+    fireEvent.click(within(output).getByRole('button', { name: 'Older attempt' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
+    expect(output).toHaveTextContent('This is the first attempt.');
+    fireEvent.click(within(output).getByRole('button', { name: 'Newer attempt' }));
+    fireEvent.click(within(output).getByTestId('restore-config'));
+    expect(onRestoreConfig).toHaveBeenCalledWith({ subject: 'Two' });
+  });
+
+  it('shows one input tab per port on a join, from the sources\' pins', () => {
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      pinnedData: {
+        orders: [{ json: { order: 1 } }, { json: { order: 2 } }],
+        customers: [{ json: { name: 'Ada' } }],
+      },
+      inboundSources: [
+        { port: 'main', from: 'orders' },
+        { port: 'secondary', from: 'customers' },
+      ],
+      rail: {
+        previous: [
+          { id: 'orders', port: 'main' },
+          { id: 'customers', port: 'main' },
+        ],
+        next: [],
+      },
+      onMoveTo: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'records' }));
+    const ports = screen.getByTestId('input-ports');
+    expect(within(ports).getByRole('tab', { name: /main · 2/ })).toBeInTheDocument();
+    fireEvent.click(within(ports).getByRole('tab', { name: /secondary · 1/ }));
+    expect(screen.getByRole('region', { name: 'Input' })).toHaveTextContent('Ada');
+  });
+
+  it('lists what every step before this one sends, like the insert picker', async () => {
+    getStepContract.mockImplementation(async (_flow: string, nodeId: string) => ({
+      node_id: nodeId,
+      port: 'main',
+      provenance: null,
+      json_schema: {},
+      fields: [
+        { name: nodeId === 'orders' ? 'total' : 'email', path: nodeId === 'orders' ? 'total' : 'email', expression: '', type: 'string', required: true, sample: null },
+      ],
+      drift: [],
+      sources: [],
+      sample_source: null,
+      run_id: null,
+    }));
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [
+        { id: 'orders', name: 'orders' } as never,
+        { id: 'webhook', name: 'webhook' } as never,
+      ],
+      variables: [],
+    });
+    const fields = screen.getByTestId('input-fields');
+    expect(await within(fields).findByText('total')).toBeInTheDocument();
+    expect(within(fields).getByText('email')).toBeInTheDocument();
+    expect(within(fields).getByText('Variables')).toBeInTheDocument();
+  });
+
+  it('inserts a picked field into the Settings field that last held the caret', async () => {
+    getStepContract.mockResolvedValue({
+      node_id: 'orders', port: 'main', provenance: null, json_schema: {}, drift: [], sources: [],
+      sample_source: null, run_id: null,
+      fields: [{ name: 'total', path: 'total', expression: '["total"]', type: 'number', required: true, sample: null }],
+    });
+    const onText = vi.fn();
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      children: <ClaimingField onText={onText} />,
+    });
+    fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
+    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert it into Prompt');
+    fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
+    expect(onText).toHaveBeenCalledWith(expect.stringContaining('total'));
+  });
+
+  it('starts a trigger with its Input pane folded away', () => {
+    renderBench({ isTrigger: true });
+    expect(screen.getByTestId('workbench-spine-input')).toHaveTextContent('trigger · no input');
+    fireEvent.click(screen.getByTestId('workbench-spine-input'));
+    expect(screen.getByTestId('input-none')).toHaveTextContent('A trigger starts the flow');
+  });
+
+  it('shows the Settings pane\'s run banner at the top of Output (5.4)', () => {
+    renderBench({
+      children: (
+        <InRunBannerSlot>
+          <p>Step failed</p>
+        </InRunBannerSlot>
+      ),
+    });
+    expect(within(screen.getByTestId('run-banner-slot')).getByText('Step failed')).toBeInTheDocument();
+  });
+
+  it('hides Continue from here when nothing is downstream', () => {
+    renderBench({ hasDownstream: false });
+    expect(screen.queryByTestId('continue-from-here')).not.toBeInTheDocument();
+  });
+
+  it('collapses a pane to a spine and keeps at least one open', () => {
+    renderBench({ isFirstStep: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Output' }));
+    expect(screen.getByTestId('workbench-spine-input')).toBeInTheDocument();
+    expect(screen.getByTestId('workbench-spine-output')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
+  });
+});
+
+describe('planSummary', () => {
+  it('names every step that matters and how it runs', () => {
+    expect(
+      planSummary([
+        { node_id: 'a', node_type: 't', name: 'Fetch', how: 'recorded', from_run_id: 'run-000418', side_effecting: false, mode: null },
+        { node_id: 'b', node_type: 't', name: 'Draft', how: 'pinned', from_run_id: null, side_effecting: false, mode: null },
+        { node_id: 'c', node_type: 't', name: 'Send', how: 'run', from_run_id: null, side_effecting: true, mode: 'dry_run' },
+        { node_id: 'd', node_type: 't', name: 'Charge', how: 'run', from_run_id: null, side_effecting: true, mode: 'blocked' },
+        { node_id: 'e', node_type: 't', name: 'Log', how: 'skipped', from_run_id: null, side_effecting: false, mode: null },
+      ]),
+    ).toEqual([
+      'Fetch: from run #000418',
+      "Draft: pinned, won't run",
+      'Send: runs as a dry run',
+      "Charge: can't dry-run, will be refused",
+    ]);
+  });
+});

@@ -1061,3 +1061,60 @@ async def test_an_s3_attachment_is_signed_from_its_own_connection() -> None:
     out = outputs["main"][0].json_
     assert out["url"] == "https://renders.s3.test/jobs/1/out.mp4?expires=600"
     assert (out["bucket"], out["key"]) == ("renders", "jobs/1/out.mp4")
+
+
+# -- Step Workbench 1.4/1.5: Sent records and dry runs --------------------------
+
+
+async def test_slack_reports_what_it_sent() -> None:
+    kit = (
+        NodeTestKit(SlackPostMessageNode())
+        .params(channel="#general", text="Hello")
+        .credentials({"slack_api": {"token": "xoxb-test"}})
+        .responses([httpx.Response(200, json={"ok": True})])
+    )
+    await kit.run()
+    assert kit.sent is not None
+    assert kit.sent["kind"] == "http"
+    assert kit.sent["url"] == "https://slack.com/api/chat.postMessage"
+    assert kit.sent["body"] == {"channel": "#general", "text": "Hello"}
+    # The node reports what it sent unedited; the engine redacts it.
+    assert kit.sent["headers"]["authorization"] == "Bearer xoxb-test"
+
+
+async def test_slack_dry_run_sends_nothing() -> None:
+    kit = (
+        NodeTestKit(SlackPostMessageNode())
+        .params(channel="#general", text="Hello")
+        .credentials({"slack_api": {"token": "xoxb-test"}})
+        .responses([])
+        .dry_run()
+    )
+    outputs = await kit.run()
+    assert kit.requests == []
+    assert outputs["main"][0].json_ == {"status": "dry_run", "headers": {}, "body": None}
+    assert kit.sent is not None and kit.sent["body"]["text"] == "Hello"
+
+
+async def test_gmail_dry_run_reports_the_email_and_sends_nothing() -> None:
+    kit = (
+        NodeTestKit(GmailSendNode())
+        .params(to="alice@example.com", subject="Hi", body="Hello there")
+        .credentials({"google_api": {"access_token": "ya29.test"}})
+        .responses([])
+        .dry_run()
+    )
+    outputs = await kit.run()
+    assert kit.requests == []
+    assert outputs["main"][0].json_["status"] == "dry_run"
+    assert kit.sent == {
+        "kind": "email",
+        "to": "alice@example.com",
+        "subject": "Hi",
+        "body": "Hello there\n",
+    }
+
+
+def test_send_connectors_declare_their_side_effects() -> None:
+    for node in (SlackPostMessageNode, GmailSendNode):
+        assert node.manifest.side_effecting and node.manifest.supports_dry_run

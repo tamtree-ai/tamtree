@@ -2955,6 +2955,46 @@
         "title": "CallbackOut",
         "type": "object"
       },
+      "CaseLastResult": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "eval_run_id": {
+            "title": "Eval Run Id",
+            "type": "string"
+          },
+          "first_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Failure"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "eval_run_id",
+          "passed"
+        ],
+        "title": "CaseLastResult",
+        "type": "object"
+      },
       "CatalogAuthorOut": {
         "properties": {
           "name": {
@@ -5877,6 +5917,61 @@
         "title": "DownloadBlock",
         "type": "object"
       },
+      "EditorInsights": {
+        "properties": {
+          "editor_llm_cost_usd": {
+            "title": "Editor Llm Cost Usd",
+            "type": "number"
+          },
+          "flows_created": {
+            "title": "Flows Created",
+            "type": "integer"
+          },
+          "flows_green": {
+            "title": "Flows Green",
+            "type": "integer"
+          },
+          "full_test_runs": {
+            "title": "Full Test Runs",
+            "type": "integer"
+          },
+          "median_minutes_to_first_green": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Minutes To First Green"
+          },
+          "range_days": {
+            "title": "Range Days",
+            "type": "integer"
+          },
+          "scoped_runs": {
+            "title": "Scoped Runs",
+            "type": "integer"
+          },
+          "step_tests": {
+            "title": "Step Tests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "range_days",
+          "full_test_runs",
+          "scoped_runs",
+          "step_tests",
+          "flows_created",
+          "flows_green",
+          "median_minutes_to_first_green",
+          "editor_llm_cost_usd"
+        ],
+        "title": "EditorInsights",
+        "type": "object"
+      },
       "EgressPolicyBody": {
         "properties": {
           "allow_full": {
@@ -6110,6 +6205,18 @@
             "title": "Assertions",
             "type": "array"
           },
+          "fixture": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixture"
+          },
           "input": {
             "additionalProperties": true,
             "title": "Input",
@@ -6118,6 +6225,11 @@
           "name": {
             "default": "",
             "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "default": "manual",
+            "title": "Source",
             "type": "string"
           },
           "weight": {
@@ -6136,6 +6248,18 @@
             "items": {},
             "title": "Assertions",
             "type": "array"
+          },
+          "fixture": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixture"
           },
           "id": {
             "title": "Id",
@@ -6164,6 +6288,13 @@
               }
             ],
             "title": "Source Run Id"
+          },
+          "stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale",
+            "type": "array"
           },
           "suite_id": {
             "title": "Suite Id",
@@ -6217,6 +6348,18 @@
             ],
             "title": "Assertions"
           },
+          "fixture": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixture"
+          },
           "input": {
             "anyOf": [
               {
@@ -6258,6 +6401,37 @@
       },
       "EvalRunCreate": {
         "properties": {
+          "case_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Ids"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "draft": {
+            "default": false,
+            "title": "Draft",
+            "type": "boolean"
+          },
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
@@ -6483,6 +6657,17 @@
             "title": "Description",
             "type": "string"
           },
+          "flow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Id"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6573,6 +6758,144 @@
           }
         },
         "title": "EvalSuiteUpdate",
+        "type": "object"
+      },
+      "ExplainIn": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "input_sample": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sample"
+          },
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "output": {
+            "title": "Output"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
+          }
+        },
+        "title": "ExplainIn",
+        "type": "object"
+      },
+      "ExplainOut": {
+        "properties": {
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "explanation"
+        ],
+        "title": "ExplainOut",
+        "type": "object"
+      },
+      "ExpressionFieldPreview": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warning",
+              "error",
+              "static"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExpressionFieldPreview",
         "type": "object"
       },
       "ExtensionManifest": {
@@ -6953,6 +7276,92 @@
         "title": "FieldPreview",
         "type": "object"
       },
+      "FlowCaseOut": {
+        "properties": {
+          "assertions": {
+            "items": {},
+            "title": "Assertions",
+            "type": "array"
+          },
+          "fixture": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixture"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaseLastResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id"
+          },
+          "stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale",
+            "type": "array"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "suite_id",
+          "name",
+          "input",
+          "assertions",
+          "weight",
+          "source",
+          "source_run_id"
+        ],
+        "title": "FlowCaseOut",
+        "type": "object"
+      },
       "FlowCreate": {
         "properties": {
           "definition": {
@@ -7325,6 +7734,64 @@
           }
         },
         "title": "FlowSettings",
+        "type": "object"
+      },
+      "FlowSuiteOut": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/FlowCaseOut"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "run_only": {
+            "default": false,
+            "title": "Run Only",
+            "type": "boolean"
+          },
+          "suite": {
+            "$ref": "#/components/schemas/EvalSuiteOut"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          }
+        },
+        "required": [
+          "suite"
+        ],
+        "title": "FlowSuiteOut",
+        "type": "object"
+      },
+      "FlowSuitesOut": {
+        "properties": {
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/FlowSuiteOut"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "own": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlowSuiteOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "FlowSuitesOut",
         "type": "object"
       },
       "FlowTagOut": {
@@ -9101,6 +9568,13 @@
               "type": "string"
             },
             "title": "Skills",
+            "type": "object"
+          },
+          "test_cases": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Test Cases",
             "type": "object"
           },
           "updated": {
@@ -12653,6 +13127,18 @@
             },
             "title": "Ports",
             "type": "object"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
           }
         },
         "required": [
@@ -13314,6 +13800,109 @@
         "title": "PersonaUpdate",
         "type": "object"
       },
+      "PinsToDefault": {
+        "description": "6.2 (D12): a flow's draft pins, to become its Default case.",
+        "properties": {
+          "pins": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Pins",
+            "type": "object"
+          },
+          "ports": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Ports",
+            "type": "object"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pins"
+        ],
+        "title": "PinsToDefault",
+        "type": "object"
+      },
+      "PlanStepOut": {
+        "description": "One step of the run plan: how it gets its output in this run.\n\n`how` is the planner's answer (it runs; its pin, a test case's mock, or a\npast run's recorded output stands in; or it is outside the scope).\n`mode` is filled for steps that run and touch the outside world (1.5):\n`live` really sends, `dry_run` builds the request and skips the call,\n`blocked` fails before executing because it can do neither safely.",
+        "properties": {
+          "from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Run Id"
+          },
+          "how": {
+            "enum": [
+              "run",
+              "pinned",
+              "mocked",
+              "recorded",
+              "skipped"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "dry_run",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "side_effecting": {
+            "default": false,
+            "title": "Side Effecting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_type",
+          "name",
+          "how"
+        ],
+        "title": "PlanStepOut",
+        "type": "object"
+      },
       "PluginOut": {
         "properties": {
           "enabled": {
@@ -13897,6 +14486,74 @@
         "title": "PresetOut",
         "type": "object"
       },
+      "PreviewIn": {
+        "properties": {
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "item": {
+            "default": 0,
+            "title": "Item",
+            "type": "integer"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "sample_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Items"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "title": "PreviewIn",
+        "type": "object"
+      },
+      "PreviewOut": {
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExpressionFieldPreview"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "item": {
+            "default": 0,
+            "title": "Item",
+            "type": "integer"
+          },
+          "items": {
+            "default": 0,
+            "title": "Items",
+            "type": "integer"
+          }
+        },
+        "title": "PreviewOut",
+        "type": "object"
+      },
       "PrivacyEraseRequest": {
         "properties": {
           "kb_document_ids": {
@@ -14202,6 +14859,83 @@
           "items"
         ],
         "title": "PromotionGatePage",
+        "type": "object"
+      },
+      "ProposeIn": {
+        "properties": {
+          "current_output": {
+            "title": "Current Output"
+          },
+          "input_sample": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sample"
+          },
+          "instruction": {
+            "default": "",
+            "title": "Instruction",
+            "type": "string"
+          },
+          "model_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Profile"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "target_output": {
+            "title": "Target Output"
+          }
+        },
+        "required": [
+          "target_output"
+        ],
+        "title": "ProposeIn",
+        "type": "object"
+      },
+      "ProposeOut": {
+        "properties": {
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "params"
+        ],
+        "title": "ProposeOut",
         "type": "object"
       },
       "PublishIn": {
@@ -14604,6 +15338,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "test_cases": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Cases"
           }
         },
         "required": [
@@ -15684,6 +16429,119 @@
         "title": "SecuritySummary",
         "type": "object"
       },
+      "SeedFromAttempt": {
+        "description": "2.6 (D11): a case from an ephemeral bench attempt, which has no run.",
+        "properties": {
+          "assertions": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assertions"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "mocks": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mocks"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "output": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Output",
+            "type": "object"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
+          },
+          "status": {
+            "default": "succeeded",
+            "title": "Status",
+            "type": "string"
+          },
+          "suggest_checks": {
+            "default": false,
+            "title": "Suggest Checks",
+            "type": "boolean"
+          },
+          "variables": {
+            "additionalProperties": true,
+            "title": "Variables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "title": "SeedFromAttempt",
+        "type": "object"
+      },
       "SeedFromRun": {
         "properties": {
           "assertions": {
@@ -15697,6 +16555,36 @@
               }
             ],
             "title": "Assertions"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "mock": {
+            "anyOf": [
+              {
+                "enum": [
+                  "side_effecting",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "default": "side_effecting",
+            "title": "Mock"
           },
           "name": {
             "default": "",
@@ -15713,6 +16601,23 @@
               }
             ],
             "title": "Node Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "suggest_checks": {
+            "default": false,
+            "title": "Suggest Checks",
+            "type": "boolean"
           }
         },
         "title": "SeedFromRun",
@@ -15740,6 +16645,90 @@
           "suite_name"
         ],
         "title": "SeededCaseOut",
+        "type": "object"
+      },
+      "SeededEvalCaseOut": {
+        "properties": {
+          "assertions": {
+            "items": {},
+            "title": "Assertions",
+            "type": "array"
+          },
+          "fixture": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixture"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "title": "Input",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id"
+          },
+          "stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale",
+            "type": "array"
+          },
+          "suggested_checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Suggested Checks",
+            "type": "array"
+          },
+          "suite_id": {
+            "title": "Suite Id",
+            "type": "string"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "suite_id",
+          "name",
+          "input",
+          "assertions",
+          "weight",
+          "source",
+          "source_run_id"
+        ],
+        "title": "SeededEvalCaseOut",
         "type": "object"
       },
       "SessionIn": {
@@ -16669,6 +17658,304 @@
         "title": "StepPage",
         "type": "object"
       },
+      "StepTestIn": {
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "live": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Live",
+            "type": "array"
+          },
+          "mode": {
+            "default": "dry_run",
+            "enum": [
+              "dry_run",
+              "live",
+              "pinned"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StepTestSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "StepTestIn",
+        "type": "object"
+      },
+      "StepTestOut": {
+        "properties": {
+          "cost_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Source"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Field"
+          },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "plan": {
+            "items": {},
+            "title": "Plan",
+            "type": "array"
+          },
+          "ports": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "title": "Ports",
+            "type": "object"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "needs_run"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tokens_in": {
+            "default": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "upstream": {
+            "items": {
+              "$ref": "#/components/schemas/StepTestStepOut"
+            },
+            "title": "Upstream",
+            "type": "array"
+          },
+          "upstream_outputs": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Upstream Outputs",
+            "type": "object"
+          }
+        },
+        "required": [
+          "node_id",
+          "status"
+        ],
+        "title": "StepTestOut",
+        "type": "object"
+      },
+      "StepTestSource": {
+        "description": "The Test with selection (D7): a past run, or (Phase 2) a test case.",
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "title": "StepTestSource",
+        "type": "object"
+      },
+      "StepTestStepOut": {
+        "description": "An upstream step that ran first, in brief.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "status"
+        ],
+        "title": "StepTestStepOut",
+        "type": "object"
+      },
       "StoredField": {
         "description": "What the edit page may show of one stored field. `preview` is the value\nfor a plain field, `\u2022\u2022\u2022\u2022` plus the last four characters for a `masked`\none, and absent for a `secret` one \u2014 whose value never leaves the server.",
         "properties": {
@@ -17096,6 +18383,39 @@
             "title": "Pinned Steps",
             "type": "integer"
           },
+          "replay_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Of Run Id"
+          },
+          "replay_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Scope"
+          },
+          "replay_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Step"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -17193,6 +18513,22 @@
           "next_cursor"
         ],
         "title": "StudioRunPage",
+        "type": "object"
+      },
+      "StudioRunPlanOut": {
+        "properties": {
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanStepOut"
+            },
+            "title": "Plan",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "title": "StudioRunPlanOut",
         "type": "object"
       },
       "StudioStepOut": {
@@ -17470,6 +18806,22 @@
       "StudioTestRunIn": {
         "description": "Optional test-run body (P3.4): run from this node instead of the whole\nflow \u2014 everything upstream must be covered by pinned outputs. `simulate`\n(P7.4) is the editor \"Preview run\": the same mode eval case runs use \u2014\nside-effecting tools return mocks and every call is recorded, so a\npreview can never fire a real side effect.\n\n`input` is the trigger payload, in the same shape `/v1 \u2026/run` takes: one\nJSON object becomes the trigger's single item, so `{{ $json['topic'] }}`\nresolves in the editor exactly as it does on a triggered run. It is run\nstate, not flow state \u2014 it is staged per run and never enters the draft\ndefinition (that is what `pinned_data` is for).",
         "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "input": {
             "anyOf": [
               {
@@ -17482,10 +18834,44 @@
             ],
             "title": "Input"
           },
+          "live": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Live",
+            "type": "array"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "flow",
+                  "step",
+                  "from"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
           "simulate": {
             "default": false,
             "title": "Simulate",
             "type": "boolean"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id"
           },
           "start_node_id": {
             "anyOf": [
@@ -17500,6 +18886,221 @@
           }
         },
         "title": "StudioTestRunIn",
+        "type": "object"
+      },
+      "StudioTestRunOut": {
+        "description": "A started editor run plus the plan it runs (Step Workbench 1.2): every\nstep and how it gets its output, the same answer `POST \u2026/run-plan` gives\nbefore the run is started.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetailsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanStepOut"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "replay_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Of Run Id"
+          },
+          "replay_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Scope"
+          },
+          "replay_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Step"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "trigger_type": {
+            "title": "Trigger Type",
+            "type": "string"
+          },
+          "trust_status": {
+            "title": "Trust Status",
+            "type": "string"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "flow_id",
+          "flow_version",
+          "status",
+          "error",
+          "created_at",
+          "started_at",
+          "completed_at",
+          "tokens_in",
+          "tokens_out",
+          "total_cost_usd",
+          "trigger_type",
+          "flow_name",
+          "step_count",
+          "trust_status",
+          "trace_id"
+        ],
+        "title": "StudioTestRunOut",
         "type": "object"
       },
       "SwitchWorkspaceBody": {

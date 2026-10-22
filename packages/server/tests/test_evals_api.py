@@ -2,6 +2,7 @@
 WS4 catalog, the workspace judge-profile setting, RLS cross-tenant isolation,
 and seeding a case from a real run's stored payloads."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any, cast
@@ -628,6 +629,65 @@ async def test_trigger_eval_run_validates_and_dispatches(
 
     # Unknown eval run -> 404; another suite's id path -> 404.
     assert (await api_sys.get(f"/api/eval-suites/{suite_id}/runs/{uuid7()}")).status_code == 404
+
+
+async def test_draft_eval_run_snapshots_the_definition_it_was_sent(
+    api_sys: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """Run all from the editor sends the definition on screen, so an edit
+    autosave has not stored yet is what runs (found by the B7 /verify run)."""
+    ws = await _workspace_id(api_sys, admin_engine)
+    suite = await api_sys.post("/api/eval-suites", json={"name": "draft-def"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    await api_sys.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"input": {"message": "hi"}, "assertions": [{"type": "contains", "value": "x"}]},
+        headers=CSRF,
+    )
+    stored = {"nodes": [{"id": "start", "type": "tamtree.manual_trigger"}], "connections": []}
+    flow_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, draft_definition)"
+                " VALUES (:id, :ws, 'draft-def', 'pipeline', CAST(:d AS jsonb))"
+            ),
+            {"id": flow_id, "ws": ws, "d": json.dumps(stored)},
+        )
+    on_screen = {
+        "api_version": "tamtree.dev/v1",
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0, 0]},
+            {
+                "id": "seed",
+                "type": "tamtree.set",
+                "position": [200, 0],
+                "params": {"fields": {"a": "1"}},
+            },
+        ],
+        "connections": [{"from_node": "start", "to_node": "seed"}],
+        "nodes_in_order": ["start", "seed"],
+    }
+    accepted = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run",
+        json={"flow_id": flow_id, "draft": True, "definition": on_screen},
+        headers=CSRF,
+    )
+    assert accepted.status_code == 202, accepted.text
+    run_id = accepted.json()["id"]
+    snapshot = await object_store.get_json(f"ws/{ws}/eval-runs/{run_id}/definition.json")
+    assert snapshot is not None
+    assert [node["id"] for node in snapshot["nodes"]] == ["start", "seed"]
+
+    bad = await api_sys.post(
+        f"/api/eval-suites/{suite_id}/run",
+        json={"flow_id": flow_id, "draft": True, "definition": {"nodes": "nope"}},
+        headers=CSRF,
+    )
+    assert bad.status_code == 422
 
 
 async def test_trigger_eval_run_requires_temporal(

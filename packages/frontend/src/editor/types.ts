@@ -127,6 +127,27 @@ export interface NodeManifest {
   params: ParamField[];
   /** Credential slots the node declares (may be absent on older fixtures). */
   credentials?: CredentialRequirement[];
+  /** Contracts 2.9.0 (Step Workbench D8): what the step touches outside
+   *  Tamtree, whether it can dry-run, and the params under which it is safe. */
+  side_effecting?: boolean;
+  supports_dry_run?: boolean;
+  safe_when?: Record<string, unknown[]>;
+}
+
+/** The client twin of `NodeManifest.is_side_effecting` (plugin SDK). */
+export function isSideEffecting(manifest: NodeManifest, params: Record<string, unknown>): boolean {
+  if (!manifest.side_effecting) return false;
+  const rules = Object.entries(manifest.safe_when ?? {});
+  if (rules.length === 0) return true;
+  return !rules.every(([name, values]) => {
+    const declared = manifest.params.find((param) => param.name === name)?.default;
+    const raw = params[name] ?? declared;
+    if (typeof raw === 'string') {
+      if (raw.includes('{{')) return false;
+      return values.some((v) => typeof v === 'string' && v.toUpperCase() === raw.trim().toUpperCase());
+    }
+    return values.includes(raw);
+  });
 }
 
 export interface NodeSettings {

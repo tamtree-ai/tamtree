@@ -26,6 +26,7 @@ import {
   grantsAreEmpty,
   importTemplate,
   inspectTemplate,
+  installedFlowHref,
   type TemplateCollision,
   type TemplateDisposition,
   type ImportChecklistItem,
@@ -379,7 +380,7 @@ function NamesStep({
 
 /** W5.3: the finish screen's checklist, with Publish one click away (D5 —
  *  never automatic). Publishing runs the evaluation gate when one came along. */
-function ImportChecklist({ items }: { items: ImportChecklistItem[] }) {
+function ImportChecklist({ items, result }: { items: ImportChecklistItem[]; result: TemplateImportResult }) {
   const publish = useMutation({ mutationFn: (flowId: string) => publishFlow(flowId) });
   if (items.length === 0) return null;
   return (
@@ -424,7 +425,7 @@ function ImportChecklist({ items }: { items: ImportChecklistItem[] }) {
             {item.kind !== 'publish' && !item.done && item.flow_id && (
               <Link
                 className="mt-0.5 block font-medium text-brand-ink underline-offset-2 hover:underline"
-                to={`/flows/${item.flow_id}/edit`}
+                to={installedFlowHref(result, item.flow_id)}
               >
                 Open the workflow
               </Link>
@@ -545,7 +546,7 @@ export function ImportWizard({
       >
         <div className="space-y-4">
           <p className="text-sm font-semibold text-ink">Before it works here</p>
-          <ImportChecklist items={installed.checklist ?? []} />
+          <ImportChecklist items={installed.checklist ?? []} result={installed} />
         </div>
       </Modal>
     );
@@ -589,7 +590,7 @@ export function ImportWizard({
               <li key={id}>
                 <Link
                   className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
-                  to={`/flows/${id}/edit`}
+                  to={installedFlowHref(installed, id)}
                 >
                   Open “{slug}” on the canvas
                 </Link>

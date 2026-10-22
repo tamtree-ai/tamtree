@@ -68,6 +68,7 @@ with workflow.unsafe.imports_passed_through():
         ResumeTokenSweepWorkflow,
         ScheduleFireWorkflow,
         SkillScanWorkflow,
+        StepTestWorkflow,
         TraceRetentionWorkflow,
         WorkspaceRuntimeSweepWorkflow,
     )
@@ -237,6 +238,7 @@ WORKFLOWS: list[type] = [
     ResumeTokenSweepWorkflow,
     ScheduleFireWorkflow,
     SkillScanWorkflow,
+    StepTestWorkflow,
     TestConnectionWorkflow,
     TraceRetentionWorkflow,
     WorkspaceRuntimeSweepWorkflow,
@@ -303,6 +305,7 @@ def worker_activities(
         digest.release_digest,
         digest.sweep_digests,
         pipeline.run_node,
+        pipeline.test_step,
         pipeline.create_scheduled_run,
         pipeline.execute_poll,
         pipeline.record_poll_error,

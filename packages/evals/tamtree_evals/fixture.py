@@ -1,0 +1,97 @@
+"""Step Workbench 2.2: `FlowFixture`, a workflow test case's data.
+
+A conversation case is an `input` (`{message}`); a workflow case is a fixture:
+which part of the flow runs (`scope`), what the trigger emits, which steps
+don't run and what they output instead (`mocks`, one port each — that is how a
+test picks an If's branch or a Switch's case), `$vars` overrides, and which
+side-effecting steps may really run (`live`). Every other side-effecting step
+dry-runs, or the side-effect guard refuses it (D8).
+
+Stored as `eval_cases.fixture` (jsonb, `v: 1`). Validated here so the API, the
+template package parser and the eval gateway agree on one shape.
+"""
+
+from collections.abc import Collection
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+__all__ = [
+    "FixtureMock",
+    "FixtureScope",
+    "FixtureTrigger",
+    "FlowFixture",
+    "fixture_node_ids",
+    "stale_steps",
+]
+
+
+class FixtureScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: `flow`: the whole flow from the trigger. `step`: one step plus the
+    #: unmocked upstream it reads from. `from`: a step and everything after it.
+    kind: Literal["flow", "step", "from"] = "flow"
+    node: str | None = None
+
+    @model_validator(mode="after")
+    def _node_matches_kind(self) -> "FixtureScope":
+        if self.kind == "flow" and self.node is not None:
+            raise ValueError("a flow-scoped fixture names no node")
+        if self.kind != "flow" and not self.node:
+            raise ValueError(f"a {self.kind!r}-scoped fixture must name its node")
+        return self
+
+
+class FixtureTrigger(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: Which trigger, in a flow with several. Omitted: the flow's trigger.
+    node: str | None = None
+    #: §17.1 items, `{"json": {...}, "binary": {...}}`.
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FixtureMock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    port: str = "main"
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FlowFixture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = 1
+    scope: FixtureScope = Field(default_factory=FixtureScope)
+    trigger: FixtureTrigger | None = None
+    mocks: dict[str, FixtureMock] = Field(default_factory=dict)
+    variables: dict[str, Any] = Field(default_factory=dict)
+    live: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _trigger_for_a_whole_flow(self) -> "FlowFixture":
+        if self.scope.kind == "flow" and self.trigger is None:
+            raise ValueError("a flow-scoped fixture needs `trigger` (its items may be empty)")
+        overlap = sorted(set(self.live) & set(self.mocks))
+        if overlap:
+            raise ValueError(f"steps both mocked and allowed live: {overlap}")
+        return self
+
+
+def fixture_node_ids(fixture: FlowFixture) -> set[str]:
+    """Every step id the fixture names."""
+    named = set(fixture.mocks) | set(fixture.live)
+    if fixture.scope.node:
+        named.add(fixture.scope.node)
+    if fixture.trigger is not None and fixture.trigger.node:
+        named.add(fixture.trigger.node)
+    return named
+
+
+def stale_steps(fixture: FlowFixture, node_ids: Collection[str]) -> list[str]:
+    """Step ids the fixture names that the flow no longer has. Not an error
+    at save time — the case reads as **stale**, naming them, and its run fails
+    with that reason."""
+    known = set(node_ids)
+    return sorted(node_id for node_id in fixture_node_ids(fixture) if node_id not in known)

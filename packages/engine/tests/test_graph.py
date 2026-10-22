@@ -14,6 +14,7 @@ from tamtree_engine import (
     check_step_timeouts,
     compute_execution_order,
     partial_run_nodes,
+    scoped_plan,
     upstream_to_run,
     validate_flow,
 )
@@ -295,6 +296,49 @@ def test_upstream_to_run_walks_back_through_unpinned_steps_to_the_pins() -> None
     assert upstream_to_run(pinned, MANIFESTS, "yes") == {"no"}
     # From the trigger itself there is nothing upstream.
     assert upstream_to_run(definition, MANIFESTS, "trigger") == set()
+
+
+def test_scoped_plan_step_scope_runs_the_step_and_its_unknown_upstream_only() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    plan = scoped_plan(definition, MANIFESTS, scope="step", start_node_id="yes")
+    # `yes` reads only `route`; nothing downstream (`join`) and no sibling runs.
+    assert plan.executes == {"trigger", "route", "yes"}
+    assert plan.sources["join"] == "skipped"
+    assert plan.sources["no"] == "skipped"
+
+
+def test_scoped_plan_mock_beats_pin_beats_recorded_and_start_always_runs() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    pinned = definition.model_copy(
+        update={
+            "pinned_data": {
+                "route": [Item.model_validate({"json": {"x": 1}})],
+                "yes": [Item.model_validate({"json": {"x": 2}})],
+            }
+        }
+    )
+    plan = scoped_plan(
+        pinned,
+        MANIFESTS,
+        scope="from",
+        start_node_id="yes",
+        mocked={"route"},
+        recorded={"route", "no", "trigger", "yes"},
+    )
+    assert plan.sources["route"] == "mocked"
+    assert plan.sources["no"] == "recorded"
+    assert plan.sources["yes"] == "run"  # pinned, but it is the start
+    assert plan.executes == {"yes", "join"}
+    assert set(plan.precompleted()) == {"route", "no", "trigger"}
+
+
+def test_scoped_plan_whole_flow_runs_a_pinned_trigger_and_ignores_records() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    pinned = definition.model_copy(
+        update={"pinned_data": {"trigger": [Item.model_validate({"json": {"x": 1}})]}}
+    )
+    plan = scoped_plan(pinned, MANIFESTS, scope="flow", start_node_id=None, recorded={"route"})
+    assert plan.executes == {"trigger", "route", "yes", "no", "join"}
 
 
 def test_pinned_data_must_reference_flow_nodes() -> None:

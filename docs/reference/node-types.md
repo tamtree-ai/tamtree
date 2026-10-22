@@ -5,12 +5,12 @@
 
 Every node type a stock Tamtree instance ships with, generated from each type's `NodeManifest`. The editor builds its palette and settings panels from the same manifests, so they always match this list. Plugins you install add more types in the app; they are not listed here.
 
-**57 node types** in 9 palette categories.
+**62 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
-| Connectors | 13 |
+| Connectors | 18 |
 | Data | 6 |
 | Files & media | 4 |
 | Flow | 9 |
@@ -101,6 +101,43 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `prompt` | `string` | yes | — |  |
 
 ## Connectors
+
+### `facebook.upload_reel`
+
+**Facebook — Upload reel** — Upload a vertical video to your Facebook Page as a Reel — a draft by default, which you publish in Meta Business Suite. Waits while Meta processes it. Reels must be 3–90 seconds.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `meta_system_user`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `description` | `string` | no | — | The Reel's caption. Hashtags welcome. |
+| `title` | `string` | no | — |  |
+| `video_state` | `options` | no | `DRAFT` |  |
+| `scheduled_publish_time` | `string` | no | — | For Scheduled only. ISO 8601 with a time zone (2026-10-10T09:00:00Z) or Unix seconds. |
+| `binary_property` | `string` | no | — | Which attachment to upload. Leave empty to use the item's only video. |
+
+### `instagram.publish_reel`
+
+**Instagram — Publish reel** — Publish a Reel prepared by 'Instagram — Upload reel'. This makes it live, and it is never retried automatically.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `meta_system_user`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `container_id` | `string` | yes | `{{ $json['remote_id'] }}` | The container 'Instagram — Upload reel' returned. |
+
+### `instagram.upload_reel`
+
+**Instagram — Upload reel** — Upload a vertical video to Instagram as a Reel, ready to publish — nothing goes live yet. Follow it with 'Instagram — Publish reel', ideally after an approval step, within about 24 hours.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `meta_system_user`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `caption` | `string` | no | — | Up to 2,200 characters and 30 hashtags. |
+| `share_to_feed` | `boolean` | no | `True` |  |
+| `thumb_offset` | `number` | no | — | Optional. Milliseconds into the video to use as the cover. |
+| `binary_property` | `string` | no | — | Which attachment to upload. Leave empty to use the item's only video. |
 
 ### `minio.list_objects`
 
@@ -264,6 +301,35 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 |---|---|---|---|---|
 | `chat_id` | `string` | yes | — |  |
 | `text` | `string` | yes | — |  |
+
+### `tiktok.upload_to_inbox`
+
+**TikTok — Upload to inbox** — Send a video to your TikTok inbox. Open the notification in the TikTok app to add a caption and post it. At most 5 videos can wait in the inbox per day.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `tiktok_oauth`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `binary_property` | `string` | no | — | Which attachment to upload. Leave empty to use the item's only video. The caption is written in the TikTok app. |
+
+### `youtube.upload_video`
+
+**YouTube — Upload video** — Upload a video to your YouTube channel (as a Short when it is up to 3 minutes and vertical). Lands private unless your Google project is verified; finish in YouTube Studio. For large files raise the step timeout in Settings.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `youtube_oauth`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `title` | `string` | yes | — | Up to 100 characters. '#Shorts' is optional. |
+| `description` | `string` | no | — |  |
+| `tags` | `string` | no | — | Comma-separated, e.g. cooking, quick recipes. |
+| `category_id` | `options` | no | `22` |  |
+| `privacy_status` | `options` | no | `private` | An unverified Google project's uploads are private whatever is chosen here. |
+| `publish_at` | `string` | no | — | Optional. ISO 8601 with a time zone, e.g. 2026-10-10T09:00:00Z. Needs Visibility 'Private'; YouTube makes it public then. |
+| `made_for_kids` | `boolean` | yes | `False` | Required by YouTube (COPPA): is this video made for children? |
+| `contains_synthetic_media` | `boolean` | no | `False` | Discloses altered or synthetic content that looks real, as YouTube's policy asks. |
+| `notify_subscribers` | `boolean` | no | `False` |  |
+| `binary_property` | `string` | no | — | Which attachment to upload. Leave empty to use the item's only video. |
 
 ## Data
 

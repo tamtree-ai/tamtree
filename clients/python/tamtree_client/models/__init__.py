@@ -66,6 +66,7 @@ from .budget_out import BudgetOut
 from .budget_put import BudgetPut
 from .callback_in import CallbackIn
 from .callback_out import CallbackOut
+from .case_last_result import CaseLastResult
 from .catalog_author_out import CatalogAuthorOut
 from .catalog_entry import CatalogEntry
 from .catalog_federation_out import CatalogFederationOut
@@ -145,6 +146,7 @@ from .document_page import DocumentPage
 from .document_patch import DocumentPatch
 from .document_preview import DocumentPreview
 from .download_block import DownloadBlock
+from .editor_insights import EditorInsights
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
 from .end_user_merge import EndUserMerge
@@ -154,13 +156,17 @@ from .end_user_resolve import EndUserResolve
 from .error_details_out import ErrorDetailsOut
 from .error_details_out_context import ErrorDetailsOutContext
 from .eval_case_create import EvalCaseCreate
+from .eval_case_create_fixture_type_0 import EvalCaseCreateFixtureType0
 from .eval_case_create_input import EvalCaseCreateInput
 from .eval_case_out import EvalCaseOut
+from .eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
 from .eval_case_out_input import EvalCaseOutInput
 from .eval_case_page import EvalCasePage
 from .eval_case_update import EvalCaseUpdate
+from .eval_case_update_fixture_type_0 import EvalCaseUpdateFixtureType0
 from .eval_case_update_input_type_0 import EvalCaseUpdateInputType0
 from .eval_run_create import EvalRunCreate
+from .eval_run_create_definition_type_0 import EvalRunCreateDefinitionType0
 from .eval_run_detail import EvalRunDetail
 from .eval_run_out import EvalRunOut
 from .eval_run_page import EvalRunPage
@@ -168,6 +174,14 @@ from .eval_suite_create import EvalSuiteCreate
 from .eval_suite_out import EvalSuiteOut
 from .eval_suite_page import EvalSuitePage
 from .eval_suite_update import EvalSuiteUpdate
+from .explain_in import ExplainIn
+from .explain_in_input_sample_type_0_item import ExplainInInputSampleType0Item
+from .explain_in_params import ExplainInParams
+from .explain_in_sent_type_0 import ExplainInSentType0
+from .explain_out import ExplainOut
+from .explain_out_usage import ExplainOutUsage
+from .expression_field_preview import ExpressionFieldPreview
+from .expression_field_preview_status import ExpressionFieldPreviewStatus
 from .extension_manifest import ExtensionManifest
 from .extension_manifest_tier import ExtensionManifestTier
 from .extension_out import ExtensionOut
@@ -180,6 +194,9 @@ from .feedback_out import FeedbackOut
 from .feedback_page import FeedbackPage
 from .field_map_in import FieldMapIn
 from .field_preview import FieldPreview
+from .flow_case_out import FlowCaseOut
+from .flow_case_out_fixture_type_0 import FlowCaseOutFixtureType0
+from .flow_case_out_input import FlowCaseOutInput
 from .flow_create import FlowCreate
 from .flow_definition import FlowDefinition
 from .flow_definition_flow_type import FlowDefinitionFlowType
@@ -195,6 +212,8 @@ from .flow_rollup_entry import FlowRollupEntry
 from .flow_rollup_totals import FlowRollupTotals
 from .flow_settings import FlowSettings
 from .flow_settings_test_data_sources import FlowSettingsTestDataSources
+from .flow_suite_out import FlowSuiteOut
+from .flow_suites_out import FlowSuitesOut
 from .flow_tag_out import FlowTagOut
 from .flow_update import FlowUpdate
 from .flow_version_detail_out import FlowVersionDetailOut
@@ -268,6 +287,7 @@ from .import_response_knowledge_bases import ImportResponseKnowledgeBases
 from .import_response_personas import ImportResponsePersonas
 from .import_response_policies import ImportResponsePolicies
 from .import_response_skills import ImportResponseSkills
+from .import_response_test_cases import ImportResponseTestCases
 from .indexing_run_out import IndexingRunOut
 from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
@@ -373,6 +393,7 @@ from .node_instance_params import NodeInstanceParams
 from .node_output_out import NodeOutputOut
 from .node_output_out_ports import NodeOutputOutPorts
 from .node_output_out_ports_additional_property_item import NodeOutputOutPortsAdditionalPropertyItem
+from .node_output_out_sent_type_0 import NodeOutputOutSentType0
 from .node_settings import NodeSettings
 from .node_settings_on_error import NodeSettingsOnError
 from .node_type_out import NodeTypeOut
@@ -403,6 +424,13 @@ from .persona_create import PersonaCreate
 from .persona_out import PersonaOut
 from .persona_page import PersonaPage
 from .persona_update import PersonaUpdate
+from .pins_to_default import PinsToDefault
+from .pins_to_default_pins import PinsToDefaultPins
+from .pins_to_default_pins_additional_property_item import PinsToDefaultPinsAdditionalPropertyItem
+from .pins_to_default_ports import PinsToDefaultPorts
+from .plan_step_out import PlanStepOut
+from .plan_step_out_how import PlanStepOutHow
+from .plan_step_out_mode_type_0 import PlanStepOutModeType0
 from .plugin_out import PluginOut
 from .plugin_page import PluginPage
 from .plugin_patch import PluginPatch
@@ -426,6 +454,11 @@ from .policy_version_page import PolicyVersionPage
 from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
+from .preview_in import PreviewIn
+from .preview_in_fields import PreviewInFields
+from .preview_in_sample_items_type_0_item import PreviewInSampleItemsType0Item
+from .preview_out import PreviewOut
+from .preview_out_fields import PreviewOutFields
 from .privacy_erase_request import PrivacyEraseRequest
 from .privacy_erase_result import PrivacyEraseResult
 from .probe_request import ProbeRequest
@@ -439,6 +472,12 @@ from .project_out import ProjectOut
 from .promotion_gate_in import PromotionGateIn
 from .promotion_gate_out import PromotionGateOut
 from .promotion_gate_page import PromotionGatePage
+from .propose_in import ProposeIn
+from .propose_in_input_sample_type_0_item import ProposeInInputSampleType0Item
+from .propose_in_params import ProposeInParams
+from .propose_out import ProposeOut
+from .propose_out_params import ProposeOutParams
+from .propose_out_usage import ProposeOutUsage
 from .publish_in import PublishIn
 from .publish_in_files import PublishInFiles
 from .publish_in_manifest import PublishInManifest
@@ -496,8 +535,23 @@ from .schema_gen_out_usage import SchemaGenOutUsage
 from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
+from .seed_from_attempt import SeedFromAttempt
+from .seed_from_attempt_inputs_type_0 import SeedFromAttemptInputsType0
+from .seed_from_attempt_inputs_type_0_additional_property_item import SeedFromAttemptInputsType0AdditionalPropertyItem
+from .seed_from_attempt_mocks_type_0 import SeedFromAttemptMocksType0
+from .seed_from_attempt_mocks_type_0_additional_property import SeedFromAttemptMocksType0AdditionalProperty
+from .seed_from_attempt_output import SeedFromAttemptOutput
+from .seed_from_attempt_output_additional_property_item import SeedFromAttemptOutputAdditionalPropertyItem
+from .seed_from_attempt_sent_type_0 import SeedFromAttemptSentType0
+from .seed_from_attempt_variables import SeedFromAttemptVariables
 from .seed_from_run import SeedFromRun
+from .seed_from_run_mock_type_0 import SeedFromRunMockType0
+from .seed_from_run_scope_type_0 import SeedFromRunScopeType0
 from .seeded_case_out import SeededCaseOut
+from .seeded_eval_case_out import SeededEvalCaseOut
+from .seeded_eval_case_out_fixture_type_0 import SeededEvalCaseOutFixtureType0
+from .seeded_eval_case_out_input import SeededEvalCaseOutInput
+from .seeded_eval_case_out_suggested_checks_item import SeededEvalCaseOutSuggestedChecksItem
 from .session_in import SessionIn
 from .session_out import SessionOut
 from .setup_choice import SetupChoice
@@ -530,6 +584,23 @@ from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_findings_type_0_item import StepOutFindingsType0Item
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
+from .step_test_in import StepTestIn
+from .step_test_in_definition_type_0 import StepTestInDefinitionType0
+from .step_test_in_inputs_type_0 import StepTestInInputsType0
+from .step_test_in_inputs_type_0_additional_property_item import StepTestInInputsType0AdditionalPropertyItem
+from .step_test_in_mode import StepTestInMode
+from .step_test_out import StepTestOut
+from .step_test_out_ports import StepTestOutPorts
+from .step_test_out_ports_additional_property_item import StepTestOutPortsAdditionalPropertyItem
+from .step_test_out_sent_type_0 import StepTestOutSentType0
+from .step_test_out_status import StepTestOutStatus
+from .step_test_out_upstream_outputs import StepTestOutUpstreamOutputs
+from .step_test_out_upstream_outputs_additional_property import StepTestOutUpstreamOutputsAdditionalProperty
+from .step_test_out_upstream_outputs_additional_property_additional_property_item import (
+    StepTestOutUpstreamOutputsAdditionalPropertyAdditionalPropertyItem,
+)
+from .step_test_source import StepTestSource
+from .step_test_step_out import StepTestStepOut
 from .stored_field import StoredField
 from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
@@ -545,6 +616,7 @@ from .studio_run_out import StudioRunOut
 from .studio_run_out_error_type_0 import StudioRunOutErrorType0
 from .studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 from .studio_run_page import StudioRunPage
+from .studio_run_plan_out import StudioRunPlanOut
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
 from .studio_step_out_findings_type_0_item import StudioStepOutFindingsType0Item
@@ -553,6 +625,10 @@ from .studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 from .studio_step_page import StudioStepPage
 from .studio_test_run_in import StudioTestRunIn
 from .studio_test_run_in_input_type_0 import StudioTestRunInInputType0
+from .studio_test_run_in_scope_type_0 import StudioTestRunInScopeType0
+from .studio_test_run_out import StudioTestRunOut
+from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
+from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
 from .switch_workspace_body import SwitchWorkspaceBody
 from .sync_import_body import SyncImportBody
 from .sync_import_out import SyncImportOut
@@ -700,6 +776,7 @@ __all__ = (
     "BudgetPut",
     "CallbackIn",
     "CallbackOut",
+    "CaseLastResult",
     "CatalogAuthorOut",
     "CatalogEntry",
     "CatalogFederationOut",
@@ -779,6 +856,7 @@ __all__ = (
     "DocumentPatch",
     "DocumentPreview",
     "DownloadBlock",
+    "EditorInsights",
     "EgressPolicyBody",
     "EgressPolicyOut",
     "EndUserMerge",
@@ -788,13 +866,17 @@ __all__ = (
     "ErrorDetailsOut",
     "ErrorDetailsOutContext",
     "EvalCaseCreate",
+    "EvalCaseCreateFixtureType0",
     "EvalCaseCreateInput",
     "EvalCaseOut",
+    "EvalCaseOutFixtureType0",
     "EvalCaseOutInput",
     "EvalCasePage",
     "EvalCaseUpdate",
+    "EvalCaseUpdateFixtureType0",
     "EvalCaseUpdateInputType0",
     "EvalRunCreate",
+    "EvalRunCreateDefinitionType0",
     "EvalRunDetail",
     "EvalRunOut",
     "EvalRunPage",
@@ -802,6 +884,14 @@ __all__ = (
     "EvalSuiteOut",
     "EvalSuitePage",
     "EvalSuiteUpdate",
+    "ExplainIn",
+    "ExplainInInputSampleType0Item",
+    "ExplainInParams",
+    "ExplainInSentType0",
+    "ExplainOut",
+    "ExplainOutUsage",
+    "ExpressionFieldPreview",
+    "ExpressionFieldPreviewStatus",
     "ExtensionManifest",
     "ExtensionManifestTier",
     "ExtensionOut",
@@ -814,6 +904,9 @@ __all__ = (
     "FeedbackPage",
     "FieldMapIn",
     "FieldPreview",
+    "FlowCaseOut",
+    "FlowCaseOutFixtureType0",
+    "FlowCaseOutInput",
     "FlowCreate",
     "FlowDefinition",
     "FlowDefinitionFlowType",
@@ -829,6 +922,8 @@ __all__ = (
     "FlowRollupTotals",
     "FlowSettings",
     "FlowSettingsTestDataSources",
+    "FlowSuiteOut",
+    "FlowSuitesOut",
     "FlowTagOut",
     "FlowUpdate",
     "FlowVersionDetailOut",
@@ -902,6 +997,7 @@ __all__ = (
     "ImportResponsePersonas",
     "ImportResponsePolicies",
     "ImportResponseSkills",
+    "ImportResponseTestCases",
     "IndexingRunOut",
     "IndexingRunsOut",
     "InsightsSummary",
@@ -1007,6 +1103,7 @@ __all__ = (
     "NodeOutputOut",
     "NodeOutputOutPorts",
     "NodeOutputOutPortsAdditionalPropertyItem",
+    "NodeOutputOutSentType0",
     "NodeSettings",
     "NodeSettingsOnError",
     "NodeTypeOut",
@@ -1037,6 +1134,13 @@ __all__ = (
     "PersonaOut",
     "PersonaPage",
     "PersonaUpdate",
+    "PinsToDefault",
+    "PinsToDefaultPins",
+    "PinsToDefaultPinsAdditionalPropertyItem",
+    "PinsToDefaultPorts",
+    "PlanStepOut",
+    "PlanStepOutHow",
+    "PlanStepOutModeType0",
     "PluginOut",
     "PluginPage",
     "PluginPatch",
@@ -1060,6 +1164,11 @@ __all__ = (
     "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
+    "PreviewIn",
+    "PreviewInFields",
+    "PreviewInSampleItemsType0Item",
+    "PreviewOut",
+    "PreviewOutFields",
     "PrivacyEraseRequest",
     "PrivacyEraseResult",
     "ProbeRequest",
@@ -1073,6 +1182,12 @@ __all__ = (
     "PromotionGateIn",
     "PromotionGateOut",
     "PromotionGatePage",
+    "ProposeIn",
+    "ProposeInInputSampleType0Item",
+    "ProposeInParams",
+    "ProposeOut",
+    "ProposeOutParams",
+    "ProposeOutUsage",
     "PublishedEntryOut",
     "PublishIn",
     "PublishInFiles",
@@ -1131,7 +1246,22 @@ __all__ = (
     "SearchChunkOutMetadata",
     "SecuritySummary",
     "SeededCaseOut",
+    "SeededEvalCaseOut",
+    "SeededEvalCaseOutFixtureType0",
+    "SeededEvalCaseOutInput",
+    "SeededEvalCaseOutSuggestedChecksItem",
+    "SeedFromAttempt",
+    "SeedFromAttemptInputsType0",
+    "SeedFromAttemptInputsType0AdditionalPropertyItem",
+    "SeedFromAttemptMocksType0",
+    "SeedFromAttemptMocksType0AdditionalProperty",
+    "SeedFromAttemptOutput",
+    "SeedFromAttemptOutputAdditionalPropertyItem",
+    "SeedFromAttemptSentType0",
+    "SeedFromAttemptVariables",
     "SeedFromRun",
+    "SeedFromRunMockType0",
+    "SeedFromRunScopeType0",
     "SessionIn",
     "SessionOut",
     "SetupChoice",
@@ -1164,6 +1294,21 @@ __all__ = (
     "StepOutFindingsType0Item",
     "StepOutVariablesType0",
     "StepPage",
+    "StepTestIn",
+    "StepTestInDefinitionType0",
+    "StepTestInInputsType0",
+    "StepTestInInputsType0AdditionalPropertyItem",
+    "StepTestInMode",
+    "StepTestOut",
+    "StepTestOutPorts",
+    "StepTestOutPortsAdditionalPropertyItem",
+    "StepTestOutSentType0",
+    "StepTestOutStatus",
+    "StepTestOutUpstreamOutputs",
+    "StepTestOutUpstreamOutputsAdditionalProperty",
+    "StepTestOutUpstreamOutputsAdditionalPropertyAdditionalPropertyItem",
+    "StepTestSource",
+    "StepTestStepOut",
     "StoredField",
     "StreamTicketIn",
     "StreamTicketOut",
@@ -1179,6 +1324,7 @@ __all__ = (
     "StudioRunOutErrorType0",
     "StudioRunOutMetadataType0",
     "StudioRunPage",
+    "StudioRunPlanOut",
     "StudioStepOut",
     "StudioStepOutErrorType0",
     "StudioStepOutFindingsType0Item",
@@ -1187,6 +1333,10 @@ __all__ = (
     "StudioStepPage",
     "StudioTestRunIn",
     "StudioTestRunInInputType0",
+    "StudioTestRunInScopeType0",
+    "StudioTestRunOut",
+    "StudioTestRunOutErrorType0",
+    "StudioTestRunOutMetadataType0",
     "SwitchWorkspaceBody",
     "SyncImportBody",
     "SyncImportOut",

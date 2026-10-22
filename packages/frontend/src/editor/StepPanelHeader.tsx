@@ -186,6 +186,9 @@ export interface StepPanelHeaderProps {
    *  noise on every panel. */
   belongsToFlow?: string;
   readOnly?: boolean;
+  /** In the workbench the Output pane says whether the step ran (and an
+   *  attempt is not a run), so the resting "Not run yet" chip is dropped. */
+  hideIdleStatus?: boolean;
   /** Design spec §B1: overrides the manifest-description subtitle with a
    *  language-aware clause — "Code · Runs your Python in a sandbox" — for the
    *  one node type whose description doesn't say the thing that actually
@@ -227,6 +230,7 @@ export function StepPanelHeader({
   nav,
   readOnly,
   subtitle,
+  hideIdleStatus = false,
 }: StepPanelHeaderProps) {
   const defaultSubtitle =
     manifest.display_name + (manifest.description ? ` · ${manifest.description}` : '');
@@ -262,7 +266,9 @@ export function StepPanelHeader({
          printings of one error is how a reader learns to skim past both. */
       aside={
         <>
-          <RunStatusChip state={runState} runFinished={runFinished} />
+          {!(hideIdleStatus && (runState?.status ?? 'idle') === 'idle' && runFinished === undefined) && (
+            <RunStatusChip state={runState} runFinished={runFinished} />
+          )}
           {onClose && (
             <Button
               variant="icon"

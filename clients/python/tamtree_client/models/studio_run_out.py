@@ -51,6 +51,9 @@ class StudioRunOut:
             metered_steps (Union[Unset, int]):  Default: 0.
             output_ref (Union[None, Unset, str]):
             pinned_steps (Union[Unset, int]):  Default: 0.
+            replay_of_run_id (Union[None, Unset, str]):
+            replay_scope (Union[None, Unset, str]):
+            replay_step (Union[None, Unset, str]):
             unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
@@ -76,6 +79,9 @@ class StudioRunOut:
     metered_steps: Union[Unset, int] = 0
     output_ref: Union[None, Unset, str] = UNSET
     pinned_steps: Union[Unset, int] = 0
+    replay_of_run_id: Union[None, Unset, str] = UNSET
+    replay_scope: Union[None, Unset, str] = UNSET
+    replay_step: Union[None, Unset, str] = UNSET
     unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -160,6 +166,24 @@ class StudioRunOut:
 
         pinned_steps = self.pinned_steps
 
+        replay_of_run_id: Union[None, Unset, str]
+        if isinstance(self.replay_of_run_id, Unset):
+            replay_of_run_id = UNSET
+        else:
+            replay_of_run_id = self.replay_of_run_id
+
+        replay_scope: Union[None, Unset, str]
+        if isinstance(self.replay_scope, Unset):
+            replay_scope = UNSET
+        else:
+            replay_scope = self.replay_scope
+
+        replay_step: Union[None, Unset, str]
+        if isinstance(self.replay_step, Unset):
+            replay_step = UNSET
+        else:
+            replay_step = self.replay_step
+
         unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
@@ -196,6 +220,12 @@ class StudioRunOut:
             field_dict["output_ref"] = output_ref
         if pinned_steps is not UNSET:
             field_dict["pinned_steps"] = pinned_steps
+        if replay_of_run_id is not UNSET:
+            field_dict["replay_of_run_id"] = replay_of_run_id
+        if replay_scope is not UNSET:
+            field_dict["replay_scope"] = replay_scope
+        if replay_step is not UNSET:
+            field_dict["replay_step"] = replay_step
         if unpriced_steps is not UNSET:
             field_dict["unpriced_steps"] = unpriced_steps
 
@@ -336,6 +366,33 @@ class StudioRunOut:
 
         pinned_steps = d.pop("pinned_steps", UNSET)
 
+        def _parse_replay_of_run_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        replay_of_run_id = _parse_replay_of_run_id(d.pop("replay_of_run_id", UNSET))
+
+        def _parse_replay_scope(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        replay_scope = _parse_replay_scope(d.pop("replay_scope", UNSET))
+
+        def _parse_replay_step(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        replay_step = _parse_replay_step(d.pop("replay_step", UNSET))
+
         unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_run_out = cls(
@@ -361,6 +418,9 @@ class StudioRunOut:
             metered_steps=metered_steps,
             output_ref=output_ref,
             pinned_steps=pinned_steps,
+            replay_of_run_id=replay_of_run_id,
+            replay_scope=replay_scope,
+            replay_step=replay_step,
             unpriced_steps=unpriced_steps,
         )
 

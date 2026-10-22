@@ -157,6 +157,9 @@ with workflow.unsafe.imports_passed_through():
         StageLoopIterationInput,
         StageSubflowInput,
         StepResult,
+        StepTestInput,
+        StepTestOutcome,
+        StepTestRun,
         SuspensionInfo,
         TraceRetentionInput,
         TraceRetentionResult,
@@ -194,6 +197,7 @@ __all__ = [
     "ResumeTokenSweepWorkflow",
     "ScheduleFireWorkflow",
     "SkillScanWorkflow",
+    "StepTestWorkflow",
     "TraceRetentionWorkflow",
     "WorkspaceRuntimeSweepWorkflow",
 ]
@@ -2574,6 +2578,49 @@ class ComposerWorkflow:
             workflow.logger.warning("composer turn failed: %s", _error_message(error))
             raise
         return result
+
+
+#: Step Workbench 1.6: a Test step is answered in a request, so it is bounded
+#: like one — longer than a model call, far shorter than a run's step.
+_STEP_TEST_TIMEOUT = timedelta(minutes=5)
+
+
+@workflow.defn
+class StepTestWorkflow:
+    """Step Workbench 1.6 (D11): one ephemeral Test step, on the worker that
+    runs the flow's steps, through the same step machinery a run uses — so a
+    Test step and a run of the same step cannot behave differently, and tenant
+    code never executes in the API process.
+
+    Not a run: no run row, no step record, no event. The unknown upstream
+    steps run first, in order, then the tested step; it stops at the first
+    step that does not succeed. One attempt each: a retry would repeat a live
+    send the author confirmed once."""
+
+    @workflow.run
+    async def run(self, inp: StepTestRun) -> StepTestOutcome:
+        outcome = StepTestOutcome()
+        variables = dict(inp.variables)
+        for index, node_id in enumerate(inp.steps):
+            last = index == len(inp.steps) - 1
+            result = await workflow.execute_activity_method(
+                PipelineActivities.test_step,
+                StepTestInput(
+                    run=inp.run,
+                    node_id=node_id,
+                    inputs_ref=inp.inputs_ref if last else None,
+                    item_index=inp.item_index if last else None,
+                    variables=variables,
+                ),
+                start_to_close_timeout=_STEP_TEST_TIMEOUT,
+                retry_policy=RetryPolicy(maximum_attempts=1),
+            )
+            outcome.results.append(result)
+            if result.status != "succeeded":
+                break
+            if result.variables_after is not None:
+                variables = dict(result.variables_after)
+        return outcome
 
 
 @workflow.defn

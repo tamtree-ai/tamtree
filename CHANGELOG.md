@@ -39,6 +39,14 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Changed
 
+- **A trigger's test data has one home: Test with.** The trigger card shows
+  and edits the selected test case's trigger data, or the flow's *Default*
+  case when nothing is selected (the first data entered creates it). A
+  selected past run's payload is shown read-only, and editing it saves a new
+  test case. A draft's trigger pin moves into the Default case when the
+  editor opens, as step pins already did. *Run* now starts from the selected
+  case or run too, where it used to send the trigger's pin.
+
 - **AWS role: *All* replaces *Both*.** *What the role is for* now offers
   *Lambda functions*, *Bedrock models*, *Storage (S3 buckets)* and *All*, in
   that order. *All* is one role with every purpose's permissions, from the new
@@ -132,6 +140,21 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
   the default, is unaffected.
 
 ### Added
+
+- **Step Workbench: build and test a workflow one verified step at a time.**
+  A step opens in a drawer over the canvas with its input, settings and
+  output side by side. **Test step** runs that one step and leaves no run
+  behind; **Continue from here** runs it and everything after it. *Test with*
+  chooses the data (a test case or a past run) for all of them. Steps that
+  send, charge or post dry-run in tests unless you allow them, and every step
+  shows what it sent. Test cases are saved per workflow (with mocks, checks on
+  any step, and a run-all against the draft), and step pins move into the
+  workflow's *Default* test case. `CONTRACTS_VERSION` 2.8.0 → 2.9.0
+  (additive: `side_effecting`, `supports_dry_run`, `safe_when` on the
+  manifest; `dry_run()`, `report_sent()` on the execution context; `flow`
+  on an `EvalSuite` resource and `fixture` on its cases, so a template
+  package carries a workflow's own tests and installs them bound to it).
+  Migrations `1791205000`, `1791210000`, `1791300000`.
 
 - **A Cloud Function's own error code and "don't retry".** When a function's
   envelope error carries a `code`, the step error names it

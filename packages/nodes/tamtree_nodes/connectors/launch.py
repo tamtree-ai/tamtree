@@ -22,7 +22,10 @@ from tamtree_plugin_sdk import (
     NodeConfigurationError,
     ProgrammaticNode,
     S3Source,
+    SentLog,
     StepExecutionError,
+    dry_run_json,
+    send_or_dry_run,
 )
 
 from tamtree_nodes.connectors._helpers import (
@@ -50,11 +53,20 @@ __all__ = [
 ]
 
 
+def _dry_run_item() -> Item:
+    """Step Workbench D8: a connector's response shape after a dry run — no
+    status, headers or body came back, because nothing went out. What would
+    have gone out is the step's Sent record."""
+    return Item.model_validate({"json": dry_run_json(headers={}, body=None)})
+
+
 class SlackPostMessageNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.slack_post_message"
     manifest: ClassVar = connector_manifest(
         name="tamtree.slack_post_message",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="Slack — Post message",
         description="Post a message to a Slack channel.",
         credentials=[{"type": "slack_api", "required": True}],
@@ -66,10 +78,13 @@ class SlackPostMessageNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         token = await bearer_token(ctx, "slack_api")
-        client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
-            response = await client.post(
+            response = await send_or_dry_run(
+                ctx,
+                sent,
+                "POST",
                 "https://slack.com/api/chat.postMessage",
                 headers={"Authorization": f"Bearer {token}"},
                 json={
@@ -77,9 +92,13 @@ class SlackPostMessageNode(ProgrammaticNode):
                     "text": ctx.param("text", item=item),
                 },
             )
+            if response is None:
+                outputs.append(_dry_run_item())
+                continue
             content_type = response.headers.get("content-type", "")
             body = response.json() if "json" in content_type else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -88,6 +107,8 @@ class GitHubCreateIssueNode(ProgrammaticNode):
     manifest: ClassVar = connector_manifest(
         name="tamtree.github_create_issue",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="GitHub — Create issue",
         description="Open an issue in a GitHub repository.",
         credentials=[{"type": "github_api", "required": True}],
@@ -101,12 +122,15 @@ class GitHubCreateIssueNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         token = await bearer_token(ctx, "github_api")
-        client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             owner = ctx.param("owner", item=item)
             repo = ctx.param("repo", item=item)
-            response = await client.post(
+            response = await send_or_dry_run(
+                ctx,
+                sent,
+                "POST",
                 f"https://api.github.com/repos/{owner}/{repo}/issues",
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -117,8 +141,12 @@ class GitHubCreateIssueNode(ProgrammaticNode):
                     "body": ctx.param("body", item=item) or "",
                 },
             )
+            if response is None:
+                outputs.append(_dry_run_item())
+                continue
             body = response.json() if response.content else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -127,6 +155,8 @@ class TelegramSendMessageNode(ProgrammaticNode):
     manifest: ClassVar = connector_manifest(
         name="tamtree.telegram_send_message",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="Telegram — Send message",
         description="Send a text message with a Telegram bot.",
         credentials=[{"type": "telegram_bot", "required": True}],
@@ -138,18 +168,25 @@ class TelegramSendMessageNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         token = await bearer_token(ctx, "telegram_bot")
-        client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
-            response = await client.post(
+            response = await send_or_dry_run(
+                ctx,
+                sent,
+                "POST",
                 f"https://api.telegram.org/bot{token}/sendMessage",
                 json={
                     "chat_id": ctx.param("chat_id", item=item),
                     "text": ctx.param("text", item=item),
                 },
             )
+            if response is None:
+                outputs.append(_dry_run_item())
+                continue
             body = response.json() if response.content else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -158,6 +195,8 @@ class NotionCreatePageNode(ProgrammaticNode):
     manifest: ClassVar = connector_manifest(
         name="tamtree.notion_create_page",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="Notion — Create page",
         description="Create a page in a Notion database.",
         credentials=[{"type": "notion_api", "required": True}],
@@ -169,11 +208,14 @@ class NotionCreatePageNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         token = await bearer_token(ctx, "notion_api")
-        client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             title = str(ctx.param("title", item=item))
-            response = await client.post(
+            response = await send_or_dry_run(
+                ctx,
+                sent,
+                "POST",
                 "https://api.notion.com/v1/pages",
                 headers={
                     "Authorization": f"Bearer {token}",
@@ -186,8 +228,12 @@ class NotionCreatePageNode(ProgrammaticNode):
                     },
                 },
             )
+            if response is None:
+                outputs.append(_dry_run_item())
+                continue
             body = response.json() if response.content else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -196,6 +242,8 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
     manifest: ClassVar = connector_manifest(
         name="tamtree.google_sheets_append",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="Google Sheets — Append row",
         description="Append a row of values to a spreadsheet.",
         credentials=[{"type": "google_api", "required": True}],
@@ -223,23 +271,30 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         token = await bearer_token(ctx, "google_api")
-        client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             spreadsheet_id = ctx.param("spreadsheet_id", item=item)
             range_a1 = ctx.param("range", item=item) or "Sheet1!A1"
             values = ctx.param("values", item=item) or []
             if not isinstance(values, list):
                 raise ValueError("'values' must resolve to a JSON array")
-            response = await client.post(
+            response = await send_or_dry_run(
+                ctx,
+                sent,
+                "POST",
                 f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/"
                 f"{range_a1}:append",
                 params={"valueInputOption": "USER_ENTERED"},
                 headers={"Authorization": f"Bearer {token}"},
                 json={"values": [values]},
             )
+            if response is None:
+                outputs.append(_dry_run_item())
+                continue
             body = response.json() if response.content else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -248,6 +303,8 @@ class GmailSendNode(ProgrammaticNode):
     manifest: ClassVar = connector_manifest(
         name="tamtree.gmail_send",
         outputs=[response_port()],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="Gmail — Send email",
         description="Send an email through the Gmail API (OAuth2).",
         credentials=[{"type": "google_api", "required": True}],
@@ -262,11 +319,25 @@ class GmailSendNode(ProgrammaticNode):
         token = await bearer_token(ctx, "google_api")
         client = ctx.http()
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             message = EmailMessage()
             message["To"] = ctx.param("to", item=item)
             message["Subject"] = ctx.param("subject", item=item)
             message.set_content(ctx.param("body", item=item))
+            # The email as written, not the base64 the API takes: the Sent tab
+            # is read by someone checking the message, not the transport.
+            sent.add(
+                {
+                    "kind": "email",
+                    "to": str(message["To"]),
+                    "subject": str(message["Subject"]),
+                    "body": message.get_content(),
+                }
+            )
+            if ctx.dry_run():
+                outputs.append(_dry_run_item())
+                continue
             raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
             response = await client.post(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
@@ -275,6 +346,7 @@ class GmailSendNode(ProgrammaticNode):
             )
             body = response.json() if response.content else response.text
             outputs.append(response_item(status=response.status_code, body=body))
+        sent.report(ctx)
         return {"main": outputs}
 
 
@@ -593,6 +665,8 @@ class S3PutObjectNode(ProgrammaticNode):
                 },
             }
         ],
+        side_effecting=True,
+        supports_dry_run=True,
         display_name="S3 — Put object",
         description=(
             "Upload an object to an AWS S3 bucket. Connect with AWS S3 keys, or with an "
@@ -619,11 +693,11 @@ class S3PutObjectNode(ProgrammaticNode):
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         conn = await _S3Binding.bind(ctx)
         outputs: list[Item] = []
+        sent = SentLog()
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             key = ctx.param("key", item=item)
             region = conn.region(ctx.param("region", item=item))
-            keys = await conn.keys(ctx, region)
             # Egress: a binary attachment becomes the object body (Gap D upload
             # path); its MIME rides ContentType. Otherwise the text `body` param.
             binary_prop = ctx.param("binary_property", item=item)
@@ -639,6 +713,23 @@ class S3PutObjectNode(ProgrammaticNode):
                 if body is None:
                     raise ValueError("provide 'body' or 'binary_property'")
                 payload = str(body).encode()
+            sent.add(
+                {
+                    "kind": "s3_put",
+                    "bucket": bucket,
+                    "key": key,
+                    "region": region,
+                    "content_type": content_type,
+                    "size_bytes": len(payload),
+                }
+            )
+            if ctx.dry_run():
+                # D8: no keys are fetched and nothing is uploaded.
+                outputs.append(
+                    Item.model_validate({"json": dry_run_json(bucket=bucket, key=key, ok=None)})
+                )
+                continue
+            keys = await conn.keys(ctx, region)
 
             def _upload(
                 bucket_name: str = bucket,
@@ -658,6 +749,7 @@ class S3PutObjectNode(ProgrammaticNode):
 
             result = await asyncio.to_thread(_upload)
             outputs.append(Item.model_validate({"json": result}))
+        sent.report(ctx)
         return {"main": outputs}
 
 

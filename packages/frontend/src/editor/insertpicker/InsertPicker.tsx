@@ -408,6 +408,8 @@ function PickerBody({
   onRequestClose,
   pointerFine,
   fillHeight,
+  hideHeader = false,
+  onPickField,
 }: {
   flowId: string;
   catalog: Catalog;
@@ -425,6 +427,12 @@ function PickerBody({
    *  list caps itself at 360px — sized for the popover — and the snippet
    *  footer sits in the middle of a tall empty column. */
   fillHeight: boolean;
+  /** The inline frame: its host pane already says what it is and is never
+   *  closed, so the "Insert data · ✕" row would be chrome about nothing. */
+  hideHeader?: boolean;
+  /** Offered the picked field first; true means it was inserted, spelled by
+   *  the receiving field's own catalogue, and `onInsert` is skipped. */
+  onPickField?: (step: CatalogStep, field: CatalogField) => boolean;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PickerTab>('all');
@@ -531,6 +539,10 @@ function PickerBody({
   const highlightedId = highlightedRow ? rowId(highlightedRow) : null;
 
   const commit = (row: Row) => {
+    if (onPickField?.(row.step, row.field)) {
+      setRecents(pushRecentField(flowId, fieldRef(row)));
+      return;
+    }
     const result = commitField(row.step, row.field, strategy);
     if (!result) return;
     onInsert(result.text);
@@ -585,6 +597,7 @@ function PickerBody({
       onKeyDown={onKeyDown}
       className={cn('flex min-h-0 flex-col', fillHeight && 'flex-1')}
     >
+      {!hideHeader && (
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-surface-2 font-mono text-xs font-bold text-ink-2" aria-hidden>
           {'{ }'}
@@ -610,6 +623,7 @@ function PickerBody({
           <X className="size-4" aria-hidden />
         </button>
       </div>
+      )}
 
       {totalFieldCount > 0 && (
         <div className="shrink-0 border-b border-line px-2 py-2">
@@ -793,6 +807,46 @@ function PickerTrigger({
       <span aria-hidden>{glyph}</span>
       {!icon && label}
     </button>
+  );
+}
+
+/**
+ * The picker laid flat — no trigger, no popover, never closed. The Step
+ * Workbench's Input pane is this: the same catalogue, search, Recent / Saved
+ * tabs and draggable rows an `{ } Insert data` chip opens, so what a step can
+ * read is on screen beside the fields that read it (n8n's input panel).
+ * `onInsert` decides where a picked field goes; the pane routes it to the
+ * Settings field that last held the caret.
+ */
+export function InsertPanel({
+  flowId,
+  catalog,
+  strategy,
+  onInsert,
+  loading = false,
+  targetLabel,
+  onPickField,
+}: Pick<InsertPickerProps, 'flowId' | 'catalog' | 'strategy' | 'onInsert' | 'loading' | 'targetLabel'> & {
+  onPickField?: (step: CatalogStep, field: CatalogField) => boolean;
+}) {
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const pointerFine = useMediaMatches('(pointer: fine)');
+  return (
+    <PickerBody
+      flowId={flowId}
+      catalog={catalog}
+      strategy={strategy}
+      onInsert={onInsert}
+      targetLabel={targetLabel}
+      loading={loading}
+      autoCollapseOver={Number.POSITIVE_INFINITY}
+      searchRef={searchRef}
+      onRequestClose={() => undefined}
+      pointerFine={pointerFine}
+      fillHeight
+      hideHeader
+      onPickField={onPickField}
+    />
   );
 }
 

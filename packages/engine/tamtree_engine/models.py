@@ -105,6 +105,7 @@ __all__ = [
     "ResumeTokenSweepResult",
     "ResumeValue",
     "RunInput",
+    "RunOptions",
     "RunOutput",
     "RunStatus",
     "ScheduleFireInput",
@@ -115,8 +116,13 @@ __all__ = [
     "SkillScanResult",
     "StageLoopIterationInput",
     "StageSubflowInput",
+    "StepMock",
     "StepRecord",
     "StepResult",
+    "StepTestInput",
+    "StepTestOutcome",
+    "StepTestResult",
+    "StepTestRun",
     "SubflowStage",
     "SuspensionInfo",
     "TriggeredRun",
@@ -344,6 +350,54 @@ class RunInput(BaseModel):
     @property
     def nested(self) -> bool:
         return bool(self.step_prefix)
+
+
+class StepMock(BaseModel):
+    """Step Workbench 1.1: a step's stand-in output, on the one port it names.
+    The port is how a test picks an If's branch or a Switch's case; a pin has
+    no port and is written as `main` (`true` too for an If)."""
+
+    port: str = "main"
+    items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RunOptions(BaseModel):
+    """A draft run's options doc (`run_options_key`), written by the studio API
+    or the eval gateway before the run starts and read once by
+    `load_execution_plan`. It rides the object store rather than `RunInput`
+    so the workflow's start payload stays the four §6.2 fields.
+
+    - `start_node_id` + `scope` (1.2): `step` runs that step and the unknown
+      upstream feeding it; `from` adds everything downstream; `flow` is the
+      whole flow. A doc with only `start_node_id` (every doc written before
+      1.2) means `from`.
+    - `source_run_id` (1.3): steps outside the plan take that run's recorded
+      output, every port intact.
+    - `mocks` (1.1, a test case's `fixture.mocks`): the step does not run; this
+      is its output, on the named port.
+    - `variables`: overlaid on the flow's `$vars` defaults (a fixture's
+      variables, or a past run's snapshot before the scope's start).
+    - `live` (1.5): side-effecting steps allowed to really run in a test.
+    """
+
+    start_node_id: str | None = None
+    scope: Literal["flow", "step", "from"] | None = None
+    source_run_id: str | None = None
+    mocks: dict[str, StepMock] = Field(default_factory=dict)
+    variables: dict[str, Any] = Field(default_factory=dict)
+    live: list[str] = Field(default_factory=list)
+    # 1.5 (D8): the editor's test mode. True (Dry run, the default for Test
+    # step and Continue from here when a step is side-effecting) guards every
+    # side-effecting step not in `live`; False (Send for real, confirmed in the
+    # run plan) runs them. An eval case run (`RunInput.simulate`) is always
+    # guarded, whatever this says.
+    dry_run: bool = False
+
+    @property
+    def resolved_scope(self) -> Literal["flow", "step", "from"]:
+        if self.start_node_id is None:
+            return "flow"
+        return self.scope or "from"
 
 
 class CrewRunInput(RunInput):
@@ -574,6 +628,59 @@ class NodeStepInput(BaseModel):
     # poll reports a failure, the *workflow* re-dispatches the step, Temporal's
     # counter restarts at 1, and this carries the difference.
     attempt_base: int = 0
+
+
+class StepTestInput(BaseModel):
+    """Step Workbench 1.6 (D11): one ephemeral Test step. `run` is a draft-
+    shaped RunInput whose `run_id` is the test's own id: the definition, the
+    options doc and the known upstream outputs are staged under it by the API,
+    so the step loads exactly as a run's step would. `inputs_ref` (inline
+    inputs, the previous step's attempt) replaces input loading when set."""
+
+    run: RunInput
+    node_id: str
+    inputs_ref: str | None = None
+    item_index: int | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class StepTestResult(BaseModel):
+    """What the step record of a Test step would have said, returned instead
+    of written. `needs_run`: the step suspends, so it needs a real run."""
+
+    node_id: str
+    status: Literal["succeeded", "failed", "needs_run"]
+    output_ref: str | None = None
+    emitted_ports: list[str] = Field(default_factory=list)
+    ports: dict[str, int] = Field(default_factory=dict)
+    items_in: int | None = None
+    logs: list[str] | None = None
+    sent: dict[str, Any] | None = None
+    duration_ms: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: Decimal | None = None
+    cost_source: str | None = None
+    provider: str = ""
+    model: str = ""
+    variables_after: dict[str, Any] | None = None
+    error: str | None = None
+    error_field: str | None = None
+
+
+class StepTestRun(BaseModel):
+    """`StepTestWorkflow` input: the steps to run in order (unknown upstream
+    first, the tested step last) under one test id."""
+
+    run: RunInput
+    steps: list[str]
+    inputs_ref: str | None = None
+    item_index: int | None = None
+    variables: dict[str, Any] = Field(default_factory=dict)
+
+
+class StepTestOutcome(BaseModel):
+    results: list[StepTestResult] = Field(default_factory=list)
 
 
 class ResumeStepInput(BaseModel):
@@ -1159,6 +1266,11 @@ class StepRecord(BaseModel):
     # cap exists: this is written per step, so an untrimmed dump is that dump on
     # every step of every run.
     logs: list[str] | None = None
+    # Step Workbench 1.4: what the step sent, or in a dry run would have sent
+    # (`ctx.report_sent`), already redacted by `redact_sent`. On the step row,
+    # never in the output, so downstream data is unchanged. `None` for a step
+    # that reported nothing; COALESCEd like `logs`.
+    sent: dict[str, Any] | None = None
     # 2.8.0 (function-error-reporting B2): what the step found about its input,
     # as `EnvelopeFinding`-shaped dicts. Same three-way rule as `logs`: `None`
     # is never reported, `[]` a step that checked and found nothing. Capped by

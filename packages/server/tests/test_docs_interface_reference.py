@@ -24,7 +24,13 @@ from tamtree_kernel.registry import _FAMILY_PROTOCOLS, _HOOK_PROTOCOLS
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_TOOLS
 from tamtree_plugin_sdk.tools import ToolRuntime
 
-PAGE = Path(__file__).resolve().parents[3] / "docs" / "developer-guide" / "package" / "extension-contracts.md"
+PAGE = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "developer-guide"
+    / "package"
+    / "extension-contracts.md"
+)
 TEXT = PAGE.read_text()
 
 # Everything with a Protocol to document. `tamtree.tools` is absent from

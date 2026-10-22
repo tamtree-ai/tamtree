@@ -645,6 +645,20 @@ export const TamtreeNode = memo(function TamtreeNode({
             <Pin size={11} strokeWidth={2} aria-hidden />
           </Badge>
         )}
+        {/* Step Workbench 6.1: edited since the run on screen — its result,
+            and everything after it, is no longer what the flow would do. The
+            bottom-left corner, the one no other badge uses. */}
+        {data.changedSinceRun && (
+          <Badge
+            placement="-left-[9px] -bottom-[9px] h-[22px] w-[22px] rounded-sm"
+            title="Changed since this run: its output is not what it would do now"
+            ariaLabel="Changed since this run"
+            role="img"
+            className="border-page bg-surface text-warning-ink"
+          >
+            <span aria-hidden="true" className="text-xs font-[750]">⟳</span>
+          </Badge>
+        )}
         {/* E1: one badge, chosen from the *graph's* verdict rather than from
             the wire's status — which is what lets `skipped` have a badge at
             all, since nothing on the wire ever reports it. `queued` gets
@@ -653,7 +667,14 @@ export const TamtreeNode = memo(function TamtreeNode({
             of markers. W2.6's "Ready" dot survives as `idle`'s. */}
         {/* B1: never on a ghost — a step that is not there yet has no run to
             report, and "Ready" on a proposal claims it is part of the flow. */}
-        {proposed !== 'added' && badgeFor(runState)}
+        {proposed !== 'added' &&
+          /* Step Workbench 8.4: with no run on screen, the step's last
+             attempt is what the corner reports — tested or not. */
+          (runState === 'idle' && data.buildState === 'tested'
+            ? badgeFor('succeeded', { label: 'Tested' })
+            : runState === 'idle' && data.buildState === 'failed'
+              ? badgeFor('failed', { label: 'Test failed' })
+              : badgeFor(runState))}
         {lintMessage && (
           <Badge
             placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"

@@ -143,6 +143,27 @@ class ExecutionContext(Protocol):
     # the question a failed step is asked, and a success-only report cannot
     # answer it. Calls accumulate; the engine caps what it stores.
 
+    def dry_run(self) -> bool: ...
+
+    # 2.9.0 (Step Workbench D8): whether this step must build its request and
+    # skip the call. True only for a node whose manifest `supports_dry_run`, in
+    # a test that did not allow it to run live; such a node reports what it
+    # would have sent with `report_sent` and returns its declared output shape
+    # with send-only fields null and `"status": "dry_run"`. A node that never
+    # declared dry-run support is never asked.
+
+    def report_sent(self, record: dict[str, Any]) -> None: ...
+
+    # 2.9.0 (Step Workbench 1.4): what this step sent, or in a dry run would
+    # have sent — the "Sent" tab. A plain dict with a `kind`: `http` (`method`,
+    # `url`, `query`, `headers`, `body`), `llm` (`model`, `params`, `messages`),
+    # `email` (`to`, `cc`, `subject`, `body`), `message` (`channel`, `text`), or
+    # any other a node needs. Buffered like `report_logs` and stored on the step
+    # row, not in its output, so downstream data never changes. The platform
+    # redacts before storing: every value of a credential this step read, and
+    # well-known secret headers (`Authorization`, `Cookie`, `X-Api-Key`, …).
+    # The last call wins; a node that sends twice reports a list under `calls`.
+
     def variables(self) -> dict[str, Any]: ...
 
     def set_variable(self, name: str, value: Any) -> None: ...

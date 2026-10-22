@@ -1480,6 +1480,265 @@ async def test_run_from_node_runs_unpinned_upstream_actions_first(
     assert output["ports"]["main"][0]["json"] == {"greeting": "hello", "again": "yes"}
 
 
+def _three_step_definition() -> dict[str, Any]:
+    return dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            *DRAFT_DEFINITION["nodes"],
+            {
+                "id": "again",
+                "type": "tamtree.set",
+                "position": [2.0, 0.0],
+                "params": {"fields": {"again": "yes"}},
+            },
+        ],
+        connections=[
+            *DRAFT_DEFINITION["connections"],
+            {"from_node": "greet", "to_node": "again"},
+        ],
+        nodes_in_order=["start", "greet", "again"],
+    )
+
+
+async def test_scope_step_with_a_source_run_runs_one_step(api: httpx.AsyncClient) -> None:
+    """Step Workbench 1.2/1.3: Test with run #X, then test `greet` alone. The
+    trigger takes #X's recorded output, `greet` runs, `again` does not, and the
+    new run records where its data came from."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "scoped", "definition": _three_step_definition()},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow_id = created.json()["id"]
+    source = await api.post(f"/api/flows/{flow_id}/test-run", headers=CSRF)
+    assert (await _wait_terminal(api, source.json()["id"]))["status"] == "succeeded"
+
+    body = {"start_node_id": "greet", "scope": "step", "source_run_id": source.json()["id"]}
+    preflight = await api.post(f"/api/flows/{flow_id}/run-plan", json=body, headers=CSRF)
+    assert preflight.status_code == 200, preflight.text
+    assert {step["node_id"]: step["how"] for step in preflight.json()["plan"]} == {
+        "start": "recorded",
+        "greet": "run",
+        "again": "skipped",
+    }
+
+    started = await api.post(f"/api/flows/{flow_id}/test-run", json=body, headers=CSRF)
+    assert started.status_code == 202, started.text
+    assert [step["how"] for step in started.json()["plan"]] == ["recorded", "run", "skipped"]
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+    assert (finished["replay_of_run_id"], finished["replay_scope"], finished["replay_step"]) == (
+        source.json()["id"],
+        "step",
+        "greet",
+    )
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    assert {step["node_id"]: step["origin"] for step in steps} == {
+        "start": "pinned",
+        "greet": "executed",
+    }
+
+
+async def test_source_run_of_another_flow_is_422(api: httpx.AsyncClient) -> None:
+    flow = await _create_flow(api)
+    other = await _create_flow(api, name="other flow")
+    source = await api.post(f"/api/flows/{other['id']}/test-run", headers=CSRF)
+    response = await api.post(
+        f"/api/flows/{flow['id']}/run-plan",
+        json={"start_node_id": "greet", "scope": "step", "source_run_id": source.json()["id"]},
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+
+
+# -- Step Workbench 1.6: ephemeral Test step ------------------------------------
+
+
+async def test_test_step_matches_a_real_run_and_leaves_no_run(api: httpx.AsyncClient) -> None:
+    """Parity (D11): the step's output from a Test step is the output a run of
+    the same draft records, and the Test step adds nothing to the runs list."""
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    run = await _wait_terminal(api, started.json()["id"])
+    assert run["status"] == "succeeded"
+    recorded = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()["ports"]
+    runs_before = (await api.get("/api/runs", params={"flow_id": flow["id"]})).json()["items"]
+
+    tested = await api.post(f"/api/flows/{flow['id']}/nodes/greet/test-step", json={}, headers=CSRF)
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    assert body["status"] == "succeeded"
+    assert body["ports"]["main"][0]["json"] == recorded["main"][0]["json"]
+    # The trigger had no data, so it ran first and is named in the plan.
+    assert [step["node_id"] for step in body["upstream"]] == ["start"]
+    assert {step["node_id"]: step["how"] for step in body["plan"]} == {
+        "start": "run",
+        "greet": "run",
+    }
+    runs_after = (await api.get("/api/runs", params={"flow_id": flow["id"]})).json()["items"]
+    assert len(runs_after) == len(runs_before)
+
+
+async def test_test_step_takes_inline_inputs_and_unsaved_edits(api: httpx.AsyncClient) -> None:
+    flow = await _create_topic_flow(api)
+    edited = dict(flow["definition"])
+    edited["nodes"] = [
+        flow["definition"]["nodes"][0],
+        {
+            **flow["definition"]["nodes"][1],
+            "params": {"fields": {"greeting": "Hi {{ $json['topic'] }}"}},
+        },
+    ]
+    tested = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/test-step",
+        json={
+            "definition": edited,
+            "inputs": {"main": [{"json": {"topic": "a"}}, {"json": {"topic": "b"}}]},
+            "item": 1,
+        },
+        headers=CSRF,
+    )
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    assert body["upstream"] == []
+    assert [item["json"]["greeting"] for item in body["ports"]["main"]] == ["Hi b"]
+
+
+async def test_test_step_dry_runs_an_http_post_and_shows_what_it_would_send(
+    api: httpx.AsyncClient,
+) -> None:
+    definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            DRAFT_DEFINITION["nodes"][0],
+            {
+                "id": "post",
+                "type": "tamtree.http_request",
+                "position": [1.0, 0.0],
+                "params": {
+                    "method": "POST",
+                    "url": "https://orders.invalid/api/orders",
+                    "body": {"sku": "A-1"},
+                },
+            },
+        ],
+        connections=[{"from_node": "start", "to_node": "post"}],
+        nodes_in_order=["start", "post"],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "poster", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    tested = await api.post(
+        f"/api/flows/{created.json()['id']}/nodes/post/test-step", json={}, headers=CSRF
+    )
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    # `orders.invalid` cannot resolve: had the call gone out, the step failed.
+    assert body["status"] == "succeeded", body
+    assert body["dry_run"] is True
+    assert body["ports"]["main"][0]["json"]["status"] == "dry_run"
+    assert body["sent"]["method"] == "POST"
+    assert body["sent"]["body"] == {"sku": "A-1"}
+    post_plan = next(step for step in body["plan"] if step["node_id"] == "post")
+    assert (post_plan["side_effecting"], post_plan["mode"]) == (True, "dry_run")
+
+
+async def test_test_step_tests_with_a_case(api: httpx.AsyncClient) -> None:
+    """4.1/4.2: a test case as the Test with source — its trigger items are
+    the input the upstream trigger passes through."""
+    flow = await _create_topic_flow(api)
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={
+            "name": "topic from the case",
+            "fixture": {
+                "v": 1,
+                "scope": {"kind": "flow"},
+                "trigger": {"items": [{"json": {"topic": "from the case"}}]},
+            },
+        },
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    tested = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/test-step",
+        json={"source": {"case_id": saved.json()["id"]}},
+        headers=CSRF,
+    )
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["ports"]["main"][0]["json"]["greeting"] == "from the case"
+    # The bench shows every earlier step's data from the same test: here the
+    # trigger, passing the case's payload on.
+    upstream = tested.json()["upstream_outputs"]
+    assert upstream["start"]["main"][0]["json"]["topic"] == "from the case"
+
+
+async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient) -> None:
+    flow = await _create_pinned_flow(api)
+    tested = await api.post(
+        f"/api/flows/{flow['id']}/nodes/start/test-step", json={"mode": "pinned"}, headers=CSRF
+    )
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["pinned"] is True
+    assert tested.json()["ports"]["main"][0]["json"] == {"seed": "s1"}
+
+
+async def test_test_step_on_a_pinned_trigger_hands_on_its_pin(api: httpx.AsyncClient) -> None:
+    """Testing the trigger itself (default mode) outputs its test data, the
+    same items the next step receives; it used to emit one empty item."""
+    flow = await _create_pinned_flow(api)
+    tested = await api.post(f"/api/flows/{flow['id']}/nodes/start/test-step", json={}, headers=CSRF)
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["status"] == "succeeded"
+    assert tested.json()["ports"]["main"][0]["json"] == {"seed": "s1"}
+
+
+# -- Step Workbench 3.1: live preview ---------------------------------------------
+
+
+async def test_preview_equals_the_value_a_run_resolved(api: httpx.AsyncClient) -> None:
+    """Parity: the preview is the engine's own evaluator over the open run, so
+    the value under the field is the value the run produced."""
+    flow = await _create_topic_flow(api)
+    started = await api.post(
+        f"/api/flows/{flow['id']}/test-run", json={"input": {"topic": "tides"}}, headers=CSRF
+    )
+    run = await _wait_terminal(api, started.json()["id"])
+    output = (await api.get(f"/api/runs/{run['id']}/nodes/greet/output")).json()
+    # `fields` is the Set step's own param: a map of output field -> value.
+    preview = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/preview",
+        json={"fields": {"fields": {"greeting": "{{ $json['topic'] }}"}}, "run_id": run["id"]},
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    got = preview.json()["fields"]["fields"]
+    assert got["status"] == "ok"
+    assert got["value"] == {"greeting": output["ports"]["main"][0]["json"]["greeting"]}
+
+
+async def test_preview_flags_a_missing_field_and_suggests_one(api: httpx.AsyncClient) -> None:
+    flow = await _create_topic_flow(api)
+    preview = await api.post(
+        f"/api/flows/{flow['id']}/nodes/greet/preview",
+        json={
+            "fields": {"fields": {"greeting": "{{ $json['topik'] }}"}, "static": "plain"},
+            "sample_items": [{"json": {"topic": "x"}}, {"json": {"topic": "y"}}],
+            "item": 1,
+        },
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert (body["item"], body["items"]) == (1, 2)
+    flagged = body["fields"]["fields"]
+    assert flagged["status"] == "warning"
+    assert flagged["suggestion"] == "topic"
+    assert body["fields"]["static"]["status"] == "static"
+
+
 async def test_run_from_unknown_node_is_422(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     response = await api.post(

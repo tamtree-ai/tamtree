@@ -698,4 +698,16 @@ from typing import Final
 # `EnvelopeResponse.checked`, the function's confirmation that it honoured it.
 # C3: `EnvelopeDescribeRequest` (`{"v": 1, "describe": true}`) and
 # `EnvelopeDescription` (`input_schema`, `output_schema`), both new names.
-CONTRACTS_VERSION: Final = "2.8.0"
+#
+# 2.9.0 (step-workbench 1.4/1.5; D9): additive, one bump for the side-effect
+# guard. Numbered after PR #20's 2.7.0 (workflow-export-import) and PR #21's
+# 2.8.0 (function-error-reporting), which landed first (O8). `NodeManifest`
+# gains `side_effecting`, `supports_dry_run` and
+# `safe_when` (the params under which a side-effecting node is safe, HTTP's
+# GET/HEAD) with `is_side_effecting(params)`. `ExecutionContext` gains
+# `dry_run()` and `report_sent(record)`: the "Sent" record of what a step sent,
+# or in a dry run would have sent (the 1.15.0/2.5.0 precedent: a context double
+# adds the members to stay `isinstance`-true; `FakeExecutionContext` and
+# `NodeTestKit` have them). Every field defaults to today's behaviour, so
+# `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.9.0"

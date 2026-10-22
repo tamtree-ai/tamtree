@@ -27,3 +27,4 @@ spec:
     - skills/escalation-basics.yaml
     - agents/support-agent.yaml
     - flows/support-crew.yaml
+    - evals/support-crew-tests.yaml

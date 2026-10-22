@@ -73,11 +73,21 @@ import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
+import { useTriggerTestData } from '../editor/use-trigger-test-data';
+import { TestWithMenu } from '../editor/TestWithMenu';
+import { selectionFrom, useTestWith } from '../editor/use-test-with';
+import {
+  DEFAULT_CASE_NAME,
+  type FlowSuites,
+  flowSuitesKey,
+  pinsToDefaultCase,
+} from '../lib/evals';
 import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
   FlowSettings,
   NodeManifest,
+  PinnedItem,
   VariableSpec,
 } from '../editor/types';
 import { usePageHeader } from '../layouts/AppShell';
@@ -92,10 +102,12 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getNodeOutput,
   getRun,
   listRuns,
   publishFlow,
   startTestRun,
+  type TestRunOptions,
   updateFlow,
   waitingDigestItems,
   type StudioFlow,
@@ -214,6 +226,7 @@ function CodeManagedChip() {
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
 
+
 export function FlowEditorPage() {
   const { id = '' } = useParams();
   const queryClient = useQueryClient();
@@ -284,6 +297,10 @@ export function FlowEditorPage() {
       (policy) => policy.enforcement === 'mandatory' && policy.enabled,
     ) && judgeUnusable(judgeQuery.data?.profile_name, modelsQuery.data?.items ?? []);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  /* Step Workbench 8.4: steps that touch the outside world but were only ever
+     dry-run in this session — the publish preflight names them. */
+  const [onlyDryRun, setOnlyDryRun] = useState<string[]>([]);
+  const [confirmDryRunOpen, setConfirmDryRunOpen] = useState(false);
   /* Digest (A12): turning off a flow whose digests hold items keeps them —
      they go out on the next activation — and that is worth saying first. */
   const [confirmDeactivate, setConfirmDeactivate] = useState<{
@@ -692,7 +709,25 @@ export function FlowEditorPage() {
   });
 
   const run = useMutation({
-    mutationFn: async (startNodeId?: string) => {
+    mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
+      const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
+      let runOptions = typeof target === 'object' ? target.options : undefined;
+      // O14: the run starts from the Test with selection, the one source of
+      // test data. A case (the chosen one, else the Default case) brings its
+      // trigger items and its mocks; a chosen past run brings its recorded
+      // trigger payload.
+      const selection = testWithRef.current;
+      if (!runOptions?.caseId && !runOptions?.sourceRunId) {
+        if (selection.kind === 'case') {
+          runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
+        } else if (selection.kind === 'none') {
+          const defaultCase = queryClient
+            .getQueryData<FlowSuites>(flowSuitesKey(id))
+            ?.own?.cases.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
+          if (defaultCase) runOptions = { ...(runOptions ?? {}), caseId: defaultCase.id };
+        }
+      }
+      const explicitCase = Boolean(runOptions?.caseId);
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -707,7 +742,23 @@ export function FlowEditorPage() {
          the CLI, the webhook ingress and the poller already use — so a test run
          and a real one reach the first step by one path. */
       const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
-      const started = await startTestRun(id, startNodeId, testRunInput(fixture?.items));
+      // A test case brings its own trigger items (4.1). A chosen run's payload
+      // is its trigger's recorded output. A trigger pin not yet moved into the
+      // Default case (6.2) is the input only when neither applies.
+      let input: Record<string, unknown> | undefined;
+      if (!explicitCase && selection.kind === 'run' && !runOptions?.sourceRunId && fixture) {
+        const recorded = await queryClient
+          .fetchQuery({
+            queryKey: ['node-output', selection.runId, fixture.nodeId],
+            queryFn: () => getNodeOutput(selection.runId, fixture.nodeId),
+            retry: false,
+          })
+          .catch(() => undefined);
+        input = testRunInput(recorded?.ports?.['main'] as PinnedItem[] | undefined);
+      } else if (!explicitCase) {
+        input = testRunInput(fixture?.items);
+      }
+      const started = await startTestRun(id, startNodeId, input, runOptions);
       return { started, definitionAtRun };
     },
     onSuccess: ({ started, definitionAtRun }) => {
@@ -782,6 +833,16 @@ export function FlowEditorPage() {
     if (!flow?.definition) return null;
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
+  /* O14: what the trigger starts a test with is the Test with selection's —
+     the selected case, else the Default case, else a selected run's payload. */
+  const triggerTestData = useTriggerTestData(
+    id,
+    triggerFixture(editorDefinition, manifests)?.nodeId,
+  );
+  // Read at run time, from the router rather than `window.location`.
+  const { selection: testWith } = useTestWith();
+  const testWithRef = useRef(testWith);
+  testWithRef.current = testWith;
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -890,7 +951,7 @@ export function FlowEditorPage() {
      6px dot answered "is a payload set?" only for whoever had already learned
      what the dot meant, and answered "which payload, from where?" never. */
   const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
-  const hasTestData = (fixture?.items.length ?? 0) > 0;
+  const hasTestData = triggerTestData.items.length > 0 || (fixture?.items.length ?? 0) > 0;
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -986,8 +1047,18 @@ export function FlowEditorPage() {
      while the canvas stays painted, so the drawer header cannot be the only
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
+  // Not a hook: this sits after the page's early returns.
+  const triggerSchema =
+    (flowQuery.data?.definition?.nodes.find(
+      (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
+    )?.params.input_schema as Record<string, unknown> | undefined) ?? null;
+
   const runCluster = (
     <>
+      {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
+      {flowQuery.data?.flow_type !== 'crew' && (
+        <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+      )}
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip
           progress={editorRun.live}
@@ -1042,7 +1113,11 @@ export function FlowEditorPage() {
           publishStatus={flow!.publish_status}
           publishBlockedReason={publishBlockedReason}
           onPublish={() =>
-            mandatoryDependsOnUnusableJudge ? setConfirmPublishOpen(true) : publish.mutate()
+            onlyDryRun.length > 0
+              ? setConfirmDryRunOpen(true)
+              : mandatoryDependsOnUnusableJudge
+                ? setConfirmPublishOpen(true)
+                : publish.mutate()
           }
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
@@ -1335,6 +1410,51 @@ export function FlowEditorPage() {
           // a crew editor still has no route to `startTestRun` at all — not
           // from a control and not from a keystroke.
           onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
+          /* Step Workbench 4.2: Test step sends the draft as edited; Continue
+             from here is a real run of the step and everything after it, on
+             the Test with source, dry-run unless sent for real (D8, D11). */
+          getDefinition={() => draft.current ?? flowQuery.data?.definition}
+          onBuildProgress={(progress) =>
+            setOnlyDryRun((current) =>
+              current.join() === progress.onlyDryRun.join() ? current : progress.onlyDryRun,
+            )
+          }
+          onMigratePins={async (body) => {
+            await pinsToDefaultCase(id, {
+              ports: body.ports,
+              triggers: body.triggers,
+              pins: body.pins as unknown as Record<string, Array<Record<string, unknown>>>,
+            });
+            await queryClient.invalidateQueries({ queryKey: flowSuitesKey(id) });
+          }}
+          /* 6.1: re-run only the step feeding a stale input, on the open run's
+             data for everything before it; nothing downstream executes. */
+          onRefreshInput={
+            affordance.kind === 'test_run'
+              ? (sourceId, sourceRunId) =>
+                  run.mutate({
+                    startNodeId: sourceId,
+                    options: { scope: 'step', sourceRunId, dryRun: true },
+                  })
+              : undefined
+          }
+          onContinueFrom={
+            affordance.kind === 'test_run'
+              ? (nodeId, mode) => {
+                  const selection = selectionFrom(new URLSearchParams(window.location.search));
+                  run.mutate({
+                    startNodeId: nodeId,
+                    options: {
+                      scope: 'from',
+                      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+                      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+                      dryRun: mode !== 'live',
+                      live: mode === 'live' ? [nodeId] : [],
+                    },
+                  });
+                }
+              : undefined
+          }
           /* C8: the way out of the inspector's "another run is in progress"
              banner. Cancel first and start only once the run is actually
              terminal — firing both together would race the worker, and the
@@ -1452,6 +1572,30 @@ export function FlowEditorPage() {
               }}
             >
               Turn off
+            </Button>
+          </>
+        }
+      />
+      <Modal
+        isOpen={confirmDryRunOpen}
+        onClose={() => setConfirmDryRunOpen(false)}
+        title="Publish steps that were only ever dry-run?"
+        description={`${onlyDryRun.join(', ')} ${onlyDryRun.length === 1 ? 'sends' : 'send'}, charges or writes, and in this session ${onlyDryRun.length === 1 ? 'it was' : 'they were'} only ever tested as a dry run. Once published, ${onlyDryRun.length === 1 ? 'it runs' : 'they run'} for real.`}
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDryRunOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setConfirmDryRunOpen(false);
+                if (mandatoryDependsOnUnusableJudge) setConfirmPublishOpen(true);
+                else publish.mutate();
+              }}
+            >
+              Publish anyway
             </Button>
           </>
         }

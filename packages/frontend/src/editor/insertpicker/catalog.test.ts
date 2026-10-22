@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { fieldDragKey, resolveFieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
+import {
+  dottedPath,
+  fieldDragKey,
+  resolveFieldDragKey,
+  resolveFieldDragKeyLoose,
+  type Catalog,
+  type CatalogField,
+  type CatalogStep,
+} from './catalog';
 
 function field(partial: Partial<CatalogField> & { path: string; label?: string }): CatalogField {
   return { id: partial.path, label: partial.label ?? partial.path, type: 'string', depth: 0, ...partial };
@@ -41,5 +49,35 @@ describe('fieldDragKey / resolveFieldDragKey', () => {
 
   it('resolves to null for a malformed key', () => {
     expect(resolveFieldDragKey(catalog, 'not-a-key')).toBeNull();
+  });
+});
+
+describe('dottedPath', () => {
+  it('turns an expression subscript path into the dotted one', () => {
+    expect(dottedPath('["company"]["name"]')).toBe('company.name');
+    expect(dottedPath('["items"][0]["sku"]')).toBe('items[0].sku');
+    expect(dottedPath('company.name')).toBeNull();
+  });
+});
+
+describe('resolveFieldDragKeyLoose', () => {
+  const catalog: Catalog = {
+    steps: [
+      {
+        id: 'trigger',
+        name: 'trigger',
+        kindLabel: '',
+        manifest: { category: '', kind: 'trigger' },
+        direct: true,
+        live: true,
+        fields: [{ id: 'number1', label: 'number1', path: '["number1"]', type: 'integer', depth: 0 }],
+      },
+    ],
+  };
+
+  it("resolves the Input pane's expression-keyed field in Code's dotted catalogue", () => {
+    expect(resolveFieldDragKeyLoose(catalog, 'trigger::["number1"]')?.field.id).toBe('number1');
+    expect(resolveFieldDragKeyLoose(catalog, 'trigger::number1')?.field.id).toBe('number1');
+    expect(resolveFieldDragKeyLoose(catalog, 'trigger::["nope"]')).toBeNull();
   });
 });

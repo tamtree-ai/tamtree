@@ -14,7 +14,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
@@ -86,10 +86,13 @@ from tamtree_engine.external_binaries import binary_link, materialize_binary, re
 from tamtree_engine.graph import (
     DEFAULT_CREW_LEAD_TYPES,
     ExecutionPlan,
+    SideEffectMode,
+    blocked_step_message,
     coerce_variable_updates,
     data_edges,
-    partial_run_nodes,
-    upstream_to_run,
+    pin_output_doc,
+    scoped_plan,
+    side_effect_mode,
 )
 from tamtree_engine.models import (
     ApprovalPark,
@@ -128,6 +131,7 @@ from tamtree_engine.models import (
     ResumeTokenSweepInput,
     ResumeTokenSweepResult,
     RunInput,
+    RunOptions,
     RunOutput,
     ScheduleFireInput,
     StageCrewInput,
@@ -135,6 +139,8 @@ from tamtree_engine.models import (
     StageSubflowInput,
     StepRecord,
     StepResult,
+    StepTestInput,
+    StepTestResult,
     SubflowStage,
     SuspensionInfo,
     TraceRetentionInput,
@@ -148,6 +154,7 @@ from tamtree_engine.models import (
 )
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
+from tamtree_engine.sent import redact_sent
 from tamtree_engine.stores import (
     AgentSource,
     DeclarativeNodeGate,
@@ -306,6 +313,26 @@ async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
 _STEP_ATTEMPT: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "tamtree_step_attempt", default=None
 )
+
+
+# Step Workbench 1.6 (D11): set while `test_step` runs a step ephemerally. The
+# step machinery is the pipeline's own — same loading, guard, node execution,
+# failure envelope — but every record it would write lands here instead of on a
+# run row, and nothing is published, because a Test step is not a run.
+_EPHEMERAL_RECORDS: contextvars.ContextVar[list[StepRecord] | None] = contextvars.ContextVar(
+    "tamtree_ephemeral_records", default=None
+)
+
+
+_NEEDS_REAL_RUN = (
+    "This step waits for a callback or a poll, so it can't finish in a Test step."
+    " Run it in a real run instead."
+)
+
+
+class StepNeedsRealRun(NodeConfigurationError):
+    """A step that waits for a callback or a poll cannot finish inside a Test
+    step (D11): the editor starts a real `scope=step` run instead."""
 
 
 def _attempt() -> int:
@@ -1096,6 +1123,10 @@ class PipelineActivities:
         return await self._flows().load(run.workspace_id, run.flow_id, run.flow_version)
 
     async def _record_step(self, record: StepRecord) -> None:
+        captured = _EPHEMERAL_RECORDS.get()
+        if captured is not None:
+            captured.append(record)
+            return
         if self._ctx.runs is not None:
             await self._ctx.runs.record_step(record.model_copy(update={"attempt": _attempt()}))
 
@@ -1220,7 +1251,7 @@ class PipelineActivities:
         the publisher). `workspace_id` is the run's: the persisting sink
         (OB-T1) writes an RLS-scoped row and cannot derive it from the event,
         which carries only `run_id`."""
-        if self._ctx.events is None:
+        if self._ctx.events is None or _EPHEMERAL_RECORDS.get() is not None:
             return
         if isinstance(event, TokenEvent):
             await self._ctx.events.publish_token(event)
@@ -1238,30 +1269,62 @@ class PipelineActivities:
 
     # -- §6.5 catalog -------------------------------------------------------
 
-    async def _start_node_id(self, run: RunInput) -> str | None:
-        """Partial-execution start node (P3.4), from the run's options doc.
-        Only draft runs carry one — triggers always run the whole flow."""
-        if run.flow_version != 0:
-            return None
+    async def _run_options(self, run: RunInput) -> RunOptions:
+        """The run's options doc (P3.4 partial execution, Step Workbench 1.1
+        to 1.5). Only draft runs and eval case runs (`simulate`) carry one —
+        triggers always run the whole flow. A missing or unreadable doc is a
+        whole-flow run. A nested child shares its parent's run id, so it never
+        reads the parent's doc as its own."""
+        if run.nested or (run.flow_version != 0 and not run.simulate):
+            return RunOptions()
         doc = await self._store().get_json(run_options_key(run.workspace_id, run.run_id))
-        start = doc.get("start_node_id") if isinstance(doc, dict) else None
-        return start if isinstance(start, str) else None
+        if not isinstance(doc, dict):
+            return RunOptions()
+        return RunOptions.model_validate(doc)
+
+    async def _recorded_outputs(
+        self, run: RunInput, source_run_id: str, node_ids: Iterable[str]
+    ) -> dict[str, dict[str, list[dict[str, object]]]]:
+        """Step Workbench 1.3: every step's recorded output doc in a past run,
+        exactly as stored — every port intact, so a step after an If's `false`
+        branch or a Switch case is fed by the branch that actually fired."""
+        recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
+        for node_id in node_ids:
+            doc = await self._store().get_json(
+                step_output_key(run.workspace_id, source_run_id, node_id)
+            )
+            if isinstance(doc, dict) and any(isinstance(v, list) for v in doc.values()):
+                recorded[node_id] = {
+                    port: list(items) for port, items in doc.items() if isinstance(items, list)
+                }
+        return recorded
 
     async def _precomplete_pinned(
-        self, run: RunInput, definition: FlowDefinition, node: NodeInstance
+        self,
+        run: RunInput,
+        definition: FlowDefinition,
+        node: NodeInstance,
+        doc: dict[str, list[dict[str, object]]] | None = None,
     ) -> StepResult:
-        """Persist one node's pinned items as its output doc and hand back the
+        """Persist one node's known output as its output doc and hand back the
         pre-completed StepResult (P3.4): downstream input loading and `$node()`
-        reads find the doc exactly as if the node had run."""
-        items = definition.pinned_data[node.id]
+        reads find the doc exactly as if the node had run.
+
+        `doc` (Step Workbench 1.1) is the output by port, from a test case's
+        mock or a past run's record, written as given. Without it the node's
+        pin is used: a pin has no port, so it lands on `main`, and on `true`
+        too for an If (the happy path a replay or run-from wants)."""
+        if doc is None:
+            serialized = [
+                item.model_dump(mode="json", by_alias=True)
+                for item in definition.pinned_data[node.id]
+            ]
+            doc = pin_output_doc(node.type, serialized)
         ref = self._output_key(run, node.id)
-        serialized = [item.model_dump(mode="json", by_alias=True) for item in items]
-        # If / Switch emit on named branch ports, not `main`. Happy-path pins
-        # (replay / run-from) must land on `true` so edges like if→next resolve.
-        if node.type == "tamtree.if":
-            doc: dict[str, list[dict[str, object]]] = {"true": serialized, "main": serialized}
-        else:
-            doc = {"main": serialized}
+        # A pinned If writes one set of items onto two port keys (`true`
+        # aliased to `main`); count them once.
+        aliased = node.type == "tamtree.if" and "main" in doc and "true" in doc
+        items_out = len(doc["main"]) if aliased else sum(len(v) for v in doc.values())
         await self._store().put_json(ref, doc)
         # S2: a pinned node emits its pinned items without ever receiving any —
         # `items_in` stays unset rather than `0`, because "nothing arrived" and
@@ -1281,7 +1344,7 @@ class PipelineActivities:
                 status="succeeded",
                 output_ref=ref,
                 duration_ms=0,
-                items_out=len(items),
+                items_out=items_out,
                 ports=ports,
                 # Its zero cost means "not re-run", not "free": whatever these
                 # items cost was paid by the run they were pinned from.
@@ -1296,7 +1359,7 @@ class PipelineActivities:
                 0,
                 output_ref=ref,
                 step_path=self._step_id(run, node.id),
-                items_out=len(items),
+                items_out=items_out,
                 ports=ports,
             ),
             workspace_id=run.workspace_id,
@@ -1305,10 +1368,8 @@ class PipelineActivities:
             step_id=node.id,
             status="succeeded",
             output_ref=ref,
-            items_count=len(items),
-            emitted_ports=(["true", "main"] if node.type == "tamtree.if" else ["main"])
-            if items
-            else [],
+            items_count=items_out,
+            emitted_ports=[port for port, port_items in doc.items() if port_items],
         )
 
     @activity.defn
@@ -1333,54 +1394,70 @@ class PipelineActivities:
         definition = await self._definition(run)
         manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
-        start_node_id = await self._start_node_id(run)
-        included = {node.id for node in definition.nodes}
-        if start_node_id is not None:
-            if start_node_id not in included:
-                raise TamtreeRunError.of(
-                    "workflow.invalid_definition",
-                    f"start node {start_node_id!r} is not in the flow",
-                    node_id=start_node_id,
-                )
-            included, boundary = partial_run_nodes(definition, manifests, start_node_id)
-            # Upstream steps with no pin run first rather than refusing the run;
-            # the pinned ones stay precompleted (`_is_pinned`).
-            included = included | boundary | upstream_to_run(definition, manifests, start_node_id)
+        options = await self._run_options(run)
+        start_node_id = options.start_node_id
+        scope = options.resolved_scope
+        if start_node_id is not None and all(node.id != start_node_id for node in definition.nodes):
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
+                f"start node {start_node_id!r} is not in the flow",
+                node_id=start_node_id,
+            )
+        # Step Workbench 1.3: a past run's recorded outputs stand in for every
+        # step the scope does not run. Probed for every step but the start, so
+        # the planner can stop its upstream walk at a recorded step.
+        recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
+        if options.source_run_id and scope != "flow":
+            recorded = await self._recorded_outputs(
+                run,
+                options.source_run_id,
+                [node.id for node in definition.nodes if node.id != start_node_id],
+            )
+        mocks = {
+            node_id: mock
+            for node_id, mock in options.mocks.items()
+            if any(node.id == node_id for node in definition.nodes)
+        }
+        # One planner for the engine and the studio's run-plan preflight
+        # (`scoped_plan`): the start step always runs; a mock, then a pin,
+        # then a recorded output stand in for the rest; upstream steps with
+        # none of those run first rather than refusing the run. On a
+        # whole-flow run a trigger's pin is the run's *input*, not a faked
+        # output — the editor sends the same bytes as the request's `input`,
+        # the path the API, the CLI, the webhook ingress and the poller use —
+        # so it runs, passing that input through.
+        scoped = scoped_plan(
+            definition,
+            manifests,
+            scope=scope,
+            start_node_id=start_node_id,
+            mocked=mocks,
+            recorded=recorded,
+        )
 
-        def _is_pinned(node: NodeInstance) -> bool:
-            # A trigger's pin is the run's *input*, not a faked output. The
-            # editor sends the same bytes as the request's `input`, which is the
-            # path the API, the CLI, the webhook ingress and the poller already
-            # use — so precompleting it as well would produce identical data by
-            # a second route, with `duration_ms=0` and no `items_in`, and leave
-            # two answers to "how did the payload get in". Running the trigger
-            # leaves exactly one, and loses nothing: a trigger's `execute` is a
-            # pass-through for every kind, and a webhook's `filter` is evaluated
-            # at ingress, before a run exists.
-            #
-            # Only for a whole-flow run. On a partial run ("run from here") the
-            # upstream pins *are* the data, so a *pinned* trigger on that
-            # boundary is still precompleted, or the `$node('trigger')`
-            # references below it resolve to nothing. An *unpinned* one is in
-            # `upstream_to_run`: it runs, passing through the request's input
-            # or one empty item.
-            if start_node_id is None and manifests[node.type].kind == "trigger":
-                return False
-            return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
+        def _known_doc(node_id: str) -> dict[str, list[dict[str, object]]] | None:
+            source = scoped.sources[node_id]
+            if source == "mocked":
+                mock = mocks[node_id]
+                return {mock.port: list(mock.items)}
+            if source == "recorded":
+                return recorded[node_id]
+            return None  # pinned: `_precomplete_pinned` reads the pin
 
-        # Precomplete every pinned node (not only the partial-run boundary).
+        # Precomplete every known step (not only the partial-run boundary).
         # Downstream expressions use `$node('…')` against recorded outputs; a
         # replay that only materializes the cut-set leaves farther ancestors
         # unknown and breaks prompts like `$node('proposal')`.
+        precompleted_ids = set(scoped.precompleted())
         precompleted = [
-            await self._precomplete_pinned(run, definition, node)
+            await self._precomplete_pinned(run, definition, node, _known_doc(node.id))
             for node in plan.nodes_in_order
-            if _is_pinned(node)
+            if node.id in precompleted_ids
         ]
         nodes = [
             await self._plan_node(run, node, manifests[node.type])
             for node in plan.nodes_in_order
-            if node.id in included and not _is_pinned(node)
+            if node.id in scoped.executes
         ]
         edges = [
             PlanEdge(
@@ -1402,7 +1479,12 @@ class PipelineActivities:
             # without loading the definition a second time. A variable declared
             # without a default starts as None, which is what an unwritten
             # variable reads as anyway.
-            variable_defaults={spec.name: spec.default for spec in definition.variables},
+            # Step Workbench 1.3: a fixture's variables, or a past run's
+            # snapshot before the scope's start, overlay the defaults.
+            variable_defaults={
+                **{spec.name: spec.default for spec in definition.variables},
+                **options.variables,
+            },
             callbacks=await self._has_callback(run),
         )
 
@@ -1558,6 +1640,73 @@ class PipelineActivities:
             self._ctx, publish=self._run_publisher(inp.run), run=inp.run, step_id=inp.node_id
         )
         return await self._execute_step(inp, guard=guard)
+
+    @activity.defn
+    @run_error_boundary
+    async def test_step(self, inp: StepTestInput) -> StepTestResult:
+        """Step Workbench 1.6 (D11): run one step for the editor's Test step,
+        through the pipeline's own step machinery, and write nothing a run
+        would: no run row, no step record, no event. What the step record
+        *would* have said comes back in the result, and the API puts its spend
+        on the usage ledger.
+
+        A step that fails is the result the editor shows, not an incident, so
+        it is returned rather than raised; only a fault of ours (the store
+        unreachable) reaches the error boundary. One attempt: a retry would
+        repeat a live send the author confirmed once."""
+        records: list[StepRecord] = []
+        token = _EPHEMERAL_RECORDS.set(records)
+        inputs_override: dict[str, list[Item]] | None = None
+        if inp.inputs_ref is not None:
+            doc = await self._store().get_json(inp.inputs_ref)
+            if isinstance(doc, dict):
+                inputs_override = {
+                    str(port): [Item.model_validate(raw) for raw in raw_items]
+                    for port, raw_items in doc.items()
+                    if isinstance(raw_items, list)
+                }
+        error: str | None = None
+        status: Literal["succeeded", "failed", "needs_run"] = "succeeded"
+        result: StepResult | None = None
+        try:
+            attempt_token = _STEP_ATTEMPT.set(1)
+            try:
+                result = await self._execute_step_phase(
+                    NodeStepInput(run=inp.run, node_id=inp.node_id, variables=inp.variables),
+                    None,
+                    phase="execute",
+                    attempt=1,
+                    inputs_override=inputs_override,
+                    item_index=inp.item_index,
+                )
+            finally:
+                _STEP_ATTEMPT.reset(attempt_token)
+        except ApplicationError as failure:
+            error = str(failure)
+            status = "needs_run" if failure.type == StepNeedsRealRun.__name__ else "failed"
+        finally:
+            _EPHEMERAL_RECORDS.reset(token)
+        final = next((r for r in reversed(records) if r.status != "running"), None)
+        return StepTestResult(
+            node_id=inp.node_id,
+            status=status,
+            output_ref=result.output_ref if result is not None else None,
+            emitted_ports=list(result.emitted_ports) if result is not None else [],
+            ports=(final.ports or {}) if final is not None else {},
+            items_in=final.items_in if final is not None else None,
+            logs=final.logs if final is not None else None,
+            sent=final.sent if final is not None else None,
+            duration_ms=(final.duration_ms or 0) if final is not None else 0,
+            tokens_in=final.tokens_in if final is not None else 0,
+            tokens_out=final.tokens_out if final is not None else 0,
+            cost_usd=final.cost_usd if final is not None else None,
+            cost_source=final.cost_source if final is not None else None,
+            provider=final.provider if final is not None else "",
+            model=final.model if final is not None else "",
+            variables_after=final.variables if final is not None else None,
+            error=error,
+            error_field=(final.error or {}).get("field") if final is not None else None,
+        )
 
     @activity.defn
     @run_error_boundary
@@ -1958,6 +2107,8 @@ class PipelineActivities:
         *,
         phase: Literal["execute", "callback", "poll"],
         attempt: int,
+        inputs_override: dict[str, list[Item]] | None = None,
+        item_index: int | None = None,
     ) -> StepResult:
         definition = await self._definition(inp.run)
         manifests = await self._manifests(inp.run.workspace_id)
@@ -1969,7 +2120,15 @@ class PipelineActivities:
                 f"no node implementation registered for {node.type!r}", non_retryable=True
             )
         await self._ensure_plugin_enabled(inp.run.workspace_id, node.type)
-        inputs = await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        inputs = (
+            dict(inputs_override)
+            if inputs_override is not None
+            else await self._load_inputs(inp.run, definition, manifests, inp.node_id)
+        )
+        if item_index is not None:
+            # Test step on one item (`item`): the bench's item stepper.
+            main = inputs.get("main", [])
+            inputs["main"] = main[item_index : item_index + 1] if item_index >= 0 else []
         if manifests[node.type].kind == "trigger":
             # Triggered runs (P3.2): the ingress persisted the inbound payload
             # at run creation; inject it as the trigger node's input. A nested
@@ -2000,6 +2159,19 @@ class PipelineActivities:
         event: ResumeEvent | None = None
         if isinstance(inp, ResumeStepInput):
             resume_state, event = await self._resume_material(inp)
+        # Step Workbench 1.5 (D8): the side-effect guard. A test (an eval case
+        # run, or an editor run in dry-run mode) dry-runs a side-effecting step
+        # that is neither mocked (mocked steps never reach here) nor allowed
+        # live, or refuses it before it executes when it cannot dry-run.
+        effect: SideEffectMode | None = None
+        if phase == "execute" and manifest is not None:
+            options = await self._run_options(inp.run)
+            effect = side_effect_mode(
+                node,
+                manifest,
+                guarded=inp.run.simulate or options.dry_run,
+                live=options.live,
+            )
         exec_ctx = _NodeExecutionContext(
             run=inp.run,
             node=node,
@@ -2053,6 +2225,7 @@ class PipelineActivities:
             # §17.13: what `ctx.state()` answers in `resume`/`poll`.
             state=resume_state,
             resume_urls=resume_urls,
+            dry_run=effect == "dry_run",
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -2097,6 +2270,9 @@ class PipelineActivities:
             # ceiling (see `_heartbeating`). Covers the guardrail passes too —
             # a detector calling out to a gateway is just as slow as a node.
             async with _heartbeating(_STEP_HEARTBEAT_S):
+                if effect == "blocked":
+                    assert manifest is not None
+                    raise NodeConfigurationError(blocked_step_message(node, manifest))
                 if phase == "execute":
                     if guard is not None:
                         # WS4 in-pass inside the failure envelope: a guardrail
@@ -2107,6 +2283,8 @@ class PipelineActivities:
                     try:
                         outputs = await impl.execute(exec_ctx)
                     except StepSuspended as signal:
+                        if _EPHEMERAL_RECORDS.get() is not None:
+                            raise StepNeedsRealRun(_NEEDS_REAL_RUN) from None
                         # §17.13: not an error — the node handed its work off.
                         # Anything wrong with *how* it suspended raises from
                         # here into the failure envelope below.
@@ -2182,6 +2360,7 @@ class PipelineActivities:
                     # node before it raised, so this is the same buffer the
                     # success path drains.
                     logs=capped_logs(exec_ctx.logs),
+                    sent=exec_ctx.sent_record(),
                     findings=findings,
                     error={
                         **bag,
@@ -2338,6 +2517,7 @@ class PipelineActivities:
                 ports=ports,
                 variables=state,
                 logs=capped_logs(exec_ctx.logs),
+                sent=exec_ctx.sent_record(),
                 findings=capped_findings(exec_ctx.findings),
             )
         )
@@ -3747,6 +3927,7 @@ class _NodeExecutionContext:
         digests: DigestHandle | None = None,
         state: dict[str, Any] | None = None,
         resume_urls: Mapping[str, str] | None = None,
+        dry_run: bool = False,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -3760,6 +3941,13 @@ class _NodeExecutionContext:
         # captured" rather than a measured "it printed nothing" — the two are
         # different facts and the run view renders them differently.
         self.logs: list[str] | None = None
+        # Step Workbench 1.4/1.5: what `report_sent` was handed (raw; redacted
+        # on the way out by `sent_record`), every credential value this step
+        # was handed (what the redaction looks for), and whether the guard
+        # asked this step to dry-run.
+        self._sent: dict[str, Any] | None = None
+        self._secrets: set[str] = set()
+        self._dry_run = dry_run
         # 2.8.0 (B2): what the step found about its input, as data. Same
         # `None`-until-reported rule as `logs`, and drained the same way.
         self.findings: list[dict[str, Any]] | None = None
@@ -3854,9 +4042,11 @@ class _NodeExecutionContext:
         if self._credential_provider is None:
             raise RuntimeError("credential provider is not configured on this worker")
         # run_id keys the SEC-H1 decrypt-access audit row to this run.
-        return await self._credential_provider.get(
+        values = await self._credential_provider.get(
             self.workspace_id, credential_id, run_id=self.run_id
         )
+        self._secrets.update(v for v in values.values() if isinstance(v, str))
+        return values
 
     async def refresh_credential(
         self, type_: str, rejected: dict[str, str]
@@ -3872,6 +4062,8 @@ class _NodeExecutionContext:
         result: dict[str, str] | None = await refresh(
             self.workspace_id, credential_id, rejected=rejected, run_id=self.run_id
         )
+        if result:
+            self._secrets.update(v for v in result.values() if isinstance(v, str))
         return result
 
     def http(self) -> httpx.AsyncClient:
@@ -4039,6 +4231,8 @@ class _NodeExecutionContext:
         workflow, not `run-{run_id}` (review R5). A longer ask than the
         deployment allows is capped, not refused: save already refused it, so
         reaching here means the ceiling moved under a published flow."""
+        if _EPHEMERAL_RECORDS.get() is not None:
+            raise StepNeedsRealRun(_NEEDS_REAL_RUN)
         if self._resume_tokens is None:
             raise worker_misconfigured("a resume-token store")
         if max_wait_s <= 0:
@@ -4084,6 +4278,26 @@ class _NodeExecutionContext:
 
     def state(self) -> dict[str, Any]:
         return dict(self._state)
+
+    def dry_run(self) -> bool:
+        """2.9.0: the side-effect guard asked this step to build its request
+        and skip the call (Step Workbench D8)."""
+        return self._dry_run
+
+    def report_sent(self, record: dict[str, Any]) -> None:
+        """2.9.0 (Step Workbench 1.4): buffer what this step sent. The last
+        report wins; it is redacted once, on the way to the step row."""
+        self._sent = dict(record)
+
+    def sent_record(self) -> dict[str, Any] | None:
+        """The reported Sent record, redacted, with `dry_run` stamped on so a
+        reader never mistakes a request that was built for one that went out."""
+        if self._sent is None:
+            return None
+        record = redact_sent(self._sent, self._secrets)
+        if self._dry_run:
+            record["dry_run"] = True
+        return record
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`

@@ -12,8 +12,9 @@ Execution sequencing runs over *data* edges only (ports of type `main` /
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from tamtree_kernel import Connection, FlowDefinition, NodeInstance, VariableSpec
 from tamtree_kernel.errors import ErrorRecord, category_of
@@ -22,14 +23,22 @@ from tamtree_plugin_sdk import NodeManifest, ParamField, PortSpec
 __all__ = [
     "ExecutionPlan",
     "FlowValidationError",
+    "RunScope",
+    "ScopedPlan",
+    "SideEffectMode",
     "StepOutcome",
+    "StepSource",
     "ValidationIssue",
+    "blocked_step_message",
     "check_step_timeouts",
     "coerce_variable",
     "coerce_variable_updates",
     "compute_execution_order",
     "data_edges",
     "partial_run_nodes",
+    "pin_output_doc",
+    "scoped_plan",
+    "side_effect_mode",
     "upstream_to_run",
     "validate_flow",
 ]
@@ -316,10 +325,20 @@ def partial_run_nodes(
     return included, boundary
 
 
+RunScope = Literal["flow", "step", "from"]
+"""Step Workbench 1.2: what a run covers. `flow` is the whole flow from the
+trigger; `step` is one step plus whatever upstream must run to feed it, with
+nothing downstream; `from` is a step and everything downstream ("Continue from
+here", the old "Run from here")."""
+
+
 def upstream_to_run(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
     start_node_id: str,
+    *,
+    covered: Collection[str] | None = None,
+    scope: RunScope = "from",
 ) -> set[str]:
     """The steps a "run from node X" runs *before* X: every upstream step over
     data edges with no pinned output, walked back from the partial subgraph's
@@ -330,22 +349,177 @@ def upstream_to_run(
     workflow and pin outputs first, a chore the engine can do itself. An
     unpinned trigger is one of these too: it has no inputs and passes through
     the request's input, or one empty item. With every pin in place the set is
-    empty and the run is the old partial run exactly."""
-    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    empty and the run is the old partial run exactly.
+
+    `covered` (Step Workbench 1.2/1.3) widens "pinned" to every step whose
+    output is already known: pins, a test case's mocks, a past run's recorded
+    outputs. `scope="step"` walks back from X's own sources rather than from
+    the boundary of X and its downstream, since nothing downstream runs."""
+    stops = set(covered) if covered is not None else set(definition.pinned_data)
+    stops = {node_id for node_id in stops if node_id != start_node_id}
+    if scope == "step":
+        included = {start_node_id}
+        boundary = {
+            edge.from_node
+            for edge in data_edges(definition, manifests)
+            if edge.to_node == start_node_id and edge.from_node != start_node_id
+        }
+    else:
+        included, boundary = partial_run_nodes(definition, manifests, start_node_id)
     incoming: dict[str, list[str]] = {}
     for edge in data_edges(definition, manifests):
         incoming.setdefault(edge.to_node, []).append(edge.from_node)
     upstream: set[str] = set()
-    frontier = [node_id for node_id in boundary if not definition.pinned_data.get(node_id)]
+    frontier = [node_id for node_id in boundary if node_id not in stops]
     while frontier:
         node_id = frontier.pop()
         if node_id in upstream or node_id in included:
             continue
         upstream.add(node_id)
-        frontier.extend(
-            source for source in incoming.get(node_id, []) if not definition.pinned_data.get(source)
-        )
+        frontier.extend(source for source in incoming.get(node_id, []) if source not in stops)
     return upstream
+
+
+StepSource = Literal["run", "pinned", "mocked", "recorded", "skipped"]
+"""How one step gets its output in a scoped run: it executes (`run`), its pin
+is the output (`pinned`), a test case's mock is (`mocked`), a past run's
+recorded output is (`recorded`), or it is outside the scope (`skipped`)."""
+
+
+@dataclass(frozen=True)
+class ScopedPlan:
+    """The step-level answer to "what will this run do", shared by the engine's
+    `load_execution_plan` and the studio's run-plan preflight so the two never
+    disagree. `executes` is every step that runs; `sources` names, for every
+    step in the flow, how it gets its output."""
+
+    executes: frozenset[str]
+    sources: Mapping[str, StepSource]
+
+    def precompleted(self) -> list[str]:
+        return [
+            node_id
+            for node_id, source in self.sources.items()
+            if source in ("pinned", "mocked", "recorded")
+        ]
+
+
+def scoped_plan(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    *,
+    scope: RunScope,
+    start_node_id: str | None,
+    mocked: Collection[str] = (),
+    recorded: Collection[str] = (),
+) -> ScopedPlan:
+    """Which steps run and where every other step's output comes from.
+
+    Precedence, highest first: the scope's start step always runs (that is
+    what was asked for); a mock is the output (a test case said so); a pin is
+    (the author said so); a past run's recorded output is (Test with a run).
+    A whole-flow run never precompletes a trigger from a pin: the trigger's
+    pin is the run's input and rides the request instead (see
+    `load_execution_plan`). A mock on a trigger is different: a test case
+    supplies trigger items through `fixture.trigger`, never as a mock, so a
+    mocked trigger is still honoured as written."""
+    node_ids = [node.id for node in definition.nodes]
+    pinned = {node_id for node_id in definition.pinned_data if definition.pinned_data[node_id]}
+    mocked_set = set(mocked)
+    recorded_set = set(recorded)
+    triggers = {
+        node.id
+        for node in definition.nodes
+        if (manifest := manifests.get(node.type)) is not None and manifest.kind == "trigger"
+    }
+
+    # The start step and everything downstream of it: a past run's record never
+    # stands in here (that is what is being re-run), and in `step` scope none
+    # of it but the start is touched at all.
+    downstream: set[str] = set()
+    if start_node_id is not None and scope != "flow":
+        downstream, _ = partial_run_nodes(definition, manifests, start_node_id)
+
+    def known(node_id: str) -> StepSource | None:
+        if node_id == start_node_id:
+            return None
+        if scope == "step" and node_id in downstream:
+            return None
+        if node_id in mocked_set:
+            return "mocked"
+        if node_id in pinned and not (scope == "flow" and node_id in triggers):
+            return "pinned"
+        if node_id in recorded_set and scope != "flow" and node_id not in downstream:
+            return "recorded"
+        return None
+
+    covered = {node_id for node_id in node_ids if known(node_id) is not None}
+    if scope == "flow" or start_node_id is None:
+        in_scope = set(node_ids)
+    elif scope == "step":
+        in_scope = {start_node_id} | upstream_to_run(
+            definition, manifests, start_node_id, covered=covered, scope="step"
+        )
+    else:
+        in_scope = downstream | upstream_to_run(
+            definition, manifests, start_node_id, covered=covered, scope="from"
+        )
+    sources: dict[str, StepSource] = {}
+    for node_id in node_ids:
+        source = known(node_id)
+        if source is not None:
+            sources[node_id] = source
+        elif node_id in in_scope:
+            sources[node_id] = "run"
+        else:
+            sources[node_id] = "skipped"
+    executes = frozenset(node_id for node_id, source in sources.items() if source == "run")
+    return ScopedPlan(executes=executes, sources=sources)
+
+
+def pin_output_doc(
+    node_type: str, items: list[dict[str, object]]
+) -> dict[str, list[dict[str, object]]]:
+    """A pin as a step's output doc. A pin has no port: it lands on `main`,
+    and on `true` too for an If (the happy path a run-from wants). A test
+    case's mock names its port and is written as `{port: items}` instead."""
+    if node_type == "tamtree.if":
+        return {"true": items, "main": items}
+    return {"main": items}
+
+
+SideEffectMode = Literal["live", "dry_run", "blocked"]
+"""How a side-effecting step runs (Step Workbench D8): for real, as a dry run
+(builds its request, skips the call), or not at all."""
+
+
+def side_effect_mode(
+    node: NodeInstance,
+    manifest: NodeManifest,
+    *,
+    guarded: bool,
+    live: Collection[str] = (),
+) -> SideEffectMode | None:
+    """The side-effect guard for one step that is about to execute. `None` for
+    a step that touches nothing outside Tamtree.
+
+    `guarded` is true for a test: an eval case run (`simulate`) or an editor
+    run in dry-run mode. Then a side-effecting step that is not in `live` runs
+    as a dry run when its node supports one, and is otherwise refused before
+    it executes. Unguarded (a published run, or an editor run whose author
+    confirmed the live steps in the run plan) every step runs for real."""
+    if not manifest.is_side_effecting(node.params):
+        return None
+    if not guarded or node.id in live:
+        return "live"
+    return "dry_run" if manifest.supports_dry_run else "blocked"
+
+
+def blocked_step_message(node: NodeInstance, manifest: NodeManifest) -> str:
+    return (
+        f"{manifest.display_name} · {node.id} can't dry-run — mock it in this test case"
+        " or allow it to run."
+    )
 
 
 def compute_execution_order(

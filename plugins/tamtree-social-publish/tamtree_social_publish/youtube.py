@@ -355,6 +355,8 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
             "name": "youtube.upload_video",
+            # Step Workbench D8: publishes; in a test it is mocked or allowed live.
+            "side_effecting": True,
             "display_name": "YouTube — Upload video",
             "description": (
                 "Upload a video to your YouTube channel (as a Short when it is up to "

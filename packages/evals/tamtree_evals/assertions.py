@@ -31,8 +31,10 @@ __all__ = [
     "CaseResult",
     "EvalContext",
     "RunResult",
+    "StepResult",
     "ToolCall",
     "evaluate_case",
+    "mentioned_steps",
     "parse_assertions",
     "suite_score",
 ]
@@ -47,11 +49,26 @@ class ToolCall(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class StepResult(BaseModel):
+    """Step Workbench 2.3: one step of the evaluated run, loaded only for the
+    steps a case's assertions mention (`mentioned_steps`). `ports` is the
+    step's output by port, `sent` its redacted Sent record (what it sent, or
+    in a dry run would have sent)."""
+
+    status: Literal["succeeded", "failed", "skipped", "not_run"]
+    ports: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    variables_after: dict[str, Any] | None = None
+    sent: dict[str, Any] | None = None
+    dry_run: bool = False
+    error: str | None = None
+
+
 class RunResult(BaseModel):
     """A finished run as the evaluator sees it. `output_json` is the parsed
     output document when one exists; `output_text` is the rendered answer
     text. Budget metrics left `None` mean "not captured" — the `max_*`
-    assertions fail closed on them."""
+    assertions fail closed on them. `steps` (2.3) holds the steps the case's
+    assertions name; a step absent from it did not run."""
 
     output_text: str = ""
     output_json: Any = None
@@ -59,6 +76,10 @@ class RunResult(BaseModel):
     cost_usd: float | None = None
     latency_ms: int | None = None
     tokens: int | None = None
+    steps: dict[str, StepResult] = Field(default_factory=dict)
+
+    def step(self, node_id: str) -> StepResult:
+        return self.steps.get(node_id) or StepResult(status="not_run")
 
 
 PiiCheck = Callable[[str], Awaitable[DetectorVerdict]]
@@ -115,11 +136,25 @@ def _as_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
+ItemsSelector = Literal["first", "all", "any"] | int
+
+
 class _PathTarget(BaseModel):
-    """Shared `path` param: absent -> the assertion targets the output text;
-    present -> the value at that dot-path inside `output_json`."""
+    """Shared targeting. With no `step` (every case written before 2.3):
+    `path` absent -> the output text; present -> the value at that dot-path
+    inside `output_json`, the flow's final output — exactly as before.
+
+    With a `step` (2.3): the step's output items on `port` (`source:
+    "output"`), or its Sent record (`source: "sent"`, what it sent or in a dry
+    run would have sent). `items` picks which: the `first`, an index, `all`
+    (every item must pass) or `any` (one item passing is enough). `path` then
+    reaches into each item's `json`, or into the Sent record."""
 
     path: str | None = None
+    step: str | None = None
+    port: str = "main"
+    items: ItemsSelector = "first"
+    source: Literal["output", "sent"] = "output"
 
     def _target(self, result: RunResult) -> tuple[Any, str | None]:
         """(value, error) — error set when the path cannot be resolved."""
@@ -130,12 +165,68 @@ class _PathTarget(BaseModel):
             return None, f"path {self.path!r} not found in output"
         return value, None
 
+    def _step_values(self, result: RunResult) -> tuple[list[Any], str | None]:
+        """The values a step-targeted assertion checks, or an error."""
+        assert self.step is not None
+        step = result.step(self.step)
+        if step.status == "not_run":
+            return [], f"step {self.step!r} did not run"
+        if self.source == "sent":
+            if step.sent is None:
+                return [], f"step {self.step!r} recorded nothing it sent"
+            docs: list[Any] = [step.sent]
+        else:
+            items = step.ports.get(self.port, [])
+            if isinstance(self.items, int):
+                if not 0 <= self.items < len(items):
+                    return [], f"step {self.step!r} has no item {self.items} on {self.port!r}"
+                items = [items[self.items]]
+            elif self.items == "first":
+                if not items:
+                    return [], f"step {self.step!r} emitted no items on {self.port!r}"
+                items = items[:1]
+            elif not items:
+                return [], f"step {self.step!r} emitted no items on {self.port!r}"
+            docs = [item.get("json", item) if isinstance(item, dict) else item for item in items]
+        if self.path is None:
+            return docs, None
+        values = []
+        for doc in docs:
+            value = _resolve_path(doc, self.path)
+            if value is _MISSING:
+                if self.items != "any":
+                    return [], f"path {self.path!r} not found in step {self.step!r}"
+                continue
+            values.append(value)
+        if not values:
+            return [], f"path {self.path!r} not found in step {self.step!r}"
+        return values, None
+
+    def _over_step(self, result: RunResult, test: Callable[[Any], str | None]) -> AssertionResult:
+        """Run `test` (None = pass, else the reason) over the step's values,
+        aggregated by `items`."""
+        kind = str(getattr(self, "type", "assertion"))
+        values, error = self._step_values(result)
+        if error is not None:
+            return AssertionResult(type=kind, passed=False, detail=error)
+        failures = [reason for value in values if (reason := test(value)) is not None]
+        passed = len(failures) < len(values) if self.items == "any" else not failures
+        if passed:
+            return AssertionResult(type=kind, passed=True)
+        detail = failures[0] if self.items != "any" else f"no item passed: {failures[0]}"
+        return AssertionResult(type=kind, passed=False, detail=detail)
+
 
 class EqualsAssertion(_PathTarget):
     type: Literal["equals"] = "equals"
     value: Any
 
     async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        if self.step is not None:
+            return self._over_step(
+                result,
+                lambda target: None if target == self.value else _mismatch(self.value, target),
+            )
         if self.path is not None:
             target, error = self._target(result)
             if error is not None:
@@ -158,6 +249,15 @@ class ContainsAssertion(_PathTarget):
     value: str
 
     async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        if self.step is not None:
+            return self._over_step(
+                result,
+                lambda target: (
+                    None
+                    if _contains(target, self.value)
+                    else f"{self.value!r} not found in step {self.step!r}"
+                ),
+            )
         target, error = self._target(result)
         if error is not None:
             return AssertionResult(type=self.type, passed=False, detail=error)
@@ -173,6 +273,15 @@ class NotContainsAssertion(_PathTarget):
     value: str
 
     async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        if self.step is not None:
+            return self._over_step(
+                result,
+                lambda target: (
+                    None
+                    if not _contains(target, self.value)
+                    else f"forbidden {self.value!r} found in step {self.step!r}"
+                ),
+            )
         target, error = self._target(result)
         if error is not None:
             return AssertionResult(type=self.type, passed=False, detail=error)
@@ -198,13 +307,22 @@ class RegexAssertion(_PathTarget):
     pattern: str
 
     async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
-        target, error = self._target(result)
-        if error is not None:
-            return AssertionResult(type=self.type, passed=False, detail=error)
         try:
             compiled = re.compile(self.pattern)
         except re.error as exc:
             return AssertionResult(type=self.type, passed=False, detail=f"bad pattern: {exc}")
+        if self.step is not None:
+            return self._over_step(
+                result,
+                lambda target: (
+                    None
+                    if compiled.search(_as_text(target))
+                    else f"pattern {self.pattern!r} did not match"
+                ),
+            )
+        target, error = self._target(result)
+        if error is not None:
+            return AssertionResult(type=self.type, passed=False, detail=error)
         if compiled.search(_as_text(target)):
             return AssertionResult(type=self.type, passed=True)
         return AssertionResult(
@@ -217,6 +335,18 @@ class JsonSchemaAssertion(_PathTarget):
     schema_: dict[str, Any] = Field(alias="schema")
 
     async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        if self.step is not None:
+
+            def test(target: Any) -> str | None:
+                try:
+                    jsonschema.validate(target, self.schema_)
+                except jsonschema.ValidationError as exc:
+                    return f"schema violation: {exc.message}"
+                except jsonschema.SchemaError as exc:
+                    return f"bad schema: {exc}"
+                return None
+
+            return self._over_step(result, test)
         if self.path is not None:
             target, error = self._target(result)
             if error is not None:
@@ -377,6 +507,138 @@ class JudgeAssertion(BaseModel):
         )
 
 
+class _StepAssertion(BaseModel):
+    """2.3: an assertion about one step of a workflow run."""
+
+    step: str
+
+
+class ItemCountAssertion(_StepAssertion):
+    """The step emitted that many items on the port."""
+
+    type: Literal["item_count"] = "item_count"
+    port: str = "main"
+    eq: int | None = Field(default=None, ge=0)
+    min: int | None = Field(default=None, ge=0)
+    max: int | None = Field(default=None, ge=0)
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        step = result.step(self.step)
+        if step.status == "not_run":
+            return AssertionResult(
+                type=self.type, passed=False, detail=f"step {self.step!r} did not run"
+            )
+        count = len(step.ports.get(self.port, []))
+        if self.eq is None and self.min is None and self.max is None:
+            return AssertionResult(type=self.type, passed=False, detail="set eq, min or max")
+        wrong = (
+            (self.eq is not None and count != self.eq)
+            or (self.min is not None and count < self.min)
+            or (self.max is not None and count > self.max)
+        )
+        if not wrong:
+            return AssertionResult(type=self.type, passed=True)
+        bounds = ", ".join(
+            f"{name} {value}"
+            for name, value in (("=", self.eq), (">=", self.min), ("<=", self.max))
+            if value is not None
+        )
+        return AssertionResult(
+            type=self.type,
+            passed=False,
+            detail=(
+                f"step {self.step!r} emitted {count} item(s) on {self.port!r}; expected {bounds}"
+            ),
+        )
+
+
+class StepStatusAssertion(_StepAssertion):
+    """The step ended in that state."""
+
+    type: Literal["step_status"] = "step_status"
+    status: Literal["succeeded", "failed", "skipped", "not_run"]
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        actual = result.step(self.step).status
+        if actual == self.status:
+            return AssertionResult(type=self.type, passed=True)
+        return AssertionResult(
+            type=self.type,
+            passed=False,
+            detail=f"step {self.step!r} {actual.replace('_', ' ')}, expected {self.status}",
+        )
+
+
+class BranchTakenAssertion(_StepAssertion):
+    """An If or Switch routed items to that port."""
+
+    type: Literal["branch_taken"] = "branch_taken"
+    port: str
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        step = result.step(self.step)
+        if step.ports.get(self.port):
+            return AssertionResult(type=self.type, passed=True)
+        taken = sorted(port for port, items in step.ports.items() if items)
+        return AssertionResult(
+            type=self.type,
+            passed=False,
+            detail=f"step {self.step!r} took {taken or 'no branch'}, not {self.port!r}",
+        )
+
+
+class ErrorMatchesAssertion(_StepAssertion):
+    """The step failed with a message matching the regex."""
+
+    type: Literal["error_matches"] = "error_matches"
+    pattern: str
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        step = result.step(self.step)
+        if step.status != "failed":
+            return AssertionResult(
+                type=self.type,
+                passed=False,
+                detail=f"step {self.step!r} {step.status.replace('_', ' ')}, it did not fail",
+            )
+        try:
+            matched = re.search(self.pattern, step.error or "") is not None
+        except re.error as exc:
+            return AssertionResult(type=self.type, passed=False, detail=f"bad pattern: {exc}")
+        if matched:
+            return AssertionResult(type=self.type, passed=True)
+        return AssertionResult(
+            type=self.type,
+            passed=False,
+            detail=f"error {_clip(step.error or '')!r} does not match {self.pattern!r}",
+        )
+
+
+class VariableEqualsAssertion(_StepAssertion):
+    """`$vars[name]` after that step equals `value`."""
+
+    type: Literal["variable_equals"] = "variable_equals"
+    name: str
+    value: Any
+
+    async def check(self, result: RunResult, ctx: EvalContext, case_input: str) -> AssertionResult:
+        step = result.step(self.step)
+        if step.variables_after is None:
+            return AssertionResult(
+                type=self.type, passed=False, detail=f"no $vars recorded after {self.step!r}"
+            )
+        actual = step.variables_after.get(self.name, _MISSING)
+        if actual is not _MISSING and actual == self.value:
+            return AssertionResult(type=self.type, passed=True)
+        shown = "unset" if actual is _MISSING else repr(_clip(_as_text(actual)))
+        return AssertionResult(
+            type=self.type,
+            passed=False,
+            detail=f"$vars[{self.name!r}] after {self.step!r} is {shown}, "
+            f"expected {_clip(_as_text(self.value))!r}",
+        )
+
+
 AnyAssertion = Annotated[
     EqualsAssertion
     | ContainsAssertion
@@ -389,7 +651,12 @@ AnyAssertion = Annotated[
     | MaxLatencyAssertion
     | MaxTokensAssertion
     | NoPiiAssertion
-    | JudgeAssertion,
+    | JudgeAssertion
+    | ItemCountAssertion
+    | StepStatusAssertion
+    | BranchTakenAssertion
+    | ErrorMatchesAssertion
+    | VariableEqualsAssertion,
     Field(discriminator="type"),
 ]
 
@@ -401,6 +668,27 @@ def parse_assertions(raw: Any) -> list[AnyAssertion]:
     `ValidationError` (unknown type, bad params) — the API layer maps it to
     a 422."""
     return _ASSERTIONS_ADAPTER.validate_python(raw)
+
+
+def mentioned_steps(assertions: Iterable[AnyAssertion]) -> dict[str, set[str]]:
+    """2.3: the steps a case's assertions name, and what each needs loaded
+    (`output`, `sent`), so the gateway reads only those documents — a 40-step
+    flow does not cost 40 output reads per case."""
+    needed: dict[str, set[str]] = {}
+    for assertion in assertions:
+        step = getattr(assertion, "step", None)
+        if not step:
+            continue
+        wants = needed.setdefault(step, set())
+        if getattr(assertion, "source", "output") == "sent":
+            wants.add("sent")
+        elif assertion.type not in ("step_status", "error_matches", "variable_equals"):
+            wants.add("output")
+    return needed
+
+
+def _mismatch(expected: Any, actual: Any) -> str:
+    return f"expected {_clip(_as_text(expected))!r}, got {_clip(_as_text(actual))!r}"
 
 
 def _clip(text: str, limit: int = 200) -> str:

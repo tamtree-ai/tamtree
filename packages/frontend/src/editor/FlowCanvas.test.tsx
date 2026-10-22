@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -464,7 +464,7 @@ describe('EditorSidePanel', () => {
      a deselection. Nothing is hidden by it: the canvas frames the selected step
      against the width left beside the card (covered live, not here — jsdom
      computes no layout). */
-  it('floats the inspector over the canvas at its own width', () => {
+  it('opens the step in the workbench drawer, over the canvas (D10)', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
@@ -474,7 +474,16 @@ describe('EditorSidePanel', () => {
 
     const panel = screen.getByTestId('inspector-panel');
     expect(panel).toHaveAttribute('data-open', 'true');
-    expect(panel.className).toContain(INSPECTOR_WIDTH_CLASS);
+    // The canvas column but a 40 px strip (clear of the Composer), all of it
+    // below 1100 px — not the 360-560 px form it used to be.
+    expect(panel.className).toContain('min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]');
+    expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
+    // Input · Settings · Output, with the step's params in Settings. Nothing is
+    // wired into this step, so Input rests as a spine.
+    expect(screen.getByTestId('step-workbench')).toBeInTheDocument();
+    expect(screen.getByTestId('workbench-spine-input')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Output' })).toBeInTheDocument();
     expect(panel.className).toContain('absolute');
     // Laid on the canvas, not over it behind a scrim: the workflow underneath
     // stays visible and stays live.
@@ -500,7 +509,7 @@ describe('EditorSidePanel', () => {
     expect(panel.style.bottom).toBe('');
   });
 
-  it('opens as a drawer — a keyframe on arrival, a transition thereafter', () => {
+  it('slides as a drawer on every open and close', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
@@ -509,9 +518,9 @@ describe('EditorSidePanel', () => {
     });
 
     const panel = screen.getByTestId('inspector-panel');
-    // Both, and for the same reason they are both needed: the element mounts
-    // already at its width, so the arrival has nothing to transition *from*.
-    expect(panel.className).toContain(INSPECTOR_DRAWER_CLASS);
+    // The arrival keyframe opens to `--inspector-w`, the compact panel's
+    // width; the workbench is not that wide thing, so it only transitions.
+    expect(panel.className).not.toContain(INSPECTOR_DRAWER_CLASS);
     expect(panel.className).toContain('transition-[width] duration-short');
   });
 
@@ -586,26 +595,6 @@ describe('EditorSidePanel', () => {
     // clean slate is testing the previous test's drag.
     beforeEach(() => localStorage.clear());
 
-    /** The drag, in a DOM that has none of it: jsdom implements no pointer
-     *  capture at all, and the two moving events are dispatched by hand
-     *  because the handler binds them with `addEventListener` on the grip
-     *  rather than through React — which also means they need `act` around
-     *  them, or the state they set is never flushed to the effect that reports
-     *  it upward. */
-    function dragGrip(from: number, to: number) {
-      const grip = screen.getByTestId('inspector-grip');
-      grip.setPointerCapture = vi.fn();
-      grip.releasePointerCapture = vi.fn();
-      fireEvent.pointerDown(grip, { clientX: from });
-      act(() => {
-        grip.dispatchEvent(new MouseEvent('pointermove', { clientX: to, bubbles: true }));
-      });
-      act(() => {
-        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      });
-      return grip;
-    }
-
     function renderResizable(onInspectorWidthChange = vi.fn()) {
       stubChatApi();
       renderPanel({
@@ -625,14 +614,11 @@ describe('EditorSidePanel', () => {
       expect(localStorage.getItem('tamtree.editor.inspector-w')).toBeNull();
     });
 
-    it('reports the width a leftward drag lands on, and remembers it', () => {
-      const onChange = renderResizable();
-      // The panel is anchored right: 120px left is 120px wider than the
-      // starting clamp (30vw of jsdom's 1024px viewport, floored at 384).
-      dragGrip(900, 780);
-      expect(onChange).toHaveBeenLastCalledWith(384 + 120);
-      // One write, on release — not one per pixel.
-      expect(localStorage.getItem('tamtree.editor.inspector-w')).toBe('504');
+    /* D10: the workbench is sized by the editor, not dragged; what the author
+       adjusts is which panes are open (⌘1/⌘2/⌘3). */
+    it('has no width grip on the workbench', () => {
+      renderResizable();
+      expect(screen.queryByTestId('inspector-grip')).not.toBeInTheDocument();
     });
 
     it('re-opens at the width it was left at', () => {
@@ -646,34 +632,6 @@ describe('EditorSidePanel', () => {
     it('clamps a width remembered on a wider screen to what this one allows', () => {
       localStorage.setItem('tamtree.editor.inspector-w', '724');
       expect(renderResizable()).toHaveBeenLastCalledWith(1024 - 480);
-    });
-
-    it('double-clicking the grip goes back to "never dragged", not to a number', () => {
-      const onChange = renderResizable();
-      const grip = dragGrip(900, 780);
-      expect(onChange).toHaveBeenLastCalledWith(504);
-
-      fireEvent.doubleClick(grip);
-
-      expect(onChange).toHaveBeenLastCalledWith(null);
-      expect(localStorage.getItem('tamtree.editor.inspector-w')).toBeNull();
-    });
-
-    it('drops the width transition while the grip is held, and takes it back', () => {
-      renderResizable();
-      const panel = screen.getByTestId('inspector-panel');
-      expect(panel.className).toContain('transition-[width]');
-
-      const grip = screen.getByTestId('inspector-grip');
-      grip.setPointerCapture = vi.fn();
-      fireEvent.pointerDown(grip, { clientX: 900 });
-      // 200ms of the panel arriving where the pointer *was* reads as lag.
-      expect(screen.getByTestId('inspector-panel').className).not.toContain('transition-[width]');
-
-      act(() => {
-        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
-      });
-      expect(screen.getByTestId('inspector-panel').className).toContain('transition-[width]');
     });
 
     it('has no grip while the panel is closed — there is nothing to resize', () => {
@@ -3353,5 +3311,58 @@ describe('double-click opens the panel (D6)', () => {
       expect(drafts.at(-1)!.nodes.map((node) => node.id)).toContain('say_hello'),
     );
     expect(drafts.at(-1)!.nodes.map((node) => node.id)).not.toContain('greet');
+  });
+});
+
+describe('FlowCanvas pins (Step Workbench 6.2)', () => {
+  it("moves step and trigger pins into the Default case, as one undo entry (O14)", async () => {
+    stubResizeObserver();
+    const drafts: FlowDefinition[] = [];
+    const onMigratePins = vi.fn().mockResolvedValue(undefined);
+    const base = triggerOnlyDefinition();
+    const definition = {
+      ...base,
+      nodes: [
+        ...base.nodes,
+        { ...base.nodes[0], id: 'set_1', type: 'tamtree.set', position: [200, 0] },
+      ],
+      connections: [{ from_node: 'trigger_1', from_port: 'main', to_node: 'set_1', to_port: 'main' }],
+      nodes_in_order: ['trigger_1', 'set_1'],
+      pinned_data: {
+        trigger_1: [{ json: { topic: 'moved too' } }],
+        set_1: [{ json: { greeting: 'moved' } }],
+      },
+    } as unknown as FlowDefinition;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={definition}
+              manifests={CANVAS_MANIFESTS}
+              onDefinitionChange={(next) => drafts.push(next)}
+              onMigratePins={onMigratePins}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(onMigratePins).toHaveBeenCalledWith({
+        pins: {
+          trigger_1: [{ json: { topic: 'moved too' } }],
+          set_1: [{ json: { greeting: 'moved' } }],
+        },
+        ports: { trigger_1: 'main', set_1: 'main' },
+        triggers: ['trigger_1'],
+      }),
+    );
+    await waitFor(() => {
+      expect(drafts.length).toBeGreaterThan(0);
+      expect(drafts.at(-1)?.pinned_data ?? {}).toEqual({});
+    });
+    expect(onMigratePins).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
   });
 });

@@ -101,7 +101,7 @@ Packaging also refuses:
 tamtree template package <flow-id> --workspace <workspace-id> -o suite.zip
 ```
 
-`--version` picks what goes: `published` (the default; the draft goes instead, with a warning, when the workflow was never published), `draft`, or a version number. Sub-workflows go as their published versions too. `--include-evals` adds the evaluation suites that gate the workflows, with their cases, as `EvalSuite` resources; on install they are attached as gates again, so publishing stays gated.
+`--version` picks what goes: `published` (the default; the draft goes instead, with a warning, when the workflow was never published), `draft`, or a version number. Sub-workflows go as their published versions too. `--include-evals` adds the evaluation suites that gate the workflows, with their cases, as `EvalSuite` resources; on install they are attached as gates again, so publishing stays gated. Each workflow's own test suite goes too, gate or not: a suite with `suite_kind: flow_tests` names its workflow in `flow`, and every case in it carries a `fixture` (the scope, trigger items and mocked steps the case runs with). The package refuses to parse if `flow` names no workflow in the package or a fixture is malformed. On install the suite is bound to the installed workflow, so its cases open under **Test with** in the editor; promoting into a workflow that already has tests replaces them with the package's.
 
 An exported package records where it came from in `metadata.source`: the instance, the workflow's id, the version, and a hash of the exported definition. It is what lets a later install update the workflow instead of adding a copy (see [Ship a second version](#ship-a-second-version)). Catalog templates published from the app carry none.
 

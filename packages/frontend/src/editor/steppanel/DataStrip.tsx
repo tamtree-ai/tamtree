@@ -15,13 +15,14 @@
  * - **Data before shape.** You provide a payload; the declared field list is a
  *   by-product and never a place values are typed. It survives here as a **tab
  *   boundary** rather than a vertical one, and the `Fields` tab says so.
- * - **A fixture is draft state.** It is the trigger's `pinned_data`, so it
- *   survives a reload, is one undo entry, versions with the flow and is
- *   stripped at publish — the footer line says all of that in one sentence.
+ * - **Test data is the Test with selection (O14).** The strip shows and edits
+ *   the selected test case's trigger items — the flow's **Default** case when
+ *   nothing is selected — or a selected past run's recorded payload, which a
+ *   change saves as a new case. It used to be the trigger's draft pin, a
+ *   second source the planner silently preferred (`use-trigger-test-data.ts`).
  * - **Never two truths.** There is one stored value; nothing can outrank
  *   anything, so no screen can show a payload a run does not use.
- * - **Every fixture states where it came from.** Four ways in, one chip that
- *   names which of them was used and when (`settings.test_data_sources`).
+ * - **Every fixture states where it lives.** One chip names the case or run.
  *
  * ## Why a strip and not two cards (P3)
  *
@@ -70,21 +71,50 @@ import {
   testDataToText,
 } from '../test-data';
 import type { PinnedItem, TestDataSource } from '../types';
+import { useTriggerTestData } from '../use-trigger-test-data';
 import { CompactEmpty, StepCard } from './StepCard';
 import { flattenItem, sampleText } from './InputCard';
 
-/** The chip's words. A fixture with no recorded source predates the field and
- *  reads as hand entry, which is what every fixture was before there was
- *  anywhere else to get one from. */
-/** The sentence that names this card as the pin later steps read. Kept as one
+/** The sentence that says how later steps read the test data. Kept as one
  *  string so the empty state, the editor footer, and the collapsed summary
  *  cannot drift apart. */
 const PIN_HINT = (
   <>
-    Later steps read this pin with <code className="font-mono">{"{{ $json['field'] }}"}</code>.
+    Later steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>.
   </>
 );
 
+/** Where the test data lives: the Test with selection (O14). */
+export interface TestDataOrigin {
+  kind: 'case' | 'run' | 'none';
+  caseName?: string;
+  /** The Default case, in use because nothing is selected in Test with. */
+  isDefault?: boolean;
+  runId?: string;
+  /** A change can't edit the source and saves a new test case instead. */
+  savesNewCase?: boolean;
+}
+
+/** The chip's words. */
+export function originLabel(origin: TestDataOrigin | undefined): string {
+  if (!origin || origin.kind === 'none') return 'Not saved yet';
+  if (origin.kind === 'run') return `Run #${(origin.runId ?? '').slice(-6)}`;
+  return origin.isDefault ? 'Default test case' : `Test case “${origin.caseName ?? '…'}”`;
+}
+
+/** The footer's "where it is kept" half. */
+function keptLine(origin: TestDataOrigin | undefined): string {
+  if (!origin || origin.kind === 'none') return 'saved as the Default test case';
+  if (origin.savesNewCase) {
+    return origin.kind === 'run'
+      ? `recorded by run #${(origin.runId ?? '').slice(-6)} · a change saves a new test case`
+      : 'from another flow’s tests · a change saves a new test case';
+  }
+  return `saved in ${origin.isDefault ? 'the Default test case' : `“${origin.caseName ?? 'this test case'}”`}`;
+}
+
+/** The chip's words for a fixture's provenance, kept for the run panels that
+ *  still record one (`settings.test_data_sources`). */
 export function sourceLabel(source: TestDataSource | undefined): string {
   if (!source) return 'Entered by hand';
   const when = source.at ? ` · ${relativeTime(source.at)}` : '';
@@ -116,10 +146,13 @@ export interface DataStripProps {
    *  manifest has no such param, and then there is no `Fields` tab at all. */
   schemaField?: SchemaFieldSpec;
   onSchemaChange?: (next: unknown) => void;
-  /** Write the fixture and where it came from; `null` clears both. Omitted when
-   *  the panel is read-only, and then the card is a display. */
+  /** Write the test data; `null` clears it. Omitted when the panel is
+   *  read-only, and then the card is a display. */
   onChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
-  source?: TestDataSource;
+  /** Where the data lives (O14): a test case or a past run. */
+  origin?: TestDataOrigin;
+  /** A refusal from the store, shown on the card. */
+  saveError?: string | null;
   /** The flow and node, for the sources that ask the server for a payload. */
   flowId?: string;
   nodeId?: string;
@@ -156,7 +189,8 @@ export function DataStrip({
   schemaField,
   onSchemaChange,
   onChange,
-  source,
+  origin,
+  saveError,
   flowId,
   nodeId,
   nodeType,
@@ -205,11 +239,12 @@ export function DataStrip({
   const accessory = has ? (
     <span className="flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
       <span className="size-1.5 rounded-full bg-brand" aria-hidden />
-      {sourceLabel(source)}
+      {originLabel(origin)}
     </span>
   ) : (
     <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-3">Not set</span>
   );
+  const refusal = refused ?? saveError ?? null;
 
   /* A manual trigger has no real sender, so "catch a real one" is *omitted*
      rather than shown disabled — a menu item that can never do anything is a
@@ -249,7 +284,7 @@ export function DataStrip({
 
   if (editor === 'manual' || editor === 'paste') {
     return (
-      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
+      <StepCard title="Test data" icon={Pin} accessory={accessory}>
         <TestDataForm
           text={text}
           onChange={setText}
@@ -257,6 +292,7 @@ export function DataStrip({
           initialView={editor === 'paste' ? 'json' : undefined}
           autoFocus
         />
+        {saveError && <p className="text-xs leading-snug text-warn-ink">{saveError}</p>}
         <div className="flex items-center justify-end gap-1.5">
           <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
             Cancel
@@ -279,8 +315,8 @@ export function DataStrip({
 
   if (editor === 'previous-run' && flowId && nodeId) {
     return (
-      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
-        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
+      <StepCard title="Test data" icon={Pin} accessory={accessory}>
+        {refusal && <p className="text-xs leading-snug text-warn-ink">{refusal}</p>}
         <PreviousRunPicker
           flowId={flowId}
           nodeId={nodeId}
@@ -302,8 +338,8 @@ export function DataStrip({
 
   if (editor === 'capture' && flowId && nodeId) {
     return (
-      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
-        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
+      <StepCard title="Test data" icon={Pin} accessory={accessory}>
+        {refusal && <p className="text-xs leading-snug text-warn-ink">{refusal}</p>}
         <WebhookCaptureSection
           flowId={flowId}
           nodeId={nodeId}
@@ -329,18 +365,26 @@ export function DataStrip({
      be the empty state, said twice. */
   if (!has) {
     return (
-      <StepCard title="No start data pinned yet" icon={Pin} accessory={accessory}>
+      <StepCard title="No test data yet" icon={Pin} accessory={accessory}>
+        {refusal && <p className="text-xs leading-snug text-warn-ink">{refusal}</p>}
         {/* Honest about the consequence, not just the absence — and "run with
             no data" is a real choice, said out loud, so the card never reads as
             an unfinished form. */}
         <CompactEmpty icon={Pin}>
-          This run starts with no data. {PIN_HINT} Steps that read{' '}
+          {origin?.kind === 'case'
+            ? `“${origin.caseName ?? 'This test case'}” starts with no data. `
+            : 'A test starts with no data. '}
+          {PIN_HINT} Steps that read{' '}
           <code className="font-mono">{"{{ $json['…'] }}"}</code> will find nothing.
         </CompactEmpty>
         {onChange && (
           <div className="flex items-center gap-2">
             {sourcesMenu('Add sample data')}
-            <span className="text-xs text-ink-3">or run with no data</span>
+            <span className="text-xs text-ink-3">
+              {origin?.kind === 'none' || !origin
+                ? 'saved as the Default test case'
+                : 'or test with no data'}
+            </span>
           </div>
         )}
       </StepCard>
@@ -360,13 +404,13 @@ export function DataStrip({
 
   return (
     <StepCard
-      title={`Pinned start · ${count === 1 ? '1 field' : `${count} fields`}`}
+      title={`Test data · ${count === 1 ? '1 field' : `${count} fields`}`}
       icon={Pin}
       accessory={accessory}
       collapsible
       /* Collapsed by role: a trigger's payload is not written *against* by the
          trigger's own fields, so it rests shut. What stays visible is the part
-         an author needs at a glance — the names, and that this *is* the pin. */
+         an author needs at a glance — the names, and where they are kept. */
       defaultOpen={false}
       description={
         shownNames.length > 0 ? (
@@ -390,6 +434,7 @@ export function DataStrip({
         onSchemaChange={onSchemaChange}
         onChange={onChange}
         sourcesMenu={sourcesMenu}
+        origin={origin}
         runId={runId}
         runState={runState}
       />
@@ -453,6 +498,7 @@ function DataStripBody({
   onSchemaChange,
   onChange,
   sourcesMenu,
+  origin,
   runId,
   runState,
 }: {
@@ -463,6 +509,7 @@ function DataStripBody({
   onSchemaChange?: (next: unknown) => void;
   onChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
   sourcesMenu: (label: string) => ReactNode;
+  origin?: TestDataOrigin;
   runId?: string;
   runState?: NodeRunState;
 }) {
@@ -545,6 +592,7 @@ function DataStripBody({
           {onChange && (
             <div className="flex items-center gap-1.5">
               {sourcesMenu('Change')}
+              {!origin?.savesNewCase && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -553,6 +601,7 @@ function DataStripBody({
               >
                 Clear
               </Button>
+              )}
             </div>
           )}
         </>
@@ -583,10 +632,43 @@ function DataStripBody({
           because it is true of the fixture and not of either view of it, and so
           it is visible whenever the strip is open. */}
       <p className="text-xs leading-snug text-ink-3">
-        {count === 1 ? '1 field' : `${count} fields`} · saved with this draft · testing only, never a
+        {count === 1 ? '1 field' : `${count} fields`} · {keptLine(origin)} · testing only, never a
         live run
         {runId && runState?.status === 'succeeded' && <> · used by run #{runId.slice(-6)}</>}
       </p>
     </>
+  );
+}
+
+/**
+ * The trigger's strip wired to its one store (O14): the Test with selection,
+ * through `useTriggerTestData`. A write goes to the selected case, the Default
+ * case, or — from a past run — a new case.
+ */
+export function TriggerDataStrip({
+  readOnly,
+  ...props
+}: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'> & { readOnly?: boolean }) {
+  const data = useTriggerTestData(props.flowId, props.nodeId);
+  return (
+    <DataStrip
+      {...props}
+      items={data.items}
+      origin={{
+        kind: data.kind,
+        caseName: data.caseName,
+        isDefault: data.isDefault,
+        runId: data.runId,
+        savesNewCase: data.savesNewCase,
+      }}
+      saveError={data.error}
+      onChange={
+        readOnly || !props.flowId || !props.nodeId
+          ? undefined
+          : (items) => {
+              void data.save(items).catch(() => undefined);
+            }
+      }
+    />
   );
 }

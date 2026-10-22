@@ -547,7 +547,11 @@ export function CodeEditor({
   };
   const onDrop = (event: React.DragEvent) => {
     if (!isFieldDrag(event)) return;
+    // Capture phase, and stopped: CodeMirror's own drop handler would
+    // otherwise paste the drag's `text/plain` fallback — a `{{ }}` expression,
+    // which is not code — before this ran, whether or not the key resolves.
     event.preventDefault();
+    event.stopPropagation();
     setDragging(false);
     const view = viewRef.current;
     if (!view) return;
@@ -574,7 +578,7 @@ export function CodeEditor({
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onDropCapture={onDrop}
     >
       <div ref={hostRef} className="absolute inset-0" />
       {dragging && (

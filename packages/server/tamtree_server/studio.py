@@ -32,7 +32,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -40,7 +40,7 @@ from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -51,12 +51,18 @@ from tamtree_engine import (
     ObjectStoreTenantError,
     PipelineWorkflow,
     RunInput,
+    RunOptions,
+    ScopedPlan,
+    StepMock,
+    StepTestOutcome,
+    StepTestRun,
+    StepTestWorkflow,
     WorkspaceObjectStore,
     draft_definition_key,
-    partial_run_nodes,
+    pin_output_doc,
     run_options_key,
+    step_output_key,
     trigger_input_key,
-    upstream_to_run,
 )
 from tamtree_engine.activities.pipeline import (
     CREW_NODE_TYPES,
@@ -65,7 +71,7 @@ from tamtree_engine.activities.pipeline import (
     SUBWORKFLOW_TRIGGER_TYPES,
 )
 from tamtree_engine.digest import digest_settings_from_config, release_due_at
-from tamtree_kernel import FlowDefinition, PluginRegistry, WorkspaceContext
+from tamtree_kernel import FlowDefinition, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -74,6 +80,15 @@ from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.bench_agent import (
+    ExplainIn,
+    ExplainOut,
+    ProposeIn,
+    ProposeOut,
+    explain_messages,
+    parse_proposal,
+    propose_messages,
+)
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.code_gen import (
     CodeGenIn,
@@ -87,6 +102,7 @@ from tamtree_server.code_packages import sync_code_packages
 from tamtree_server.code_run import (
     CodeTestIn,
     CodeTestOut,
+    build_editor_scope,
     resolve_inputs,
     sanitize_error,
     strip_control,
@@ -102,8 +118,11 @@ from tamtree_server.digests import (
     waiting_digest_keys,
 )
 from tamtree_server.events import run_sse_frames
+from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
+from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
 from tamtree_server.schema_gen import (
     SchemaGenIn,
     SchemaGenOut,
@@ -116,10 +135,18 @@ from tamtree_server.step_contract import (
     observed_items,
     resolve_step_contract,
 )
+from tamtree_server.step_test import (
+    EPHEMERAL_ROLES,
+    StepTestIn,
+    StepTestOut,
+    StepTestStepOut,
+    ancestor_ids,
+    stage_step_test,
+)
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
-from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usage
+from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, NS_STEP_TEST, record_usage
 from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
@@ -212,6 +239,24 @@ class StudioTestRunIn(BaseModel):
     start_node_id: str | None = None
     simulate: bool = False
     input: dict[str, Any] | None = None
+    # Step Workbench 1.2: `step` runs the start step and whatever unknown
+    # upstream feeds it, nothing downstream; `from` ("Continue from here")
+    # adds everything downstream. Omitted with a start step means `from`,
+    # the old "Run from here".
+    scope: Literal["flow", "step", "from"] | None = None
+    # 1.3: "Test with run #X": steps the scope does not run take that run's
+    # recorded outputs, every port intact, and `$vars` starts from its
+    # snapshot. The new run records the lineage (`replay_of_run_id`).
+    source_run_id: str | None = None
+    # 1.5 (D8, O3): `dry_run` is the test mode menu's Dry run — side-effecting
+    # steps not in `live` build their request and skip the call, or are
+    # refused when they cannot. Off (a plain test run, or Send for real), they
+    # run for real, and the run plan names them so the editor confirms first.
+    dry_run: bool = False
+    live: list[str] = Field(default_factory=list)
+    # 4.1: a test case of this flow as the data source — its mocks, trigger
+    # items (the run's input), variables and live list.
+    case_id: str | None = None
 
 
 class FlowTagOut(BaseModel):
@@ -552,6 +597,24 @@ class StudioRunOut(RunOut):
     # one. Never on `/v1`: it is a deployment-local debugging affordance, not
     # an integration surface.
     error_details: ErrorDetailsOut | None = None
+    # Step Workbench 1.3: the run this one replays earlier steps from, and how
+    # (`step` / `from`, at `replay_step`). Studio-only: lineage vocabulary that
+    # may still change, and `/v1` is append-only.
+    replay_of_run_id: str | None = None
+    replay_scope: str | None = None
+    replay_step: str | None = None
+
+
+class StudioTestRunOut(StudioRunOut):
+    """A started editor run plus the plan it runs (Step Workbench 1.2): every
+    step and how it gets its output, the same answer `POST …/run-plan` gives
+    before the run is started."""
+
+    plan: list[PlanStepOut] = Field(default_factory=list)
+
+
+class StudioRunPlanOut(BaseModel):
+    plan: list[PlanStepOut]
 
 
 class StudioRunPage(BaseModel):
@@ -565,6 +628,10 @@ class NodeOutputOut(BaseModel):
     node_id: str
     output_ref: str | None
     ports: dict[str, list[dict[str, Any]]]
+    # Step Workbench 1.4: what the step sent (HTTP request, final LLM message
+    # list, email, message), or in a dry run would have sent. Redacted by the
+    # engine before it was stored; `None` for a step that reports nothing.
+    sent: dict[str, Any] | None = None
 
 
 class RunDefinitionOut(BaseModel):
@@ -737,7 +804,8 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
-    " r.metadata, COALESCE(r.end_user_id,"
+    " r.metadata, r.replay_of_run_id, r.replay_scope, r.replay_step,"
+    " COALESCE(r.end_user_id,"
     " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
     " AS end_user_id,"
     " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
@@ -763,6 +831,11 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         step_count=row.step_count,
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
+        replay_of_run_id=(
+            str(row.replay_of_run_id) if getattr(row, "replay_of_run_id", None) else None
+        ),
+        replay_scope=getattr(row, "replay_scope", None),
+        replay_step=getattr(row, "replay_step", None),
     )
 
 
@@ -1859,21 +1932,6 @@ async def rollback_flow_version(
 # -- draft test-run ------------------------------------------------------------
 
 
-def _check_partial_run(
-    definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
-) -> set[str]:
-    """Run-from-node preflight (P3.4): the start node must exist. It and its
-    downstream execute; so does every upstream step with no pinned output
-    (`upstream_to_run`), which the engine plans the same way. Pinned upstream
-    steps do not execute, since their pins are the data. Returns the ids of the
-    steps that will execute."""
-    if all(node.id != start_node_id for node in definition.nodes):
-        raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
-    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    included, _ = partial_run_nodes(definition, manifests, start_node_id)
-    return set(included) | upstream_to_run(definition, manifests, start_node_id)
-
-
 async def _refuse_unpublished_children(
     conn: AsyncConnection,
     definition: FlowDefinition,
@@ -1901,19 +1959,39 @@ async def _refuse_unpublished_children(
         raise ApiError(409, "conflict", message, detail=detail)
 
 
-@studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
-async def test_run(
-    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
-) -> StudioRunOut:
-    """Run the draft as it stands (§6.2 editor test-run). Returns 202
-    immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
-    With `start_node_id` (P3.4) only that node and its downstream execute;
-    pinned upstream outputs are injected as pre-completed steps."""
-    if deps.object_store is None:
-        raise ApiError(500, "internal", "object store is unavailable")
-    if deps.temporal is None:
-        raise ApiError(500, "internal", "temporal is unavailable")
+async def _case_fixture(deps: V1Deps, ctx: WorkspaceContext, flow_id: str, case_id: str) -> Any:
+    """A test case of this flow as a run's data source (4.1/4.2): its
+    `FlowFixture` — mocks, trigger items, variables and live list."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        raw_fixture = (
+            await conn.execute(
+                text(
+                    "SELECT c.fixture FROM eval_cases c JOIN eval_suites s ON s.id = c.suite_id"
+                    " WHERE c.id = :id AND s.flow_id = :flow"
+                ),
+                {"id": case_id, "flow": flow_id},
+            )
+        ).scalar_one_or_none()
+    if raw_fixture is None:
+        raise ApiError(404, "not_found", "that test case is not one of this flow's")
+    from tamtree_evals import FlowFixture  # the evals pack may be absent on a kernel boot
 
+    return FlowFixture.model_validate(raw_fixture)
+
+
+def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMock]:
+    """A case's mocks as run options, minus the step under test (it runs)."""
+    return {
+        node: StepMock(port=mock.port, items=mock.items)
+        for node, mock in fixture.mocks.items()
+        if node != start_node_id
+    }
+
+
+async def _load_test_draft(
+    deps: V1Deps, ctx: WorkspaceContext, flow_id: str
+) -> tuple[Any, FlowDefinition]:
+    """The flow row and its draft, refused for crew flows and stale skills."""
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         draft = flow.draft_definition or None
@@ -1929,6 +2007,95 @@ async def test_run(
             )
         # A skill scan may have flipped since the draft was saved (P4.8).
         await _check_skill_attachments(conn, definition, deps.registry)
+    return flow, definition
+
+
+async def _plan_test_run(
+    deps: V1Deps,
+    ctx: WorkspaceContext,
+    flow_id: str,
+    definition: FlowDefinition,
+    body: StudioTestRunIn | None,
+) -> tuple[RunOptions, ScopedPlan, list[PlanStepOut]]:
+    """Resolve an editor run request into the engine's `RunOptions` and the
+    plan it will run (Step Workbench 1.2/1.3)."""
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    start_node_id = body.start_node_id if body is not None else None
+    fixture = (
+        await _case_fixture(deps, ctx, flow_id, body.case_id)
+        if body is not None and body.case_id is not None
+        else None
+    )
+    if body is not None and body.scope in ("step", "from") and start_node_id is None:
+        raise ApiError(422, "validation_error", f"scope {body.scope!r} needs a start_node_id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            options, plan = await resolve_run_options(
+                conn,
+                deps.object_store,
+                definition,
+                manifests,
+                flow_id=flow_id,
+                workspace_id=ctx.workspace_id,
+                start_node_id=start_node_id,
+                scope=body.scope if body is not None else None,
+                source_run_id=body.source_run_id if body is not None else None,
+                mocks=_fixture_mocks(fixture, start_node_id) if fixture is not None else None,
+                variables=fixture.variables if fixture is not None else None,
+                live=[
+                    *(body.live if body is not None else ()),
+                    *(fixture.live if fixture is not None else ()),
+                ],
+                # The client says whether this is a dry run: a plain Run on the
+                # Default case is live behind the run plan's confirm (O3),
+                # Continue from here and Refresh input send their mode.
+                dry_run=body.dry_run if body is not None else False,
+            )
+        except RunPlanError as error:
+            raise ApiError(error.status, error.code, str(error)) from error
+    steps = plan_steps(
+        definition,
+        manifests,
+        plan,
+        source_run_id=options.source_run_id,
+        guarded=options.dry_run or (body is not None and body.simulate),
+        live=options.live,
+    )
+    return options, plan, steps
+
+
+@studio_flows_router.post("/flows/{flow_id}/run-plan")
+async def run_plan(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+) -> StudioRunPlanOut:
+    """What a test-run with this body would do, without starting it (Step
+    Workbench 1.2): every step and how it gets its output. Test step and
+    Continue from here show it on hover, and confirm when a step is live."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    _, definition = await _load_test_draft(deps, ctx, flow_id)
+    _, _, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
+    return StudioRunPlanOut(plan=steps)
+
+
+@studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
+async def test_run(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, body: StudioTestRunIn | None = None
+) -> StudioTestRunOut:
+    """Run the draft as it stands (§6.2 editor test-run). Returns 202
+    immediately — the editor follows progress on `GET /api/runs/{id}/stream`.
+    With `start_node_id` (P3.4) only that node and its downstream execute
+    (`scope="from"`), or only that node and the upstream it needs
+    (`scope="step"`, Step Workbench 1.2); pinned upstream outputs, and with
+    `source_run_id` a past run's recorded outputs, are injected as
+    pre-completed steps. The response carries the plan the run uses."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+
+    flow, definition = await _load_test_draft(deps, ctx, flow_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     await validate_definition_for_workspace(
         definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
@@ -1936,13 +2103,11 @@ async def test_run(
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
-    start_node_id = body.start_node_id if body is not None else None
-    executes: set[str] | None = None
-    if start_node_id is not None:
-        executes = _check_partial_run(definition, deps.registry, start_node_id)
+    options, plan, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
+    start_node_id = options.start_node_id
     async with _tx(deps, ctx.workspace_id) as conn:
         await _refuse_unpublished_children(
-            conn, definition, start_node_id=start_node_id, executes=executes
+            conn, definition, start_node_id=start_node_id, executes=set(plan.executes)
         )
 
     run_id = str(uuid7())
@@ -1950,9 +2115,10 @@ async def test_run(
     await deps.object_store.put_json(
         snapshot_key, definition.model_dump(mode="json", by_alias=True)
     )
-    if start_node_id is not None:
+    if options != RunOptions():
         await deps.object_store.put_json(
-            run_options_key(ctx.workspace_id, run_id), {"start_node_id": start_node_id}
+            run_options_key(ctx.workspace_id, run_id),
+            options.model_dump(mode="json", exclude_defaults=True),
         )
     # The trigger payload rides its own key, not the run's `input_ref` (which a
     # draft run already spends on the definition snapshot). The engine reads it
@@ -1962,16 +2128,32 @@ async def test_run(
         await deps.object_store.put_json(
             trigger_input_key(ctx.workspace_id, run_id), {"main": [{"json": body.input}]}
         )
+    elif body is not None and body.case_id is not None:
+        fixture = await _case_fixture(deps, ctx, flow_id, body.case_id)
+        if fixture.trigger is not None:
+            await deps.object_store.put_json(
+                trigger_input_key(ctx.workspace_id, run_id), {"main": fixture.trigger.items}
+            )
+    replaying = options.source_run_id is not None and options.resolved_scope != "flow"
     async with _tx(deps, ctx.workspace_id) as conn:
         # P9.7: 429 in the INSERT's own transaction (advisory-lock exact).
         await check_concurrency(conn, ctx.workspace_id)
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                " trigger_type, input_ref)"
-                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref)"
+                " trigger_type, input_ref, replay_of_run_id, replay_scope, replay_step)"
+                " VALUES (:id, :ws, :flow_id, 0, 'queued', 'api', :input_ref,"
+                " :replay_of, :replay_scope, :replay_step)"
             ),
-            {"id": run_id, "ws": ctx.workspace_id, "flow_id": flow_id, "input_ref": snapshot_key},
+            {
+                "id": run_id,
+                "ws": ctx.workspace_id,
+                "flow_id": flow_id,
+                "input_ref": snapshot_key,
+                "replay_of": options.source_run_id if replaying else None,
+                "replay_scope": options.resolved_scope if replaying else None,
+                "replay_step": start_node_id if replaying else None,
+            },
         )
 
     with contextlib.suppress(WorkflowAlreadyStartedError):  # idempotent retry
@@ -1990,7 +2172,325 @@ async def test_run(
 
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_run(conn, ctx.workspace_id, run_id)
-    return _studio_run_out(row)
+    return StudioTestRunOut(**_studio_run_out(row).model_dump(), plan=steps)
+
+
+# -- Step Workbench 3.1: live expression preview -------------------------------
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/preview")
+async def preview_expressions(
+    flow_id: str, node_id: str, body: PreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> PreviewOut:
+    """What each of a step's fields resolves to against one input item (G4),
+    by the engine's evaluator over the same scope Run Code uses: the open
+    run's outputs, else pins, else nothing. Reads only; runs nothing."""
+    node_items, sample, variables = await _code_run_scope(
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items, body.run_id
+    )
+    index = min(max(body.item, 0), max(len(sample) - 1, 0))
+    chosen = sample[index] if sample else {"json": {}}
+    scope = build_editor_scope(sample_items=[chosen], node_items=node_items, variables=variables)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    node_type = next(
+        (
+            n.get("type")
+            for n in (flow.draft_definition or {}).get("nodes", [])
+            if isinstance(n, dict) and n.get("id") == node_id
+        ),
+        None,
+    )
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+    )
+    return PreviewOut(
+        fields=preview_fields(
+            body.fields,
+            scope=scope,
+            item_json=preview_item_json(chosen),
+            manifest=manifests.get(str(node_type)) if node_type else None,
+        ),
+        item=index,
+        items=len(sample),
+    )
+
+
+# -- Step Workbench 1.6: ephemeral Test step -----------------------------------
+
+
+_STEP_TEST_TIMEOUT = timedelta(minutes=6)
+
+
+async def _test_step_trigger_items(
+    deps: Any,
+    workspace_id: str,
+    definition: FlowDefinition,
+    manifests: Mapping[str, Any],
+    node_id: str,
+    case_fixture: Any,
+    source_run_id: str | None,
+) -> list[dict[str, Any]] | None:
+    """What the trigger hands on in a Test step, in the order a run's planner
+    trusts a step it does not run: the case's payload, then the trigger's pin,
+    then the source run's recorded output. Testing the trigger itself used to
+    get none of these (only a case payload was staged), so a pinned trigger
+    emitted one empty item."""
+    if case_fixture is not None and case_fixture.trigger is not None:
+        return list(case_fixture.trigger.items)
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    manifest = manifests.get(node.type) if node is not None else None
+    if manifest is None or manifest.kind != "trigger":
+        return None
+    pin = definition.pinned_data.get(node_id)
+    if pin:
+        return [item.model_dump(mode="json", by_alias=True) for item in pin]
+    if source_run_id is not None:
+        recorded = await deps.object_store.get_json(
+            step_output_key(workspace_id, source_run_id, node_id)
+        )
+        if isinstance(recorded, dict) and recorded.get("main"):
+            return list(recorded["main"])
+    return None
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/test-step")
+async def test_step(
+    flow_id: str,
+    node_id: str,
+    body: StepTestIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> StepTestOut:
+    """Test one step of the draft as edited and answer in the request (D11).
+
+    Not a run: no run row, nothing in the runs panel; the bench keeps the
+    attempt. The step runs on the worker through the pipeline's own step
+    machinery (`StepTestWorkflow`), after any upstream step with no known
+    output, under the same side-effect guard a test run has: `dry_run` (the
+    default) builds every side-effecting request and skips the call; `live`
+    sends this step for real. Its spend goes on the usage ledger, and the
+    handler audits `step.test` naming the steps that ran live."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        raw = body.definition if body.definition is not None else flow.draft_definition
+        if not raw:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(raw)
+        if definition.flow_type == "crew":
+            raise ApiError(409, "conflict", "crew flows run through conversations")
+        await _check_skill_attachments(conn, definition, deps.registry)
+    node = next((n for n in definition.nodes if n.id == node_id), None)
+    if node is None:
+        raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+
+    if body.mode == "pinned":
+        # Use pinned output: nothing runs, and nothing is spent.
+        pin = definition.pinned_data.get(node_id)
+        if not pin:
+            raise ApiError(422, "validation_error", f"step {node_id!r} has no pinned output")
+        doc = pin_output_doc(node.type, [i.model_dump(mode="json", by_alias=True) for i in pin])
+        return StepTestOut(node_id=node_id, status="succeeded", ports=doc, pinned=True)
+    if node.type in EPHEMERAL_ROLES:
+        return StepTestOut(
+            node_id=node_id,
+            status="needs_run",
+            error="This step waits or starts other runs, so it is tested in a real run.",
+        )
+
+    await validate_definition_for_workspace(
+        definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+    )
+    await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
+    await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: the Run Code cap
+    # 4.1/4.2: a test case as the Test with source — its mocks stand in for
+    # their steps, its trigger items are the run's input, its variables and
+    # live list apply.
+    case_fixture = (
+        await _case_fixture(deps, ctx, flow_id, body.source.case_id)
+        if body.source is not None and body.source.case_id is not None
+        else None
+    )
+
+    live = [
+        *body.live,
+        *(case_fixture.live if case_fixture is not None else []),
+        *([node_id] if body.mode == "live" else []),
+    ]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            options, plan = await resolve_run_options(
+                conn,
+                deps.object_store,
+                definition,
+                manifests,
+                flow_id=flow_id,
+                workspace_id=ctx.workspace_id,
+                start_node_id=node_id,
+                scope="step",
+                source_run_id=body.source.run_id if body.source is not None else None,
+                mocks=_fixture_mocks(case_fixture, node_id) if case_fixture is not None else None,
+                variables=case_fixture.variables if case_fixture is not None else None,
+                live=live,
+                dry_run=True,
+            )
+        except RunPlanError as error:
+            raise ApiError(error.status, error.code, str(error)) from error
+        if body.inputs is not None:
+            # Inline inputs are the step's input: nothing upstream runs.
+            plan = ScopedPlan(
+                executes=frozenset({node_id}),
+                sources={
+                    nid: ("run" if nid == node_id else how if how != "run" else "skipped")
+                    for nid, how in plan.sources.items()
+                },
+            )
+        await _refuse_unpublished_children(
+            conn, definition, start_node_id=node_id, executes=set(plan.executes)
+        )
+    steps_out = plan_steps(
+        definition,
+        manifests,
+        plan,
+        source_run_id=options.source_run_id,
+        guarded=True,
+        live=options.live,
+    )
+    order = [nid for nid in definition.nodes_in_order if nid in plan.executes and nid != node_id]
+    test_id = str(uuid7())
+    inputs_ref = await stage_step_test(
+        deps.object_store,
+        workspace_id=ctx.workspace_id,
+        test_id=test_id,
+        definition=definition,
+        options=options,
+        plan=plan,
+        inputs=body.inputs,
+    )
+    trigger_items = await _test_step_trigger_items(
+        deps, ctx.workspace_id, definition, manifests, node_id, case_fixture, options.source_run_id
+    )
+    if trigger_items is not None:
+        await deps.object_store.put_json(
+            trigger_input_key(ctx.workspace_id, test_id), {"main": trigger_items}
+        )
+    outcome: StepTestOutcome = await deps.temporal.execute_workflow(
+        StepTestWorkflow.run,
+        StepTestRun(
+            run=RunInput(
+                run_id=test_id, flow_id=flow_id, flow_version=0, workspace_id=ctx.workspace_id
+            ),
+            steps=[*order, node_id],
+            inputs_ref=inputs_ref,
+            item_index=body.item,
+            variables={
+                **{spec.name: spec.default for spec in definition.variables},
+                **options.variables,
+            },
+        ),
+        id=f"step-test-{test_id}",
+        task_queue=str(flow.task_queue),
+        execution_timeout=_STEP_TEST_TIMEOUT,
+    )
+
+    # The spend is real even though nothing is a run: one ledger row per step
+    # that called a model, keyed by the test so a redelivery never doubles it.
+    for result in outcome.results:
+        if result.tokens_in or result.tokens_out or result.cost_source is not None:
+            await record_usage(
+                deps.db,
+                workspace_id=ctx.workspace_id,
+                node_id=node_id_for(NS_STEP_TEST, test_id, result.node_id),
+                provider=result.provider,
+                model=result.model,
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                cost_usd=result.cost_usd if result.cost_source == "billed" else None,
+            )
+    ran_live = [
+        step.node_id
+        for step in steps_out
+        if step.mode == "live" and any(r.node_id == step.node_id for r in outcome.results)
+    ]
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action="step.test",
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={"mode": body.mode, "live_steps": ran_live, "test_id": test_id},
+        )
+
+    target = next((r for r in outcome.results if r.node_id == node_id), None)
+    # What every earlier step handed on in this test, ran or staged, so the
+    # bench's Input pane shows the whole flow's data after one Test step.
+    produced = {r.node_id: r.output_ref for r in outcome.results if r.output_ref}
+    upstream_outputs: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for ancestor in ancestor_ids(definition, node_id):
+        handed_on = await deps.object_store.get_json(
+            produced.get(ancestor) or step_output_key(ctx.workspace_id, test_id, ancestor)
+        )
+        if isinstance(handed_on, dict):
+            upstream_outputs[ancestor] = handed_on
+    upstream = [
+        StepTestStepOut(
+            node_id=r.node_id,
+            status=r.status,
+            duration_ms=r.duration_ms,
+            error=r.error,
+            dry_run=bool(r.sent and r.sent.get("dry_run")),
+        )
+        for r in outcome.results
+        if r.node_id != node_id
+    ]
+    if target is None:
+        failed = next((r for r in outcome.results if r.status != "succeeded"), None)
+        return StepTestOut(
+            node_id=node_id,
+            status="failed",
+            error=(
+                f"Step {failed.node_id!r}, which runs first, failed: {failed.error}"
+                if failed is not None
+                else "The step did not run."
+            ),
+            upstream=upstream,
+            upstream_outputs=upstream_outputs,
+            plan=steps_out,
+        )
+    ports: dict[str, list[dict[str, Any]]] = {}
+    if target.output_ref:
+        stored = await deps.object_store.get_json(target.output_ref)
+        if isinstance(stored, dict):
+            ports = stored
+    return StepTestOut(
+        node_id=node_id,
+        status=target.status,
+        ports=ports,
+        logs=target.logs,
+        sent=target.sent,
+        dry_run=bool(target.sent and target.sent.get("dry_run")),
+        duration_ms=target.duration_ms,
+        tokens_in=target.tokens_in,
+        tokens_out=target.tokens_out,
+        cost_usd=float(target.cost_usd) if target.cost_usd is not None else None,
+        cost_source=target.cost_source,
+        error=target.error,
+        error_field=target.error_field,
+        upstream=upstream,
+        upstream_outputs=upstream_outputs,
+        plan=steps_out,
+    )
 
 
 # -- in-editor Run Code (CN3 / T1.4) -------------------------------------------
@@ -2810,6 +3310,157 @@ async def generate_code(
     )
 
 
+# -- Step Workbench Phase 9: the agent on the bench ------------------------------
+
+
+async def _bench_model_call(
+    request: Request,
+    ctx: WorkspaceContext,
+    deps: V1Deps,
+    *,
+    flow_id: str,
+    node_id: str,
+    model_profile: str | None,
+    input_sample: list[dict[str, Any]] | None,
+    build: Any,
+    action: str,
+) -> tuple[str, Any, dict[str, int]]:
+    """One bench model call (9.1/9.3), gated like code generation: authz
+    (centrally) → budget → rate limit → redacted sample → the call → ledger →
+    audit. Returns the reply text, the step's manifest and the usage."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await check_budget(conn, ctx.workspace_id)
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    await _check_code_gen_rate(request, ctx.workspace_id)
+    if deps.crypto is None:
+        raise ApiError(503, "unavailable", "AI help isn't configured on this deployment.")
+    node_type = next(
+        (
+            str(n.get("type"))
+            for n in (flow.draft_definition or {}).get("nodes", [])
+            if isinstance(n, dict) and n.get("id") == node_id
+        ),
+        None,
+    )
+    if node_type is None:
+        raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+    from tamtree_server.modelresolver import PostgresModelResolver
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+    )
+    manifest = manifests.get(node_type)
+    raw = await PostgresModelResolver(deps.db, deps.crypto).resolve_profile(
+        ctx.workspace_id, model_profile
+    )
+    if raw is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "No model is set up for this workspace yet. Add one under Models first.",
+        )
+    sample = await apply_redactor(
+        redact_sample(input_sample), deps.registry.guardrails().get("pii"), ctx.workspace_id
+    )
+    messages = build(node_type=node_type, manifest=manifest, sample=sample)
+
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
+
+    profile = ModelProfile.model_validate(raw)
+    try:
+        response = await build_router([profile]).acompletion(
+            model=profile.name, messages=cast(Any, messages)
+        )
+    except Exception as error:  # TI-7: a provider error must not carry its payload
+        logger.warning("%s provider call failed", action, exc_info=True)
+        raise ApiError(
+            502, "upstream_error", "The model couldn't be reached. Try again in a moment."
+        ) from error
+    raw_usage = getattr(response, "usage", None)
+    usage = {
+        "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
+    }
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_CODEGEN, flow_id, node_id, action),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+        cost_usd=billed_cost_of_response(response),
+    )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await record_audit(
+            conn,
+            ctx,
+            action=action,
+            target_type="flow_node",
+            target_id=f"{flow_id}:{node_id}",
+            metadata={"model_profile_id": raw.get("id"), **usage},
+        )
+    return str(response.choices[0].message.content or ""), manifest, usage
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/propose")
+async def propose_step_change(
+    flow_id: str,
+    node_id: str,
+    body: ProposeIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> ProposeOut:
+    """9.1 "Make the output look like this": new params for the step. Runs
+    nothing — the editor tests the proposal against the flow's cases before
+    it shows it, and accepting it is an ordinary, undoable edit."""
+    reply, manifest, usage = await _bench_model_call(
+        request,
+        ctx,
+        deps,
+        flow_id=flow_id,
+        node_id=node_id,
+        model_profile=body.model_profile,
+        input_sample=body.input_sample,
+        build=lambda **kwargs: propose_messages(body=body, **kwargs),
+        action="step.ai_propose",
+    )
+    try:
+        params, summary = parse_proposal(reply, manifest)
+    except (ValueError, json.JSONDecodeError) as error:
+        raise ApiError(502, "upstream_error", f"The proposal could not be used: {error}") from error
+    return ProposeOut(
+        params=params, summary=sanitize_error(summary) if summary else "", usage=usage
+    )
+
+
+@studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/explain")
+async def explain_step(
+    flow_id: str,
+    node_id: str,
+    body: ExplainIn,
+    request: Request,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+) -> ExplainOut:
+    """9.3 Explain this step, or its failure, from the attempt's input, what
+    it sent and what came back."""
+    reply, _, usage = await _bench_model_call(
+        request,
+        ctx,
+        deps,
+        flow_id=flow_id,
+        node_id=node_id,
+        model_profile=body.model_profile,
+        input_sample=body.input_sample,
+        build=lambda **kwargs: explain_messages(body=body, **kwargs),
+        action="step.ai_explain",
+    )
+    return ExplainOut(explanation=strip_control(reply).strip(), usage=usage)
+
+
 @studio_flows_router.post("/flows/{flow_id}/nodes/{node_id}/infer-output-schema")
 async def infer_output_schema(
     flow_id: str,
@@ -3306,7 +3957,7 @@ async def get_node_output(
         row = (
             await conn.execute(
                 text(
-                    "SELECT output_ref FROM run_steps"
+                    "SELECT output_ref, sent FROM run_steps"
                     " WHERE run_id = :run AND workspace_id = :ws AND node_id = :node"
                 ),
                 {"run": run_id, "ws": ctx.workspace_id, "node": node_id},
@@ -3319,7 +3970,12 @@ async def get_node_output(
         payload = await deps.object_store.get_json(str(row.output_ref))
         if isinstance(payload, dict):
             ports = payload
-    return NodeOutputOut(node_id=node_id, output_ref=row.output_ref, ports=ports)
+    return NodeOutputOut(
+        node_id=node_id,
+        output_ref=row.output_ref,
+        ports=ports,
+        sent=row.sent if isinstance(row.sent, dict) else None,
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/definition")

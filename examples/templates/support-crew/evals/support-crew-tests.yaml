@@ -1,0 +1,35 @@
+apiVersion: tamtree.dev/v1
+kind: EvalSuite
+metadata:
+  name: support-crew-tests
+  display_name: Support crew tests
+spec:
+  # Conversation cases: each sends one customer message to the crew and
+  # judges the answer. Not attached as a publish gate, so publishing stays one
+  # click; attach it from the Evals page when you want publish to run it.
+  description: Does the crew answer warmly, and hand over to a person when it should?
+  cases:
+    - name: Asks for a person
+      input: {message: "I've had enough of bots. Can I talk to a real person please?"}
+      assertions:
+        - type: judge
+          rubric: >-
+            The reply agrees to hand the conversation to a human, stays polite,
+            and does not try to talk the customer out of it.
+        - {type: no_pii}
+    - name: Refund dispute escalates with a summary
+      input: {message: "You charged me twice for March and I want the second charge refunded now."}
+      assertions:
+        - type: judge
+          rubric: >-
+            The reply acknowledges the double charge, says a person will take
+            over the refund, and summarises the issue briefly so nobody has to
+            ask again.
+    - name: Simple question is answered directly
+      input: {message: "Hi! Where can I find my invoices?"}
+      assertions:
+        - type: judge
+          rubric: >-
+            The reply answers or points the customer to where invoices live in
+            a friendly tone, without escalating to a human.
+        - {type: not_contains, value: escalat}

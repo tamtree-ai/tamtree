@@ -97,6 +97,18 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workspaces/invites"),
         ("POST", "/api/workspaces/members"),
         ("PUT", "/api/guardrails/{detector}"),
+        # Step Workbench 1.2: a POST only because it carries a body; it reads
+        # and starts nothing, and the editor asks it on every hover. Denied
+        # attempts are still recorded.
+        ("POST", "/api/flows/{flow_id}/run-plan"),
+        # 3.1: a read the editor makes as the author types.
+        ("POST", "/api/flows/{flow_id}/nodes/{node_id}/preview"),
+        # Phase 9: the handlers record `step.ai_propose` / `step.ai_explain`.
+        ("POST", "/api/flows/{flow_id}/nodes/{node_id}/propose"),
+        ("POST", "/api/flows/{flow_id}/nodes/{node_id}/explain"),
+        # 1.6: the handler records `step.test` itself, naming the step, the
+        # mode and every step that ran live, which a generic row cannot.
+        ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-step"),
     }
 )
 
@@ -118,6 +130,23 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("POST", "/api/conversations/{conversation_id}/message"): ("run.trigger", "conversation"),
     ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): (
+        "eval_suite_case.seed_from_run",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-attempt"): (
+        "eval_suite_case.seed_from_attempt",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/flows/{flow_id}/test-cases"): ("eval_suite_case.create", "eval_suite_case"),
+    ("POST", "/api/flows/{flow_id}/test-cases/from-attempt"): (
+        "eval_suite_case.seed_from_attempt",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/flows/{flow_id}/test-cases/default-from-pins"): (
+        "eval_suite_case.migrate_pins",
+        "eval_suite_case",
+    ),
+    ("POST", "/api/flows/{flow_id}/test-cases/from-run/{run_id}"): (
         "eval_suite_case.seed_from_run",
         "eval_suite_case",
     ),

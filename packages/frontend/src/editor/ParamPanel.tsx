@@ -15,6 +15,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -42,7 +43,7 @@ import { importSnippet, listFlowPackages, type PackageSet } from '../lib/package
 import { getAppRuntime } from '../lib/appRuntime';
 import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
-import type { StepContract, TriggerHealth } from '../lib/flows';
+import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
 import { CrewReferenceControl } from './CrewReferenceControl';
@@ -63,6 +64,7 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
+import { previewLine, useExpressionPreview } from './use-expression-preview';
 import { refKey } from './pill-types';
 import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
@@ -85,7 +87,8 @@ import {
 import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
-import { DataStrip } from './steppanel/DataStrip';
+import { TriggerDataStrip } from './steppanel/DataStrip';
+import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
@@ -95,6 +98,7 @@ import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
 import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
+import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
@@ -130,6 +134,9 @@ export { isFieldVisible, parseJsonParam };
  *  a string that never parsed, or anything else. The trigger's `input_schema`
  *  is what turns hand entry into a form, and a half-typed one has to yield the
  *  JSON box rather than a broken form. */
+/** A stable empty params object, so the preview hook does not re-fire. */
+const EMPTY_PARAMS: Record<string, unknown> = {};
+
 function schemaParam(value: unknown): Record<string, unknown> | undefined {
   const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
@@ -139,6 +146,8 @@ function schemaParam(value: unknown): Record<string, unknown> | undefined {
 interface FieldControlProps {
   field: ParamField;
   value: unknown;
+  /** Step Workbench 3.1: what this field resolves to on the current item. */
+  preview?: FieldPreview;
   upstreamNames: string[];
   onChange: (value: unknown) => void;
   /** An `options` param that may also be an expression: the select, with a
@@ -1424,7 +1433,31 @@ function FieldRow(props: FieldControlProps) {
       <div onBlur={props.onCommit} data-param-field={field.name}>
         <FieldControlBody {...props} />
       </div>
+      <PreviewLine preview={props.preview} />
     </PanelField>
+  );
+}
+
+/** 3.1: `= value` under a field, or what is wrong with it — the engine's
+ *  answer for the current input item, never a guess made in the browser. */
+function PreviewLine({ preview }: { preview?: FieldPreview }) {
+  const line = previewLine(preview);
+  if (!line) return null;
+  const tone =
+    preview?.status === 'ok'
+      ? 'text-ink-3'
+      : preview?.status === 'warning'
+        ? 'text-warning-ink'
+        : 'text-danger-ink';
+  return (
+    <p
+      className={cn('truncate font-mono text-xs leading-snug', tone)}
+      data-testid="field-preview"
+      title={line}
+    >
+      {preview?.status !== 'ok' && <span aria-hidden="true">⚠ </span>}
+      {line}
+    </p>
   );
 }
 
@@ -1549,8 +1582,6 @@ export interface ParamPanelProps {
    *  from — what the trigger's Test data card saves. Omitted by callers that
    *  cannot persist an edit, and then the card is a read-only display. */
   onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
-  /** This node's fixture provenance, when one was recorded. */
-  testDataSource?: TestDataSource;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1640,6 +1671,10 @@ export interface ParamPanelProps {
    *  control would miss the CodeMirror expression surfaces, which are not form
    *  fields, and the pill inputs, which are contentEditable. */
   readOnly?: boolean;
+  /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
+   *  drawer header owns running (Test step, Continue from here) and the Output
+   *  pane owns Pin output, so the panel's own copies are not drawn. */
+  inWorkbench?: boolean;
   /** B2: a pending composer proposal would change *this* step. Undefined
    *  otherwise, which is almost always. */
   proposedEdit?: NodeEdit;
@@ -1656,7 +1691,6 @@ export function ParamPanel({
   runId,
   pinnedData,
   onPinnedChange,
-  testDataSource,
   onChange,
   onInput,
   onCommit,
@@ -1689,6 +1723,7 @@ export function ParamPanel({
   overlayHost,
   onInsertDockOpenChange,
   readOnly,
+  inWorkbench = false,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
   // upstream change, not on every keystroke-driven re-render. Declared before
@@ -1697,6 +1732,14 @@ export function ParamPanel({
     () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.name])),
     [upstreamSteps],
   );
+  // Step Workbench 3.1: live values under every `{{ }}` field.
+  const previews = useExpressionPreview({
+    flowId,
+    nodeId: instance?.id,
+    params: instance?.params ?? EMPTY_PARAMS,
+    runId,
+    enabled: !readOnly,
+  });
   // T3.8/T3.9: the resolved contract of every upstream step, fetched once per
   // panel rather than once per field — a node with eight string params would
   // otherwise ask eight times for the same answer. Deferred until the author
@@ -1860,10 +1903,14 @@ export function ParamPanel({
      inert for every node but the Code node: `useStepInput`'s query is the one
      the Input card already issues, and the rest is memoized arithmetic over
      props the panel is holding anyway. */
+  /* O14: in the drawer, what each upstream step handed on (a trigger's test
+     data is a test case's, not a pin), so Code's catalogue knows its fields. */
+  const flowData = useContext(FlowDataContext);
+  const codePins = useMemo(() => pinsWithFlowData(pinnedData, flowData), [pinnedData, flowData]);
   const codeData = useCodeData({
     upstreamSteps,
     runId,
-    pinnedData,
+    pinnedData: codePins,
     // The nearest ancestor's contract — the same step `useStepInput` reads
     // items from, so the declared shape and the observed one describe the one
     // thing that actually arrives. Lazy: `undefined` until the picker asks.
@@ -2381,6 +2428,7 @@ export function ParamPanel({
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
                 field={field}
+                preview={previews[field.name]}
                 value={values[field.name] ?? field.default ?? null}
                 optionsExpression={isCloudFunction && field.name === 'region'}
                 upstreamNames={upstreamNames}
@@ -2467,11 +2515,13 @@ export function ParamPanel({
             : undefined
         }
         nav={
-          onSelectStep && (
+          onSelectStep &&
+          !inWorkbench && (
             <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
           )
         }
         readOnly={readOnly}
+        hideIdleStatus={inWorkbench}
       />
 
       {readOnly && (
@@ -2507,6 +2557,9 @@ export function ParamPanel({
           {/* C8 — the run banner comes first, because a run is what interrupts
               authoring and the answer to "what just happened" has to be above the
               fields you were typing in. */}
+          {/* 5.4 (D10): in the workbench, portalled to the top of the Output
+              pane, with the run's output; inline when that pane is collapsed. */}
+          <InRunBannerSlot>
           <StepRunBanner
             state={runState}
             otherRunningStep={otherRunningStep}
@@ -2522,12 +2575,13 @@ export function ParamPanel({
                 : undefined
             }
           />
+          </InRunBannerSlot>
 
           {/* Beside the banner because it is about the same run, and above the
               fields because a pinned step is not running the prompt you are
               about to edit. Triggers are excluded: their pin is the run's
               *input*, and `DataStrip` below already owns it. */}
-          {!isTrigger && (
+          {!isTrigger && !inWorkbench && (
             <PinnedOutputStrip
               nodeId={instance.id}
               pinnedItems={pinnedData?.[instance.id]}
@@ -2549,8 +2603,7 @@ export function ParamPanel({
               picker is how those fields get into a param now, so the card is
               gone everywhere except here. */}
           {isTrigger && (
-            <DataStrip
-              items={pinnedData?.[instance.id]}
+            <TriggerDataStrip
               schema={schemaParam(values['input_schema'])}
               /* P3: the "Fields it sends to later steps" card used to mount
                  separately, below this one, describing the same payload — which
@@ -2565,8 +2618,8 @@ export function ParamPanel({
                 }
               }
               onSchemaChange={(next) => onChange('input_schema', next)}
-              onChange={onPinnedChange}
-              source={testDataSource}
+              /* O14: the test data is the Test with selection's, not a pin. */
+              readOnly={!onPinnedChange}
               flowId={flowId}
               nodeId={instance.id}
               nodeType={manifest.name}
@@ -2822,7 +2875,7 @@ export function ParamPanel({
           header action scrolls away on a body that is now one long scroll, and
           a footer one cannot. */}
       <StepPanelFooter
-        onRunFrom={isCloudFunction ? cloudCall.run : onRunFrom}
+        onRunFrom={inWorkbench ? undefined : isCloudFunction ? cloudCall.run : onRunFrom}
         runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
@@ -2852,7 +2905,7 @@ export function ParamPanel({
           errorMarker={codeErrorMarker}
           upstreamSteps={upstreamSteps}
           runId={runId}
-          pinnedData={pinnedData}
+          pinnedData={codePins}
           data={codeData}
           catalog={codeCatalog}
           flowId={flowId}

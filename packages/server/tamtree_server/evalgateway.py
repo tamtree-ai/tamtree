@@ -28,10 +28,24 @@ from tamtree_engine import (
     OnlineJudgeOutcome,
     OnlineRollupResult,
     OnlineSampleRun,
+    RunOptions,
+    StepMock,
+    draft_definition_key,
+    run_options_key,
     tool_calls_key,
     trigger_input_key,
 )
-from tamtree_evals import CaseResult, EvalContext, RunResult, ToolCall, suite_score
+from tamtree_evals import (
+    AnyAssertion,
+    CaseResult,
+    EvalContext,
+    FlowFixture,
+    RunResult,
+    StepResult,
+    ToolCall,
+    mentioned_steps,
+    suite_score,
+)
 from tamtree_evals import evaluate_case as evals_evaluate_case
 from tamtree_evals import parse_assertions as evals_parse_assertions
 from tamtree_kernel import PluginRegistry
@@ -134,7 +148,8 @@ class PgEvalGateway:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT r.suite_id, r.flow_id, r.flow_version, s.judge_profile_name"
+                        "SELECT r.suite_id, r.flow_id, r.flow_version, r.case_ids,"
+                        " s.judge_profile_name"
                         " FROM eval_runs r JOIN eval_suites s ON s.id = r.suite_id"
                         " WHERE r.id = :id"
                     ),
@@ -157,6 +172,10 @@ class PgEvalGateway:
                     {"sid": str(row.suite_id)},
                 )
             ).all()
+            # Step Workbench 2.4: an eval run on a chosen subset of cases.
+            if row.case_ids is not None:
+                chosen = {str(case_id) for case_id in row.case_ids}
+                cases = [case for case in cases if str(case.id) in chosen]
             await conn.execute(
                 text("UPDATE eval_runs SET status = 'running' WHERE id = :id"),
                 {"id": eval_run_id},
@@ -197,15 +216,53 @@ class PgEvalGateway:
                 return str(existing.id)
             case = (
                 await conn.execute(
-                    text("SELECT input FROM eval_cases WHERE id = :id"), {"id": case_id}
+                    text("SELECT input, fixture FROM eval_cases WHERE id = :id"), {"id": case_id}
                 )
             ).first()
             if case is None:
                 raise ValueError(f"eval case {case_id} not found")
+            definition_ref = (
+                await conn.execute(
+                    text("SELECT definition_ref FROM eval_runs WHERE id = :id"),
+                    {"id": eval_run_id},
+                )
+            ).scalar_one_or_none()
         case_input = _as_json(case.input, {})
         run_id = str(uuid7())
         input_ref = trigger_input_key(workspace_id, run_id)
-        await self._store.put_json(input_ref, {"main": [{"json": case_input}]})
+        raw_fixture = _as_json(case.fixture, None)
+        if isinstance(raw_fixture, dict):
+            # Step Workbench 2.2: a workflow case. Its trigger items are the
+            # run's input, and its scope, mocks, variables and live list ride
+            # the run's options doc — always guarded (D8): every side-effecting
+            # step not mocked or live dry-runs, or is refused.
+            fixture = FlowFixture.model_validate(raw_fixture)
+            items = fixture.trigger.items if fixture.trigger is not None else []
+            await self._store.put_json(input_ref, {"main": items} if items else {})
+            options = RunOptions(
+                start_node_id=fixture.scope.node,
+                scope=fixture.scope.kind if fixture.scope.kind != "flow" else None,
+                mocks={
+                    node: StepMock(port=mock.port, items=mock.items)
+                    for node, mock in fixture.mocks.items()
+                },
+                variables=fixture.variables,
+                live=fixture.live,
+                dry_run=True,
+            )
+            await self._store.put_json(
+                run_options_key(workspace_id, run_id),
+                options.model_dump(mode="json", exclude_defaults=True),
+            )
+        else:
+            await self._store.put_json(input_ref, {"main": [{"json": case_input}]})
+        if flow_version == 0 and definition_ref:
+            # 2.4: a draft eval run. Every case runs the snapshot taken when the
+            # eval run started, staged where a draft run's definition lives.
+            snapshot = await self._store.get_json(str(definition_ref))
+            if snapshot is None:
+                raise ValueError(f"eval run {eval_run_id}: draft snapshot is missing")
+            await self._store.put_json(draft_definition_key(workspace_id, run_id), snapshot)
         try:
             async with self._engine.begin() as conn:
                 await self._begin(conn, workspace_id)
@@ -400,7 +457,57 @@ class PgEvalGateway:
 
         return _check
 
-    async def _run_result(self, workspace_id: str, run_id: str, answer: str | None) -> RunResult:
+    async def _step_results(
+        self, conn: AsyncConnection, run_id: str, wanted: dict[str, set[str]]
+    ) -> dict[str, StepResult]:
+        """2.3: only the steps the case's assertions mention, and only the
+        documents they read, so a 40-step flow costs a few reads per case."""
+        if not wanted:
+            return {}
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT node_id, status, output_ref, variables, sent, error"
+                    " FROM run_steps WHERE run_id = :id AND node_id = ANY(:nodes)"
+                ),
+                {"id": run_id, "nodes": list(wanted)},
+            )
+        ).all()
+        steps: dict[str, StepResult] = {}
+        for row in rows:
+            status = str(row.status)
+            ports: dict[str, list[dict[str, Any]]] = {}
+            if "output" in wanted.get(str(row.node_id), set()) and row.output_ref:
+                doc = await self._store.get_json(str(row.output_ref))
+                if isinstance(doc, dict):
+                    ports = {k: v for k, v in doc.items() if isinstance(v, list)}
+            error = _as_json(row.error, None)
+            sent = _as_json(row.sent, None)
+            steps[str(row.node_id)] = StepResult(
+                status=(
+                    "succeeded"
+                    if status == "succeeded"
+                    else "failed"
+                    if status == "failed"
+                    else "skipped"
+                ),
+                ports=ports,
+                variables_after=_as_json(row.variables, None),
+                sent=sent if isinstance(sent, dict) else None,
+                dry_run=bool(isinstance(sent, dict) and sent.get("dry_run")),
+                error=(error.get("message") or json.dumps(error))
+                if isinstance(error, dict)
+                else (str(error) if error else None),
+            )
+        return steps
+
+    async def _run_result(
+        self,
+        workspace_id: str,
+        run_id: str,
+        answer: str | None,
+        assertions: list[AnyAssertion] | None = None,
+    ) -> RunResult:
         """The finished child run as the evaluator sees it: output text/json
         (the crew's final answer, or the pipeline's last output doc), the
         simulate-recorder's tool calls, and the run's captured metrics."""
@@ -435,6 +542,7 @@ class PgEvalGateway:
                     )
                 ).first()
                 output_ref = step.output_ref if step is not None else None
+            steps = await self._step_results(conn, run_id, mentioned_steps(assertions or []))
 
         output_text = answer or ""
         output_json: Any = None
@@ -466,6 +574,7 @@ class PgEvalGateway:
             cost_usd=float(usage.cost) if usage is not None else None,
             latency_ms=latency_ms,
             tokens=int(usage.tokens) if usage is not None else None,
+            steps=steps,
         )
 
     async def evaluate_case_run(
@@ -483,7 +592,10 @@ class PgEvalGateway:
             await self._begin(conn, workspace_id)
             case = (
                 await conn.execute(
-                    text("SELECT name, input, assertions, weight FROM eval_cases WHERE id = :id"),
+                    text(
+                        "SELECT name, input, assertions, weight, fixture"
+                        " FROM eval_cases WHERE id = :id"
+                    ),
                     {"id": case_id},
                 )
             ).first()
@@ -493,7 +605,15 @@ class PgEvalGateway:
             )
         name = str(case.name or "")
         weight = float(case.weight)
-        if run_status != "succeeded":
+        try:
+            parsed = evals_parse_assertions(_as_json(case.assertions, []))
+        except Exception:
+            parsed = []
+        # 2.3: a workflow case may expect a step to fail (`step_status`,
+        # `error_matches`), so a failed run is evaluated, not failed outright,
+        # whenever its assertions speak about steps.
+        speaks_about_steps = case.fixture is not None and bool(mentioned_steps(parsed))
+        if run_status != "succeeded" and not (run_status == "failed" and speaks_about_steps):
             # Fail-closed (WS4): a failed/cancelled child run fails the case.
             detail = f"case run {run_status}"
             if run_error:
@@ -517,7 +637,7 @@ class PgEvalGateway:
                 weight=weight,
                 detail=f"stored assertions failed to parse: {exc}",
             )
-        run_result = await self._run_result(workspace_id, run_id, answer)
+        run_result = await self._run_result(workspace_id, run_id, answer, assertions)
         chat = await self._judge_chat(workspace_id, judge_profile_name, scope=f"case:{case_id}")
         ctx = EvalContext(
             judges=self._registry.judges(),

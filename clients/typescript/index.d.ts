@@ -1931,6 +1931,17 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** CaseLastResult */
+        CaseLastResult: {
+            /** Detail */
+            detail?: string | null;
+            /** Eval Run Id */
+            eval_run_id: string;
+            /** First Failure */
+            first_failure?: string | null;
+            /** Passed */
+            passed: boolean;
+        };
         /** CatalogAuthorOut */
         CatalogAuthorOut: {
             /** Name */
@@ -3076,6 +3087,25 @@ export interface components {
              */
             media_type: string;
         };
+        /** EditorInsights */
+        EditorInsights: {
+            /** Editor Llm Cost Usd */
+            editor_llm_cost_usd: number;
+            /** Flows Created */
+            flows_created: number;
+            /** Flows Green */
+            flows_green: number;
+            /** Full Test Runs */
+            full_test_runs: number;
+            /** Median Minutes To First Green */
+            median_minutes_to_first_green: number | null;
+            /** Range Days */
+            range_days: number;
+            /** Scoped Runs */
+            scoped_runs: number;
+            /** Step Tests */
+            step_tests: number;
+        };
         /** EgressPolicyBody */
         EgressPolicyBody: {
             /**
@@ -3182,6 +3212,10 @@ export interface components {
         EvalCaseCreate: {
             /** Assertions */
             assertions?: unknown[];
+            /** Fixture */
+            fixture?: {
+                [key: string]: unknown;
+            } | null;
             /** Input */
             input?: {
                 [key: string]: unknown;
@@ -3192,6 +3226,11 @@ export interface components {
              */
             name: string;
             /**
+             * Source
+             * @default manual
+             */
+            source: string;
+            /**
              * Weight
              * @default 1
              */
@@ -3201,6 +3240,10 @@ export interface components {
         EvalCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Fixture */
+            fixture?: {
+                [key: string]: unknown;
+            } | null;
             /** Id */
             id: string;
             /** Input */
@@ -3213,6 +3256,8 @@ export interface components {
             source: string;
             /** Source Run Id */
             source_run_id: string | null;
+            /** Stale */
+            stale?: string[];
             /** Suite Id */
             suite_id: string;
             /** Weight */
@@ -3227,6 +3272,10 @@ export interface components {
         EvalCaseUpdate: {
             /** Assertions */
             assertions?: unknown[] | null;
+            /** Fixture */
+            fixture?: {
+                [key: string]: unknown;
+            } | null;
             /** Input */
             input?: {
                 [key: string]: unknown;
@@ -3238,6 +3287,17 @@ export interface components {
         };
         /** EvalRunCreate */
         EvalRunCreate: {
+            /** Case Ids */
+            case_ids?: string[] | null;
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Draft
+             * @default false
+             */
+            draft: boolean;
             /** Flow Id */
             flow_id: string;
         };
@@ -3314,6 +3374,8 @@ export interface components {
             case_count: number;
             /** Description */
             description: string;
+            /** Flow Id */
+            flow_id?: string | null;
             /** Id */
             id: string;
             /** Judge Profile Name */
@@ -3339,6 +3401,52 @@ export interface components {
             judge_profile_name?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** ExplainIn */
+        ExplainIn: {
+            /** Error */
+            error?: string | null;
+            /** Input Sample */
+            input_sample?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Output */
+            output?: unknown;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Sent */
+            sent?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** ExplainOut */
+        ExplainOut: {
+            /** Explanation */
+            explanation: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
+        };
+        /** ExpressionFieldPreview */
+        ExpressionFieldPreview: {
+            /** Message */
+            message?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warning" | "error" | "static";
+            /** Suggestion */
+            suggestion?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Value */
+            value?: unknown;
         };
         /**
          * ExtensionManifest
@@ -3501,6 +3609,34 @@ export interface components {
             /** Type Guess */
             type_guess: string;
         };
+        /** FlowCaseOut */
+        FlowCaseOut: {
+            /** Assertions */
+            assertions: unknown[];
+            /** Fixture */
+            fixture?: {
+                [key: string]: unknown;
+            } | null;
+            /** Id */
+            id: string;
+            /** Input */
+            input: {
+                [key: string]: unknown;
+            };
+            last?: components["schemas"]["CaseLastResult"] | null;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Source Run Id */
+            source_run_id: string | null;
+            /** Stale */
+            stale?: string[];
+            /** Suite Id */
+            suite_id: string;
+            /** Weight */
+            weight: number;
+        };
         /** FlowCreate */
         FlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -3658,6 +3794,25 @@ export interface components {
             test_data_sources?: {
                 [key: string]: components["schemas"]["TestDataSource"];
             };
+        };
+        /** FlowSuiteOut */
+        FlowSuiteOut: {
+            /** Cases */
+            cases?: components["schemas"]["FlowCaseOut"][];
+            /**
+             * Run Only
+             * @default false
+             */
+            run_only: boolean;
+            suite: components["schemas"]["EvalSuiteOut"];
+            /** Threshold */
+            threshold?: number | null;
+        };
+        /** FlowSuitesOut */
+        FlowSuitesOut: {
+            /** Gates */
+            gates?: components["schemas"]["FlowSuiteOut"][];
+            own?: components["schemas"]["FlowSuiteOut"] | null;
         };
         /** FlowTagOut */
         FlowTagOut: {
@@ -4421,6 +4576,10 @@ export interface components {
             };
             /** Skills */
             skills: {
+                [key: string]: string;
+            };
+            /** Test Cases */
+            test_cases?: {
                 [key: string]: string;
             };
             /** Updated */
@@ -5684,6 +5843,10 @@ export interface components {
                     [key: string]: unknown;
                 }[];
             };
+            /** Sent */
+            sent?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** NodeSettings */
         NodeSettings: {
@@ -5982,6 +6145,56 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /**
+         * PinsToDefault
+         * @description 6.2 (D12): a flow's draft pins, to become its Default case.
+         */
+        PinsToDefault: {
+            /** Pins */
+            pins: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+            /** Ports */
+            ports?: {
+                [key: string]: string;
+            };
+            /** Triggers */
+            triggers?: string[];
+        };
+        /**
+         * PlanStepOut
+         * @description One step of the run plan: how it gets its output in this run.
+         *
+         *     `how` is the planner's answer (it runs; its pin, a test case's mock, or a
+         *     past run's recorded output stands in; or it is outside the scope).
+         *     `mode` is filled for steps that run and touch the outside world (1.5):
+         *     `live` really sends, `dry_run` builds the request and skips the call,
+         *     `blocked` fails before executing because it can do neither safely.
+         */
+        PlanStepOut: {
+            /** From Run Id */
+            from_run_id?: string | null;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "run" | "pinned" | "mocked" | "recorded" | "skipped";
+            /** Mode */
+            mode?: ("live" | "dry_run" | "blocked") | null;
+            /** Name */
+            name: string;
+            /** Node Id */
+            node_id: string;
+            /** Node Type */
+            node_type: string;
+            /**
+             * Side Effecting
+             * @default false
+             */
+            side_effecting: boolean;
+        };
         /** PluginOut */
         PluginOut: {
             /** Enabled */
@@ -6243,6 +6456,41 @@ export interface components {
             /** Preset */
             preset: string;
         };
+        /** PreviewIn */
+        PreviewIn: {
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /**
+             * Item
+             * @default 0
+             */
+            item: number;
+            /** Run Id */
+            run_id?: string | null;
+            /** Sample Items */
+            sample_items?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Fields */
+            fields?: {
+                [key: string]: components["schemas"]["ExpressionFieldPreview"];
+            };
+            /**
+             * Item
+             * @default 0
+             */
+            item: number;
+            /**
+             * Items
+             * @default 0
+             */
+            items: number;
+        };
         /** PrivacyEraseRequest */
         PrivacyEraseRequest: {
             /** Kb Document Ids */
@@ -6368,6 +6616,44 @@ export interface components {
         PromotionGatePage: {
             /** Items */
             items: components["schemas"]["PromotionGateOut"][];
+        };
+        /** ProposeIn */
+        ProposeIn: {
+            /** Current Output */
+            current_output?: unknown;
+            /** Input Sample */
+            input_sample?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Instruction
+             * @default
+             */
+            instruction: string;
+            /** Model Profile */
+            model_profile?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Target Output */
+            target_output: unknown;
+        };
+        /** ProposeOut */
+        ProposeOut: {
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
         };
         /**
          * PublishIn
@@ -6547,6 +6833,8 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+            /** Test Cases */
+            test_cases?: number | null;
         };
         /**
          * RetentionPreview
@@ -7047,10 +7335,70 @@ export interface components {
             /** Tools Expected */
             tools_expected: string[];
         };
+        /**
+         * SeedFromAttempt
+         * @description 2.6 (D11): a case from an ephemeral bench attempt, which has no run.
+         */
+        SeedFromAttempt: {
+            /** Assertions */
+            assertions?: unknown[] | null;
+            /** Case Id */
+            case_id?: string | null;
+            /** Inputs */
+            inputs?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            } | null;
+            /** Mocks */
+            mocks?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Node Id */
+            node_id: string;
+            /** Output */
+            output?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+            /** Sent */
+            sent?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Status
+             * @default succeeded
+             */
+            status: string;
+            /**
+             * Suggest Checks
+             * @default false
+             */
+            suggest_checks: boolean;
+            /** Variables */
+            variables?: {
+                [key: string]: unknown;
+            };
+        };
         /** SeedFromRun */
         SeedFromRun: {
             /** Assertions */
             assertions?: unknown[] | null;
+            /** Case Id */
+            case_id?: string | null;
+            /**
+             * Mock
+             * @default side_effecting
+             */
+            mock: ("side_effecting" | "none") | string[];
             /**
              * Name
              * @default
@@ -7058,6 +7406,15 @@ export interface components {
             name: string;
             /** Node Id */
             node_id?: string | null;
+            /** Scope */
+            scope?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Suggest Checks
+             * @default false
+             */
+            suggest_checks: boolean;
         };
         /**
          * SeededCaseOut
@@ -7071,6 +7428,37 @@ export interface components {
             suite_id: string;
             /** Suite Name */
             suite_name: string;
+        };
+        /** SeededEvalCaseOut */
+        SeededEvalCaseOut: {
+            /** Assertions */
+            assertions: unknown[];
+            /** Fixture */
+            fixture?: {
+                [key: string]: unknown;
+            } | null;
+            /** Id */
+            id: string;
+            /** Input */
+            input: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Source Run Id */
+            source_run_id: string | null;
+            /** Stale */
+            stale?: string[];
+            /** Suggested Checks */
+            suggested_checks?: {
+                [key: string]: unknown;
+            }[];
+            /** Suite Id */
+            suite_id: string;
+            /** Weight */
+            weight: number;
         };
         /** SessionIn */
         SessionIn: {
@@ -7418,6 +7806,129 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** StepTestIn */
+        StepTestIn: {
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Inputs */
+            inputs?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            } | null;
+            /** Item */
+            item?: number | null;
+            /** Live */
+            live?: string[];
+            /**
+             * Mode
+             * @default dry_run
+             * @enum {string}
+             */
+            mode: "dry_run" | "live" | "pinned";
+            source?: components["schemas"]["StepTestSource"] | null;
+        };
+        /** StepTestOut */
+        StepTestOut: {
+            /** Cost Source */
+            cost_source?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Error Field */
+            error_field?: string | null;
+            /** Logs */
+            logs?: string[] | null;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Plan */
+            plan?: unknown[];
+            /** Ports */
+            ports?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+            /** Sent */
+            sent?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "succeeded" | "failed" | "needs_run";
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /** Upstream */
+            upstream?: components["schemas"]["StepTestStepOut"][];
+            /** Upstream Outputs */
+            upstream_outputs?: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+        /**
+         * StepTestSource
+         * @description The Test with selection (D7): a past run, or (Phase 2) a test case.
+         */
+        StepTestSource: {
+            /** Case Id */
+            case_id?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /**
+         * StepTestStepOut
+         * @description An upstream step that ran first, in brief.
+         */
+        StepTestStepOut: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Status */
+            status: string;
+        };
         /**
          * StoredField
          * @description What the edit page may show of one stored field. `preview` is the value
@@ -7605,6 +8116,12 @@ export interface components {
              * @default 0
              */
             pinned_steps: number;
+            /** Replay Of Run Id */
+            replay_of_run_id?: string | null;
+            /** Replay Scope */
+            replay_scope?: string | null;
+            /** Replay Step */
+            replay_step?: string | null;
             /** Started At */
             started_at: string | null;
             /** Status */
@@ -7635,6 +8152,11 @@ export interface components {
             items: components["schemas"]["StudioRunOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** StudioRunPlanOut */
+        StudioRunPlanOut: {
+            /** Plan */
+            plan: components["schemas"]["PlanStepOut"][];
         };
         /**
          * StudioStepOut
@@ -7750,17 +8272,107 @@ export interface components {
          *     definition (that is what `pinned_data` is for).
          */
         StudioTestRunIn: {
+            /** Case Id */
+            case_id?: string | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
             /** Input */
             input?: {
                 [key: string]: unknown;
             } | null;
+            /** Live */
+            live?: string[];
+            /** Scope */
+            scope?: ("flow" | "step" | "from") | null;
             /**
              * Simulate
              * @default false
              */
             simulate: boolean;
+            /** Source Run Id */
+            source_run_id?: string | null;
             /** Start Node Id */
             start_node_id?: string | null;
+        };
+        /**
+         * StudioTestRunOut
+         * @description A started editor run plus the plan it runs (Step Workbench 1.2): every
+         *     step and how it gets its output, the same answer `POST …/run-plan` gives
+         *     before the run is started.
+         */
+        StudioTestRunOut: {
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** End User Id */
+            end_user_id?: string | null;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            error_details?: components["schemas"]["ErrorDetailsOut"] | null;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Flow Version */
+            flow_version: number;
+            /** Id */
+            id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
+            /** Output Ref */
+            output_ref?: string | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
+            /** Plan */
+            plan?: components["schemas"]["PlanStepOut"][];
+            /** Replay Of Run Id */
+            replay_of_run_id?: string | null;
+            /** Replay Scope */
+            replay_scope?: string | null;
+            /** Replay Step */
+            replay_step?: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
+            /** Step Count */
+            step_count: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Total Cost Usd */
+            total_cost_usd: number;
+            /** Trace Id */
+            trace_id: string;
+            /** Trigger Type */
+            trigger_type: string;
+            /** Trust Status */
+            trust_status: string;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /** SwitchWorkspaceBody */
         SwitchWorkspaceBody: {

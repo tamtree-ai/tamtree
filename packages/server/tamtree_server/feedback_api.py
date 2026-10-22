@@ -107,13 +107,14 @@ async def _seed_feedback_case(
         return None
     case_input = _case_input_from_doc(doc)
 
-    # Find-or-create the workspace's feedback suite (UNIQUE (workspace_id, name)).
+    # Find-or-create the workspace's feedback suite (unique per workspace by name).
     suite_id = str(uuid7())
     await conn.execute(
         text(
             "INSERT INTO eval_suites (id, workspace_id, name, description)"
             " VALUES (:id, :ws, :name, :description)"
-            " ON CONFLICT (workspace_id, name) DO NOTHING"
+            # The partial index of shared suites (migration 1791300000).
+            " ON CONFLICT (workspace_id, name) WHERE flow_id IS NULL DO NOTHING"
         ),
         {
             "id": suite_id,

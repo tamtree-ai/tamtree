@@ -104,6 +104,8 @@ class FacebookUploadReelNode(ProgrammaticNode):
     manifest: ClassVar[NodeManifest] = NodeManifest.model_validate(
         {
             "name": "facebook.upload_reel",
+            # Step Workbench D8: publishes; in a test it is mocked or allowed live.
+            "side_effecting": True,
             "display_name": "Facebook — Upload reel",
             "description": (
                 "Upload a vertical video to your Facebook Page as a Reel — a draft by "

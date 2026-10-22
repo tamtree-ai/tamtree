@@ -113,3 +113,35 @@ export function resolveFieldDragKey(
   const field = step?.fields.find((f) => f.id === fieldId);
   return step && field ? { step, field } : null;
 }
+
+/** `["company"]["name"]` / `["items"][0]["sku"]` → `company.name` /
+ *  `items[0].sku`: an expression subscript path as the dotted path Code's
+ *  catalogue keys its fields by. `null` when it is not a subscript path. */
+export function dottedPath(expression: string): string | null {
+  const parts: string[] = [];
+  const pattern = /\["((?:[^"\\]|\\.)*)"\]|\[(\d+)\]/gy;
+  let match: RegExpExecArray | null;
+  let consumed = 0;
+  while ((match = pattern.exec(expression)) !== null) {
+    consumed = pattern.lastIndex;
+    if (match[2] !== undefined) parts.push(`[${match[2]}]`);
+    else parts.push(`${parts.length ? '.' : ''}${JSON.parse(`"${match[1]}"`)}`);
+  }
+  return parts.length && consumed === expression.length ? parts.join('') : null;
+}
+
+/** `resolveFieldDragKey`, also accepting a key from another adopter's
+ *  catalogue: the workbench's Input pane keys fields by their expression path,
+ *  Code's catalogue by the dotted one. The field then spells itself the way
+ *  *this* catalogue's strategy does, so Code gets code and never `{{ }}`. */
+export function resolveFieldDragKeyLoose(
+  catalog: Catalog,
+  key: string,
+): { step: CatalogStep; field: CatalogField } | null {
+  const exact = resolveFieldDragKey(catalog, key);
+  if (exact) return exact;
+  const sep = key.indexOf('::');
+  if (sep < 0) return null;
+  const dotted = dottedPath(key.slice(sep + 2));
+  return dotted ? resolveFieldDragKey(catalog, `${key.slice(0, sep)}::${dotted}`) : null;
+}

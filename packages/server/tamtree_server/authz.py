@@ -174,6 +174,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/end-users/{end_user_id}/merge"): _EDITOR,
     # -- eval suites (P7.3-P7.6) — judge/online config is workspace config ----
     ("GET", "/api/eval-suites"): _VIEWER,
+    # Step Workbench 2.5: a flow's own tests. Anyone who can edit the flow can
+    # edit its test cases (O2).
+    ("GET", "/api/flows/{flow_id}/eval-suites"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/test-cases"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/test-cases/from-attempt"): _EDITOR,
+    # 6.2: draft pins become the flow's Default case (D12).
+    ("POST", "/api/flows/{flow_id}/test-cases/default-from-pins"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/test-cases/from-run/{run_id}"): _EDITOR,
     ("POST", "/api/eval-suites"): _EDITOR,
     ("GET", "/api/eval-suites/judge-profile"): _VIEWER,
     ("PUT", "/api/eval-suites/judge-profile"): _ADMIN,
@@ -185,6 +193,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/eval-suites/{suite_id}/cases"): _VIEWER,
     ("POST", "/api/eval-suites/{suite_id}/cases"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): _EDITOR,
+    # Step Workbench 2.6: Save as test case from a bench attempt.
+    ("POST", "/api/eval-suites/{suite_id}/cases/from-attempt"): _EDITOR,
     ("DELETE", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("PATCH", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/run"): _EDITOR,
@@ -233,6 +243,17 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # The Add to Digest picker: the workspace's active digests.
     ("GET", "/api/digests"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-run"): _EDITOR,
+    # Step Workbench 1.2: what a test-run would do, without starting it. The
+    # preflight of an editor action, so it sits on the action's rung.
+    ("POST", "/api/flows/{flow_id}/run-plan"): _EDITOR,
+    # Phase 9: model calls about one step, the same rung as code generation.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/propose"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/explain"): _EDITOR,
+    # 3.1 live preview: the same visibility as the step contract's samples.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/preview"): _VIEWER,
+    # 1.6 Test step: executes the step (and may send, when confirmed), the
+    # same rung as Run Code and a test-run.
+    ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-step"): _EDITOR,
     # CN3 in-editor Run Code: executes tenant code, an editor action (TI-5).
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/test-code"): _EDITOR,
     # CN6 package status: what a step declared and whether it resolved. Read-only
@@ -332,6 +353,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("PUT", "/api/guardrails/{detector}"): _ADMIN,
     # -- insights (P9.5) — read-only spend/quality/activity rollup -----------
     ("GET", "/api/insights/summary"): _VIEWER,
+    # Step Workbench 3.2: the editor baselines, same rung as the dashboard.
+    ("GET", "/api/insights/editor"): _VIEWER,
     # -- API keys (P9.3, SEC-A5) — key material is workspace administration ---
     ("GET", "/api/keys"): _ADMIN,
     ("POST", "/api/keys"): _ADMIN,

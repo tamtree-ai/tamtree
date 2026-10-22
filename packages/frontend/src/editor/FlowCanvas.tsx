@@ -69,6 +69,7 @@ import {
   createFlow,
   getFlow,
   getRun,
+  getRunDefinition,
   getRunEvents,
   getRunSteps,
   listFlows,
@@ -227,6 +228,7 @@ import {
   INSPECTOR_WIDTH_CLASS,
   clampInspectorWidth,
   editorGridColumns,
+  editorLeftTrackPx,
   hasRightDock,
   inspectorWidthFromDrag,
   inspectorWidthPx,
@@ -238,6 +240,17 @@ import { MemberGhostNode, MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
+import { StepWorkbench } from './steppanel/StepWorkbench';
+import { stripViewport } from './steppanel/workbench-layout';
+import { changedSince, staleDownstream } from './staleness';
+import { type BuildProgress, buildProgress } from './build-progress';
+import { BuildProgressPill } from './BuildProgressPill';
+import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
+import { effectiveSelection, useDefaultCase } from './use-default-case';
+import { useTestWith } from './use-test-with';
+import { flowSuitesKey, getFlowSuites } from '../lib/evals';
+import { type Rail, railFor } from './steppanel/step-rail';
+import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
@@ -254,6 +267,7 @@ import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
 import { stepOrder } from './steppanel/step-order';
 import { upstreamIds } from './upstream-steps';
+import { isSideEffecting } from './types';
 import type {
   FlowDefinition,
   NodeManifest,
@@ -508,6 +522,19 @@ export interface EditorChatDockProps {
 }
 
 export interface EditorSidePanelProps {
+  /** Step Workbench 4.2: the draft as edited, for Test step. */
+  getDefinition?: () => unknown;
+  /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
+  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
+  rail?: Rail;
+  /** Step Workbench 4.4: put a whole config back, as one undo entry. */
+  onRestoreConfig?: (params: Record<string, unknown>) => void;
+  /** Step Workbench 6.1: the selected step changed since the open run, or a
+   *  step feeding it did; and how to refresh its input. */
+  changedSinceRun?: boolean;
+  inputStale?: boolean;
+  onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
    *  the code and the run, but what it covers is the whole editor, and an
@@ -550,8 +577,6 @@ export interface EditorSidePanelProps {
   /** Writes the selected node's pinned items (`null` clears) and where they
    *  came from — what the trigger's Test data card saves. */
   onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
-  /** The selected node's fixture provenance, when it has one. */
-  testDataSource?: TestDataSource;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -837,6 +862,18 @@ function PanelTabButton({
  *   reported upward would be the same width in two places, disagreeing for one
  *   frame on every drag.
  */
+/** Step Workbench 3.3 (D10): the drawer's width as a utility, the CSS twin
+ *  of `workbenchWidthPx` — 88 % of the editor, at least 960 px, all of it
+ *  below 1100 px. */
+/* The drawer covers the canvas column and leaves a strip of canvas showing;
+   it never covers the Composer (`--editor-left` is that column's width). */
+const WORKBENCH_STRIP_PX = 40;
+// Spelled out: Tailwind only compiles class names it can read whole.
+const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]';
+const WORKBENCH_RIGHT = `calc(100% - ${WORKBENCH_STRIP_PX}px)`;
+/** Step Workbench 6.1: the stable "nothing changed" answer. */
+const NO_CHANGES: ReadonlySet<string> = new Set<string>();
+
 function useInspectorWidth(onChange?: (width: number | null) => void) {
   const [width, setWidth] = useState<number | null>(() => {
     const stored = readInspectorWidth();
@@ -1114,7 +1151,6 @@ export function EditorSidePanel({
   runId,
   pinnedData,
   onPinnedChange,
-  testDataSource,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -1155,6 +1191,13 @@ export function EditorSidePanel({
   onMemberPanelOpenChange,
   onInspectorWidthChange,
   onInsertDockOpenChange,
+  getDefinition,
+  onContinueFrom,
+  rail,
+  onRestoreConfig,
+  changedSinceRun: selectedChanged,
+  inputStale,
+  onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1245,7 +1288,6 @@ export function EditorSidePanel({
       runId={runId}
       pinnedData={pinnedData}
       onPinnedChange={onPinnedChange}
-      testDataSource={testDataSource}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -1291,6 +1333,7 @@ export function EditorSidePanel({
       inboundSources={inboundSources}
       overlayHost={overlayHost}
       onInsertDockOpenChange={onInsertDockOpenChange}
+      inWorkbench={stepPanel}
     />
   );
 
@@ -1389,8 +1432,16 @@ export function EditorSidePanel({
                  animation was overriding `w-0` while it ran.
                  Every open after mount is the `transition-[width]` above — the
                  two mechanisms this class's own comment describes. */
-              arrivedOpen.current && INSPECTOR_DRAWER_CLASS,
-              inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
+              arrivedOpen.current && !stepPanel && INSPECTOR_DRAWER_CLASS,
+              /* Step Workbench 3.3 (D10): a step opens in the workbench drawer,
+                 88 % of the editor (at least 960 px, all of it below 1100 px),
+                 not a 360-560 px form. */
+              inspectorOpen ? (stepPanel ? WORKBENCH_WIDTH_CLASS : INSPECTOR_WIDTH_CLASS) : 'w-0',
+              /* Step Workbench: the drawer covers the canvas, so it sits above
+                 the focus-mode pills (`z-40`) too. Under them, the run pill
+                 landed on the drawer's header and hid the step's name; the
+                 drawer's header carries Test with and the run controls. */
+              inspectorOpen && stepPanel && 'z-50',
             )}
           >
             {/* C7: the grip, over the card's own left edge rather than at the
@@ -1403,7 +1454,7 @@ export function EditorSidePanel({
                 would be a handle for resizing something that is not on screen
                 — and `overflow-hidden` would clip it to nothing anyway, which
                 is a dead 7px column rather than an honest absence. */}
-            {inspectorOpen && (
+            {inspectorOpen && !stepPanel && (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -1424,9 +1475,52 @@ export function EditorSidePanel({
                 what lets the panel read as a thing laid on the canvas instead
                 of a wall built at its edge. */}
             <div
-              className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}
+              className={cn(
+                'pointer-events-auto h-full shrink-0',
+                FLOAT_INSET_CLASS,
+                stepPanel ? 'w-full' : INSPECTOR_WIDTH_CLASS,
+              )}
             >
-              {inspector}
+              {stepPanel && selectedId ? (
+                <StepWorkbench
+                  key={selectedId}
+                  nodeId={selectedId}
+                  runId={runId}
+                  upstreamSteps={upstreamSteps}
+                  pinnedData={pinnedData}
+                  isFirstStep={upstreamSteps.length === 0}
+                  flowId={flowId && !showCrewChat && !composerBusy ? flowId : undefined}
+                  stepName={selectedId}
+                  params={selected?.data.instance?.params}
+                  hasDownstream={(downstreamCount ?? 0) > 0}
+                  sideEffecting={
+                    selected?.data.manifest
+                      ? isSideEffecting(selected.data.manifest, selected.data.instance?.params ?? {})
+                      : false
+                  }
+                  getDefinition={getDefinition}
+                  onContinue={
+                    onContinueFrom && !belongsToFlow
+                      ? (mode) => onContinueFrom(selectedId, mode)
+                      : undefined
+                  }
+                  rail={rail}
+                  onMoveTo={onSelectStep}
+                  onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
+                  onPinChange={onPinnedChange ? (items) => onPinnedChange(items) : undefined}
+                  changedSinceRun={selectedChanged}
+                  inboundSources={inboundSources}
+                  inputStale={inputStale}
+                  onRefreshInput={onRefreshInput}
+                  variables={variables}
+                  onEditVariables={onEditVariables}
+                  isTrigger={selected?.data.manifest?.kind === 'trigger'}
+                >
+                  {inspector}
+                </StepWorkbench>
+              ) : (
+                inspector
+              )}
             </div>
           </div>
           {/* The way back in, for anyone who closed the panel and has since
@@ -1500,6 +1594,25 @@ export interface FlowCanvasProps {
    *  to the step panel's undeclared-write notice. */
   onDeclareVariable?: (spec: VariableSpec) => void;
   /** Partial execution (P3.4): start a test run from the given step. */
+  /** Step Workbench 4.2: the draft as edited, for Test step. */
+  getDefinition?: () => unknown;
+  /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
+  /** Step Workbench 6.1: re-run one upstream step (`scope=step`) on the open
+   *  run's data, so a stale input is refreshed and nothing downstream runs. */
+  /** Step Workbench 6.2 (D12), O14: move pins (a trigger's too) into the
+   *  flow's Default test case. Resolves once stored; the canvas then drops
+   *  them from the draft. */
+  /** Step Workbench 8.4: told whenever build progress changes, for the
+   *  publish preflight. */
+  onBuildProgress?: (progress: BuildProgress) => void;
+  onMigratePins?: (body: {
+    pins: Record<string, PinnedItem[]>;
+    ports: Record<string, string>;
+    /** Which pinned steps are triggers: their pin is the case's trigger items. */
+    triggers: string[];
+  }) => Promise<unknown>;
+  onRefreshInput?: (sourceNodeId: string, runId: string) => void;
+  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -1557,6 +1670,11 @@ function FlowCanvasInner({
   onEditVariables,
   onDeclareVariable,
   onRunFrom,
+  getDefinition,
+  onContinueFrom,
+  onRefreshInput,
+  onMigratePins,
+  onBuildProgress,
   runPending,
   onStopAndRun,
   onTestRun,
@@ -2196,6 +2314,21 @@ function FlowCanvasInner({
          deliberately and compare against. The panel floats over the canvas
          rather than pushing it, so a step centred in the full canvas is still
          visible beside it. */
+      if (wrapper.current) {
+        /* Step Workbench 3.3 (D10): the drawer covers 88 % of the editor, so
+           the tile is framed into the strip it leaves, at the current zoom,
+           on the drawer's own curve. */
+        const box = wrapper.current.getBoundingClientRect();
+        void setViewport(
+          stripViewport(
+            bounds,
+            { width: box.width, height: box.height },
+            getViewport().zoom,
+          ),
+          DRAWER_PAN,
+        );
+        return;
+      }
       void fitView({ nodes: [{ id: node.id }], ...FOCUS_VIEW_OPTIONS });
       return;
     }
@@ -2263,6 +2396,46 @@ function FlowCanvasInner({
      because the drawer's opening mode needs the answer at mount. */
   const editorRun = useEditorRun(run);
   const pinnedRunId = editorRun.runId;
+  /* Step Workbench 6.1 (G10): which steps were edited since the run on screen.
+     From the run's own definition snapshot, so a draft that has moved on is
+     compared with what actually ran. Set as a tile flag only when it changes,
+     the same guard the run-scope effect uses. */
+  const ranDefinition = useQuery({
+    queryKey: ['run-definition', pinnedRunId],
+    queryFn: () => getRunDefinition(pinnedRunId!),
+    enabled: Boolean(pinnedRunId),
+    staleTime: Infinity,
+  });
+  const changedSinceRun = useMemo(() => {
+    const ran = ranDefinition.data?.definition;
+    if (!pinnedRunId || !ran) return NO_CHANGES;
+    return changedSince(ran, {
+      ...ran,
+      nodes: nodes.map((node) => node.data.instance).filter(Boolean),
+    } as FlowDefinition);
+  }, [ranDefinition.data, pinnedRunId, nodes]);
+  const staleInputs = useMemo(
+    () =>
+      staleDownstream(
+        changedSinceRun,
+        edges.map((edge) => ({ from_node: edge.source, to_node: edge.target })),
+      ),
+    [changedSinceRun, edges],
+  );
+  useEffect(() => {
+    setNodes((current) => {
+      // The same array when no flag moves: a new one would re-run the memo
+      // above, which reads `nodes`, and loop.
+      if (current.every((node) => node.data.changedSinceRun === (changedSinceRun.has(node.id) || undefined))) {
+        return current;
+      }
+      return current.map((node) => {
+        const flag = changedSinceRun.has(node.id) || undefined;
+        if (node.data.changedSinceRun === flag) return node;
+        return { ...node, data: { ...node.data, changedSinceRun: flag } };
+      });
+    });
+  }, [changedSinceRun, setNodes]);
   const live = editorRun.live;
 
   /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
@@ -2424,6 +2597,23 @@ function FlowCanvasInner({
      `canvas-tool.ts` for why this is a mode at all rather than the old fixed
      behaviour. */
   const [tool, setTool] = useState<CanvasTool>(DEFAULT_CANVAS_TOOL);
+  /* Step Workbench 3.3 (D10): Enter on a selected tile, or ⌘E, opens it in
+     the workbench drawer. A single click only selects, as before. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!selectedId || panelOpen || event.repeat || event.altKey || event.shiftKey) return;
+      const modified = event.metaKey || event.ctrlKey;
+      const enter = event.key === 'Enter' && !modified;
+      const cmdE = modified && event.key.toLowerCase() === 'e';
+      if (!enter && !cmdE) return;
+      if (enter && isEditableTarget(event.target)) return;
+      event.preventDefault();
+      openNodePanel(selectedId);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, panelOpen, openNodePanel]);
+
   const toolGestures = gesturesFor(tool);
   /* V/E/H, sharing the space-hold listener's guard. These are plain unmodified
      letters, so `isEditableTarget` is the *whole* safety mechanism — an `H`
@@ -2464,15 +2654,108 @@ function FlowCanvasInner({
   }, []);
 
   /* Pin state → node badges. */
+  /* Step Workbench 8.4 (G11): build progress — tested, stale, untested,
+     failed — from this session's attempts and the run on screen. */
+  const attemptsRevision = useAttemptsRevision();
+  const progress = useMemo(() => {
+    void attemptsRevision;
+    const steps = nodes
+      .filter((node) => node.data.manifest?.kind !== 'trigger' && node.type === 'tamtree')
+      .map((node) => ({
+        id: node.id,
+        attempts: flowId ? attemptsFor(flowId, node.id) : [],
+        runStatus: node.data.runStatus,
+        changed: Boolean(node.data.changedSinceRun),
+        sideEffecting: node.data.manifest
+          ? isSideEffecting(node.data.manifest, node.data.instance.params)
+          : false,
+      }));
+    return buildProgress(steps);
+  }, [nodes, flowId, attemptsRevision]);
+  useEffect(() => {
+    onBuildProgress?.(progress);
+  }, [progress, onBuildProgress]);
+  useEffect(() => {
+    setNodes((current) => {
+      if (current.every((node) => node.data.buildState === progress.states[node.id])) return current;
+      return current.map((node) =>
+        node.data.buildState === progress.states[node.id]
+          ? node
+          : { ...node, data: { ...node.data, buildState: progress.states[node.id] } },
+      );
+    });
+  }, [progress, setNodes]);
+
+  /* 6.2 (D12): the steps the case in use mocks — the Test with case, or the
+     flow's Default case when nothing is chosen. */
+  const { selection: testWithSelection } = useTestWith();
+  const defaultCase = useDefaultCase(flowId);
+  const caseSuites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId!),
+    enabled: Boolean(flowId),
+  });
+  const caseMocked = useMemo(() => {
+    const effective = effectiveSelection(testWithSelection, defaultCase);
+    if (effective.kind !== 'case') return NO_CHANGES;
+    const testCase = caseSuites.data?.own?.cases.find((candidate) => candidate.id === effective.caseId);
+    return new Set(Object.keys(testCase?.fixture?.mocks ?? {}));
+  }, [testWithSelection, defaultCase, caseSuites.data]);
+
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
-        const pinned = Boolean(pinnedData[node.id]?.length);
+        // 6.2 (D12): a step mocked by the case in use is pinned too.
+        const pinned = Boolean(pinnedData[node.id]?.length) || caseMocked.has(node.id);
         if (Boolean(node.data.pinned) === pinned) return node;
         return { ...node, data: { ...node.data, pinned } };
       }),
     );
-  }, [pinnedData, setNodes]);
+  }, [pinnedData, caseMocked, setNodes]);
+
+  /* Step Workbench 6.2 (D12) and O14: a pin is case data now. On the first
+     load of a flow that still has pins, they move into its Default test case
+     and leave the draft as one undo entry; a step's pin becomes a mock (it
+     still reads as Pinned), a trigger's pin becomes the case's trigger items,
+     which is where the trigger card reads and writes its test data. Once per
+     mount. */
+  const migratedPins = useRef(false);
+  useEffect(() => {
+    if (migratedPins.current || !onMigratePins || composerBusy) return;
+    const stepPins = Object.fromEntries(
+      Object.entries(pinnedData).filter(([nodeId, items]) => {
+        const node = nodes.find((candidate) => candidate.id === nodeId);
+        return items.length > 0 && node;
+      }),
+    );
+    if (Object.keys(stepPins).length === 0) return;
+    migratedPins.current = true;
+    const triggers = Object.keys(stepPins).filter(
+      (nodeId) =>
+        nodes.find((candidate) => candidate.id === nodeId)?.data.manifest?.kind === 'trigger',
+    );
+    const ports = Object.fromEntries(
+      Object.keys(stepPins).map((nodeId) => {
+        const node = nodes.find((candidate) => candidate.id === nodeId);
+        return [nodeId, node?.data.instance.type === 'tamtree.if' ? 'true' : 'main'];
+      }),
+    );
+    void onMigratePins({ pins: stepPins, ports, triggers })
+      .then(() => {
+        setPinnedData((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => !(id in stepPins))),
+        );
+        // A trigger's recorded provenance belonged to its pin.
+        setTestDataSources((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => !triggers.includes(id))),
+        );
+        pendingCommit.current = true;
+      })
+      .catch(() => {
+        // Left in the draft, where the engine still reads them; next load retries.
+        migratedPins.current = false;
+      });
+  }, [pinnedData, nodes, onMigratePins, composerBusy]);
 
   /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
      pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
@@ -5358,6 +5641,22 @@ function FlowCanvasInner({
      under HISTORY_CAP). `onParamCommit` (blur) records exactly one entry for the
      whole edit, mirroring how JsonControl already batches to its blur boundary. */
   const onParamInput = setParam;
+  /* Step Workbench 4.4: an attempt's whole config back on the step, in one
+     render and so one undo entry ("Restore this config"). */
+  const onRestoreConfig = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!panelId) return;
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === panelId
+            ? { ...node, data: { ...node.data, instance: { ...node.data.instance, params } } }
+            : node,
+        ),
+      );
+      pendingCommit.current = true;
+    },
+    [panelId, setNodes],
+  );
   const onParamCommit = useCallback(() => {
     dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
@@ -5560,8 +5859,11 @@ function FlowCanvasInner({
          mid-turn like every other edit gesture, which is also what makes the
          freeze visible on the ghost rather than silent. */
       onAddCrewMember: composerBusy ? undefined : () => openAddCatalogue(),
+      // Step Workbench 8.3: what an edge's hover reads its shape from.
+      flowId,
+      runId: pinnedRunId,
     }),
-    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue],
+    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue, flowId, pinnedRunId],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -6199,6 +6501,7 @@ function FlowCanvasInner({
              clamp with nothing. Undefined leaves `tokens.css` in charge, which
              is what "never dragged" means. */
           '--inspector-w': inspectorWidth === null ? undefined : `${inspectorWidth}px`,
+          '--editor-left': `${editorLeftTrackPx({ chatDockOpen: dockOpen, crew: showCrewChat })}px`,
         } as React.CSSProperties
       }
     >
@@ -6282,9 +6585,20 @@ function FlowCanvasInner({
             'pointer-events-none absolute bottom-0 left-0 top-0',
             'transition-[right] duration-short ease-standard',
           )}
-          style={{ right: panelOpen ? `calc(var(--inspector-w) - ${FLOAT_INSET_PX}px)` : 0 }}
+          style={{
+            // `panelOpen` is only ever the step panel, now the workbench (D10).
+            right: panelOpen ? WORKBENCH_RIGHT : 0,
+          }}
         >
-          {canvasOverlay}
+          {/* The workbench drawer covers the canvas but a 40 px strip, so the
+              floating pills (and banners) would only spill over the Composer.
+              The drawer's header carries Test with and the run controls. */}
+          {!panelOpen && canvasOverlay}
+          {!showCrewChat && !panelOpen && (
+            <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+              <BuildProgressPill progress={progress} onOpenStep={openNodePanel} />
+            </div>
+          )}
         </div>
         {/* T4.7: focus mode floats the identity pill at top-left, which is
             where this cluster lives. It moves to the bottom-left rather than
@@ -6841,7 +7155,6 @@ function FlowCanvasInner({
             ? (items, source) => (items ? pinNode(panelId, items, source) : unpinNode(panelId))
             : undefined
         }
-        testDataSource={panelId ? testDataSources[panelId] : undefined}
         onParamChange={onParamChange}
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}
@@ -6883,6 +7196,17 @@ function FlowCanvasInner({
         onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
+        getDefinition={getDefinition}
+        onContinueFrom={selectedChild ? undefined : onContinueFrom}
+        rail={selectedId && !selectedChild ? railFor(selectedId, edges) : undefined}
+        onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
+        changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}
+        inputStale={selectedId ? staleInputs.has(selectedId) : false}
+        onRefreshInput={
+          onRunFrom && pinnedRunId
+            ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)
+            : undefined
+        }
         otherRunningStep={otherRunningStep}
         onStopAndRun={
           onStopAndRun && panelId ? () => onStopAndRun(panelId) : undefined

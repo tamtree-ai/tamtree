@@ -7,6 +7,7 @@ import { ToastProvider } from '../components/ui';
 import { AUTOSAVE_DEBOUNCE_MS } from '../editor/SaveStatus';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
+import { shortRunId } from '../editor/use-editor-run';
 import type { StudioFlow } from '../lib/flows';
 import { FlowEditorPage } from './FlowEditorPage';
 
@@ -150,7 +151,8 @@ function stubApi(
          record of anything. */
       const ran = /\/api\/runs\/([\w-]+)\/definition$/.exec(url);
       if (ran) {
-        if (ran[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        if (ran[1] === 'run-missing' || ran[1] === 'run-unrecorded')
+          return json({ error: { code: 'not_found', message: 'gone' } }, 404);
         return json({ source: 'snapshot', flow_version: 0, definition: current.definition });
       }
       const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
@@ -560,6 +562,93 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
    started. `cancelRun` is at the `_EDITOR` rung like everything else here, so
    there was never a permissions reason for the gap; the button was simply
    wired to `progress.runId`. */
+/* Run view modes: a past run is viewed read-only on the definition that ran;
+   editing the draft with its data is a mode of its own, said in the URL. */
+describe('FlowEditorPage run view modes (V1–V4)', () => {
+  function LocationProbe() {
+    return <span data-testid="search">{useLocation().search}</span>;
+  }
+
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route
+                path="/flows/:id/edit"
+                element={
+                  <>
+                    <FlowEditorPage />
+                    <LocationProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  const search = () => screen.getByTestId('search').textContent;
+
+  function openRunMenu() {
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Run details' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+  }
+
+  it('views a linked run read-only: no Save, no Test with', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText('Test with')).toBeNull();
+    expect(screen.queryByTestId('editing-with-run')).toBeNull();
+  });
+
+  it('goes from viewing to editing with the run’s data, and back', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    await screen.findByText('Read-only');
+
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit flow with this data' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByTestId('editing-with-run')).toHaveTextContent(
+      `Draft · using data from run #${shortRunId('run-1')}`,
+    );
+    expect(screen.queryByText('Read-only')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to run' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1'));
+    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+  });
+
+  it('opens straight into editing when the link says so', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByText('Read-only')).toBeNull();
+  });
+
+  it('shows a run with no record of what ran without a canvas, and keeps it', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-unrecorded');
+    expect(await screen.findByText('This run can’t be drawn')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open run details' })).toHaveAttribute(
+      'href',
+      '/runs/run-unrecorded',
+    );
+    // Never refused: the link still names the run.
+    expect(search()).toBe('?run=run-unrecorded');
+  });
+});
+
 describe('FlowEditorPage stopping a pinned run', () => {
   function renderAt(entry: string) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -1,16 +1,17 @@
 /**
- * /evals/:id for a flow's own suite (`kind = 'flow_tests'`): the test cases
- * the step workbench saved, shown as what they are — a trigger payload, the
- * steps the case pins, and the checks it makes — with the controls to manage
- * them (flow-test-management T3/T4).
+ * /evals/:id for a flow's own suite (`kind = 'flow_tests'`): the flow's test
+ * cases. Each runs the whole flow with an input and a configuration and checks
+ * what it produces (flow-test-management R6/R7), so a row reads as input ·
+ * configuration · checks · last result, and a failed case shows each check
+ * with what was expected and what came back.
  *
  * The conversation section beside it reads a case as "what a customer says";
  * a workflow case has no message, so that view showed only a name.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, FlaskConical, Pencil, Pin, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Check, ExternalLink, FlaskConical, Pencil, Play, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
@@ -18,29 +19,29 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
-  Input,
-  Modal,
   RowAddButton,
   RowList,
   Section,
   Skeleton,
-  Textarea,
   Tooltip,
 } from '../components/ui';
-import { assertionClause } from '../lib/eval-card';
+import { TERMINAL_EVAL_RUN, assertionClause } from '../lib/eval-card';
 import {
   type EvalSuite,
   type FlowCase,
   type FlowFixture,
-  createFlowCase,
   deleteEvalCase,
   flowSuitesKey,
+  getEvalRun,
   getFlowSuites,
-  updateEvalCase,
+  triggerDraftEvalRun,
 } from '../lib/evals';
+import { FlowCaseEditor } from './FlowCaseEditor';
+import { valueText } from './flow-case-form';
+
+const RUN_POLL_MS = 1500;
 
 const CASE_SOURCE: Record<string, string> = {
-  attempt: 'saved from a test of one step',
   run: 'saved from a run',
   synthetic: 'generated',
   manual: 'written by hand',
@@ -49,52 +50,72 @@ const CASE_SOURCE: Record<string, string> = {
 /** The trigger payload as one line: the first item's JSON, and how many more. */
 export function payloadLine(fixture: FlowFixture | null | undefined): string {
   const items = fixture?.trigger?.items ?? [];
-  if (items.length === 0) return 'No trigger payload';
+  if (items.length === 0) return 'No input';
   const first = (items[0] as { json?: unknown }).json ?? items[0];
   const text = JSON.stringify(first);
   const more = items.length > 1 ? ` + ${items.length - 1} more` : '';
   return `${text.length > 140 ? `${text.slice(0, 139)}…` : text}${more}`;
 }
 
-/** The trigger items' `json`, as the payload editor shows them. */
-function payloadJson(fixture: FlowFixture | null | undefined): string {
-  const items = fixture?.trigger?.items ?? [];
-  const values = items.map((item) => (item as { json?: unknown }).json ?? item);
-  return JSON.stringify(values.length === 1 ? values[0] : values, null, 2);
+/** The case's configuration as short `name = value` facts. */
+export function configLine(fixture: FlowFixture | null | undefined): string[] {
+  const variables = Object.entries(fixture?.variables ?? {}).map(
+    ([name, value]) => `$vars.${name} = ${valueText(value)}`,
+  );
+  const overrides = Object.entries(fixture?.overrides ?? {}).flatMap(([step, params]) =>
+    Object.entries(params).map(([param, value]) => `${step}.${param} = ${valueText(value)}`),
+  );
+  return [...variables, ...overrides];
 }
 
-function withPayload(fixture: FlowFixture | null | undefined, payload: unknown): FlowFixture {
-  const values = Array.isArray(payload) ? payload : [payload];
-  const base: FlowFixture = fixture ?? { v: 1, scope: { kind: 'flow' } };
-  return {
-    ...base,
-    trigger: { ...(base.trigger ?? {}), items: values.map((json) => ({ json })) },
-  };
-}
-
-function LastResult({ testCase }: { testCase: FlowCase }) {
+function LastResult({ testCase, running }: { testCase: FlowCase; running: boolean }) {
+  if (running) return <Badge tone="neutral">Running…</Badge>;
   if (!testCase.last) return <Badge tone="neutral">Not run</Badge>;
-  return testCase.last.passed ? (
-    <Badge tone="good">Passed</Badge>
-  ) : (
-    <Tooltip content={testCase.last.first_failure ?? testCase.last.detail ?? 'Failed'}>
-      <span>
-        <Badge tone="danger">Failed</Badge>
-      </span>
-    </Tooltip>
+  return testCase.last.passed ? <Badge tone="good">Passed</Badge> : <Badge tone="danger">Failed</Badge>;
+}
+
+/** Each check of the case's last run: what it asked and what came back. */
+function LastRunDetail({ suiteId, testCase }: { suiteId: string; testCase: FlowCase }) {
+  const evalRunId = testCase.last?.eval_run_id;
+  const detail = useQuery({
+    queryKey: ['eval-run', suiteId, evalRunId],
+    queryFn: () => getEvalRun(suiteId, evalRunId!),
+    enabled: evalRunId !== undefined,
+  });
+  const outcome = detail.data?.results.find((entry) => entry.case_id === testCase.id);
+  if (detail.isLoading) return <Skeleton className="h-10 w-full" />;
+  if (!outcome) return null;
+  const results = outcome.results as Array<{ type?: string; passed?: boolean; detail?: string | null }>;
+  return (
+    <ul className="flex flex-col gap-1 rounded bg-nested px-3 py-2 text-xs" data-testid="case-last-run">
+      {outcome.detail && results.length === 0 && <li className="text-danger-ink">{outcome.detail}</li>}
+      {results.map((result, index) => {
+        const assertion = testCase.assertions[index];
+        return (
+          <li key={index} className="flex items-start gap-2">
+            {result.passed ? (
+              <Check size={13} className="mt-0.5 shrink-0 text-good-ink" aria-label="passed" />
+            ) : (
+              <X size={13} className="mt-0.5 shrink-0 text-danger-ink" aria-label="failed" />
+            )}
+            <span className="min-w-0">
+              <span className="text-ink-2">{assertion ? assertionClause(assertion) : result.type}</span>
+              {result.detail && <span className="block font-mono text-ink-3">{result.detail}</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-type Editing =
-  | { kind: 'rename'; testCase: FlowCase; name: string }
-  | { kind: 'payload'; testCase: FlowCase; json: string }
-  | { kind: 'new'; name: string; json: string };
-
 export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: string }) {
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<Editing | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<FlowCase | 'new' | null>(null);
   const [confirming, setConfirming] = useState<FlowCase | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  /** An eval run of one case, and which case: polled until it settles. */
+  const [running, setRunning] = useState<{ caseId: string; evalRunId: string } | null>(null);
 
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
   const cases = suites.data?.own?.cases ?? [];
@@ -102,6 +123,7 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
     await queryClient.invalidateQueries({ queryKey: ['eval-suites'] });
+    await queryClient.invalidateQueries({ queryKey: ['eval-runs', suite.id] });
   };
 
   const remove = useMutation({
@@ -109,42 +131,27 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
     onSettled: refresh,
   });
 
-  const save = useMutation({
-    mutationFn: async (edit: Editing) => {
-      if (edit.kind === 'rename') {
-        return updateEvalCase(suite.id, edit.testCase.id, { name: edit.name.trim() });
-      }
-      const payload: unknown = JSON.parse(edit.json);
-      if (edit.kind === 'payload') {
-        return updateEvalCase(suite.id, edit.testCase.id, {
-          fixture: withPayload(edit.testCase.fixture, payload),
-        });
-      }
-      return createFlowCase(flowId, {
-        name: edit.name.trim() || 'New test case',
-        source: 'manual',
-        fixture: withPayload(null, payload),
-      });
-    },
-    onSuccess: async () => {
-      setEditing(null);
-      await refresh();
-    },
-    onError: (error: unknown) =>
-      setEditError(
-        error instanceof SyntaxError
-          ? 'That is not valid JSON.'
-          : error instanceof Error
-            ? error.message
-            : 'Couldn’t save the test case.',
-      ),
+  const runOne = useMutation({
+    mutationFn: (caseId: string) => triggerDraftEvalRun(suite.id, flowId, [caseId]),
+    onSuccess: (evalRun, caseId) => setRunning({ caseId, evalRunId: evalRun.id }),
   });
 
-  const open = (edit: Editing) => {
-    setEditError(null);
-    setEditing(edit);
-  };
-  const newCase = () => open({ kind: 'new', name: '', json: '{}' });
+  const progress = useQuery({
+    queryKey: ['eval-run', suite.id, running?.evalRunId],
+    queryFn: () => getEvalRun(suite.id, running!.evalRunId),
+    enabled: running !== null,
+    refetchInterval: (query) =>
+      query.state.data && TERMINAL_EVAL_RUN.has(query.state.data.status) ? false : RUN_POLL_MS,
+  });
+  useEffect(() => {
+    if (running && progress.data && TERMINAL_EVAL_RUN.has(progress.data.status)) {
+      const caseId = running.caseId;
+      setRunning(null);
+      setOpened(caseId);
+      void refresh();
+    }
+    // The run settling is the only trigger; `refresh` reads nothing from render.
+  }, [running, progress.data]);
 
   return (
     <Section
@@ -152,7 +159,7 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
       icon={FlaskConical}
       title="Test cases"
       count={cases.length > 0 ? `· ${cases.length}` : undefined}
-      description="Saved from this workflow's editor. Each case is a trigger payload, the steps it pins (they reuse a saved output instead of running), and the checks it makes."
+      description="Each case runs the whole workflow with an input and a configuration, and checks what it produces."
     >
       {suites.isLoading && (
         <div className="flex flex-col gap-2 p-4">
@@ -171,9 +178,9 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
         <EmptyState
           className="border-0"
           title="No test cases yet."
-          detail="Save one from a step's Output in the editor, or write a trigger payload here."
+          detail="Run the workflow in the editor and save the run as a test case, or write one here."
           action={
-            <Button variant="secondary" onClick={newCase}>
+            <Button variant="secondary" onClick={() => setEditing('new')}>
               New test case
             </Button>
           }
@@ -183,148 +190,123 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
       {cases.length > 0 && (
         <RowList>
           {cases.map((testCase) => {
-            const pins = Object.keys(testCase.fixture?.mocks ?? {});
-            const scope = testCase.fixture?.scope;
             const label = testCase.name || 'Untitled case';
+            const config = configLine(testCase.fixture);
+            const stubs = Object.keys(testCase.fixture?.mocks ?? {});
+            const isRunning = running?.caseId === testCase.id || (runOne.isPending && runOne.variables === testCase.id);
+            const showDetail = opened === testCase.id && testCase.last !== null;
             return (
               <div
                 key={testCase.id}
-                className="flex items-start gap-3 border-b border-line px-4 py-3 last:border-0"
+                className="flex flex-col gap-2 border-b border-line px-4 py-3 last:border-0"
                 data-testid="flow-case-row"
               >
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-base font-medium text-ink">{label}</span>
-                    <LastResult testCase={testCase} />
-                    {(testCase.stale?.length ?? 0) > 0 && (
-                      <Tooltip content={`The flow no longer has: ${testCase.stale!.join(', ')}`}>
-                        <span>
-                          <Badge tone="warn">Stale</Badge>
-                        </span>
-                      </Tooltip>
-                    )}
-                  </div>
-                  <p className="text-xs text-ink-3">
-                    {CASE_SOURCE[testCase.source] ?? testCase.source}
-                    {scope?.kind === 'step' && scope.node ? ` · tests ${scope.node}` : ''}
-                    {scope?.kind === 'from' && scope.node ? ` · runs from ${scope.node}` : ''}
-                  </p>
-                  <p className="truncate font-mono text-xs text-ink-2" title={payloadLine(testCase.fixture)}>
-                    {payloadLine(testCase.fixture)}
-                  </p>
-                  {pins.length > 0 && (
-                    <p className="flex flex-wrap items-center gap-1 text-xs text-ink-3">
-                      <Pin size={12} aria-hidden /> Pins
-                      {pins.map((step) => (
-                        <span key={step} className="rounded bg-nested px-1.5 font-mono text-ink-2">
-                          {step}
-                        </span>
-                      ))}
+                <div className="flex items-start gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        className="truncate text-left text-base font-medium text-ink hover:underline"
+                        aria-expanded={showDetail}
+                        onClick={() => setOpened(opened === testCase.id ? null : testCase.id)}
+                      >
+                        {label}
+                      </button>
+                      <LastResult testCase={testCase} running={isRunning} />
+                      {(testCase.stale?.length ?? 0) > 0 && (
+                        <Tooltip content={`The flow no longer has: ${testCase.stale!.join(', ')}`}>
+                          <span>
+                            <Badge tone="warn">Stale</Badge>
+                          </span>
+                        </Tooltip>
+                      )}
+                    </div>
+                    <p className="text-xs text-ink-3">{CASE_SOURCE[testCase.source] ?? testCase.source}</p>
+                    <p className="truncate font-mono text-xs text-ink-2" title={payloadLine(testCase.fixture)}>
+                      <span className="font-sans text-ink-3">Input </span>
+                      {payloadLine(testCase.fixture)}
                     </p>
-                  )}
-                  <p className="truncate text-xs text-ink-3">
-                    {testCase.assertions.map(assertionClause).join(' · ') || 'No checks'}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Tooltip content="Open in the editor with this test data">
-                    <Link
-                      to={`/flows/${flowId}/edit?case=${testCase.id}`}
-                      aria-label={`Open ${label} in the editor`}
-                      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                    >
-                      <ExternalLink size={15} aria-hidden />
-                    </Link>
-                  </Tooltip>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => open({ kind: 'rename', testCase, name: testCase.name })}
-                  >
-                    Rename
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Pencil size={14} aria-hidden />}
-                    onClick={() =>
-                      open({ kind: 'payload', testCase, json: payloadJson(testCase.fixture) })
-                    }
-                  >
-                    Edit payload
-                  </Button>
-                  <Tooltip content={`Delete ${label}`}>
+                    {config.length > 0 && (
+                      <p className="truncate font-mono text-xs text-ink-2" title={config.join(' · ')}>
+                        <span className="font-sans text-ink-3">Configuration </span>
+                        {config.join(' · ')}
+                      </p>
+                    )}
+                    {stubs.length > 0 && (
+                      <p className="truncate text-xs text-ink-3">
+                        Stubs <span className="font-mono text-ink-2">{stubs.join(', ')}</span>
+                      </p>
+                    )}
+                    <p className="truncate text-xs text-ink-3">
+                      Expects{' '}
+                      <span className="text-ink-2">
+                        {testCase.assertions.map(assertionClause).join(' · ') || 'nothing yet — add a check'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
                     <Button
-                      variant="icon"
+                      variant="ghost"
                       size="sm"
-                      aria-label={`Delete ${label}`}
-                      icon={<Trash2 size={15} aria-hidden />}
-                      className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
-                      disabled={remove.isPending}
-                      onClick={() => setConfirming(testCase)}
-                    />
-                  </Tooltip>
+                      icon={<Play size={14} aria-hidden />}
+                      disabled={isRunning || running !== null}
+                      onClick={() => runOne.mutate(testCase.id)}
+                    >
+                      Run
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Pencil size={14} aria-hidden />}
+                      onClick={() => setEditing(testCase)}
+                    >
+                      Edit
+                    </Button>
+                    <Tooltip content="Open in the editor with this test data">
+                      <Link
+                        to={`/flows/${flowId}/edit?case=${testCase.id}`}
+                        aria-label={`Open ${label} in the editor`}
+                        className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                      >
+                        <ExternalLink size={15} aria-hidden />
+                      </Link>
+                    </Tooltip>
+                    <Tooltip content={`Delete ${label}`}>
+                      <Button
+                        variant="icon"
+                        size="sm"
+                        aria-label={`Delete ${label}`}
+                        icon={<Trash2 size={15} aria-hidden />}
+                        className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+                        disabled={remove.isPending}
+                        onClick={() => setConfirming(testCase)}
+                      />
+                    </Tooltip>
+                  </div>
                 </div>
+                {showDetail && <LastRunDetail suiteId={suite.id} testCase={testCase} />}
               </div>
             );
           })}
         </RowList>
       )}
 
-      {cases.length > 0 && <RowAddButton label="New test case" onClick={newCase} />}
+      {runOne.isError && (
+        <p className="px-4 py-2 text-sm text-danger-ink">
+          {runOne.error instanceof Error ? runOne.error.message : 'Couldn’t start the test.'}
+        </p>
+      )}
 
-      <Modal
-        isOpen={editing !== null}
-        onClose={() => setEditing(null)}
-        title={
-          editing?.kind === 'rename'
-            ? 'Rename test case'
-            : editing?.kind === 'payload'
-              ? `Trigger payload · ${editing.testCase.name || 'test case'}`
-              : 'New test case'
-        }
-        description={
-          editing?.kind === 'rename'
-            ? undefined
-            : 'What the trigger hands on when this case runs. One object, or a list for several items.'
-        }
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setEditing(null)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => editing && save.mutate(editing)}
-              disabled={save.isPending || (editing?.kind === 'rename' && !editing.name.trim())}
-            >
-              Save
-            </Button>
-          </div>
-        }
-      >
-        {editing && (
-          <div className="flex flex-col gap-3">
-            {(editing.kind === 'rename' || editing.kind === 'new') && (
-              <Input
-                aria-label="Name"
-                placeholder="Name, e.g. Customer has no email"
-                value={editing.name}
-                onChange={(event) => setEditing({ ...editing, name: event.target.value })}
-              />
-            )}
-            {(editing.kind === 'payload' || editing.kind === 'new') && (
-              <Textarea
-                aria-label="Payload (JSON)"
-                rows={12}
-                className="font-mono text-xs"
-                value={editing.json}
-                onChange={(event) => setEditing({ ...editing, json: event.target.value })}
-              />
-            )}
-            {editError && <p className="text-sm text-danger-ink">{editError}</p>}
-          </div>
-        )}
-      </Modal>
+      {cases.length > 0 && <RowAddButton label="New test case" onClick={() => setEditing('new')} />}
+
+      {editing !== null && (
+        <FlowCaseEditor
+          flowId={flowId}
+          suiteId={suite.id}
+          testCase={editing === 'new' ? undefined : editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       <ConfirmDialog
         isOpen={confirming !== null}

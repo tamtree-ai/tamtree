@@ -254,6 +254,7 @@ import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
+import { SaveRunAsCase } from './SaveRunAsCase';
 import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
@@ -6321,6 +6322,11 @@ function FlowCanvasInner({
                 size="sm"
                 onGo={(id) => editorRun.pin(id)}
               />
+            )}
+            {/* flow-test-management R5: a test case is saved from a whole
+                run — its input, and its final output as suggested checks. */}
+            {flowId && runTree.context.runFinished && (
+              <SaveRunAsCase flowId={flowId} runId={pinnedRunId} />
             )}
             {onTestRun && !runPending ? (
               <button

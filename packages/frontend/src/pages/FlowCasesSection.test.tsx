@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import { EvalSuiteDetailPage } from './EvalSuiteDetailPage';
-import { payloadLine } from './FlowCasesSection';
+import { configLine, payloadLine } from './FlowCasesSection';
 
 const SUITE = {
   id: 's1',
@@ -26,15 +26,17 @@ const CASES = [
   {
     id: 'c1',
     suite_id: 's1',
-    name: 'seed attempt',
+    name: 'Overdue invoice',
     input: {},
     assertions: [{ type: 'step_status', step: 'seed', status: 'succeeded' }],
     weight: 1,
-    source: 'attempt',
+    source: 'run',
     source_run_id: null,
     fixture: {
       v: 1,
-      scope: { kind: 'step', node: 'seed' },
+      scope: { kind: 'flow' },
+      overrides: { draft_reminder: { model: 'anthropic/claude-haiku' } },
+      variables: { tier: 'gold' },
       trigger: { items: [{ json: { email: 'ada@example.com' } }] },
       mocks: { draft_reminder: { port: 'main', items: [{ json: { text: 'Hi' } }] } },
     },
@@ -72,6 +74,41 @@ const FLOWS = {
   ],
 };
 
+const DEFINITION = {
+  api_version: 'tamtree.dev/v1',
+  flow_type: 'pipeline',
+  nodes: [
+    { id: 'start', type: 'tamtree.manual_trigger', params: {}, position: [0, 0] },
+    { id: 'draft_reminder', type: 'tamtree.llm', params: { model: 'anthropic/claude-sonnet', prompt: 'Write' }, position: [1, 0] },
+  ],
+  connections: [{ from_node: 'start', to_node: 'draft_reminder' }],
+  nodes_in_order: ['start', 'draft_reminder'],
+  variables: [{ name: 'tier', type: 'string', default: 'silver' }],
+};
+
+const LAST_RUN = {
+  id: 'er1',
+  suite_id: 's1',
+  flow_id: 'flow-1',
+  flow_version: 0,
+  status: 'succeeded',
+  score: 0,
+  error: null,
+  created_at: '2026-10-23T09:00:00',
+  completed_at: '2026-10-23T09:00:05',
+  results: [
+    {
+      case_id: 'c1',
+      run_id: 'r1',
+      name: 'Overdue invoice',
+      passed: false,
+      weight: 1,
+      detail: null,
+      results: [{ type: 'step_status', passed: false, detail: "expected 'succeeded', got 'failed'" }],
+    },
+  ],
+};
+
 function stubApi() {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
     async (input, init) => {
@@ -94,6 +131,11 @@ function stubApi() {
       }
       if (path === '/api/eval-suites/s1/runs') return json({ items: [] });
       if (path === '/api/flows') return json(FLOWS);
+      if (path === '/api/flows/flow-1') return json({ ...FLOWS.items[0], definition: DEFINITION });
+      if (path === '/api/eval-suites/s1/runs/er1') return json(LAST_RUN);
+      if (path === '/api/eval-suites/s1/runs/er2') {
+        return json({ ...LAST_RUN, id: 'er2', results: [{ ...LAST_RUN.results[0], case_id: 'c2' }] });
+      }
       if (path === '/api/flows/flow-1/gates') return json({ items: [] });
       if (path === '/api/models') return json({ items: [] });
       return json({ error: { code: 'not_found', message: `no stub for ${path}` } }, 404);
@@ -127,12 +169,18 @@ const callsTo = (fetchMock: ReturnType<typeof stubApi>, method: string, path: st
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('payloadLine', () => {
+describe('payloadLine and configLine', () => {
   it('shows the first item and how many more', () => {
     expect(payloadLine({ v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: { a: 1 } }, { json: {} }] } })).toBe(
       '{"a":1} + 1 more',
     );
-    expect(payloadLine(null)).toBe('No trigger payload');
+    expect(payloadLine(null)).toBe('No input');
+  });
+
+  it('names each variable and step setting a case changes', () => {
+    expect(
+      configLine({ v: 1, scope: { kind: 'flow' }, variables: { tier: 'gold' }, overrides: { draft: { temperature: 0 } } }),
+    ).toEqual(['$vars.tier = gold', 'draft.temperature = 0']);
   });
 });
 
@@ -147,58 +195,76 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     expect(screen.getByText('2 test cases')).toBeTruthy();
   });
 
-  it('shows each case as payload, pins, checks and last result', async () => {
+  it('shows each case as input, configuration, stubs, checks and last result', async () => {
     stubApi();
     mount();
     const rows = await screen.findAllByTestId('flow-case-row');
     expect(rows).toHaveLength(2);
     const first = within(rows[0]);
     expect(first.getByText('{"email":"ada@example.com"}')).toBeTruthy();
+    expect(first.getByText('$vars.tier = gold · draft_reminder.model = anthropic/claude-haiku')).toBeTruthy();
     expect(first.getByText('draft_reminder')).toBeTruthy();
     expect(first.getByText('Passed')).toBeTruthy();
-    expect(first.getByText(/saved from a test of one step · tests seed/)).toBeTruthy();
+    expect(first.getByText('saved from a run')).toBeTruthy();
     const second = within(rows[1]);
     expect(second.getByText('Not run')).toBeTruthy();
     expect(second.getByText('Stale')).toBeTruthy();
-    expect(second.getByText('No checks')).toBeTruthy();
-    expect(first.getByRole('link', { name: 'Open seed attempt in the editor' })).toHaveAttribute(
+    expect(second.getByText(/nothing yet — add a check/)).toBeTruthy();
+    expect(first.getByRole('link', { name: 'Open Overdue invoice in the editor' })).toHaveAttribute(
       'href',
       '/flows/flow-1/edit?case=c1',
     );
   });
 
-  it('renames a case', async () => {
-    const fetchMock = stubApi();
+  it('opens a case to show each check of its last run, expected against actual', async () => {
+    stubApi();
     mount();
     const rows = await screen.findAllByTestId('flow-case-row');
-    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Rename' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Overdue invoice' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(callsTo(fetchMock, 'PATCH', '/api/eval-suites/s1/cases/c1')).toHaveLength(1));
-    const [, init] = callsTo(fetchMock, 'PATCH', '/api/eval-suites/s1/cases/c1')[0];
-    expect(JSON.parse(String(init?.body))).toEqual({ name: 'Overdue invoice' });
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Overdue invoice' }));
+    const detail = await within(rows[0]).findByTestId('case-last-run');
+    expect(within(detail).getByText("expected 'succeeded', got 'failed'")).toBeTruthy();
+    expect(within(detail).getByLabelText('failed')).toBeTruthy();
   });
 
-  it('edits the trigger payload and keeps the rest of the fixture', async () => {
+  it('edits a case: input, a step setting, and a check on the final output', async () => {
     const fetchMock = stubApi();
     mount();
     const rows = await screen.findAllByTestId('flow-case-row');
-    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Edit payload' }));
-    const dialog = await screen.findByRole('dialog');
-    const textarea = within(dialog).getByLabelText('Payload (JSON)');
-    expect(textarea).toHaveValue('{\n  "email": "ada@example.com"\n}');
-    fireEvent.change(textarea, { target: { value: 'not json' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await within(dialog).findByText('That is not valid JSON.')).toBeTruthy();
-    fireEvent.change(textarea, { target: { value: '{"email": null}' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Edit' }));
+    const editor = await screen.findByTestId('flow-case-editor');
+    const input = within(editor).getByLabelText('Input (JSON)');
+    expect(input).toHaveValue('{\n  "email": "ada@example.com"\n}');
+    fireEvent.change(input, { target: { value: '{"email": null}' } });
+    // The case already overrides draft_reminder.model; change its value.
+    await within(editor).findByRole('option', { name: 'model' });
+    fireEvent.change(within(editor).getByLabelText('Value of draft_reminder.model'), {
+      target: { value: 'anthropic/claude-opus' },
+    });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Check' }));
+    const paths = within(editor).getAllByLabelText('Path');
+    fireEvent.change(paths[paths.length - 1], { target: { value: 'queue' } });
+    const values = within(editor).getAllByLabelText('Expected value');
+    fireEvent.change(values[values.length - 1], { target: { value: 'fix-contact-details' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save test case' }));
     await waitFor(() => expect(callsTo(fetchMock, 'PATCH', '/api/eval-suites/s1/cases/c1')).toHaveLength(1));
     const [, init] = callsTo(fetchMock, 'PATCH', '/api/eval-suites/s1/cases/c1')[0];
-    expect(JSON.parse(String(init?.body)).fixture).toEqual({
-      ...CASES[0].fixture,
-      trigger: { items: [{ json: { email: null } }] },
-    });
+    const body = JSON.parse(String(init?.body));
+    expect(body.fixture.trigger.items).toEqual([{ json: { email: null } }]);
+    expect(body.fixture.overrides).toEqual({ draft_reminder: { model: 'anthropic/claude-opus' } });
+    expect(body.fixture.variables).toEqual({ tier: 'gold' });
+    expect(body.assertions).toContainEqual({ type: 'equals', path: 'queue', value: 'fix-contact-details' });
+  });
+
+  it('says what is wrong with the form instead of saving', async () => {
+    const fetchMock = stubApi();
+    mount();
+    const rows = await screen.findAllByTestId('flow-case-row');
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Edit' }));
+    const editor = await screen.findByTestId('flow-case-editor');
+    fireEvent.change(within(editor).getByLabelText('Input (JSON)'), { target: { value: 'not json' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save test case' }));
+    expect(await screen.findByText('The input is not valid JSON.')).toBeTruthy();
+    expect(callsTo(fetchMock, 'PATCH', '/cases/')).toHaveLength(0);
   });
 
   it('deletes a case after a confirm', async () => {
@@ -211,22 +277,46 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     await waitFor(() => expect(callsTo(fetchMock, 'DELETE', '/api/eval-suites/s1/cases/c2')).toHaveLength(1));
   });
 
-  it('writes a new case as a trigger payload, not a conversation', async () => {
+  it('writes a new whole-flow case', async () => {
     const fetchMock = stubApi();
     mount();
     await screen.findAllByTestId('flow-case-row');
     fireEvent.click(screen.getByRole('button', { name: /New test case/ }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Big invoice' } });
-    fireEvent.change(within(dialog).getByLabelText('Payload (JSON)'), { target: { value: '{"amount": 5000}' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    const editor = await screen.findByTestId('flow-case-editor');
+    fireEvent.change(within(editor).getByLabelText('Name'), { target: { value: 'Big invoice' } });
+    fireEvent.change(within(editor).getByLabelText('Input (JSON)'), { target: { value: '{"amount": 5000}' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Variable' }));
+    await within(editor).findByRole('option', { name: 'tier' });
+    fireEvent.change(within(editor).getByLabelText('Variable'), { target: { value: 'tier' } });
+    fireEvent.change(within(editor).getByLabelText('Value of tier'), { target: { value: 'gold' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save test case' }));
     await waitFor(() => expect(callsTo(fetchMock, 'POST', '/api/flows/flow-1/test-cases')).toHaveLength(1));
     const [, init] = callsTo(fetchMock, 'POST', '/api/flows/flow-1/test-cases')[0];
     expect(JSON.parse(String(init?.body))).toEqual({
       name: 'Big invoice',
       source: 'manual',
-      fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: { amount: 5000 } }] } },
+      fixture: {
+        v: 1,
+        scope: { kind: 'flow' },
+        trigger: { items: [{ json: { amount: 5000 } }] },
+        mocks: {},
+        variables: { tier: 'gold' },
+        overrides: {},
+        live: [],
+      },
+      assertions: [],
     });
+  });
+
+  it('runs one case against the draft and opens its result', async () => {
+    const fetchMock = stubApi();
+    mount();
+    const rows = await screen.findAllByTestId('flow-case-row');
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(callsTo(fetchMock, 'POST', '/api/eval-suites/s1/run')).toHaveLength(1));
+    const [, init] = callsTo(fetchMock, 'POST', '/api/eval-suites/s1/run')[0];
+    expect(JSON.parse(String(init?.body))).toEqual({ flow_id: 'flow-1', draft: true, case_ids: ['c2'] });
+    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/api/eval-suites/s1/runs/er2').length).toBeGreaterThan(0));
   });
 
   it('runs all tests against the draft, with no workflow picker', async () => {

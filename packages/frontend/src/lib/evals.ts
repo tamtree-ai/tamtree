@@ -194,7 +194,8 @@ export const seedFlowCaseFromRun = (
   suiteId: string,
   runId: string,
   body: {
-    scope: FlowFixture['scope'];
+    /** Always the whole flow; the flow-tests route defaults it. */
+    scope?: FlowFixture['scope'];
     mock?: 'side_effecting' | 'none' | string[];
     suggest_checks?: boolean;
     case_id?: string;

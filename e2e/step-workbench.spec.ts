@@ -2,8 +2,12 @@
  * Step Workbench B6 + B7 gates (`changes/2026-10-21-step-workbench`), browser-verified.
  *
  * B6: create a test case, test a step, pin its output, test the next step on
- *     the carried input, save it as a test case, run all.
- * B7: open a failing run, fix the step, test it, save it as a case, run all.
+ *     the carried input, run the whole flow, save the run as a test case, run all.
+ * B7: open a failing run, fix the step, test it, run the flow again, save the
+ *     run as a test case, run all.
+ *
+ * A test case tests the whole flow, so it is saved from a run, not from a step
+ * (flow-test-management R3/R5).
  * B9: install a template that ships tests, open the workflow from the install
  *     screen on Test with its first case, run all green.
  *
@@ -91,12 +95,37 @@ async function keepChecks(page: Page, name: string) {
   await expect(keep).toBeHidden();
 }
 
+/** Run the whole flow (the draft as stored) and wait for it to finish. */
+async function runFlow(page: Page, flowId: string, input: object): Promise<string> {
+  const run = await page.request.post(`/api/flows/${flowId}/test-run`, {
+    headers: STUDIO,
+    data: { input },
+  });
+  expect(run.status(), await run.text()).toBe(202);
+  const runId = (await run.json()).id as string;
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/runs/${runId}`)).json()).status, {
+      timeout: 60_000,
+    })
+    .toMatch(/succeeded|failed/);
+  return runId;
+}
+
+/** Open the run in the editor and save it as a test case, keeping its checks. */
+async function saveRunAsCase(page: Page, flowId: string, runId: string, name: string, shotName: string) {
+  await page.goto(`/flows/${flowId}/edit?run=${runId}`);
+  await page.getByTestId('save-run-as-case').click();
+  await page.getByLabel('Test case name').fill(name);
+  await page.getByRole('button', { name: 'Save test case' }).click();
+  await keepChecks(page, shotName);
+}
+
 async function testStep(page: Page) {
   await page.getByTestId('test-step').click();
   await expect(page.getByTestId('output-status')).toContainText(/Succeeded|Failed/, { timeout: 30_000 });
 }
 
-test('B6: case, test step, pin, carry, save as case, run all', async ({ page }) => {
+test('B6: case, test step, pin, carry, run, save the run as a case, run all', async ({ page }) => {
   test.setTimeout(180_000);
   await login(page);
   const stamp = Date.now();
@@ -124,15 +153,15 @@ test('B6: case, test step, pin, carry, save as case, run all', async ({ page }) 
   await expect(page.getByTestId('step-workbench')).toContainText('Hello Ada (42)');
   await shot(page, 'b6-4-test-label');
 
-  await page.getByTestId('save-case').click();
-  await keepChecks(page, 'b6-5-suggested-checks');
+  const runId = await runFlow(page, flowId, { name: 'Ada' });
+  await saveRunAsCase(page, flowId, runId, 'Ada, whole flow', 'b6-5-suggested-checks');
   await expect(page.getByTestId('case-strip')).toBeVisible();
   await page.getByTestId('run-all').click();
   await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
   await shot(page, 'b6-6-run-all');
 });
 
-test('B7: failing run, fix, test step, save as case, run all', async ({ page }) => {
+test('B7: failing run, fix, test step, run again, save the run as a case, run all', async ({ page }) => {
   test.setTimeout(180_000);
   await login(page);
   const stamp = Date.now();
@@ -169,8 +198,16 @@ test('B7: failing run, fix, test step, save as case, run all', async ({ page }) 
   await expect(page.getByTestId('step-workbench')).toContainText('Hello Grace!');
   await shot(page, 'b7-3-test-ok');
 
-  await page.getByTestId('save-case').click();
-  await keepChecks(page, 'b7-4-suggested-checks');
+  // The fix must be in the stored draft before the whole flow runs again.
+  await expect
+    .poll(
+      async () =>
+        JSON.stringify((await (await page.request.get(`/api/flows/${flowId}`)).json()).definition),
+      { timeout: 15_000 },
+    )
+    .toContain("$json['greeting'] }}!");
+  const fixedRun = await runFlow(page, flowId, { name: 'Grace' });
+  await saveRunAsCase(page, flowId, fixedRun, 'Grace, after the fix', 'b7-4-suggested-checks');
   await page.getByTestId('run-all').click();
   await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
   await shot(page, 'b7-5-run-all');

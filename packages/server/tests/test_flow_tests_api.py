@@ -50,9 +50,10 @@ DEFINITION: dict[str, Any] = {
     "nodes_in_order": ["start", "greet", "post"],
 }
 
-STEP_FIXTURE = {
+FLOW_FIXTURE = {
     "v": 1,
-    "scope": {"kind": "step", "node": "post"},
+    "scope": {"kind": "flow"},
+    "trigger": {"items": [{"json": {"order": 42}}]},
     "mocks": {"greet": {"port": "main", "items": [{"json": {"greeting": "hi"}}]}},
 }
 
@@ -115,7 +116,7 @@ async def test_the_flow_suite_is_created_with_its_first_case(api: httpx.AsyncCli
         f"/api/flows/{flow['id']}/test-cases",
         json={
             "name": "happy path",
-            "fixture": STEP_FIXTURE,
+            "fixture": FLOW_FIXTURE,
             "assertions": [{"type": "step_status", "step": "post", "status": "succeeded"}],
         },
         headers=CSRF,
@@ -134,7 +135,7 @@ async def test_the_flow_suite_is_created_with_its_first_case(api: httpx.AsyncCli
     shared = await api.post("/api/eval-suites", json={"name": "Tests · Other flow"}, headers=CSRF)
     assert shared.status_code == 201, shared.text
     again = await api.post(
-        f"/api/flows/{other['id']}/test-cases", json={"fixture": STEP_FIXTURE}, headers=CSRF
+        f"/api/flows/{other['id']}/test-cases", json={"fixture": FLOW_FIXTURE}, headers=CSRF
     )
     assert again.status_code == 201, again.text
 
@@ -143,7 +144,7 @@ async def test_a_case_naming_a_deleted_step_reads_as_stale(api: httpx.AsyncClien
     flow = await _flow(api)
     saved = await api.post(
         f"/api/flows/{flow['id']}/test-cases",
-        json={"fixture": {**STEP_FIXTURE, "mocks": {"gone": {"items": []}}}},
+        json={"fixture": {**FLOW_FIXTURE, "mocks": {"gone": {"items": []}}}},
         headers=CSRF,
     )
     assert saved.status_code == 201, saved.text
@@ -208,121 +209,77 @@ async def _seed_draft_run(
     return run_id
 
 
-async def test_seed_a_step_case_from_a_run(
+async def test_a_case_tests_the_whole_flow(api: httpx.AsyncClient) -> None:
+    """flow-test-management R3: a case scoped to one step, or starting
+    mid-flow, is refused on every write."""
+    flow = await _flow(api)
+    for scope in ({"kind": "step", "node": "post"}, {"kind": "from", "node": "greet"}):
+        refused = await api.post(
+            f"/api/flows/{flow['id']}/test-cases",
+            json={"fixture": {**FLOW_FIXTURE, "scope": scope}},
+            headers=CSRF,
+        )
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["error"]["code"] == "invalid_fixture"
+        assert "whole flow" in refused.json()["error"]["message"]
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": FLOW_FIXTURE}, headers=CSRF
+    )
+    assert saved.status_code == 201, saved.text
+    gone = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-attempt", json={"node_id": "post"}, headers=CSRF
+    )
+    assert gone.status_code in (404, 405)
+
+
+async def test_seed_a_flow_case_from_a_run(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
 ) -> None:
+    """Save as test case from a run: the whole flow, its trigger payload, and
+    suggested checks on the final output, field by field."""
     flow = await _flow(api)
-    saved = await api.post(
-        f"/api/flows/{flow['id']}/test-cases", json={"fixture": STEP_FIXTURE}, headers=CSRF
-    )
-    suite_id = saved.json()["suite_id"]
     run_id = await _seed_draft_run(api, admin_engine, object_store, flow)
 
+    refused = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"scope": {"kind": "step", "node": "greet"}},
+        headers=CSRF,
+    )
+    assert refused.status_code == 422, refused.text
+
     seeded = await api.post(
-        f"/api/eval-suites/{suite_id}/cases/from-run/{run_id}",
-        json={"scope": {"kind": "step", "node": "greet"}, "suggest_checks": True},
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"name": "Order 42", "suggest_checks": True},
         headers=CSRF,
     )
     assert seeded.status_code == 201, seeded.text
     body = seeded.json()
     assert body["source"] == "run"
-    assert body["fixture"]["mocks"] == {
-        "start": {"port": "main", "items": [{"json": {"order": 42}}]}
-    }
-    assert body["fixture"]["variables"] == {"tier": "gold"}
-    types = [check["type"] for check in body["suggested_checks"]]
-    assert types == ["step_status", "item_count", "equals"]
-    assert body["suggested_checks"][-1]["value"] == {"greeting": "hello"}
+    assert body["name"] == "Order 42"
+    assert body["fixture"]["scope"] == {"kind": "flow", "node": None}
+    # The run's last output is `greet`'s: one check per field.
+    assert body["suggested_checks"] == [{"type": "equals", "path": "greeting", "value": "hello"}]
+    assert body["assertions"] == []
 
-
-async def test_save_an_attempt_then_update_the_case(api: httpx.AsyncClient) -> None:
-    flow = await _flow(api)
-    first = await api.post(
-        f"/api/flows/{flow['id']}/test-cases", json={"fixture": STEP_FIXTURE}, headers=CSRF
+    # Update the case from the run again: its final-output checks are
+    # replaced, a check on a step stays.
+    step_check = {"type": "step_status", "step": "greet", "status": "succeeded"}
+    patched = await api.patch(
+        f"/api/eval-suites/{body['suite_id']}/cases/{body['id']}",
+        json={"assertions": [step_check, {"type": "contains", "value": "old"}]},
+        headers=CSRF,
     )
-    suite_id = first.json()["suite_id"]
-    attempt = {
-        "node_id": "post",
-        "inputs": {"main": [{"json": {"greeting": "yo"}}]},
-        "output": {"main": [{"json": {"status": "dry_run"}}]},
-        "sent": {"kind": "http", "method": "POST", "body": {"a": 1}, "dry_run": True},
-        "suggest_checks": True,
-        "assertions": [{"type": "step_status", "step": "post", "status": "succeeded"}],
-    }
-    saved = await api.post(
-        f"/api/eval-suites/{suite_id}/cases/from-attempt", json=attempt, headers=CSRF
-    )
-    assert saved.status_code == 201, saved.text
-    body = saved.json()
-    assert body["source"] == "attempt"
-    assert body["fixture"]["mocks"]["greet"]["items"] == [{"json": {"greeting": "yo"}}]
-    # A dry-run attempt suggests a check on what it would have sent.
-    assert body["suggested_checks"][-1]["source"] == "sent"
-    assert body["suggested_checks"][-1]["value"] == {"a": 1}
-
+    assert patched.status_code == 200, patched.text
     updated = await api.post(
-        f"/api/eval-suites/{suite_id}/cases/from-attempt",
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
         json={
-            **attempt,
             "case_id": body["id"],
-            "assertions": [{"type": "item_count", "step": "post", "eq": 1}],
+            "assertions": [{"type": "equals", "path": "greeting", "value": "hello"}],
         },
         headers=CSRF,
     )
     assert updated.status_code == 201, updated.text
-    assert updated.json()["id"] == body["id"]
-    assert [a["type"] for a in updated.json()["assertions"]] == ["item_count"]
-
-
-async def test_updating_a_case_from_an_attempt_keeps_its_fixture(
-    api: httpx.AsyncClient,
-) -> None:
-    """Update "<case>" from a bench attempt replaces that step's checks only:
-    a whole-flow case keeps its trigger payload, mocks and scope (found by
-    the B6 /verify run, where the update turned it into an empty step case)."""
-    flow = await _flow(api, name="Whole-flow case")
-    fixture = {
-        "v": 1,
-        "scope": {"kind": "flow"},
-        "trigger": {"items": [{"json": {"name": "Ada"}}]},
-    }
-    created = await api.post(
-        f"/api/flows/{flow['id']}/test-cases", json={"fixture": fixture}, headers=CSRF
-    )
-    assert created.status_code == 201, created.text
-    case = created.json()
-
-    updated = await api.post(
-        f"/api/flows/{flow['id']}/test-cases/from-attempt",
-        json={
-            "node_id": "post",
-            "case_id": case["id"],
-            "inputs": {"main": [{"json": {"greeting": "yo"}}]},
-            "assertions": [{"type": "item_count", "step": "post", "eq": 1}],
-        },
-        headers=CSRF,
-    )
-    assert updated.status_code == 201, updated.text
-    body = updated.json()
-    assert body["id"] == case["id"]
-    assert body["fixture"]["scope"]["kind"] == "flow"
-    assert body["fixture"]["trigger"]["items"] == [{"json": {"name": "Ada"}}]
-    assert body["fixture"]["mocks"] == {}
-    assert [a["type"] for a in body["assertions"]] == ["item_count"]
-
-
-async def test_save_an_attempt_before_the_flow_has_a_suite(api: httpx.AsyncClient) -> None:
-    """5.2: Save as test case always writes to the flow's own suite, creating
-    it on the first save."""
-    flow = await _flow(api, name="Fresh flow")
-    saved = await api.post(
-        f"/api/flows/{flow['id']}/test-cases/from-attempt",
-        json={"node_id": "post", "inputs": {"main": [{"json": {"greeting": "yo"}}]}},
-        headers=CSRF,
-    )
-    assert saved.status_code == 201, saved.text
-    suites = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()
-    assert suites["own"]["suite"]["id"] == saved.json()["suite_id"]
+    assert [a["type"] for a in updated.json()["assertions"]] == ["step_status", "equals"]
 
 
 async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:

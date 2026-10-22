@@ -7335,59 +7335,6 @@ export interface components {
             /** Tools Expected */
             tools_expected: string[];
         };
-        /**
-         * SeedFromAttempt
-         * @description 2.6 (D11): a case from an ephemeral bench attempt, which has no run.
-         */
-        SeedFromAttempt: {
-            /** Assertions */
-            assertions?: unknown[] | null;
-            /** Case Id */
-            case_id?: string | null;
-            /** Inputs */
-            inputs?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                }[];
-            } | null;
-            /** Mocks */
-            mocks?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                };
-            } | null;
-            /**
-             * Name
-             * @default
-             */
-            name: string;
-            /** Node Id */
-            node_id: string;
-            /** Output */
-            output?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                }[];
-            };
-            /** Sent */
-            sent?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Status
-             * @default succeeded
-             */
-            status: string;
-            /**
-             * Suggest Checks
-             * @default false
-             */
-            suggest_checks: boolean;
-            /** Variables */
-            variables?: {
-                [key: string]: unknown;
-            };
-        };
         /** SeedFromRun */
         SeedFromRun: {
             /** Assertions */

@@ -40,11 +40,10 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.case_seeding import (
     MockChoice,
     SeedError,
-    fixture_from_attempt,
     fixture_from_run,
     load_run_definition,
     merge_assertions,
-    suggest_checks,
+    suggest_flow_checks,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget
 
@@ -153,25 +152,6 @@ class SeedFromRun(BaseModel):
     mock: MockChoice = "side_effecting"
     suggest_checks: bool = False
     #: Update this case instead of creating one ("Update <case>", Q5).
-    case_id: str | None = None
-
-
-class SeedFromAttempt(BaseModel):
-    """2.6 (D11): a case from an ephemeral bench attempt, which has no run."""
-
-    node_id: str
-    name: str = ""
-    #: The attempt's input by port; each becomes a mock of the step feeding it.
-    inputs: dict[str, list[dict[str, Any]]] | None = None
-    #: Or name the upstream mocks directly.
-    mocks: dict[str, dict[str, Any]] | None = None
-    variables: dict[str, Any] = Field(default_factory=dict)
-    #: The attempt's result, for the suggested checks.
-    output: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
-    sent: dict[str, Any] | None = None
-    status: str = "succeeded"
-    assertions: list[Any] | None = None
-    suggest_checks: bool = False
     case_id: str | None = None
 
 
@@ -840,7 +820,7 @@ async def _write_workflow_case(
         if existing is None:
             raise ApiError(404, "not_found", f"eval case {case_id} not found")
         merged = (
-            merge_assertions(_as_json(existing.assertions, []), node_id or "", assertions)
+            merge_assertions(_as_json(existing.assertions, []), node_id, assertions)
             if assertions is not None
             else _as_json(existing.assertions, [])
         )
@@ -891,6 +871,10 @@ async def _seed_workflow_case_from_run(
         scope = FixtureScope.model_validate(body.scope)
     except ValidationError as exc:
         raise ApiError(422, "invalid_fixture", str(exc.errors()[0].get("msg", exc))) from exc
+    if scope.kind != "flow":
+        raise ApiError(
+            422, "invalid_fixture", "a test case tests the whole flow: its scope must be 'flow'"
+        )
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
@@ -911,28 +895,21 @@ async def _seed_workflow_case_from_run(
         except SeedError as error:
             raise ApiError(error.status, error.code, str(error), detail=error.detail) from error
         suggested: list[dict[str, Any]] = []
-        if body.suggest_checks and scope.node is not None:
-            step = (
+        if body.suggest_checks:
+            # The flow's final output: the run's own, else its last step's
+            # (as the eval gateway reads it when it scores a case).
+            output_ref = (
                 await conn.execute(
                     text(
-                        "SELECT status, output_ref, sent FROM run_steps"
-                        " WHERE run_id = :r AND node_id = :n"
+                        "SELECT COALESCE(r.output_ref, (SELECT s.output_ref FROM run_steps s"
+                        " WHERE s.run_id = r.id AND s.output_ref IS NOT NULL"
+                        " ORDER BY s.step_index DESC LIMIT 1)) FROM runs r WHERE r.id = :r"
                     ),
-                    {"r": run_id, "n": scope.node},
+                    {"r": run_id},
                 )
-            ).first()
-            if step is not None:
-                ports = (
-                    await deps.object_store.get_json(str(step.output_ref))
-                    if step.output_ref
-                    else None
-                )
-                suggested = suggest_checks(
-                    scope.node,
-                    ports if isinstance(ports, dict) else {},
-                    status=str(step.status),
-                    sent=_as_json(step.sent, None),
-                )
+            ).scalar_one_or_none()
+            output = await deps.object_store.get_json(str(output_ref)) if output_ref else None
+            suggested = suggest_flow_checks(output if isinstance(output, dict) else None)
         row = await _write_workflow_case(
             conn,
             workspace_id=ctx.workspace_id,
@@ -944,65 +921,6 @@ async def _seed_workflow_case_from_run(
             node_id=scope.node,
             source="run",
             source_run_id=run_id,
-        )
-        node_ids = await _flow_node_ids(conn, suite.flow_id)
-    assert row is not None
-    return SeededEvalCaseOut(**_case_out(row, node_ids).model_dump(), suggested_checks=suggested)
-
-
-@evals_router.post("/{suite_id}/cases/from-attempt", status_code=201)
-async def seed_case_from_attempt(
-    suite_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededEvalCaseOut:
-    """Save a bench attempt as a test case (2.6, D11): the attempt's input
-    becomes mocks of the steps it came from, so the case tests this step
-    alone. Only into a flow's own suite, whose flow the step belongs to."""
-    async with _tx(deps, ctx.workspace_id) as conn:
-        suite = await _require_suite(conn, suite_id)
-        if suite.kind != "flow_tests" or suite.flow_id is None:
-            raise ApiError(422, "validation_error", "attempts are saved to a flow's own suite")
-        draft = (
-            await conn.execute(
-                text("SELECT draft_definition FROM flows WHERE id = :id"),
-                {"id": str(suite.flow_id)},
-            )
-        ).scalar_one_or_none()
-        definition = FlowDefinition.model_validate(_as_json(draft, {}))
-        try:
-            fixture = fixture_from_attempt(
-                definition,
-                node_id=body.node_id,
-                inputs=body.inputs,
-                mocks=(
-                    {k: FixtureMock.model_validate(v) for k, v in body.mocks.items()}
-                    if body.mocks is not None
-                    else None
-                ),
-                variables=body.variables,
-            )
-        except (SeedError, ValidationError) as error:
-            raise ApiError(422, "invalid_fixture", str(error)) from error
-        suggested = (
-            suggest_checks(body.node_id, body.output, status=body.status, sent=body.sent)
-            if body.suggest_checks
-            else []
-        )
-        row = await _write_workflow_case(
-            conn,
-            workspace_id=ctx.workspace_id,
-            suite_id=suite_id,
-            case_id=body.case_id,
-            name=body.name or f"{body.node_id} attempt",
-            fixture=fixture,
-            assertions=body.assertions,
-            node_id=body.node_id,
-            source="attempt",
-            source_run_id=None,
-            # Update "<case>" from an attempt changes this step's checks only:
-            # the case keeps its own trigger, mocks and scope. Rebuilding them
-            # from the attempt would turn a whole-flow case into a step case
-            # and drop its trigger payload.
-            keep_fixture=body.case_id is not None,
         )
         node_ids = await _flow_node_ids(conn, suite.flow_id)
     assert row is not None
@@ -1314,17 +1232,6 @@ async def create_flow_case(
     async with _tx(deps, ctx.workspace_id) as conn:
         suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
     return await create_case(suite_id, body, ctx, deps)
-
-
-@flow_tests_router.post("/{flow_id}/test-cases/from-attempt", status_code=201)
-async def create_flow_case_from_attempt(
-    flow_id: str, body: SeedFromAttempt, ctx: WorkspaceDep, deps: DepsDep
-) -> SeededEvalCaseOut:
-    """5.2 Save as test case from a bench attempt, into the flow's own suite
-    (created on first use)."""
-    async with _tx(deps, ctx.workspace_id) as conn:
-        suite_id = await ensure_flow_suite(conn, ctx.workspace_id, flow_id)
-    return await seed_case_from_attempt(suite_id, body, ctx, deps)
 
 
 @flow_tests_router.post("/{flow_id}/test-cases/from-run/{run_id}", status_code=201)

@@ -1,21 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepTestResult } from '../../lib/flows';
 
 const getFlowSuites = vi.fn();
 const updateEvalCase = vi.fn();
-const saveFlowCaseFromAttempt = vi.fn();
 
 vi.mock('../../lib/evals', async (importActual) => ({
   ...(await importActual<typeof import('../../lib/evals')>()),
   getFlowSuites: (...args: unknown[]) => getFlowSuites(...args),
   updateEvalCase: (...args: unknown[]) => updateEvalCase(...args),
-  saveFlowCaseFromAttempt: (...args: unknown[]) => saveFlowCaseFromAttempt(...args),
 }));
 
-const { CaseControls, newCaseName } = await import('./CaseControls');
+const { CaseControls } = await import('./CaseControls');
 
 const FIXTURE = { v: 1 as const, scope: { kind: 'step' as const, node: 'draft' }, mocks: {} };
 const CASE = {
@@ -71,7 +69,6 @@ describe('CaseControls (5.1/5.2)', () => {
   beforeEach(() => {
     getFlowSuites.mockReset();
     updateEvalCase.mockReset();
-    saveFlowCaseFromAttempt.mockReset();
     getFlowSuites.mockResolvedValue({
       own: { suite: { id: 's1' }, cases: [CASE], run_only: false, threshold: null },
       gates: [],
@@ -98,72 +95,10 @@ describe('CaseControls (5.1/5.2)', () => {
     await waitFor(() => expect(onDraftPinChange).toHaveBeenCalledWith(RESULT.ports.main));
   });
 
-  it('updates the selected case and keeps only the confirmed checks', async () => {
-    saveFlowCaseFromAttempt.mockResolvedValue({
-      ...CASE,
-      suggested_checks: [
-        { type: 'step_status', step: 'draft', status: 'succeeded' },
-        { type: 'equals', step: 'draft', value: { text: 'Dear Ada' } },
-      ],
-    });
+  it('offers no Save as test case: a test case tests the whole flow (R3)', async () => {
     renderControls();
-    fireEvent.click(await screen.findByRole('button', { name: 'Update "no email"' }));
-    const list = await screen.findByTestId('suggested-checks');
-    expect(saveFlowCaseFromAttempt).toHaveBeenCalledWith(
-      'f1',
-      expect.objectContaining({ node_id: 'draft', case_id: 'c1', suggest_checks: true }),
-    );
-    fireEvent.click(within(list).getAllByRole('checkbox')[1]);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep checked' }));
-    await waitFor(() =>
-      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c1', {
-        assertions: [
-          { type: 'step_status', step: 'other', status: 'succeeded' },
-          { type: 'step_status', step: 'draft', status: 'succeeded' },
-        ],
-      }),
-    );
-  });
-
-  it('names a new case after its step, result and time', () => {
-    // The time is the viewer's locale's (14:05 or 02:05 PM).
-    expect(newCaseName('draft', 'succeeded', new Date(2026, 9, 23, 14, 5))).toMatch(
-      /^draft · succeeded · (14|0?2):05/,
-    );
-  });
-
-  it('saves a new case with that name, and renames it from the Saved dialog without keeping checks', async () => {
-    saveFlowCaseFromAttempt.mockResolvedValue({
-      ...CASE,
-      id: 'c9',
-      name: 'draft · succeeded · 14:05',
-      assertions: [],
-      suggested_checks: [{ type: 'step_status', step: 'draft', status: 'succeeded' }],
-    });
-    renderControls({ selection: { kind: 'none' } });
-    fireEvent.click(await screen.findByRole('button', { name: /Save as test case/ }));
-    await waitFor(() =>
-      expect(saveFlowCaseFromAttempt).toHaveBeenCalledWith(
-        'f1',
-        expect.objectContaining({ name: expect.stringMatching(/^draft · succeeded · /) }),
-      ),
-    );
-    const name = await screen.findByTestId('saved-case-name');
-    expect(name).toHaveValue('draft · succeeded · 14:05');
-    fireEvent.change(name, { target: { value: 'Customer has no email' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Keep no checks' }));
-    await waitFor(() =>
-      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c9', { name: 'Customer has no email' }),
-    );
-  });
-
-  it('closes the Saved dialog without a write when nothing changed and no checks are kept', async () => {
-    saveFlowCaseFromAttempt.mockResolvedValue({ ...CASE, suggested_checks: [] });
-    renderControls();
-    fireEvent.click(await screen.findByRole('button', { name: 'Update "no email"' }));
-    await screen.findByTestId('saved-case-name');
-    fireEvent.click(screen.getByRole('button', { name: 'Keep no checks' }));
-    await waitFor(() => expect(screen.queryByTestId('saved-case-name')).not.toBeInTheDocument());
-    expect(updateEvalCase).not.toHaveBeenCalled();
+    await screen.findByTestId('pin-output');
+    expect(screen.queryByTestId('save-case')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save as test case|Update/ })).not.toBeInTheDocument();
   });
 });

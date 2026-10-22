@@ -535,7 +535,6 @@ export function StepWorkbench({
                     nodeId={nodeId}
                     selection={selection}
                     attempt={shown}
-                    runId={runId}
                     ports={output.ports}
                     draftPin={pinnedData?.[nodeId]}
                     onDraftPinChange={onPinChange}

@@ -76,7 +76,12 @@ class FlowFixture(BaseModel):
 
     @model_validator(mode="after")
     def _trigger_for_a_whole_flow(self) -> "FlowFixture":
-        if self.scope.kind == "flow" and self.trigger is None:
+        # flow-test-management R3: a test case tests the whole flow, from its
+        # trigger. A part of the flow is what Test step and Continue from here
+        # are for; they are not test cases.
+        if self.scope.kind != "flow":
+            raise ValueError("a test case tests the whole flow: its scope must be 'flow'")
+        if self.trigger is None:
             raise ValueError("a flow-scoped fixture needs `trigger` (its items may be empty)")
         overlap = sorted(set(self.live) & set(self.mocks))
         if overlap:

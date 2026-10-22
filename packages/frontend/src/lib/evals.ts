@@ -207,23 +207,6 @@ export const seedFlowCaseFromRun = (
     body,
   });
 
-export const seedCaseFromAttempt = (
-  suiteId: string,
-  body: {
-    node_id: string;
-    name?: string;
-    inputs?: Record<string, Array<Record<string, unknown>>>;
-    variables?: Record<string, unknown>;
-    output?: Record<string, Array<Record<string, unknown>>>;
-    sent?: Record<string, unknown> | null;
-    status?: string;
-    assertions?: EvalAssertion[];
-    suggest_checks?: boolean;
-    case_id?: string;
-  },
-) =>
-  api<SeededCase>(`/api/eval-suites/${suiteId}/cases/from-attempt`, { method: 'POST', body });
-
 /** 2.4: run a suite against the flow's draft, optionally on some cases. */
 export const triggerDraftEvalRun = (
   suiteId: string,
@@ -241,13 +224,6 @@ export const triggerDraftEvalRun = (
       ...(definition ? { definition } : {}),
     },
   });
-
-/** 5.2: Save as test case from an attempt, into the flow's own suite. */
-export const saveFlowCaseFromAttempt = (
-  flowId: string,
-  body: Parameters<typeof seedCaseFromAttempt>[1],
-) =>
-  api<SeededCase>(`/api/flows/${flowId}/test-cases/from-attempt`, { method: 'POST', body });
 
 /** 5.2: Save as test case from a run, into the flow's own suite. */
 export const saveFlowCaseFromRun = (

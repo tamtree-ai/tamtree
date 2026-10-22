@@ -31,12 +31,13 @@ import {
   type FlowCase,
   type FlowFixture,
   deleteEvalCase,
-  downloadFlowCaseTemplate,
+  downloadSuiteExport,
   flowSuitesKey,
   getEvalRun,
   getFlowSuites,
   triggerDraftEvalRun,
 } from '../lib/evals';
+import { CaseFileActions, errorLines } from './CaseFileActions';
 import { FlowCaseEditor } from './FlowCaseEditor';
 import { valueText } from './flow-case-form';
 
@@ -147,7 +148,7 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
     onSettled: refresh,
   });
 
-  const template = useMutation({ mutationFn: () => downloadFlowCaseTemplate(flowId) });
+  const exportOne = useMutation({ mutationFn: (caseId: string) => downloadSuiteExport(suite.id, caseId) });
 
   const runOne = useMutation({
     mutationFn: (caseId: string) => triggerDraftEvalRun(suite.id, flowId, [caseId]),
@@ -179,24 +180,20 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
       count={cases.length > 0 ? `· ${cases.length}` : undefined}
       description="Each case runs the whole workflow with an input and a configuration, and checks what it produces."
       actions={
-        /* E3: a YAML file to write cases in by hand, its steps and variables
-           named in comments. */
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<Download className="h-4 w-4" aria-hidden />}
-          onClick={() => template.mutate()}
-          disabled={template.isPending}
-        >
-          Download template
-        </Button>
+        <CaseFileActions suiteId={suite.id} flowId={flowId} hasCases={cases.length > 0} onImported={refresh} />
       }
     >
-      {template.isError && (
-        <p className="px-4 pt-3 text-sm text-danger-ink">
-          {template.error instanceof Error ? template.error.message : 'Couldn’t download the template.'}
-        </p>
+      {exportOne.error && (
+        <div className="px-4 pt-3 text-sm text-danger-ink">
+          <p>{errorLines(exportOne.error).message}</p>
+          {errorLines(exportOne.error).detail.map((line) => (
+            <p key={line} className="font-mono text-xs">
+              {line}
+            </p>
+          ))}
+        </div>
       )}
+
       {suites.isLoading && (
         <div className="flex flex-col gap-2 p-4">
           <Skeleton className="h-14 w-full" />
@@ -313,6 +310,16 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
                       >
                         <ExternalLink size={15} aria-hidden />
                       </Link>
+                    </Tooltip>
+                    <Tooltip content="Export as a YAML file">
+                      <Button
+                        variant="icon"
+                        size="sm"
+                        aria-label={`Export ${label}`}
+                        icon={<Download size={15} aria-hidden />}
+                        disabled={exportOne.isPending}
+                        onClick={() => exportOne.mutate(testCase.id)}
+                      />
                     </Tooltip>
                     <Tooltip content={`Delete ${label}`}>
                       <Button

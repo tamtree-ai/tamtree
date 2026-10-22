@@ -261,11 +261,9 @@ export const DEFAULT_CASE_NAME = 'Default';
 /** The query key every flow-tests surface shares. */
 export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
 
-/** E3: download the flow's test-case template (YAML), named by the server. */
-export async function downloadFlowCaseTemplate(flowId: string): Promise<void> {
-  const response = await fetch(`/api/flows/${flowId}/test-cases/template`, {
-    credentials: 'same-origin',
-  });
+/** Save a file the server names (Content-Disposition), or throw its ApiError. */
+async function downloadFrom(path: string, fallbackName: string): Promise<void> {
+  const response = await fetch(path, { credentials: 'same-origin' });
   if (!response.ok) {
     let body: ApiErrorBody = { code: 'internal', message: response.statusText };
     try {
@@ -277,7 +275,7 @@ export async function downloadFlowCaseTemplate(flowId: string): Promise<void> {
     throw new ApiError(response.status, body);
   }
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'tests.yaml';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
   if (typeof URL?.createObjectURL !== 'function') return;
   const url = URL.createObjectURL(await response.blob());
   try {
@@ -289,3 +287,29 @@ export async function downloadFlowCaseTemplate(flowId: string): Promise<void> {
     URL.revokeObjectURL(url);
   }
 }
+
+/** E3: the flow's test-case template, a commented YAML file to write cases in. */
+export const downloadFlowCaseTemplate = (flowId: string) =>
+  downloadFrom(`/api/flows/${flowId}/test-cases/template`, 'tests.yaml');
+
+/** E4: a suite's cases — or one — as an `EvalSuite` YAML file. */
+export const downloadSuiteExport = (suiteId: string, caseId?: string) =>
+  downloadFrom(
+    `/api/eval-suites/${suiteId}/export${caseId ? `?case_id=${encodeURIComponent(caseId)}` : ''}`,
+    'tests.yaml',
+  );
+
+export interface SuiteImportResult {
+  created: string[];
+  updated: string[];
+  warnings: string[];
+  dry_run: boolean;
+}
+
+/** E5: import a YAML file into a suite, matching cases by name. `dryRun`
+ *  checks it and says what would change, writing nothing. */
+export const importSuiteCases = (suiteId: string, content: string, dryRun: boolean) =>
+  api<SuiteImportResult>(`/api/eval-suites/${suiteId}/import`, {
+    method: 'POST',
+    body: { content, dry_run: dryRun },
+  });

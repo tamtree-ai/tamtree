@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { SeededCase } from '../lib/evals';
+
 const saveFlowCaseFromRun = vi.fn();
 const updateEvalCase = vi.fn();
 
@@ -12,7 +14,7 @@ vi.mock('../lib/evals', async (importActual) => ({
   updateEvalCase: (...args: unknown[]) => updateEvalCase(...args),
 }));
 
-const { SaveRunAsCase } = await import('./SaveRunAsCase');
+const { SaveRunAsCase, stubNote } = await import('./SaveRunAsCase');
 
 const SAVED = {
   id: 'c9',
@@ -85,5 +87,24 @@ describe('SaveRunAsCase (R5)', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Keep no checks' }));
     expect(updateEvalCase).not.toHaveBeenCalled();
+  });
+});
+
+describe('stubNote (flow-test-management E2)', () => {
+  const seeded = (extra: Record<string, unknown>) => ({ ...SAVED, ...extra }) as unknown as SeededCase;
+
+  it('says nothing when the checks read the step that produced the output', () => {
+    expect(stubNote(seeded({ output_step: 'post', checked_step: 'post' }))).toBeNull();
+    expect(stubNote(seeded({}))).toBeNull();
+  });
+
+  it('names the stub and the step the checks read instead', () => {
+    expect(stubNote(seeded({ output_step: 'post', checked_step: 'greet' }))).toMatch(
+      /^post is stubbed in this case.*These checks read greet/,
+    );
+  });
+
+  it('says nothing is under test when every step before it is stubbed', () => {
+    expect(stubNote(seeded({ output_step: 'post', checked_step: null }))).toMatch(/nothing is under test/);
   });
 });

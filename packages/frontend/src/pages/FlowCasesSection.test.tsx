@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import { EvalSuiteDetailPage } from './EvalSuiteDetailPage';
-import { configLine, payloadLine } from './FlowCasesSection';
+import { basisLine, configLine, payloadLine, staleLine } from './FlowCasesSection';
 
 const SUITE = {
   id: 's1',
@@ -328,5 +328,19 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     await waitFor(() => expect(callsTo(fetchMock, 'POST', '/api/eval-suites/s1/run')).toHaveLength(1));
     const [, init] = callsTo(fetchMock, 'POST', '/api/eval-suites/s1/run')[0];
     expect(JSON.parse(String(init?.body))).toEqual({ flow_id: 'flow-1', draft: true });
+  });
+});
+
+describe('a case read against the draft (flow-test-management E2)', () => {
+  it('names the steps and variables a stale case refers to', () => {
+    const testCase = { ...CASES[1], stale: ['old_step'], stale_variables: ['tier'] };
+    expect(staleLine(testCase as never)).toBe('The workflow no longer has: old_step, $vars.tier');
+    expect(staleLine({ ...CASES[0], stale: [] } as never)).toBeNull();
+  });
+
+  it('says which version the case was written against', () => {
+    const basis = (flow_version: number | null) => ({ ...CASES[0].fixture, basis: { flow_version, definition_hash: 'x' } });
+    expect(basisLine(basis(7) as never)).toMatch(/^Written against version 7;/);
+    expect(basisLine(basis(null) as never)).toMatch(/^Written against an earlier draft;/);
   });
 });

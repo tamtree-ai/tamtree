@@ -40,6 +40,7 @@ from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.case_files import CaseFileError, export_suite, parse_suite_file, suite_slug
 from tamtree_server.case_seeding import (
     MockChoice,
     SeedError,
@@ -1027,6 +1028,134 @@ def _eval_run_out(row: Any) -> EvalRunOut:
         created_at=row.created_at,
         completed_at=row.completed_at,
     )
+
+
+# -- export / import (flow-test-management E4/E5) ------------------------------
+
+
+@evals_router.get("/{suite_id}/export")
+async def export_suite_cases(
+    suite_id: str, ctx: WorkspaceDep, deps: DepsDep, case_id: str | None = None
+) -> Response:
+    """The suite's cases — or one, with `case_id` — as an `EvalSuite` YAML
+    file (E4). Refused (422) when it looks like it holds a secret."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite = await _fetch_suite(conn, suite_id)
+        flow_name = str((await _require_flow(conn, suite.flow_id)).name) if suite.flow_id else None
+        rows = (
+            await conn.execute(
+                text(
+                    f"SELECT {_CASE_COLUMNS} FROM eval_cases WHERE suite_id = :id"
+                    + (" AND id = :case_id" if case_id else "")
+                    + " ORDER BY created_at"
+                ),
+                {"id": suite_id, **({"case_id": case_id} if case_id else {})},
+            )
+        ).all()
+    if case_id and not rows:
+        raise ApiError(404, "not_found", f"eval case {case_id} not found")
+    cases = [_case_out(row).model_dump() for row in rows]
+    try:
+        body = export_suite(
+            suite_name=suite.name,
+            suite_kind=suite.kind,
+            description=suite.description,
+            flow_name=flow_name,
+            cases=cases,
+        )
+    except CaseFileError as error:
+        raise ApiError(422, error.code, str(error), detail=error.detail) from error
+    filename = suite_slug(flow_name or suite.name) + (
+        f"-{suite_slug(cases[0]['name'] or 'case')}" if case_id else "-tests"
+    )
+    return Response(
+        content=body,
+        media_type="application/yaml",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.yaml"'},
+    )
+
+
+class SuiteImport(BaseModel):
+    #: The YAML file's text.
+    content: str
+    #: Check the file and say what would change, writing nothing.
+    dry_run: bool = False
+
+
+class SuiteImportOut(BaseModel):
+    created: list[str] = Field(default_factory=list)
+    updated: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    dry_run: bool = False
+
+
+@evals_router.post("/{suite_id}/import")
+async def import_suite_cases(
+    suite_id: str, body: SuiteImport, ctx: WorkspaceDep, deps: DepsDep
+) -> SuiteImportOut:
+    """Import an `EvalSuite` YAML file into this suite (E5): a case with the
+    name of an existing one replaces its input, fixture, checks and weight;
+    any other is added (`source = 'manual'`). Cases the file doesn't name
+    stay. The whole file is checked first — any problem and nothing is
+    written (422, every problem in `detail`)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        suite = await _require_suite(conn, suite_id)
+        flow_slug = (
+            suite_slug(str((await _require_flow(conn, str(suite.flow_id))).name))
+            if suite.flow_id
+            else None
+        )
+        draft = await _flow_draft(conn, suite.flow_id)
+        try:
+            parsed = parse_suite_file(
+                body.content,
+                suite_kind=str(suite.kind),
+                flow_slug=flow_slug,
+                draft_hash=draft.definition_hash if draft is not None else None,
+            )
+        except CaseFileError as error:
+            raise ApiError(422, error.code, str(error), detail=error.detail) from error
+        existing: dict[str, str] = {}
+        for row in (
+            await conn.execute(
+                text("SELECT id, name FROM eval_cases WHERE suite_id = :id ORDER BY created_at"),
+                {"id": suite_id},
+            )
+        ).all():
+            existing.setdefault(str(row.name), str(row.id))  # the oldest of a repeated name
+        out = SuiteImportOut(warnings=parsed.warnings, dry_run=body.dry_run)
+        for case in parsed.cases:
+            (out.updated if case.name in existing else out.created).append(case.name)
+        if body.dry_run:
+            return out
+        for case in parsed.cases:
+            params = {
+                "name": case.name,
+                "input": json.dumps(case.input),
+                "assertions": _normalize_assertions(case.assertions),
+                "weight": case.weight,
+                "fixture": case.fixture.model_dump_json() if case.fixture is not None else None,
+            }
+            if case.name in existing:
+                await conn.execute(
+                    text(
+                        "UPDATE eval_cases SET input = CAST(:input AS jsonb),"
+                        " assertions = CAST(:assertions AS jsonb), weight = :weight,"
+                        " fixture = CAST(:fixture AS jsonb), updated_at = now() WHERE id = :id"
+                    ),
+                    {**params, "id": existing[case.name]},
+                )
+            else:
+                await conn.execute(
+                    text(
+                        "INSERT INTO eval_cases (id, workspace_id, suite_id, name, input,"
+                        " assertions, weight, source, fixture)"
+                        " VALUES (:id, :ws, :suite_id, :name, CAST(:input AS jsonb),"
+                        " CAST(:assertions AS jsonb), :weight, 'manual', CAST(:fixture AS jsonb))"
+                    ),
+                    {**params, "id": str(uuid7()), "ws": ctx.workspace_id, "suite_id": suite_id},
+                )
+    return out
 
 
 @evals_router.post("/{suite_id}/run", status_code=202)

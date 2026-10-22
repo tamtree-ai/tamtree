@@ -133,6 +133,7 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
         "eval_suite_case.seed_from_run",
         "eval_suite_case",
     ),
+    ("POST", "/api/eval-suites/{suite_id}/import"): ("eval_suite_case.import", "eval_suite"),
     ("POST", "/api/flows/{flow_id}/test-cases"): ("eval_suite_case.create", "eval_suite_case"),
     ("POST", "/api/flows/{flow_id}/test-cases/default-from-pins"): (
         "eval_suite_case.migrate_pins",

@@ -60,16 +60,16 @@ describe('SaveRunAsCase (R5)', () => {
       }),
     );
     const checks = await screen.findByTestId('suggested-checks');
+    expect(screen.getByRole('link', { name: 'Open the workflow’s tests' })).toHaveAttribute(
+      'href',
+      '/evals/s1',
+    );
     fireEvent.click(within(checks).getAllByRole('checkbox')[1]);
     fireEvent.click(screen.getByRole('button', { name: 'Keep checked' }));
     await waitFor(() =>
       expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c9', {
         assertions: [{ type: 'equals', path: 'queue', value: 'fix-contact-details' }],
       }),
-    );
-    expect(screen.getByRole('link', { name: 'Open the workflow’s tests' })).toHaveAttribute(
-      'href',
-      '/evals/s1',
     );
   });
 

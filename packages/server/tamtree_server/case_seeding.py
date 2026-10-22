@@ -1,40 +1,48 @@
-"""Step Workbench 2.6: build a workflow test case from a run or an attempt.
+"""Step Workbench 2.6: build a workflow test case from a run.
 
-`from-run` with a `scope` (and the new `from-attempt`) produce a `FlowFixture`
-rather than a conversation `input`:
+`from-run` with a `scope` produces a `FlowFixture` rather than a conversation
+`input`. Since flow-test-management R3 the scope is always the whole flow
+(a case saved from a bench attempt is gone):
 
 - **trigger** items come from the run's input (a whole-flow case);
 - **mocks** come from each named step's recorded output, on the port it
   actually emitted on. Steps before the scope always become mocks (they are
   the case's data); inside the scope, side-effecting steps are mocked by
   default (`mock: "side_effecting"`), or a named list, or none;
-- **variables** come from the snapshot of the last step before the scope.
+- **variables** come from the snapshot of the last step before the scope;
+- **basis** is the run's flow version and `definition_hash` (E1), what the
+  case reads "changed since" against.
 
 Step inputs are not stored (`run_steps` keeps outputs), so a step's input is
 rebuilt from its upstream outputs: that is exactly what the mocks are.
-`suggest_checks` proposes checks the editor confirms before saving; for a
-dry-run source, the content check targets the step's Sent record.
+`suggest_flow_checks` proposes checks on the flow's final output, which the
+editor confirms before saving — or, when the step that produced it is stubbed
+in the case, on the nearest step before it that really runs (`checked_step`,
+E2): a check on a stub only compares the stub with itself.
 """
 
-from collections.abc import Mapping, Sequence
+import hashlib
+import json
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import draft_definition_key, partial_run_nodes, step_output_key
 from tamtree_engine import trigger_input_key as _trigger_input_key
-from tamtree_evals import FixtureMock, FixtureScope, FixtureTrigger, FlowFixture
+from tamtree_evals import FixtureBasis, FixtureMock, FixtureScope, FixtureTrigger, FlowFixture
 from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
 __all__ = [
     "MockChoice",
     "SeedError",
+    "checked_step",
+    "definition_hash",
     "emitted_port",
-    "fixture_from_attempt",
     "fixture_from_run",
     "merge_assertions",
-    "suggest_checks",
+    "suggest_flow_checks",
 ]
 
 MockChoice = Literal["side_effecting", "none"] | list[str]
@@ -60,6 +68,55 @@ def emitted_port(doc: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         if isinstance(items, list) and items:
             return str(port), items
     return "main", []
+
+
+def definition_hash(definition: FlowDefinition) -> str:
+    """A flow definition's fingerprint, for "changed since" (E1). Only what
+    changes what the flow does: a step's canvas position, its note and the
+    editor's pinned data move nothing a test case would notice."""
+    doc = definition.model_dump(mode="json", exclude={"pinned_data"})
+    for node in doc.get("nodes", []):
+        node.pop("position", None)
+        node.pop("note", None)
+    canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def checked_step(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    output_step: str,
+    stubbed: Collection[str],
+) -> str | None:
+    """Where a check on the flow's output should read (E2). `output_step`
+    when it really runs in the case; else the nearest step upstream of it
+    that does — breadth-first, so "nearest" is fewest connections away — or
+    `None` when every step before it is stubbed or a trigger, and the case
+    has nothing under test."""
+    if output_step not in stubbed:
+        return output_step
+    nodes = {node.id: node for node in definition.nodes}
+    upstream: dict[str, list[str]] = {}
+    for connection in definition.connections:
+        upstream.setdefault(connection.to_node, []).append(connection.from_node)
+    seen = {output_step}
+    frontier = [output_step]
+    while frontier:
+        following: list[str] = []
+        for node_id in frontier:
+            for parent in upstream.get(node_id, []):
+                if parent in seen:
+                    continue
+                seen.add(parent)
+                node = nodes.get(parent)
+                manifest = manifests.get(node.type) if node is not None else None
+                if manifest is not None and manifest.kind == "trigger":
+                    continue
+                if parent not in stubbed:
+                    return parent
+                following.append(parent)
+        frontier = following
+    return None
 
 
 async def load_run_definition(
@@ -169,79 +226,44 @@ async def fixture_from_run(
         from tamtree_server.run_plan import _variables_before
 
         variables = await _variables_before(conn, run_id, definition, set(mocks))
-    return FlowFixture(scope=scope, trigger=trigger, mocks=mocks, variables=variables)
+    run = (
+        await conn.execute(text("SELECT flow_version FROM runs WHERE id = :id"), {"id": run_id})
+    ).first()
+    version = int(run.flow_version) if run is not None else 0
+    basis = FixtureBasis(flow_version=version or None, definition_hash=definition_hash(definition))
+    return FlowFixture(scope=scope, trigger=trigger, mocks=mocks, variables=variables, basis=basis)
 
 
-def fixture_from_attempt(
-    definition: FlowDefinition,
-    *,
-    node_id: str,
-    inputs: Mapping[str, Sequence[dict[str, Any]]] | None,
-    mocks: Mapping[str, FixtureMock] | None,
-    variables: Mapping[str, Any] | None = None,
-) -> FlowFixture:
-    """A `step` case from an ephemeral attempt (D11). The attempt's input
-    becomes pinned outputs of the steps it came from: the client may name
-    them (`mocks`); otherwise each input port's items go to the step feeding
-    that port."""
-    if all(node.id != node_id for node in definition.nodes):
-        raise SeedError(422, "validation_error", f"step {node_id!r} is not in this workflow")
-    built: dict[str, FixtureMock] = dict(mocks or {})
-    if not built and inputs:
-        for port, items in inputs.items():
-            edge = next(
-                (c for c in definition.connections if c.to_node == node_id and c.to_port == port),
-                None,
-            )
-            if edge is None:
-                raise SeedError(
-                    422, "validation_error", f"nothing feeds input {port!r} of {node_id!r}"
-                )
-            built[edge.from_node] = FixtureMock(port=edge.from_port, items=list(items))
-    return FlowFixture(
-        scope=FixtureScope(kind="step", node=node_id),
-        mocks=built,
-        variables=dict(variables or {}),
-    )
+#: The most fields of the final output a suggestion checks one by one.
+FLOW_CHECK_FIELDS = 8
 
 
-def suggest_checks(
-    node_id: str,
-    ports: Mapping[str, Sequence[dict[str, Any]]],
-    *,
-    status: str = "succeeded",
-    sent: Mapping[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    """Unsaved checks for the editor to confirm: the step's status, the
-    branch it took, how many items, and its first item — or, after a dry run
-    whose output only says `status: "dry_run"`, what it would have sent."""
-    checks: list[dict[str, Any]] = [{"type": "step_status", "step": node_id, "status": status}]
-    if status != "succeeded":
-        return checks
-    port, items = emitted_port(dict(ports))
-    if port != "main":
-        checks.append({"type": "branch_taken", "step": node_id, "port": port})
-    checks.append({"type": "item_count", "step": node_id, "port": port, "eq": len(items)})
-    if sent is not None and sent.get("dry_run"):
-        record = {k: v for k, v in sent.items() if k not in ("dry_run", "headers")}
-        checks.append({"type": "equals", "step": node_id, "source": "sent", **_equals(record)})
-    elif items:
-        first = items[0].get("json", items[0]) if isinstance(items[0], dict) else items[0]
-        checks.append({"type": "equals", "step": node_id, "port": port, "value": first})
-    return checks
-
-
-def _equals(record: Mapping[str, Any]) -> dict[str, Any]:
-    body = record.get("body")
-    if body is not None:
-        return {"path": "body", "value": body}
-    return {"value": dict(record)}
+def suggest_flow_checks(output: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Unsaved checks on the flow's final output (flow-test-management R3):
+    the first output item's `json`, checked field by field, so a harmless
+    change to one field fails one check, not the whole case. Anything that
+    isn't an object gets no suggestion: an `equals` with no path compares the
+    output *text*, which is not the value the run produced."""
+    main = output.get("main") if isinstance(output, Mapping) else None
+    if not isinstance(main, list) or not main or not isinstance(main[0], Mapping):
+        return []
+    value = main[0].get("json")
+    if not isinstance(value, Mapping):
+        return []
+    return [
+        {"type": "equals", "path": key, "value": field}
+        # A key with a dot in it can't be reached by a dot-path.
+        for key, field in [(k, v) for k, v in value.items() if "." not in str(k)][
+            :FLOW_CHECK_FIELDS
+        ]
+    ]
 
 
 def merge_assertions(
-    existing: Sequence[dict[str, Any]], node_id: str, new: Sequence[dict[str, Any]]
+    existing: Sequence[dict[str, Any]], node_id: str | None, new: Sequence[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Update "<case>" (Q5): the case's expectations for the scoped step are
-    replaced; every other check stays."""
+    replaced; every other check stays. With no step, the checks replaced are
+    the ones on the flow's final output."""
     kept = [a for a in existing if a.get("step") != node_id]
     return [*kept, *new]

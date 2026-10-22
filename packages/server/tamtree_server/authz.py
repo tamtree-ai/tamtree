@@ -178,7 +178,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # edit its test cases (O2).
     ("GET", "/api/flows/{flow_id}/eval-suites"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/test-cases"): _EDITOR,
-    ("POST", "/api/flows/{flow_id}/test-cases/from-attempt"): _EDITOR,
     # 6.2: draft pins become the flow's Default case (D12).
     ("POST", "/api/flows/{flow_id}/test-cases/default-from-pins"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/test-cases/from-run/{run_id}"): _EDITOR,
@@ -193,8 +192,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/eval-suites/{suite_id}/cases"): _VIEWER,
     ("POST", "/api/eval-suites/{suite_id}/cases"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/cases/from-run/{run_id}"): _EDITOR,
-    # Step Workbench 2.6: Save as test case from a bench attempt.
-    ("POST", "/api/eval-suites/{suite_id}/cases/from-attempt"): _EDITOR,
+    # flow-test-management E3-E5: cases as a YAML file, out and back in.
+    ("GET", "/api/flows/{flow_id}/test-cases/template"): _VIEWER,
+    ("GET", "/api/eval-suites/{suite_id}/export"): _VIEWER,
+    ("POST", "/api/eval-suites/{suite_id}/import"): _EDITOR,
     ("DELETE", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("PATCH", "/api/eval-suites/{suite_id}/cases/{case_id}"): _EDITOR,
     ("POST", "/api/eval-suites/{suite_id}/run"): _EDITOR,

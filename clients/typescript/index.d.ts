@@ -3240,6 +3240,8 @@ export interface components {
         EvalCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -3258,6 +3260,8 @@ export interface components {
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suite Id */
             suite_id: string;
             /** Weight */
@@ -3613,6 +3617,8 @@ export interface components {
         FlowCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -3632,6 +3638,8 @@ export interface components {
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suite Id */
             suite_id: string;
             /** Weight */
@@ -7335,59 +7343,6 @@ export interface components {
             /** Tools Expected */
             tools_expected: string[];
         };
-        /**
-         * SeedFromAttempt
-         * @description 2.6 (D11): a case from an ephemeral bench attempt, which has no run.
-         */
-        SeedFromAttempt: {
-            /** Assertions */
-            assertions?: unknown[] | null;
-            /** Case Id */
-            case_id?: string | null;
-            /** Inputs */
-            inputs?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                }[];
-            } | null;
-            /** Mocks */
-            mocks?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                };
-            } | null;
-            /**
-             * Name
-             * @default
-             */
-            name: string;
-            /** Node Id */
-            node_id: string;
-            /** Output */
-            output?: {
-                [key: string]: {
-                    [key: string]: unknown;
-                }[];
-            };
-            /** Sent */
-            sent?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Status
-             * @default succeeded
-             */
-            status: string;
-            /**
-             * Suggest Checks
-             * @default false
-             */
-            suggest_checks: boolean;
-            /** Variables */
-            variables?: {
-                [key: string]: unknown;
-            };
-        };
         /** SeedFromRun */
         SeedFromRun: {
             /** Assertions */
@@ -7433,6 +7388,10 @@ export interface components {
         SeededEvalCaseOut: {
             /** Assertions */
             assertions: unknown[];
+            /** Basis Changed */
+            basis_changed?: boolean | null;
+            /** Checked Step */
+            checked_step?: string | null;
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -7445,12 +7404,16 @@ export interface components {
             };
             /** Name */
             name: string;
+            /** Output Step */
+            output_step?: string | null;
             /** Source */
             source: string;
             /** Source Run Id */
             source_run_id: string | null;
             /** Stale */
             stale?: string[];
+            /** Stale Variables */
+            stale_variables?: string[];
             /** Suggested Checks */
             suggested_checks?: {
                 [key: string]: unknown;
@@ -8373,6 +8336,30 @@ export interface components {
              * @default 0
              */
             unpriced_steps: number;
+        };
+        /** SuiteImport */
+        SuiteImport: {
+            /** Content */
+            content: string;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /** SuiteImportOut */
+        SuiteImportOut: {
+            /** Created */
+            created?: string[];
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Updated */
+            updated?: string[];
+            /** Warnings */
+            warnings?: string[];
         };
         /** SwitchWorkspaceBody */
         SwitchWorkspaceBody: {

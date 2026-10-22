@@ -1,18 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepTestResult } from '../../lib/flows';
 
 const getFlowSuites = vi.fn();
 const updateEvalCase = vi.fn();
-const saveFlowCaseFromAttempt = vi.fn();
 
 vi.mock('../../lib/evals', async (importActual) => ({
   ...(await importActual<typeof import('../../lib/evals')>()),
   getFlowSuites: (...args: unknown[]) => getFlowSuites(...args),
   updateEvalCase: (...args: unknown[]) => updateEvalCase(...args),
-  saveFlowCaseFromAttempt: (...args: unknown[]) => saveFlowCaseFromAttempt(...args),
 }));
 
 const { CaseControls } = await import('./CaseControls');
@@ -71,7 +69,6 @@ describe('CaseControls (5.1/5.2)', () => {
   beforeEach(() => {
     getFlowSuites.mockReset();
     updateEvalCase.mockReset();
-    saveFlowCaseFromAttempt.mockReset();
     getFlowSuites.mockResolvedValue({
       own: { suite: { id: 's1' }, cases: [CASE], run_only: false, threshold: null },
       gates: [],
@@ -98,30 +95,10 @@ describe('CaseControls (5.1/5.2)', () => {
     await waitFor(() => expect(onDraftPinChange).toHaveBeenCalledWith(RESULT.ports.main));
   });
 
-  it('updates the selected case and keeps only the confirmed checks', async () => {
-    saveFlowCaseFromAttempt.mockResolvedValue({
-      ...CASE,
-      suggested_checks: [
-        { type: 'step_status', step: 'draft', status: 'succeeded' },
-        { type: 'equals', step: 'draft', value: { text: 'Dear Ada' } },
-      ],
-    });
+  it('offers no Save as test case: a test case tests the whole flow (R3)', async () => {
     renderControls();
-    fireEvent.click(await screen.findByRole('button', { name: 'Update "no email"' }));
-    const list = await screen.findByTestId('suggested-checks');
-    expect(saveFlowCaseFromAttempt).toHaveBeenCalledWith(
-      'f1',
-      expect.objectContaining({ node_id: 'draft', case_id: 'c1', suggest_checks: true }),
-    );
-    fireEvent.click(within(list).getAllByRole('checkbox')[1]);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep checked' }));
-    await waitFor(() =>
-      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c1', {
-        assertions: [
-          { type: 'step_status', step: 'other', status: 'succeeded' },
-          { type: 'step_status', step: 'draft', status: 'succeeded' },
-        ],
-      }),
-    );
+    await screen.findByTestId('pin-output');
+    expect(screen.queryByTestId('save-case')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Save as test case|Update/ })).not.toBeInTheDocument();
   });
 });

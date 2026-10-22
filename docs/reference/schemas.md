@@ -5,11 +5,13 @@
 
 The JSON Schemas for every resource kind, committed in `schemas/`. They are generated from the same models the server validates against, so an editor that uses these files accepts exactly what a push will accept. The files are the contract; the tables below summarise them.
 
-**9 resource kinds.** Each schema describes the whole `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind — the contract for authored YAML, whether it arrives by [config as code](../developer-guide/connect/config-as-code.md), in a template package, or from the editor.
+**11 resource kinds.** Each schema describes the whole `apiVersion` / `kind` / `metadata` / `spec` envelope for one kind — the contract for authored YAML, whether it arrives by [config as code](../developer-guide/connect/config-as-code.md), in a template package, or from the editor.
 
 | Kind | Schema | `spec` |
 |---|---|---|
 | `Agent` | [`schemas/Agent.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Agent.schema.json) | described |
+| `Asset` | [`schemas/Asset.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Asset.schema.json) | described |
+| `EvalSuite` | [`schemas/EvalSuite.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/EvalSuite.schema.json) | described |
 | `Flow` | [`schemas/Flow.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Flow.schema.json) | described |
 | `KnowledgeBase` | [`schemas/KnowledgeBase.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeBase.schema.json) | described |
 | `KnowledgeSource` | [`schemas/KnowledgeSource.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeSource.schema.json) | described |
@@ -36,6 +38,31 @@ Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1
 | `persona` | no |
 | `policies` | no |
 | `skills` | no |
+
+### `Asset`
+
+Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
+
+| `spec` field | Required |
+|---|---|
+| `asset_kind` | yes |
+| `file` | yes |
+| `mime_type` | yes |
+| `sha256` | yes |
+| `size_bytes` | yes |
+
+### `EvalSuite`
+
+Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
+
+| `spec` field | Required |
+|---|---|
+| `cases` | no |
+| `description` | no |
+| `flow` | no |
+| `gates` | no |
+| `judge_model_slot` | no |
+| `suite_kind` | no |
 
 ### `Flow`
 

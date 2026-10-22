@@ -2042,6 +2042,7 @@ async def _plan_test_run(
                 source_run_id=body.source_run_id if body is not None else None,
                 mocks=_fixture_mocks(fixture, start_node_id) if fixture is not None else None,
                 variables=fixture.variables if fixture is not None else None,
+                overrides=fixture.overrides if fixture is not None else None,
                 live=[
                     *(body.live if body is not None else ()),
                     *(fixture.live if fixture is not None else ()),
@@ -2341,6 +2342,7 @@ async def test_step(
                 source_run_id=body.source.run_id if body.source is not None else None,
                 mocks=_fixture_mocks(case_fixture, node_id) if case_fixture is not None else None,
                 variables=case_fixture.variables if case_fixture is not None else None,
+                overrides=case_fixture.overrides if case_fixture is not None else None,
                 live=live,
                 dry_run=True,
             )

@@ -14,10 +14,15 @@
  * number of rules, each a kind and a clause, added and removed while you write
  * it — a rule builder, not three fields. It is a create surface for a *child*
  * of this record, too, which is the case the inline-form rule was never about.
+ *
+ * **A flow's own suite** (`flow_id` set, saved from the step workbench) is
+ * titled after its workflow, links back to it, lists its cases as payloads,
+ * pins and checks (`FlowCasesSection`), and runs against that workflow's draft
+ * (flow-test-management T3).
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ListChecks, MoreHorizontal, Play, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Check, ExternalLink, ListChecks, MoreHorizontal, Play, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -36,6 +41,7 @@ import {
   deleteEvalSuite,
   getEvalRun,
   listEvalCases,
+  triggerDraftEvalRun,
   listEvalRuns,
   listEvalSuites,
   triggerEvalRun,
@@ -48,6 +54,7 @@ import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '.
 import { formatTimestamp } from '../lib/format';
 import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
+import { FlowCasesSection } from './FlowCasesSection';
 import { NewCaseDialog } from './NewCaseDialog';
 
 const RUN_POLL_MS = 1500;
@@ -60,10 +67,18 @@ export function EvalSuiteDetailPage() {
 
   const suites = useQuery({ queryKey: ['eval-suites'], queryFn: listEvalSuites });
   const suite = suites.data?.items.find((entry) => entry.id === id) ?? null;
+  const flowId = suite?.flow_id ?? null;
+  const flows = useQuery({
+    queryKey: ['flows'],
+    queryFn: () => listFlows(),
+    enabled: flowId !== null,
+  });
+  const flow = flowId ? (flows.data?.items.find((entry) => entry.id === flowId) ?? null) : null;
+  const title = flow ? `Tests for ${flow.name}` : (suite?.name ?? '');
 
   // The shell owns the breadcrumb; the icon is the same lucide glyph as the
   // sidebar's Evaluations entry, so a suite reads as having come from there.
-  usePageHeader({ title: suite?.name || 'Suite', icon: ListChecks, back: '/evals' });
+  usePageHeader({ title: title || 'Suite', icon: ListChecks, back: '/evals' });
 
   const runs = useQuery({
     queryKey: ['eval-runs', id],
@@ -144,9 +159,13 @@ export function EvalSuiteDetailPage() {
             <MetaBar
               items={[
                 <Badge key="checks" tone={suiteTone(suite) === 'warn' ? 'warn' : 'neutral'}>
-                  {suite.case_count === 0
-                    ? 'No checks'
-                    : `${suite.case_count} check${suite.case_count === 1 ? '' : 's'}`}
+                  {flowId
+                    ? suite.case_count === 0
+                      ? 'No test cases'
+                      : `${suite.case_count} test case${suite.case_count === 1 ? '' : 's'}`
+                    : suite.case_count === 0
+                      ? 'No checks'
+                      : `${suite.case_count} check${suite.case_count === 1 ? '' : 's'}`}
                 </Badge>,
                 suite.judge_profile_name
                   ? `Graded by ${suite.judge_profile_name}`
@@ -156,17 +175,32 @@ export function EvalSuiteDetailPage() {
           }
           title={
             <span className="flex items-center gap-3">
-              <IdentityTile id={suite.id} label={suite.name} />
-              {suite.name}
+              <IdentityTile id={suite.id} label={title} />
+              {title}
             </span>
           }
-          lede={suite.description || 'Test conversations this suite runs against a workflow.'}
+          lede={
+            suite.description ||
+            (flowId
+              ? 'The test cases saved from this workflow’s editor. Run them all against its draft, or open one in the editor.'
+              : 'Test conversations this suite runs against a workflow.')
+          }
           docs="user-guide/runs/evals"
           actions={
             /* Cluster order: secondaries, the overflow, then the primary last.
                Delete lives in the overflow behind a confirm — it used to be a
                bare danger button in a settings row above the checks it
                destroys. */
+            <div className="flex items-center gap-2">
+            {flowId && (
+              <Link
+                to={`/flows/${flowId}/edit`}
+                className="inline-flex items-center gap-1.5 rounded-btn px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-hover"
+              >
+                <ExternalLink size={15} aria-hidden />
+                Open workflow
+              </Link>
+            )}
             <Menu>
               <Tooltip content={`More actions for ${suite.name}`}>
                 <MenuTrigger asChild>
@@ -189,13 +223,23 @@ export function EvalSuiteDetailPage() {
                 </MenuItem>
               </MenuContent>
             </Menu>
+            </div>
           }
         />
 
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
-            <CasesSection suite={suite} />
-            <RunsSection suite={suite} runs={runs.data?.items ?? []} loading={runs.isLoading} />
+            {flowId ? (
+              <FlowCasesSection suite={suite} flowId={flowId} />
+            ) : (
+              <CasesSection suite={suite} />
+            )}
+            <RunsSection
+              suite={suite}
+              flowId={flowId}
+              runs={runs.data?.items ?? []}
+              loading={runs.isLoading}
+            />
             <GatesSection suite={suite} />
             <GradingSection suite={suite} />
           </div>
@@ -212,8 +256,9 @@ export function EvalSuiteDetailPage() {
                 /* Never zeroes: a suite that has not run has no score, and
                    "0%" would read as a measurement of a perfectly bad answer. */
                 <RailEmpty>
-                  This suite hasn’t run yet. Pick a published workflow below — tests run in
-                  pretend mode, so nothing real happens.
+                  {flowId
+                    ? 'These tests haven’t run yet. Run all tests below — they run in pretend mode, so nothing real happens.'
+                    : 'This suite hasn’t run yet. Pick a published workflow below — tests run in pretend mode, so nothing real happens.'}
                 </RailEmpty>
               )}
             </RailWidget>
@@ -353,22 +398,27 @@ function CasesSection({ suite }: { suite: EvalSuite }) {
 
 function RunsSection({
   suite,
+  flowId: ownFlowId,
   runs,
   loading,
 }: {
   suite: EvalSuite;
+  /** A flow's own suite: it runs against that flow's draft, no picker. */
+  flowId: string | null;
   runs: EvalRun[];
   loading: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [flowId, setFlowId] = useState('');
+  const [pickedFlowId, setFlowId] = useState('');
+  const flowId = ownFlowId ?? pickedFlowId;
   const [openedRun, setOpenedRun] = useState<string | null>(null);
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const published = (flows.data?.items ?? []).filter((flow) => flow.published_version > 0);
 
   const trigger = useMutation({
-    mutationFn: () => triggerEvalRun(suite.id, flowId),
+    mutationFn: () =>
+      ownFlowId ? triggerDraftEvalRun(suite.id, ownFlowId) : triggerEvalRun(suite.id, flowId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['eval-runs', suite.id] }),
   });
   const detail = useQuery({
@@ -383,10 +433,15 @@ function RunsSection({
       icon={Play}
       title="Runs"
       count={runs.length > 0 ? `· ${runs.length}` : undefined}
-      description="Every run of this suite against a published workflow. Tests run in pretend mode — no real emails, refunds or messages."
+      description={
+        ownFlowId
+          ? 'Every run of these test cases. Run all tests runs them against the workflow’s draft, in pretend mode — no real emails, refunds or messages.'
+          : 'Every run of this suite against a published workflow. Tests run in pretend mode — no real emails, refunds or messages.'
+      }
       actions={
         <div className="flex items-center gap-2">
-          <Select value={flowId} onValueChange={setFlowId}>
+          {!ownFlowId && (
+          <Select value={pickedFlowId} onValueChange={setFlowId}>
             <SelectTrigger id="run-flow" aria-label="Workflow to test" className="w-52">
               <SelectValue placeholder="Choose a workflow…" />
             </SelectTrigger>
@@ -398,6 +453,7 @@ function RunsSection({
               ))}
             </SelectContent>
           </Select>
+          )}
           <Button
             variant="secondary"
             size="sm"
@@ -405,7 +461,7 @@ function RunsSection({
             disabled={!flowId || suite.case_count === 0 || trigger.isPending}
             onClick={() => trigger.mutate()}
           >
-            Run suite
+            {ownFlowId ? 'Run all tests' : 'Run suite'}
           </Button>
         </div>
       }
@@ -429,8 +485,12 @@ function RunsSection({
           title="Not run yet."
           detail={
             suite.case_count === 0
-              ? 'Write a check first — a suite with none has nothing to test.'
-              : 'Pick a published workflow above and run the suite.'
+              ? ownFlowId
+                ? 'Save a test case first — there is nothing to run yet.'
+                : 'Write a check first — a suite with none has nothing to test.'
+              : ownFlowId
+                ? 'Run all tests above to run every case against the draft.'
+                : 'Pick a published workflow above and run the suite.'
           }
         />
       )}

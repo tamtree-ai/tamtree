@@ -233,9 +233,10 @@ class PgEvalGateway:
         raw_fixture = _as_json(case.fixture, None)
         if isinstance(raw_fixture, dict):
             # Step Workbench 2.2: a workflow case. Its trigger items are the
-            # run's input, and its scope, mocks, variables and live list ride
-            # the run's options doc — always guarded (D8): every side-effecting
-            # step not mocked or live dry-runs, or is refused.
+            # run's input, and its scope, mocks, variables, step overrides (the
+            # case's configuration) and live list ride the run's options doc —
+            # always guarded (D8): every side-effecting step not mocked or live
+            # dry-runs, or is refused.
             fixture = FlowFixture.model_validate(raw_fixture)
             items = fixture.trigger.items if fixture.trigger is not None else []
             await self._store.put_json(input_ref, {"main": items} if items else {})
@@ -247,6 +248,7 @@ class PgEvalGateway:
                     for node, mock in fixture.mocks.items()
                 },
                 variables=fixture.variables,
+                overrides=fixture.overrides,
                 live=fixture.live,
                 dry_run=True,
             )

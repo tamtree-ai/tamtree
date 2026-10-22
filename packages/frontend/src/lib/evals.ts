@@ -5,7 +5,7 @@
  * sampling settings. Field names mirror the server's Pydantic models.
  */
 
-import { api } from './api';
+import { api, ApiError, type ApiErrorBody } from './api';
 
 export interface EvalSuite {
   id: string;
@@ -17,6 +17,8 @@ export interface EvalSuite {
    *  gate auto-attaches once the workspace has a mandatory policy (P7.5).
    *  An empty suite is skipped by the gate, so `case_count` matters too. */
   kind: string;
+  /** Step Workbench 2.1: set on a flow's own `flow_tests` suite. */
+  flow_id?: string | null;
 }
 
 export interface EvalCase {
@@ -32,6 +34,11 @@ export interface EvalCase {
   fixture?: FlowFixture | null;
   /** Step ids the fixture names that the flow no longer has. */
   stale?: string[];
+  /** flow-test-management E2: variables the fixture sets that the draft no longer declares. */
+  stale_variables?: string[];
+  /** Whether the draft changed since the flow the case was written against
+   *  (`fixture.basis`); null when the case has no basis or the draft doesn't validate. */
+  basis_changed?: boolean | null;
 }
 
 /** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */
@@ -41,14 +48,18 @@ export interface FlowFixture {
   trigger?: { node?: string | null; items: Array<Record<string, unknown>> } | null;
   mocks?: Record<string, { port: string; items: Array<Record<string, unknown>> }>;
   variables?: Record<string, unknown>;
+  /** Step settings this case runs with instead of the flow's: `{step: {param: value}}`. */
+  overrides?: Record<string, Record<string, unknown>>;
   live?: string[];
+  /** E1: the flow the case was written against (null `flow_version`: a draft). */
+  basis?: { flow_version: number | null; definition_hash: string } | null;
 }
 
 /** The WS4 catalog is wider (12 types); the UI builder writes these three
  *  and renders any other type read-only by its `type` tag. */
 export interface EvalAssertion {
   type: string;
-  value?: string;
+  value?: unknown;
   rubric?: string;
   threshold?: number;
   [key: string]: unknown;
@@ -184,13 +195,19 @@ export const updateEvalCase = (
 
 export interface SeededCase extends EvalCase {
   suggested_checks: EvalAssertion[];
+  /** E2: the step that produced the run's final output, and the step the
+   *  suggested checks read. They differ when the first is stubbed in the case;
+   *  `checked_step` is null when every step before it is stubbed. */
+  output_step?: string | null;
+  checked_step?: string | null;
 }
 
 export const seedFlowCaseFromRun = (
   suiteId: string,
   runId: string,
   body: {
-    scope: FlowFixture['scope'];
+    /** Always the whole flow; the flow-tests route defaults it. */
+    scope?: FlowFixture['scope'];
     mock?: 'side_effecting' | 'none' | string[];
     suggest_checks?: boolean;
     case_id?: string;
@@ -202,23 +219,6 @@ export const seedFlowCaseFromRun = (
     method: 'POST',
     body,
   });
-
-export const seedCaseFromAttempt = (
-  suiteId: string,
-  body: {
-    node_id: string;
-    name?: string;
-    inputs?: Record<string, Array<Record<string, unknown>>>;
-    variables?: Record<string, unknown>;
-    output?: Record<string, Array<Record<string, unknown>>>;
-    sent?: Record<string, unknown> | null;
-    status?: string;
-    assertions?: EvalAssertion[];
-    suggest_checks?: boolean;
-    case_id?: string;
-  },
-) =>
-  api<SeededCase>(`/api/eval-suites/${suiteId}/cases/from-attempt`, { method: 'POST', body });
 
 /** 2.4: run a suite against the flow's draft, optionally on some cases. */
 export const triggerDraftEvalRun = (
@@ -237,13 +237,6 @@ export const triggerDraftEvalRun = (
       ...(definition ? { definition } : {}),
     },
   });
-
-/** 5.2: Save as test case from an attempt, into the flow's own suite. */
-export const saveFlowCaseFromAttempt = (
-  flowId: string,
-  body: Parameters<typeof seedCaseFromAttempt>[1],
-) =>
-  api<SeededCase>(`/api/flows/${flowId}/test-cases/from-attempt`, { method: 'POST', body });
 
 /** 5.2: Save as test case from a run, into the flow's own suite. */
 export const saveFlowCaseFromRun = (
@@ -267,3 +260,56 @@ export const DEFAULT_CASE_NAME = 'Default';
 
 /** The query key every flow-tests surface shares. */
 export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
+
+/** Save a file the server names (Content-Disposition), or throw its ApiError. */
+async function downloadFrom(path: string, fallbackName: string): Promise<void> {
+  const response = await fetch(path, { credentials: 'same-origin' });
+  if (!response.ok) {
+    let body: ApiErrorBody = { code: 'internal', message: response.statusText };
+    try {
+      const parsed = (await response.json()) as { error?: ApiErrorBody };
+      if (parsed.error?.code) body = parsed.error;
+    } catch {
+      // non-JSON error body: keep the status-text fallback
+    }
+    throw new ApiError(response.status, body);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  if (typeof URL?.createObjectURL !== 'function') return;
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** E3: the flow's test-case template, a commented YAML file to write cases in. */
+export const downloadFlowCaseTemplate = (flowId: string) =>
+  downloadFrom(`/api/flows/${flowId}/test-cases/template`, 'tests.yaml');
+
+/** E4: a suite's cases — or one — as an `EvalSuite` YAML file. */
+export const downloadSuiteExport = (suiteId: string, caseId?: string) =>
+  downloadFrom(
+    `/api/eval-suites/${suiteId}/export${caseId ? `?case_id=${encodeURIComponent(caseId)}` : ''}`,
+    'tests.yaml',
+  );
+
+export interface SuiteImportResult {
+  created: string[];
+  updated: string[];
+  warnings: string[];
+  dry_run: boolean;
+}
+
+/** E5: import a YAML file into a suite, matching cases by name. `dryRun`
+ *  checks it and says what would change, writing nothing. */
+export const importSuiteCases = (suiteId: string, content: string, dryRun: boolean) =>
+  api<SuiteImportResult>(`/api/eval-suites/${suiteId}/import`, {
+    method: 'POST',
+    body: { content, dry_run: dryRun },
+  });

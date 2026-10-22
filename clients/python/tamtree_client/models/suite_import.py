@@ -1,31 +1,57 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="SeedFromAttemptSentType0")
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="SuiteImport")
 
 
 @_attrs_define
-class SeedFromAttemptSentType0:
-    """ """
+class SuiteImport:
+    """
+    Attributes:
+        content (str):
+        dry_run (Union[Unset, bool]):  Default: False.
+    """
 
+    content: str
+    dry_run: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        content = self.content
+
+        dry_run = self.dry_run
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "content": content,
+            }
+        )
+        if dry_run is not UNSET:
+            field_dict["dry_run"] = dry_run
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        seed_from_attempt_sent_type_0 = cls()
+        content = d.pop("content")
 
-        seed_from_attempt_sent_type_0.additional_properties = d
-        return seed_from_attempt_sent_type_0
+        dry_run = d.pop("dry_run", UNSET)
+
+        suite_import = cls(
+            content=content,
+            dry_run=dry_run,
+        )
+
+        suite_import.additional_properties = d
+        return suite_import
 
     @property
     def additional_keys(self) -> list[str]:

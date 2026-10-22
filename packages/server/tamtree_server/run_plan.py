@@ -178,6 +178,7 @@ async def resolve_run_options(
     variables: Mapping[str, Any] | None = None,
     live: Collection[str] = (),
     dry_run: bool = False,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[RunOptions, ScopedPlan]:
     """The `RunOptions` an editor run writes, and the plan it will run.
 
@@ -197,6 +198,7 @@ async def resolve_run_options(
         mocks=dict(mocks or {}),
         live=list(live),
         dry_run=dry_run,
+        overrides={step: dict(params) for step, params in (overrides or {}).items()},
     )
     recorded: set[str] = set()
     snapshot: dict[str, Any] = {}

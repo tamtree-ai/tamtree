@@ -43,7 +43,14 @@ spec:
     - name: The send posts to the configured webhook
       fixture:
         v: 1
-        scope: {kind: from, node: send_reminder}
+        scope: {kind: flow}
+        trigger:
+          items:
+            - json:
+                invoice: INV-2001
+                amount: 420
+                days_overdue: 3
+                customer: {name: Billing, email: billing@example.org}
         mocks:
           has_email:
             port: "true"

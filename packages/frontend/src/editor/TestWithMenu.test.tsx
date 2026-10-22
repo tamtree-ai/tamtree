@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getFlowSuites = vi.fn();
@@ -84,5 +84,43 @@ describe('TestWithMenu (4.1)', () => {
         properties: { email: { type: 'string' }, total: { type: 'number' }, tags: { type: 'array', items: { type: 'string' } } },
       }),
     ).toEqual({ email: 'ada@example.com', total: 12.5, tags: ['example tags'] });
+  });
+
+  it("opens the flow's suite from Manage tests…", async () => {
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
+        cases: [{ id: 'c1', name: 'happy path', input: {}, last: null, source: 'manual' }],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+    listRuns.mockResolvedValue({ items: [], next_cursor: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/f1']}>
+          <Routes>
+            <Route path="/flows/f1" element={<TestWithMenu flowId="f1" />} />
+            <Route path="/evals/:id" element={<p>suite page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage tests…' }));
+    expect(await screen.findByText('suite page')).toBeInTheDocument();
+  });
+
+  it('has no Manage tests… before the flow has a suite', async () => {
+    getFlowSuites.mockResolvedValue({ own: null, gates: [] });
+    listRuns.mockResolvedValue({ items: [], next_cursor: null });
+    renderMenu();
+    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
+    openMenu();
+    await screen.findByRole('menuitem', { name: 'New test case…' });
+    expect(screen.queryByRole('menuitem', { name: 'Manage tests…' })).not.toBeInTheDocument();
   });
 });

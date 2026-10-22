@@ -1,19 +1,291 @@
 {
   "$defs": {
+    "BranchTakenAssertion": {
+      "description": "An If or Switch routed items to that port.",
+      "properties": {
+        "port": {
+          "title": "Port",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        },
+        "type": {
+          "const": "branch_taken",
+          "default": "branch_taken",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "port"
+      ],
+      "title": "BranchTakenAssertion",
+      "type": "object"
+    },
+    "ContainsAssertion": {
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "enum": [
+                "first",
+                "all",
+                "any"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "first",
+          "title": "Items"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "source": {
+          "default": "output",
+          "enum": [
+            "output",
+            "sent"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "contains",
+          "default": "contains",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "ContainsAssertion",
+      "type": "object"
+    },
+    "EqualsAssertion": {
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "enum": [
+                "first",
+                "all",
+                "any"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "first",
+          "title": "Items"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "source": {
+          "default": "output",
+          "enum": [
+            "output",
+            "sent"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "equals",
+          "default": "equals",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "EqualsAssertion",
+      "type": "object"
+    },
+    "ErrorMatchesAssertion": {
+      "description": "The step failed with a message matching the regex.",
+      "properties": {
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        },
+        "type": {
+          "const": "error_matches",
+          "default": "error_matches",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "pattern"
+      ],
+      "title": "ErrorMatchesAssertion",
+      "type": "object"
+    },
     "EvalCaseSpec": {
       "additionalProperties": false,
       "description": "One evaluation case \u2014 the `eval_cases` row in package form.",
       "properties": {
         "assertions": {
-          "items": {},
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "branch_taken": "#/$defs/BranchTakenAssertion",
+                "contains": "#/$defs/ContainsAssertion",
+                "equals": "#/$defs/EqualsAssertion",
+                "error_matches": "#/$defs/ErrorMatchesAssertion",
+                "item_count": "#/$defs/ItemCountAssertion",
+                "json_schema": "#/$defs/JsonSchemaAssertion",
+                "judge": "#/$defs/JudgeAssertion",
+                "max_cost_usd": "#/$defs/MaxCostAssertion",
+                "max_latency_ms": "#/$defs/MaxLatencyAssertion",
+                "max_tokens": "#/$defs/MaxTokensAssertion",
+                "no_pii": "#/$defs/NoPiiAssertion",
+                "not_contains": "#/$defs/NotContainsAssertion",
+                "regex": "#/$defs/RegexAssertion",
+                "step_status": "#/$defs/StepStatusAssertion",
+                "tool_called": "#/$defs/ToolCalledAssertion",
+                "tool_not_called": "#/$defs/ToolNotCalledAssertion",
+                "variable_equals": "#/$defs/VariableEqualsAssertion"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/EqualsAssertion"
+              },
+              {
+                "$ref": "#/$defs/ContainsAssertion"
+              },
+              {
+                "$ref": "#/$defs/NotContainsAssertion"
+              },
+              {
+                "$ref": "#/$defs/RegexAssertion"
+              },
+              {
+                "$ref": "#/$defs/JsonSchemaAssertion"
+              },
+              {
+                "$ref": "#/$defs/ToolCalledAssertion"
+              },
+              {
+                "$ref": "#/$defs/ToolNotCalledAssertion"
+              },
+              {
+                "$ref": "#/$defs/MaxCostAssertion"
+              },
+              {
+                "$ref": "#/$defs/MaxLatencyAssertion"
+              },
+              {
+                "$ref": "#/$defs/MaxTokensAssertion"
+              },
+              {
+                "$ref": "#/$defs/NoPiiAssertion"
+              },
+              {
+                "$ref": "#/$defs/JudgeAssertion"
+              },
+              {
+                "$ref": "#/$defs/ItemCountAssertion"
+              },
+              {
+                "$ref": "#/$defs/StepStatusAssertion"
+              },
+              {
+                "$ref": "#/$defs/BranchTakenAssertion"
+              },
+              {
+                "$ref": "#/$defs/ErrorMatchesAssertion"
+              },
+              {
+                "$ref": "#/$defs/VariableEqualsAssertion"
+              }
+            ]
+          },
           "title": "Assertions",
           "type": "array"
         },
         "fixture": {
           "anyOf": [
             {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/FlowFixture"
             },
             {
               "type": "null"
@@ -59,6 +331,692 @@
         "flow"
       ],
       "title": "EvalGateSpec",
+      "type": "object"
+    },
+    "FixtureBasis": {
+      "additionalProperties": false,
+      "description": "The flow a case was written against (flow-test-management E1): saved\nfrom a run, the run's; downloaded as a template, the draft's. Never what\nthe case runs against \u2014 a case runs against the draft (or the published\nversion, for a gate run) \u2014 only what tells \"changed since\" apart.",
+      "properties": {
+        "definition_hash": {
+          "title": "Definition Hash",
+          "type": "string"
+        },
+        "flow_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flow Version"
+        }
+      },
+      "required": [
+        "definition_hash"
+      ],
+      "title": "FixtureBasis",
+      "type": "object"
+    },
+    "FixtureMock": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        }
+      },
+      "title": "FixtureMock",
+      "type": "object"
+    },
+    "FixtureScope": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "default": "flow",
+          "enum": [
+            "flow",
+            "step",
+            "from"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node"
+        }
+      },
+      "title": "FixtureScope",
+      "type": "object"
+    },
+    "FixtureTrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "node": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node"
+        }
+      },
+      "title": "FixtureTrigger",
+      "type": "object"
+    },
+    "FlowFixture": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixtureBasis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "live": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Live",
+          "type": "array"
+        },
+        "mocks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FixtureMock"
+          },
+          "title": "Mocks",
+          "type": "object"
+        },
+        "overrides": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Overrides",
+          "type": "object"
+        },
+        "scope": {
+          "$ref": "#/$defs/FixtureScope"
+        },
+        "trigger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixtureTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "variables": {
+          "additionalProperties": true,
+          "title": "Variables",
+          "type": "object"
+        }
+      },
+      "required": [
+        "trigger"
+      ],
+      "title": "FlowFixture",
+      "type": "object"
+    },
+    "ItemCountAssertion": {
+      "description": "The step emitted that many items on the port.",
+      "properties": {
+        "eq": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eq"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        },
+        "type": {
+          "const": "item_count",
+          "default": "item_count",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "title": "ItemCountAssertion",
+      "type": "object"
+    },
+    "JsonSchemaAssertion": {
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "enum": [
+                "first",
+                "all",
+                "any"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "first",
+          "title": "Items"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "schema": {
+          "additionalProperties": true,
+          "title": "Schema",
+          "type": "object"
+        },
+        "source": {
+          "default": "output",
+          "enum": [
+            "output",
+            "sent"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "json_schema",
+          "default": "json_schema",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "title": "JsonSchemaAssertion",
+      "type": "object"
+    },
+    "JudgeAssertion": {
+      "description": "Rubric-scored by an `EvalJudge` (1-5); passes at `score >= threshold`.\n`judge` names the registered implementation \u2014 the built-in LLM-as-judge\n(`\"llm\"`, via the workspace eval judge model profile) is the default.",
+      "properties": {
+        "judge": {
+          "default": "llm",
+          "title": "Judge",
+          "type": "string"
+        },
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "threshold": {
+          "default": 3.5,
+          "maximum": 5.0,
+          "minimum": 1.0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "type": {
+          "const": "judge",
+          "default": "judge",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric"
+      ],
+      "title": "JudgeAssertion",
+      "type": "object"
+    },
+    "MaxCostAssertion": {
+      "properties": {
+        "limit": {
+          "exclusiveMinimum": 0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "type": {
+          "const": "max_cost_usd",
+          "default": "max_cost_usd",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "title": "MaxCostAssertion",
+      "type": "object"
+    },
+    "MaxLatencyAssertion": {
+      "properties": {
+        "limit": {
+          "exclusiveMinimum": 0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "type": {
+          "const": "max_latency_ms",
+          "default": "max_latency_ms",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "title": "MaxLatencyAssertion",
+      "type": "object"
+    },
+    "MaxTokensAssertion": {
+      "properties": {
+        "limit": {
+          "exclusiveMinimum": 0,
+          "title": "Limit",
+          "type": "number"
+        },
+        "type": {
+          "const": "max_tokens",
+          "default": "max_tokens",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "title": "MaxTokensAssertion",
+      "type": "object"
+    },
+    "NoPiiAssertion": {
+      "properties": {
+        "type": {
+          "const": "no_pii",
+          "default": "no_pii",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "NoPiiAssertion",
+      "type": "object"
+    },
+    "NotContainsAssertion": {
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "enum": [
+                "first",
+                "all",
+                "any"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "first",
+          "title": "Items"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "source": {
+          "default": "output",
+          "enum": [
+            "output",
+            "sent"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "not_contains",
+          "default": "not_contains",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "NotContainsAssertion",
+      "type": "object"
+    },
+    "RegexAssertion": {
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "enum": [
+                "first",
+                "all",
+                "any"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "first",
+          "title": "Items"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "port": {
+          "default": "main",
+          "title": "Port",
+          "type": "string"
+        },
+        "source": {
+          "default": "output",
+          "enum": [
+            "output",
+            "sent"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "type": {
+          "const": "regex",
+          "default": "regex",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "title": "RegexAssertion",
+      "type": "object"
+    },
+    "StepStatusAssertion": {
+      "description": "The step ended in that state.",
+      "properties": {
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "skipped",
+            "not_run"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        },
+        "type": {
+          "const": "step_status",
+          "default": "step_status",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "status"
+      ],
+      "title": "StepStatusAssertion",
+      "type": "object"
+    },
+    "ToolCalledAssertion": {
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "tool": {
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_called",
+          "default": "tool_called",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ToolCalledAssertion",
+      "type": "object"
+    },
+    "ToolNotCalledAssertion": {
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "tool": {
+          "title": "Tool",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_not_called",
+          "default": "tool_not_called",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "title": "ToolNotCalledAssertion",
+      "type": "object"
+    },
+    "VariableEqualsAssertion": {
+      "description": "`$vars[name]` after that step equals `value`.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        },
+        "type": {
+          "const": "variable_equals",
+          "default": "variable_equals",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        }
+      },
+      "required": [
+        "step",
+        "name",
+        "value"
+      ],
+      "title": "VariableEqualsAssertion",
       "type": "object"
     }
   },

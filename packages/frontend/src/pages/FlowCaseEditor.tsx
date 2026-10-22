@@ -1,0 +1,401 @@
+/**
+ * flow-test-management R6: edit a whole-flow test case in four sections —
+ * **Input** (the trigger payload), **Configuration** (flow variables and step
+ * setting overrides), **Expected** (checks on the final output or a step) and
+ * **Stubs** (steps that return a fixed output instead of running).
+ *
+ * The steps, their current settings and the flow's variables come from the
+ * draft, so an override starts from what the step has now.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
+import { useState } from 'react';
+
+import { Button, Input, Modal, Textarea } from '../components/ui';
+import type { NodeInstance } from '../editor/types';
+import {
+  type FlowCase,
+  createFlowCase,
+  flowSuitesKey,
+  updateEvalCase,
+} from '../lib/evals';
+import { assertionClause } from '../lib/eval-card';
+import { getFlow } from '../lib/flows';
+import {
+  CHECK_LABEL,
+  type CaseForm,
+  EDITABLE_CHECKS,
+  type EditableCheck,
+  caseFromForm,
+  emptyForm,
+  formFromCase,
+  valueText,
+} from './flow-case-form';
+
+const SELECT = 'rounded border border-line-2 bg-surface px-2 py-1.5 text-sm';
+
+function SectionHead({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="mb-2">
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      <p className="text-xs text-ink-3">{detail}</p>
+    </div>
+  );
+}
+
+function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+    >
+      <X size={14} aria-hidden />
+    </button>
+  );
+}
+
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" icon={<Plus size={14} aria-hidden />} onClick={onClick}>
+      {label}
+    </Button>
+  );
+}
+
+export interface FlowCaseEditorProps {
+  flowId: string;
+  suiteId: string;
+  /** The case to edit; absent for a new one. */
+  testCase?: FlowCase;
+  onClose: () => void;
+}
+
+export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseEditorProps) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<CaseForm>(() =>
+    testCase ? formFromCase(testCase) : emptyForm(),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const flow = useQuery({ queryKey: ['flow', flowId], queryFn: () => getFlow(flowId) });
+  const nodes: NodeInstance[] = flow.data?.definition?.nodes ?? [];
+  const variables = flow.data?.definition?.variables ?? [];
+  const nodeById = (id: string) => nodes.find((node) => node.id === id);
+  /** A step the case names that the draft no longer has — said only once the
+   *  draft has loaded, so nothing reads as gone while it loads. */
+  const gone = (id: string) => flow.isSuccess && !nodeById(id);
+
+  const update = (patch: Partial<CaseForm>) => setForm((current) => ({ ...current, ...patch }));
+  const setRow = <K extends 'variables' | 'overrides' | 'checks' | 'stubs'>(
+    key: K,
+    index: number,
+    patch: Partial<CaseForm[K][number]>,
+  ) =>
+    setForm((current) => ({
+      ...current,
+      [key]: current[key].map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    }));
+  const removeRow = (key: 'variables' | 'overrides' | 'checks' | 'stubs', index: number) =>
+    setForm((current) => ({ ...current, [key]: current[key].filter((_, i) => i !== index) }));
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const result = caseFromForm(form, testCase?.fixture);
+      if (!result.ok) throw new Error(result.error);
+      if (testCase) {
+        return updateEvalCase(suiteId, testCase.id, {
+          name: result.name,
+          fixture: result.fixture,
+          assertions: result.assertions,
+        });
+      }
+      return createFlowCase(flowId, {
+        name: result.name,
+        source: 'manual',
+        fixture: result.fixture,
+        assertions: result.assertions,
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
+      await queryClient.invalidateQueries({ queryKey: ['eval-suites'] });
+      onClose();
+    },
+    onError: (failure: unknown) =>
+      setError(failure instanceof Error ? failure.message : 'Couldn’t save the test case.'),
+  });
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      maxWidth={860}
+      title={testCase ? `Edit test case` : 'New test case'}
+      description="Run the whole flow with this input and configuration, and check what it produces."
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          {error && <p className="mr-auto text-sm text-danger-ink">{error}</p>}
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+            Save test case
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-6" data-testid="flow-case-editor">
+        <Input
+          aria-label="Name"
+          placeholder="Name, e.g. Overdue invoice over $1,000"
+          value={form.name}
+          onChange={(event) => update({ name: event.target.value })}
+        />
+
+        <section>
+          <SectionHead
+            title="Input"
+            detail="What the trigger hands on. One object, or a list for several items."
+          />
+          <Textarea
+            aria-label="Input (JSON)"
+            rows={8}
+            className="font-mono text-xs"
+            value={form.payload}
+            onChange={(event) => update({ payload: event.target.value })}
+          />
+        </section>
+
+        <section>
+          <SectionHead
+            title="Configuration"
+            detail="Run the flow with these variables and step settings instead of its own. Values are read as JSON when they parse (42, true, {…}), otherwise as text."
+          />
+          <div className="flex flex-col gap-2">
+            {form.variables.map((row, index) => (
+              <div key={`var-${index}`} className="flex items-center gap-2">
+                <span className="w-20 shrink-0 text-xs text-ink-3">Variable</span>
+                <select
+                  aria-label="Variable"
+                  className={SELECT}
+                  value={row.name}
+                  onChange={(event) => setRow('variables', index, { name: event.target.value })}
+                >
+                  <option value="">Choose…</option>
+                  {variables.map((spec) => (
+                    <option key={spec.name} value={spec.name}>
+                      {spec.name}
+                    </option>
+                  ))}
+                  {row.name && !variables.some((spec) => spec.name === row.name) && (
+                    <option value={row.name}>{row.name}</option>
+                  )}
+                </select>
+                <Input
+                  aria-label={`Value of ${row.name || 'variable'}`}
+                  className="flex-1 font-mono text-xs"
+                  placeholder={valueText(variables.find((spec) => spec.name === row.name)?.default ?? '')}
+                  value={row.value}
+                  onChange={(event) => setRow('variables', index, { value: event.target.value })}
+                />
+                <RemoveButton label="Remove variable" onClick={() => removeRow('variables', index)} />
+              </div>
+            ))}
+            {form.overrides.map((row, index) => {
+              const node = nodeById(row.step);
+              const params = Object.keys(node?.params ?? {});
+              return (
+                <div key={`ovr-${index}`} className="flex items-center gap-2">
+                  <span className="w-20 shrink-0 text-xs text-ink-3">Step setting</span>
+                  <select
+                    aria-label="Step"
+                    className={SELECT}
+                    value={row.step}
+                    onChange={(event) => setRow('overrides', index, { step: event.target.value, param: '' })}
+                  >
+                    <option value="">Step…</option>
+                    {nodes.map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.id}
+                      </option>
+                    ))}
+                    {row.step && !node && (
+                      <option value={row.step}>{gone(row.step) ? `${row.step} (gone)` : row.step}</option>
+                    )}
+                  </select>
+                  <select
+                    aria-label="Setting"
+                    className={SELECT}
+                    value={row.param}
+                    onChange={(event) => setRow('overrides', index, { param: event.target.value })}
+                  >
+                    <option value="">Setting…</option>
+                    {params.map((param) => (
+                      <option key={param} value={param}>
+                        {param}
+                      </option>
+                    ))}
+                    {row.param && !params.includes(row.param) && (
+                      <option value={row.param}>{row.param}</option>
+                    )}
+                  </select>
+                  <Input
+                    aria-label={`Value of ${row.step || 'step'}.${row.param || 'setting'}`}
+                    className="flex-1 font-mono text-xs"
+                    placeholder={row.param ? valueText(node?.params[row.param] ?? '') : 'Value'}
+                    value={row.value}
+                    onChange={(event) => setRow('overrides', index, { value: event.target.value })}
+                  />
+                  <RemoveButton label="Remove step setting" onClick={() => removeRow('overrides', index)} />
+                </div>
+              );
+            })}
+            <div className="flex gap-1">
+              <AddButton
+                label="Variable"
+                onClick={() => update({ variables: [...form.variables, { name: '', value: '' }] })}
+              />
+              <AddButton
+                label="Step setting"
+                onClick={() =>
+                  update({ overrides: [...form.overrides, { step: '', param: '', value: '' }] })
+                }
+              />
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <SectionHead
+            title="Expected"
+            detail="What must be true when the flow finishes. A path reaches into the output, e.g. reminder.subject."
+          />
+          <div className="flex flex-col gap-2">
+            {form.checks.map((row, index) => (
+              <div key={`chk-${index}`} className="flex items-center gap-2">
+                <select
+                  aria-label="Check against"
+                  className={SELECT}
+                  value={row.target}
+                  onChange={(event) => setRow('checks', index, { target: event.target.value })}
+                >
+                  <option value="">Final output</option>
+                  {nodes.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      Step {candidate.id}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  aria-label="Path"
+                  className="w-40 font-mono text-xs"
+                  placeholder="path (optional)"
+                  value={row.path}
+                  onChange={(event) => setRow('checks', index, { path: event.target.value })}
+                />
+                <select
+                  aria-label="Check"
+                  className={SELECT}
+                  value={row.type}
+                  onChange={(event) =>
+                    setRow('checks', index, { type: event.target.value as EditableCheck })
+                  }
+                >
+                  {EDITABLE_CHECKS.map((type) => (
+                    <option key={type} value={type}>
+                      {CHECK_LABEL[type]}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  aria-label="Expected value"
+                  className="flex-1 font-mono text-xs"
+                  placeholder="expected value"
+                  value={row.value}
+                  onChange={(event) => setRow('checks', index, { value: event.target.value })}
+                />
+                <RemoveButton label="Remove check" onClick={() => removeRow('checks', index)} />
+              </div>
+            ))}
+            {form.otherChecks.length > 0 && (
+              <div className="text-xs text-ink-3">
+                <p>Also checked, kept as they are:</p>
+                <ul className="ml-4 list-disc">
+                  {form.otherChecks.map((check, index) => (
+                    <li key={index}>
+                      {typeof check.step === 'string' ? `Step ${check.step}: ` : ''}
+                      {assertionClause(check)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div>
+              <AddButton
+                label="Check"
+                onClick={() =>
+                  update({
+                    checks: [...form.checks, { target: '', type: 'equals', path: '', value: '' }],
+                  })
+                }
+              />
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <SectionHead
+            title="Stubs"
+            detail="Steps that don't run in this test and return this output instead — for paid or external calls."
+          />
+          <div className="flex flex-col gap-3">
+            {form.stubs.map((stub, index) => (
+              <div key={`stub-${index}`} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Stubbed step"
+                    className={SELECT}
+                    value={stub.step}
+                    onChange={(event) => setRow('stubs', index, { step: event.target.value })}
+                  >
+                    <option value="">Step…</option>
+                    {nodes.map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.id}
+                      </option>
+                    ))}
+                    {stub.step && !nodeById(stub.step) && (
+                      <option value={stub.step}>{gone(stub.step) ? `${stub.step} (gone)` : stub.step}</option>
+                    )}
+                  </select>
+                  <Input
+                    aria-label="Port"
+                    className="w-28 font-mono text-xs"
+                    value={stub.port}
+                    onChange={(event) => setRow('stubs', index, { port: event.target.value })}
+                  />
+                  <RemoveButton label="Remove stub" onClick={() => removeRow('stubs', index)} />
+                </div>
+                <Textarea
+                  aria-label={`Output of ${stub.step || 'stub'} (JSON)`}
+                  rows={4}
+                  className="font-mono text-xs"
+                  value={stub.items}
+                  onChange={(event) => setRow('stubs', index, { items: event.target.value })}
+                />
+              </div>
+            ))}
+            <div>
+              <AddButton
+                label="Stub"
+                onClick={() => update({ stubs: [...form.stubs, { step: '', port: 'main', items: '{}' }] })}
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+    </Modal>
+  );
+}

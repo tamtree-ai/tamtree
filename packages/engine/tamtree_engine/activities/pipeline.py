@@ -155,6 +155,7 @@ from tamtree_engine.models import (
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.sent import redact_sent
+from tamtree_engine.step_overrides import apply_step_overrides
 from tamtree_engine.stores import (
     AgentSource,
     DeclarativeNodeGate,
@@ -1109,6 +1110,18 @@ class PipelineActivities:
         return self._ctx.asset_store
 
     async def _definition(self, run: RunInput) -> FlowDefinition:
+        """The run's definition, with a test case's step overrides laid over
+        it (flow-test-management R2). Only runs that carry an options doc can
+        have overrides, so a triggered run never reads one."""
+        definition = await self._base_definition(run)
+        if run.nested or (run.flow_version != 0 and not run.simulate):
+            return definition
+        options = await self._run_options(run)
+        if not options.overrides:
+            return definition
+        return apply_step_overrides(definition, options.overrides)
+
+    async def _base_definition(self, run: RunInput) -> FlowDefinition:
         if run.flow_version == 0:
             # Editor test-run (§6.2): the draft definition was snapshotted
             # into the object store (the run's input_ref) at run creation,

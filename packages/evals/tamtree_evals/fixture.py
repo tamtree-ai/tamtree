@@ -3,9 +3,12 @@
 A conversation case is an `input` (`{message}`); a workflow case is a fixture:
 which part of the flow runs (`scope`), what the trigger emits, which steps
 don't run and what they output instead (`mocks`, one port each — that is how a
-test picks an If's branch or a Switch's case), `$vars` overrides, and which
-side-effecting steps may really run (`live`). Every other side-effecting step
-dry-runs, or the side-effect guard refuses it (D8).
+test picks an If's branch or a Switch's case), `$vars` overrides, step setting
+overrides (`overrides`: the same flow under another configuration — a model, a
+prompt, a threshold), which side-effecting steps may really run (`live`), and
+which version of the flow the case was written against (`basis`).
+Every other side-effecting step dry-runs, or the side-effect guard refuses it
+(D8).
 
 Stored as `eval_cases.fixture` (jsonb, `v: 1`). Validated here so the API, the
 template package parser and the eval gateway agree on one shape.
@@ -17,12 +20,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
+    "FixtureBasis",
     "FixtureMock",
     "FixtureScope",
     "FixtureTrigger",
     "FlowFixture",
     "fixture_node_ids",
     "stale_steps",
+    "stale_variables",
 ]
 
 
@@ -59,6 +64,20 @@ class FixtureMock(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class FixtureBasis(BaseModel):
+    """The flow a case was written against (flow-test-management E1): saved
+    from a run, the run's; downloaded as a template, the draft's. Never what
+    the case runs against — a case runs against the draft (or the published
+    version, for a gate run) — only what tells "changed since" apart."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The published version, or null for a draft.
+    flow_version: int | None = None
+    #: `definition_hash` of that definition.
+    definition_hash: str
+
+
 class FlowFixture(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -67,11 +86,20 @@ class FlowFixture(BaseModel):
     trigger: FixtureTrigger | None = None
     mocks: dict[str, FixtureMock] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
+    #: Step settings this case runs with instead of the flow's: `{step: {param:
+    #: value}}`, each value replacing that param (flow-test-management R1).
+    overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     live: list[str] = Field(default_factory=list)
+    basis: FixtureBasis | None = None
 
     @model_validator(mode="after")
     def _trigger_for_a_whole_flow(self) -> "FlowFixture":
-        if self.scope.kind == "flow" and self.trigger is None:
+        # flow-test-management R3: a test case tests the whole flow, from its
+        # trigger. A part of the flow is what Test step and Continue from here
+        # are for; they are not test cases.
+        if self.scope.kind != "flow":
+            raise ValueError("a test case tests the whole flow: its scope must be 'flow'")
+        if self.trigger is None:
             raise ValueError("a flow-scoped fixture needs `trigger` (its items may be empty)")
         overlap = sorted(set(self.live) & set(self.mocks))
         if overlap:
@@ -81,7 +109,7 @@ class FlowFixture(BaseModel):
 
 def fixture_node_ids(fixture: FlowFixture) -> set[str]:
     """Every step id the fixture names."""
-    named = set(fixture.mocks) | set(fixture.live)
+    named = set(fixture.mocks) | set(fixture.live) | set(fixture.overrides)
     if fixture.scope.node:
         named.add(fixture.scope.node)
     if fixture.trigger is not None and fixture.trigger.node:
@@ -95,3 +123,10 @@ def stale_steps(fixture: FlowFixture, node_ids: Collection[str]) -> list[str]:
     with that reason."""
     known = set(node_ids)
     return sorted(node_id for node_id in fixture_node_ids(fixture) if node_id not in known)
+
+
+def stale_variables(fixture: FlowFixture, declared: Collection[str]) -> list[str]:
+    """Variable names the fixture sets that the flow no longer declares — read
+    the same way as `stale_steps`, a warning on the case rather than a refusal."""
+    known = set(declared)
+    return sorted(name for name in fixture.variables if name not in known)

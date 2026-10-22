@@ -378,6 +378,10 @@ class RunOptions(BaseModel):
     - `variables`: overlaid on the flow's `$vars` defaults (a fixture's
       variables, or a past run's snapshot before the scope's start).
     - `live` (1.5): side-effecting steps allowed to really run in a test.
+    - `overrides` (flow-test-management R2, a test case's `fixture.overrides`):
+      `{step: {param: value}}`, each value replacing that step's param for this
+      run only. Applied wherever the run loads its definition
+      (`apply_step_overrides`), so the plan, every step and `$node()` agree.
     """
 
     start_node_id: str | None = None
@@ -386,6 +390,7 @@ class RunOptions(BaseModel):
     mocks: dict[str, StepMock] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
     live: list[str] = Field(default_factory=list)
+    overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # 1.5 (D8): the editor's test mode. True (Dry run, the default for Test
     # step and Continue from here when a step is side-effecting) guards every
     # side-effecting step not in `live`; False (Send for real, confirmed in the

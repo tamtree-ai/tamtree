@@ -121,26 +121,35 @@ def test_a_fixture_validates_its_shape() -> None:
     fixture = FlowFixture.model_validate(
         {
             "v": 1,
-            "scope": {"kind": "step", "node": "send"},
+            "trigger": {"items": [{"json": {"invoice": 1}}]},
             "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
+            "overrides": {"draft": {"model": "anthropic/claude-haiku"}},
             "live": [],
         }
     )
     assert fixture.mocks["route"].port == "false"
+    assert fixture.overrides == {"draft": {"model": "anthropic/claude-haiku"}}
     with pytest.raises(ValidationError, match="needs `trigger`"):
         FlowFixture.model_validate({"v": 1, "scope": {"kind": "flow"}})
     with pytest.raises(ValidationError, match="must name its node"):
         FlowFixture.model_validate({"v": 1, "scope": {"kind": "from"}})
+    # flow-test-management R3: a case tests the whole flow.
+    for scope in ({"kind": "step", "node": "send"}, {"kind": "from", "node": "send"}):
+        with pytest.raises(ValidationError, match="tests the whole flow"):
+            FlowFixture.model_validate({"scope": scope, "trigger": {"items": []}})
     with pytest.raises(ValidationError, match="both mocked and allowed live"):
-        FlowFixture.model_validate(
-            {"scope": {"kind": "step", "node": "a"}, "mocks": {"b": {}}, "live": ["b"]}
-        )
+        FlowFixture.model_validate({"trigger": {"items": []}, "mocks": {"b": {}}, "live": ["b"]})
     with pytest.raises(ValidationError):
         FlowFixture.model_validate({"v": 2, "trigger": {}})
 
 
 def test_a_deleted_step_makes_the_case_stale() -> None:
     fixture = FlowFixture.model_validate(
-        {"scope": {"kind": "from", "node": "send"}, "mocks": {"gone": {}}, "live": ["also_gone"]}
+        {
+            "trigger": {"node": "send", "items": []},
+            "mocks": {"gone": {}},
+            "live": ["also_gone"],
+            "overrides": {"renamed": {"model": "x"}, "route": {"threshold": 2}},
+        }
     )
-    assert stale_steps(fixture, {"send", "route"}) == ["also_gone", "gone"]
+    assert stale_steps(fixture, {"send", "route"}) == ["also_gone", "gone", "renamed"]

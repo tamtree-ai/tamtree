@@ -1339,6 +1339,36 @@ async def test_scope_step_runs_one_step_and_nothing_downstream(client: Client) -
     assert await store.get_json(step_output_key("ws-1", "run-scope-step", "capture")) is None
 
 
+async def test_a_case_s_step_overrides_change_that_step_for_this_run_only(client: Client) -> None:
+    """flow-test-management R2: a test case runs the flow under another
+    configuration. The override replaces the step's param for this run; the
+    flow's definition is untouched."""
+    from tamtree_engine import draft_definition_key
+
+    ctx, store = _runtime(LINEAR_FLOW)
+    run = await _start_scoped_run(
+        store,
+        LINEAR_FLOW,
+        "run-overrides",
+        {
+            "overrides": {
+                "emit": {"value": "Grace"},
+                "template": {"text": "Hi {{ $json['value'] }}"},
+                "gone": {"text": "a step the flow no longer has is skipped"},
+            }
+        },
+    )
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-overrides", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"text": "Hi Grace"}]
+    staged = await store.get_json(draft_definition_key("ws-1", "run-overrides"))
+    assert staged is not None
+    assert staged["nodes"][0]["params"] == {"value": "Ada"}
+
+
 async def test_source_run_outputs_keep_their_ports_and_vars_are_seeded(client: Client) -> None:
     """Bugs 2 and 3: replaying from a step after an If's `false` branch feeds it
     that branch, and `$vars` starts from the snapshot the server resolved."""

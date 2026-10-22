@@ -7888,6 +7888,14 @@ export interface components {
             tokens_out: number;
             /** Upstream */
             upstream?: components["schemas"]["StepTestStepOut"][];
+            /** Upstream Outputs */
+            upstream_outputs?: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
         };
         /**
          * StepTestSource

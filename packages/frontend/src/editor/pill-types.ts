@@ -161,9 +161,15 @@ export function fieldLookup(
   extras: LookupExtras = {},
 ): RefLookup {
   const index = new Map<string, Map<string, ContractField>>();
+  /* Sources whose contract came off real items (a run or a pin). Only those
+     can say a field is *missing*: a contract inferred from a step's settings
+     lists what it sets, not what it passes through, so "doesn't produce" on
+     its word was wrong for every pass-through field (Set Fields, Code…). */
+  const observed = new Set<string>();
   for (const [key, contract] of Object.entries(contracts)) {
     if (!contract) continue;
     index.set(key, flatten(contract));
+    if (contract.sample_source != null) observed.add(key);
   }
   const declared = new Map((extras.variables ?? []).map((spec) => [spec.name, spec]));
   const payload = extras.payload ? flatten(extras.payload) : undefined;
@@ -193,6 +199,7 @@ export function fieldLookup(
         ...(field.sample != null ? { sample: field.sample } : {}),
       };
     }
+    if (source.kind !== 'trigger-payload' && key !== undefined && !observed.has(key)) return undefined;
     return { known: false, path: expression };
   };
 }

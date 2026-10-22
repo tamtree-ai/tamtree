@@ -228,6 +228,7 @@ import {
   INSPECTOR_WIDTH_CLASS,
   clampInspectorWidth,
   editorGridColumns,
+  editorLeftTrackPx,
   hasRightDock,
   inspectorWidthFromDrag,
   inspectorWidthPx,
@@ -866,8 +867,12 @@ function PanelTabButton({
 /** Step Workbench 3.3 (D10): the drawer's width as a utility, the CSS twin
  *  of `workbenchWidthPx` — 88 % of the editor, at least 960 px, all of it
  *  below 1100 px. */
-const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[max(960px,88%)]';
-const WORKBENCH_RIGHT = 'min(100%, max(960px, 88%))';
+/* The drawer covers the canvas column and leaves a strip of canvas showing;
+   it never covers the Composer (`--editor-left` is that column's width). */
+const WORKBENCH_STRIP_PX = 40;
+// Spelled out: Tailwind only compiles class names it can read whole.
+const WORKBENCH_WIDTH_CLASS = 'w-full min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]';
+const WORKBENCH_RIGHT = `calc(100% - ${WORKBENCH_STRIP_PX}px)`;
 /** Step Workbench 6.1: the stable "nothing changed" answer. */
 const NO_CHANGES: ReadonlySet<string> = new Set<string>();
 
@@ -6488,6 +6493,7 @@ function FlowCanvasInner({
              clamp with nothing. Undefined leaves `tokens.css` in charge, which
              is what "never dragged" means. */
           '--inspector-w': inspectorWidth === null ? undefined : `${inspectorWidth}px`,
+          '--editor-left': `${editorLeftTrackPx({ chatDockOpen: dockOpen, crew: showCrewChat })}px`,
         } as React.CSSProperties
       }
     >
@@ -6576,8 +6582,11 @@ function FlowCanvasInner({
             right: panelOpen ? WORKBENCH_RIGHT : 0,
           }}
         >
-          {canvasOverlay}
-          {!showCrewChat && (
+          {/* The workbench drawer covers the canvas but a 40 px strip, so the
+              floating pills (and banners) would only spill over the Composer.
+              The drawer's header carries Test with and the run controls. */}
+          {!panelOpen && canvasOverlay}
+          {!showCrewChat && !panelOpen && (
             <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
               <BuildProgressPill progress={progress} onOpenStep={openNodePanel} />
             </div>

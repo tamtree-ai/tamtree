@@ -22,7 +22,7 @@ function contract(fields: ContractField[]): StepContract {
     fields,
     drift: [],
     sources: ['declared'],
-    sample_source: null,
+    sample_source: 'run',
     run_id: null,
   };
 }
@@ -102,6 +102,12 @@ describe('fieldLookup', () => {
 
   /* P2d — the trigger's payload has a contract like any other source; it just
      is not reached by a node id, because a trigger has no upstream. */
+  it('does not call a field missing on a contract inferred from settings alone', () => {
+    // A Set step's declared contract lists what it sets, not what it passes on.
+    const inferred = { ...contract([field('score', 'integer')]), sample_source: null };
+    expect(fieldLookup({ n1: inferred })(stepSource('n1'), '["full_name"]')).toBeUndefined();
+  });
+
   it('resolves the trigger payload against its own contract', () => {
     const lookup = fieldLookup({}, { payload: CONTRACTS.n1 });
     expect(lookup({ kind: 'trigger-payload' }, '["customer"]["name"]')).toEqual({

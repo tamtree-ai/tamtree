@@ -1669,6 +1669,10 @@ async def test_test_step_tests_with_a_case(api: httpx.AsyncClient) -> None:
     )
     assert tested.status_code == 200, tested.text
     assert tested.json()["ports"]["main"][0]["json"]["greeting"] == "from the case"
+    # The bench shows every earlier step's data from the same test: here the
+    # trigger, passing the case's payload on.
+    upstream = tested.json()["upstream_outputs"]
+    assert upstream["start"]["main"][0]["json"]["topic"] == "from the case"
 
 
 async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient) -> None:

@@ -474,13 +474,14 @@ describe('EditorSidePanel', () => {
 
     const panel = screen.getByTestId('inspector-panel');
     expect(panel).toHaveAttribute('data-open', 'true');
-    // 88 % of the editor, at least 960 px, all of it below 1100 px — not the
-    // 360-560 px form it used to be.
-    expect(panel.className).toContain('min-[1100px]:w-[max(960px,88%)]');
+    // The canvas column but a 40 px strip (clear of the Composer), all of it
+    // below 1100 px — not the 360-560 px form it used to be.
+    expect(panel.className).toContain('min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]');
     expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
-    // Input · Settings · Output, with the step's params in Settings.
+    // Input · Settings · Output, with the step's params in Settings. Nothing is
+    // wired into this step, so Input rests as a spine.
     expect(screen.getByTestId('step-workbench')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Input' })).toBeInTheDocument();
+    expect(screen.getByTestId('workbench-spine-input')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Output' })).toBeInTheDocument();
     expect(panel.className).toContain('absolute');

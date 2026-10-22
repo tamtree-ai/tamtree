@@ -243,7 +243,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     getStepContract.mockResolvedValue({
       node_id: 'orders', port: 'main', provenance: null, json_schema: {}, drift: [], sources: [],
       sample_source: null, run_id: null,
-      fields: [{ name: 'total', path: 'total', expression: '', type: 'number', required: true, sample: null }],
+      fields: [{ name: 'total', path: 'total', expression: '["total"]', type: 'number', required: true, sample: null }],
     });
     const onText = vi.fn();
     renderBench({

@@ -109,7 +109,7 @@ export function CaseControls({
 
   const pinFrom = (source: Ports) => writePin.mutate(firstPort(source));
   const saving =
-    attempt && (attempt.result.cost_usd || attempt.result.duration_ms)
+    attempt && (attempt.result.cost_usd || attempt.result.duration_ms >= 500)
       ? `Reuses this output instead of running the step: about ${
           attempt.result.cost_usd ? `$${attempt.result.cost_usd.toFixed(4)} and ` : ''
         }${(attempt.result.duration_ms / 1000).toFixed(1)} s a test`
@@ -207,11 +207,13 @@ export function CaseControls({
               size="sm"
               variant="secondary"
               onClick={() => save.mutate({ update: Boolean(selectedCase) })}
+              aria-label={selectedCase ? `Update "${selectedCase.name || 'case'}"` : undefined}
+              title={selectedCase ? `Update the test case "${selectedCase.name || 'case'}" with this attempt` : undefined}
               disabled={save.isPending}
               data-testid="save-case"
             >
               <Save className="h-4 w-4" aria-hidden />
-              {selectedCase ? `Update "${selectedCase.name || 'case'}"` : 'Save as test case'}
+              {selectedCase ? 'Update case' : 'Save as test case'}
             </Button>
             {selectedCase && (
               <Menu>
@@ -246,9 +248,9 @@ export function CaseControls({
         ) : (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="sm" variant="ghost" data-testid="pin-output">
+              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step">
                 <Pin className="h-4 w-4" aria-hidden />
-                Pin output
+                Pin
                 <ChevronDown className="h-3.5 w-3.5" aria-hidden />
               </Button>
             </MenuTrigger>
@@ -270,8 +272,13 @@ export function CaseControls({
           </Menu>
         )}
         {selectedCase && (
-          <Button size="sm" variant="ghost" onClick={() => setRule({ type: 'equals', path: '', value: '' })}>
-            Add expectation
+          <Button
+            size="sm"
+            variant="ghost"
+            title="Add expectation: a check this case asserts on the output"
+            onClick={() => setRule({ type: 'equals', path: '', value: '' })}
+          >
+            Add check
           </Button>
         )}
       </div>

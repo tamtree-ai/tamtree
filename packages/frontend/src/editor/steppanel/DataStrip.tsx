@@ -52,7 +52,7 @@
  */
 
 import { Check, ChevronDown, Pencil, Pin, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
@@ -72,6 +72,7 @@ import {
 import type { PinnedItem, TestDataSource } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { flattenItem, sampleText } from './InputCard';
+import { CaseTriggerContext } from './flow-data';
 
 /** The chip's words. A fixture with no recorded source predates the field and
  *  reads as hand entry, which is what every fixture was before there was
@@ -165,6 +166,7 @@ export function DataStrip({
   runState,
 }: DataStripProps) {
   const has = (items?.length ?? 0) > 0;
+  const caseData = useContext(CaseTriggerContext);
   const [editor, setEditor] = useState<Editor>('closed');
   const [text, setText] = useState('');
   /* A refusal from one of the *data* sources, which do not go through the
@@ -327,6 +329,38 @@ export function DataStrip({
      twisty is a request nobody answers. Not collapsible at all rather than
      open-by-default: there is nothing to collapse to — the summary line would
      be the empty state, said twice. */
+  /* The selected test case already supplies the payload: say so and show it,
+     rather than asking for data the test will in fact have. A pin here would
+     still be what a plain Run uses, so adding one stays on offer. */
+  if (!has && caseData) {
+    const rows = flattenItem(caseData.items[0]?.json).slice(0, 12);
+    return (
+      <StepCard
+        title={`Test data · "${caseData.name}"`}
+        icon={Pin}
+      >
+        <p className="text-xs text-ink-3" data-testid="case-trigger-data">
+          {caseData.items.length} item{caseData.items.length === 1 ? '' : 's'} from the test case in Test with. Later
+          steps read it as <code className="font-mono">{"{{ $json['field'] }}"}</code>.
+        </p>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+          {rows.map((row) => (
+            <div key={row.path} className="contents">
+              <dt className="font-mono text-ink-2">{row.path}</dt>
+              <dd className="truncate font-mono text-ink-1">{sampleText(row.value)}</dd>
+            </div>
+          ))}
+        </dl>
+        {onChange && (
+          <div className="flex items-center gap-2">
+            {sourcesMenu('Pin other data')}
+            <span className="text-xs text-ink-3">for runs started with Run</span>
+          </div>
+        )}
+      </StepCard>
+    );
+  }
+
   if (!has) {
     return (
       <StepCard title="No start data pinned yet" icon={Pin} accessory={accessory}>

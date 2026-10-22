@@ -868,6 +868,8 @@ export interface StepTestResult {
   error_field: string | null;
   pinned: boolean;
   upstream: Array<{ node_id: string; status: string; duration_ms: number; error: string | null; dry_run: boolean }>;
+  /** Every earlier step's output this test used or produced, by node id then port. */
+  upstream_outputs?: Record<string, Record<string, Array<{ json: Record<string, unknown> }>>>;
   plan: PlanStep[];
 }
 

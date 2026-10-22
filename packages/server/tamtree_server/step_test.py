@@ -35,6 +35,7 @@ __all__ = [
     "StepTestOut",
     "StepTestSource",
     "StepTestStepOut",
+    "ancestor_ids",
     "inputs_key",
     "stage_step_test",
 ]
@@ -103,7 +104,25 @@ class StepTestOut(BaseModel):
     #: Where the output came from when nothing ran (`pinned` mode).
     pinned: bool = False
     upstream: list[StepTestStepOut] = Field(default_factory=list)
+    #: Every earlier step's output this test used or produced, by node id then
+    #: port: the trigger's test data, mocks, pins, recorded and fresh outputs.
+    #: The bench shows them as the step's input, so one Test step fills it.
+    upstream_outputs: dict[str, dict[str, list[dict[str, Any]]]] = Field(default_factory=dict)
     plan: list[Any] = Field(default_factory=list)
+
+
+def ancestor_ids(definition: FlowDefinition, node_id: str) -> list[str]:
+    """Every step that feeds `node_id`, directly or not, in flow order."""
+    seen: set[str] = set()
+    frontier = [node_id]
+    while frontier:
+        current = frontier.pop()
+        for connection in definition.connections:
+            if connection.to_node == current and connection.from_node not in seen:
+                seen.add(connection.from_node)
+                frontier.append(connection.from_node)
+    order = [nid for nid in definition.nodes_in_order if nid in seen]
+    return order + sorted(seen.difference(order))
 
 
 def inputs_key(workspace_id: str, test_id: str) -> str:

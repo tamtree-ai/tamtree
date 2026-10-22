@@ -2518,6 +2518,7 @@ export function ParamPanel({
           )
         }
         readOnly={readOnly}
+        hideIdleStatus={inWorkbench}
       />
 
       {readOnly && (

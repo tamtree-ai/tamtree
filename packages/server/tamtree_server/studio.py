@@ -61,6 +61,7 @@ from tamtree_engine import (
     draft_definition_key,
     pin_output_doc,
     run_options_key,
+    step_output_key,
     trigger_input_key,
 )
 from tamtree_engine.activities.pipeline import (
@@ -139,6 +140,7 @@ from tamtree_server.step_test import (
     StepTestIn,
     StepTestOut,
     StepTestStepOut,
+    ancestor_ids,
     stage_step_test,
 )
 from tamtree_server.telemetry import run_trace_id_hex
@@ -2396,6 +2398,16 @@ async def test_step(
         )
 
     target = next((r for r in outcome.results if r.node_id == node_id), None)
+    # What every earlier step handed on in this test, ran or staged, so the
+    # bench's Input pane shows the whole flow's data after one Test step.
+    produced = {r.node_id: r.output_ref for r in outcome.results if r.output_ref}
+    upstream_outputs: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for ancestor in ancestor_ids(definition, node_id):
+        doc = await deps.object_store.get_json(
+            produced.get(ancestor) or step_output_key(ctx.workspace_id, test_id, ancestor)
+        )
+        if isinstance(doc, dict):
+            upstream_outputs[ancestor] = doc
     upstream = [
         StepTestStepOut(
             node_id=r.node_id,
@@ -2418,6 +2430,7 @@ async def test_step(
                 else "The step did not run."
             ),
             upstream=upstream,
+            upstream_outputs=upstream_outputs,
             plan=steps_out,
         )
     ports: dict[str, list[dict[str, Any]]] = {}
@@ -2440,6 +2453,7 @@ async def test_step(
         error=target.error,
         error_field=target.error_field,
         upstream=upstream,
+        upstream_outputs=upstream_outputs,
         plan=steps_out,
     )
 

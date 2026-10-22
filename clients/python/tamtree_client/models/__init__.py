@@ -594,6 +594,11 @@ from .step_test_out_ports import StepTestOutPorts
 from .step_test_out_ports_additional_property_item import StepTestOutPortsAdditionalPropertyItem
 from .step_test_out_sent_type_0 import StepTestOutSentType0
 from .step_test_out_status import StepTestOutStatus
+from .step_test_out_upstream_outputs import StepTestOutUpstreamOutputs
+from .step_test_out_upstream_outputs_additional_property import StepTestOutUpstreamOutputsAdditionalProperty
+from .step_test_out_upstream_outputs_additional_property_additional_property_item import (
+    StepTestOutUpstreamOutputsAdditionalPropertyAdditionalPropertyItem,
+)
 from .step_test_source import StepTestSource
 from .step_test_step_out import StepTestStepOut
 from .stored_field import StoredField
@@ -1299,6 +1304,9 @@ __all__ = (
     "StepTestOutPortsAdditionalPropertyItem",
     "StepTestOutSentType0",
     "StepTestOutStatus",
+    "StepTestOutUpstreamOutputs",
+    "StepTestOutUpstreamOutputsAdditionalProperty",
+    "StepTestOutUpstreamOutputsAdditionalPropertyAdditionalPropertyItem",
     "StepTestSource",
     "StepTestStepOut",
     "StoredField",

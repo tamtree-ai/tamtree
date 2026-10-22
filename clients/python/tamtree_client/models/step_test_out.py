@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.step_test_out_ports import StepTestOutPorts
     from ..models.step_test_out_sent_type_0 import StepTestOutSentType0
+    from ..models.step_test_out_upstream_outputs import StepTestOutUpstreamOutputs
     from ..models.step_test_step_out import StepTestStepOut
 
 
@@ -36,6 +37,7 @@ class StepTestOut:
         tokens_in (Union[Unset, int]):  Default: 0.
         tokens_out (Union[Unset, int]):  Default: 0.
         upstream (Union[Unset, list['StepTestStepOut']]):
+        upstream_outputs (Union[Unset, StepTestOutUpstreamOutputs]):
     """
 
     node_id: str
@@ -54,6 +56,7 @@ class StepTestOut:
     tokens_in: Union[Unset, int] = 0
     tokens_out: Union[Unset, int] = 0
     upstream: Union[Unset, list["StepTestStepOut"]] = UNSET
+    upstream_outputs: Union[Unset, "StepTestOutUpstreamOutputs"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,6 +132,10 @@ class StepTestOut:
                 upstream_item = upstream_item_data.to_dict()
                 upstream.append(upstream_item)
 
+        upstream_outputs: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.upstream_outputs, Unset):
+            upstream_outputs = self.upstream_outputs.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -165,6 +172,8 @@ class StepTestOut:
             field_dict["tokens_out"] = tokens_out
         if upstream is not UNSET:
             field_dict["upstream"] = upstream
+        if upstream_outputs is not UNSET:
+            field_dict["upstream_outputs"] = upstream_outputs
 
         return field_dict
 
@@ -172,6 +181,7 @@ class StepTestOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.step_test_out_ports import StepTestOutPorts
         from ..models.step_test_out_sent_type_0 import StepTestOutSentType0
+        from ..models.step_test_out_upstream_outputs import StepTestOutUpstreamOutputs
         from ..models.step_test_step_out import StepTestStepOut
 
         d = dict(src_dict)
@@ -275,6 +285,13 @@ class StepTestOut:
 
             upstream.append(upstream_item)
 
+        _upstream_outputs = d.pop("upstream_outputs", UNSET)
+        upstream_outputs: Union[Unset, StepTestOutUpstreamOutputs]
+        if isinstance(_upstream_outputs, Unset):
+            upstream_outputs = UNSET
+        else:
+            upstream_outputs = StepTestOutUpstreamOutputs.from_dict(_upstream_outputs)
+
         step_test_out = cls(
             node_id=node_id,
             status=status,
@@ -292,6 +309,7 @@ class StepTestOut:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             upstream=upstream,
+            upstream_outputs=upstream_outputs,
         )
 
         step_test_out.additional_properties = d

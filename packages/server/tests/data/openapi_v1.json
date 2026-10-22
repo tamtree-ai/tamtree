@@ -17864,6 +17864,20 @@
             },
             "title": "Upstream",
             "type": "array"
+          },
+          "upstream_outputs": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Upstream Outputs",
+            "type": "object"
           }
         },
         "required": [

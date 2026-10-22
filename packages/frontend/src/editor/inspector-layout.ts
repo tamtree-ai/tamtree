@@ -343,6 +343,11 @@ export interface EditorGridState {
  * to `min-width:auto` and so refuses to shrink under its content, which is how
  * a wide graph used to push the docks off the edge instead of scrolling itself.
  */
+/** The Composer column's width: what the step workbench drawer stays clear of. */
+export function editorLeftTrackPx(state: Pick<EditorGridState, 'chatDockOpen' | 'crew'>): number {
+  return state.chatDockOpen ? (state.crew ? CHAT_DOCK_CREW_PX : CHAT_DOCK_PX) : CHAT_RAIL_PX;
+}
+
 export function editorGridColumns(state: EditorGridState): string {
   const chat = state.chatDockOpen ? (state.crew ? CHAT_DOCK_CREW_PX : CHAT_DOCK_PX) : CHAT_RAIL_PX;
   const columns = [`${chat}px`, 'minmax(0,1fr)'];

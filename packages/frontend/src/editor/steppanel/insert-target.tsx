@@ -96,7 +96,13 @@ function OwnInsertTargetProvider({ resetKey, children }: InsertTargetProviderPro
     [],
   );
 
+  /* Only on a real change of step. An effect re-run with the same key (React
+     re-running effects on a tree it keeps, as it does after a rail move)
+     would otherwise wipe the claim the field just made on focus. */
+  const lastKey = useRef(resetKey);
   useEffect(() => {
+    if (lastKey.current === resetKey) return;
+    lastKey.current = resetKey;
     setTarget(null);
   }, [resetKey]);
 

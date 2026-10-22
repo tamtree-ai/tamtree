@@ -14,11 +14,19 @@
  *   items, duration and cost.
  */
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Loader2, Play } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { Button } from '../../components/ui';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
-import { type TestStepMode, getNodeOutput, getRunSteps, testStep } from '../../lib/flows';
+import {
+  type StepTestResult,
+  type TestStepMode,
+  getNodeOutput,
+  getRunSteps,
+  testStep,
+} from '../../lib/flows';
 import { cn } from '../../lib/utils';
 import type { Catalog } from '../insertpicker/catalog';
 import { buildExpressionCatalog, VARIABLES_GROUP_ID } from '../insertpicker/expression-adapter';
@@ -30,6 +38,16 @@ import { upstreamPorts } from '../upstream-ref';
 import { useStepContracts } from '../use-step-contract';
 import type { VariableSpec } from '../types';
 import { InsertTargetProvider, useInsertTarget } from './insert-target';
+import { dataFields } from '../insertpicker/data-adapter';
+import {
+  CaseTriggerContext,
+  ORIGIN_LABEL,
+  type StepData,
+  recordStepData,
+  sourceKey,
+  useCaseName,
+  useFlowData,
+} from './flow-data';
 import type { PinnedData, PinnedItem } from '../types';
 import type { InboundSource } from './MergeInputsCard';
 import type { UpstreamRef } from '../upstream-ref';
@@ -65,6 +83,10 @@ import {
   togglePane,
   writePaneLayout,
 } from './workbench-layout';
+
+/** Manifest categories whose steps cost nothing to run in a test: no model
+ *  call, no wait, no human. Only these run on their own to fill the Input. */
+const SAFE_TO_AUTORUN = new Set(['Triggers', 'Logic', 'Data']);
 
 const PANE_LABEL: Record<PaneId, string> = { input: 'Input', settings: 'Settings', output: 'Output' };
 
@@ -176,7 +198,37 @@ export function StepWorkbench({
     return () => window.removeEventListener('keydown', onKey);
   }, [toggle]);
 
+  const { selection: chosen } = useTestWith();
+  // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
+  const selection = effectiveSelection(chosen, useDefaultCase(flowId));
+  const source = sourceKey(selection);
+  const caseName = useCaseName(flowId, selection);
+  const testWithLabel =
+    selection.kind === 'case'
+      ? `"${caseName ?? 'the selected case'}"`
+      : selection.kind === 'run'
+        ? `the data of run #${selection.runId.slice(-6)}`
+        : 'pinned data';
+  const testSource =
+    selection.kind === 'case'
+      ? { case_id: selection.caseId }
+      : selection.kind === 'run'
+        ? { run_id: selection.runId }
+        : undefined;
+
+  // Everything this step can read, with values: each earlier step's data for
+  // the Test with source on screen (and a trigger's own test data).
+  const triggerId = isTrigger ? nodeId : upstreamSteps.find((step) => step.isTrigger)?.id;
+  const stepIds = useMemo(
+    () => [...(isTrigger ? [nodeId] : []), ...upstreamSteps.map((step) => step.id)],
+    [isTrigger, nodeId, upstreamSteps],
+  );
+  const flowData = useFlowData({ flowId, selection, runId, pinnedData, stepIds, triggerId });
+
   const stepInput = useStepInput({ upstreamSteps, runId, pinnedData });
+  const direct = upstreamSteps[0];
+  const directPort = rail?.previous.find((step) => step.id === direct?.id)?.port ?? 'main';
+  const directData = direct ? flowData[direct.id] : undefined;
   // 4.3 (D11): the previous step's attempt, carried here by the rail, is
   // this step's input until something else is chosen.
   const carried = useCarriedInput(flowId, nodeId);
@@ -188,10 +240,17 @@ export function StepWorkbench({
         isLoading: false,
         source: { ...(stepInput.source ?? { id: carried.from }), name: carried.from },
       }
-    : stepInput;
+    : directData
+      ? {
+          ...stepInput,
+          items: (directData.ports[directPort] ?? []) as unknown as PinnedItem[],
+          hasPin: directData.origin === 'pin',
+          isLoading: false,
+          origin: directData.origin,
+        }
+      : stepInput;
   const runOutput = useStepOutput(runId, nodeId);
   const joinPorts = useJoinInputs(inboundSources, rail, runId, pinnedData);
-  const fields = useInputCatalog({ flowId, runId, upstreamSteps, variables, onEditVariables });
   // What a Test step is tested on, by input port, kept with the attempt so
   // Save as test case can pin it on the steps feeding this one.
   const testedInputs: Record<string, Array<Record<string, unknown>>> | undefined = carried
@@ -206,9 +265,6 @@ export function StepWorkbench({
       : input.items.length > 0
         ? { main: input.items as unknown as Array<Record<string, unknown>> }
         : undefined;
-  const { selection: chosen } = useTestWith();
-  // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
-  const selection = effectiveSelection(chosen, useDefaultCase(flowId));
   const attempts = useAttempts(flowId, nodeId);
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [testError, setTestError] = useState<string | null>(null);
@@ -217,7 +273,27 @@ export function StepWorkbench({
   // A new attempt is the one to look at.
   useEffect(() => setAttemptIndex(0), [attempts.length]);
   const shown = attempts[attemptIndex];
-  const output = shown ? attemptOutput(shown, attemptIndex, attempts.length) : runOutput;
+  const triggerData = isTrigger ? flowData[nodeId] : undefined;
+  const caseTrigger = useMemo(
+    () =>
+      triggerData?.origin === 'case' && caseName
+        ? { name: caseName, items: triggerData.ports.main ?? [] }
+        : undefined,
+    [triggerData, caseName],
+  );
+  const output = shown
+    ? attemptOutput(shown, attemptIndex, attempts.length)
+    : !runId && triggerData
+      ? triggerOutput(triggerData)
+      : runOutput;
+
+  const keep = (result: StepTestResult, ranNode: string) => {
+    if (!flowId) return;
+    recordStepData(flowId, source, {
+      ...(result.upstream_outputs ?? {}),
+      ...(result.status === 'succeeded' ? { [ranNode]: result.ports } : {}),
+    });
+  };
 
   const test = useMutation({
     mutationFn: (mode: TestStepMode) =>
@@ -225,15 +301,11 @@ export function StepWorkbench({
         mode,
         ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
-        source:
-          selection.kind === 'case'
-            ? { case_id: selection.caseId }
-            : selection.kind === 'run'
-              ? { run_id: selection.runId }
-              : undefined,
+        source: testSource,
       }),
     onSuccess: (result, mode) => {
       setTestError(null);
+      keep(result, nodeId);
       recordAttempt(flowId!, nodeId, {
         mode,
         config: { ...(params ?? {}) },
@@ -252,14 +324,61 @@ export function StepWorkbench({
       setTestError(error instanceof Error ? error.message : 'The test could not start'),
   });
 
+  // "Run earlier steps": one dry-run Test step of the step before this one,
+  // which runs everything it needs first, fills every Input group.
+  const loadInput = useMutation({
+    mutationFn: () =>
+      testStep(flowId!, direct!.id, {
+        mode: 'dry_run',
+        definition: getDefinition?.() ?? undefined,
+        source: testSource,
+      }),
+    onSuccess: (result) => {
+      keep(result, direct!.id);
+      setTestError(result.status === 'succeeded' ? null : (result.error ?? 'An earlier step failed'));
+    },
+    onError: (error: unknown) =>
+      setTestError(error instanceof Error ? error.message : 'The earlier steps could not run'),
+  });
+  const canLoadInput = Boolean(flowId && direct && !carried);
+  // Fill the Input pane on open when the missing steps are free to run: no
+  // model calls, no waits, nothing sent (a dry run guards the rest anyway).
+  // Anything costlier waits for the author's click.
+  const missing = upstreamSteps.filter((step) => !flowData[step.id]);
+  // An open run is the data: never run anything over it.
+  const autoLoad =
+    canLoadInput &&
+    !runId &&
+    missing.length > 0 &&
+    missing.every((step) => SAFE_TO_AUTORUN.has(step.manifest?.category ?? ''));
+  const autoLoaded = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${nodeId}|${source}`;
+    if (!autoLoad || autoLoaded.current === key || loadInput.isPending) return;
+    autoLoaded.current = key;
+    loadInput.mutate();
+  }, [autoLoad, nodeId, source, loadInput]);
+  const fields = useInputCatalog({
+    flowId,
+    runId,
+    upstreamSteps,
+    variables,
+    onEditVariables,
+    data: flowData,
+    onLoadInput: canLoadInput ? () => loadInput.mutate() : undefined,
+    loadingInput: loadInput.isPending,
+  });
+
   const summaries: Record<PaneId, string> = {
     input: isFirstStep
       ? isTrigger
         ? 'trigger · no input'
         : 'nothing wired in'
-      : input.isLoading
-        ? '…'
-        : `${input.items.length} item${input.items.length === 1 ? '' : 's'}`,
+      : input.isLoading || loadInput.isPending
+        ? 'loading…'
+        : input.items.length === 0
+          ? 'no items yet'
+          : `${input.items.length} item${input.items.length === 1 ? '' : 's'}`,
     settings: '',
     output: output.summary,
   };
@@ -339,6 +458,7 @@ export function StepWorkbench({
   // The run banner is about the open run; while Output shows an attempt it
   // would sit above a different result, so it stays in Settings then.
   return (
+    <CaseTriggerContext.Provider value={caseTrigger}>
     <InsertTargetProvider resetKey={nodeId}>
     <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -387,6 +507,11 @@ export function StepWorkbench({
               flowId={flowId}
               catalog={fields.catalog}
               catalogLoading={fields.loading}
+              missing={
+                canLoadInput && !loadInput.isPending && !autoLoad ? missing.map((step) => step.name) : []
+              }
+              loadingInput={loadInput.isPending}
+              onLoadInput={canLoadInput ? () => loadInput.mutate() : undefined}
               pinned={input.hasPin}
               ports={carried ? undefined : joinPorts}
               sourceId={carried ? carried.from : input.source?.id}
@@ -407,6 +532,7 @@ export function StepWorkbench({
               controls={
                 flowId ? (
                   <>
+                  <div className="min-w-0 flex-1">
                   <CaseControls
                     flowId={flowId}
                     nodeId={nodeId}
@@ -417,6 +543,7 @@ export function StepWorkbench({
                     draftPin={pinnedData?.[nodeId]}
                     onDraftPinChange={onPinChange}
                   />
+                  </div>
                   <AgentActions
                     flowId={flowId}
                     nodeId={nodeId}
@@ -435,7 +562,11 @@ export function StepWorkbench({
                 shown && rail?.next[0] && onMoveTo ? () => moveTo(rail.next[0], 'next') : undefined
               }
               state={output}
-              hasRun={Boolean(runId) || Boolean(shown)}
+              hasRun={Boolean(runId) || Boolean(shown) || Boolean(triggerData)}
+              nextName={rail?.next[0]?.id}
+              onTest={flowId ? () => test.mutate('dry_run') : undefined}
+              testing={test.isPending}
+              sourceLabel={testWithLabel}
               attempt={
                 shown
                   ? {
@@ -459,6 +590,7 @@ export function StepWorkbench({
     </div>
     </RunBannerSlotContext.Provider>
     </InsertTargetProvider>
+    </CaseTriggerContext.Provider>
   );
 }
 
@@ -470,6 +602,21 @@ function draftTriggerSchema(definition: unknown): Record<string, unknown> | null
     (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
   )?.params?.input_schema;
   return (schema as Record<string, unknown> | undefined) ?? null;
+}
+
+/** A trigger's test data as the Output pane reads it: what it hands on. */
+function triggerOutput(data: StepData): OutputState {
+  const count = Object.values(data.ports).reduce((sum, items) => sum + items.length, 0);
+  return {
+    loading: false,
+    ports: data.ports,
+    sent: null,
+    logs: null,
+    status: 'test_data',
+    durationMs: null,
+    costUsd: null,
+    summary: `${ORIGIN_LABEL[data.origin]} · ${count} item${count === 1 ? '' : 's'}`,
+  };
 }
 
 /** An attempt as the Output pane reads it (4.2/4.4). */
@@ -543,7 +690,9 @@ function Pane({
         <header className="flex items-center justify-between border-b border-line-2 px-3 py-2">
           <h3 className="text-xs font-[750] uppercase tracking-wide text-ink-2">
             {PANE_LABEL[id]}
-            {summary && <span className="ml-2 font-[500] normal-case text-ink-3">{summary}</span>}
+            {summary && id === 'input' && (
+              <span className="ml-2 font-[500] normal-case text-ink-3">{summary}</span>
+            )}
           </h3>
           <button
             type="button"
@@ -602,6 +751,9 @@ function InputPane({
   flowId,
   catalog,
   catalogLoading,
+  missing = [],
+  loadingInput = false,
+  onLoadInput,
   pinned,
   ports,
   sourceId,
@@ -617,6 +769,10 @@ function InputPane({
    *  and the flow's variables: the insert picker's own catalogue. */
   catalog: Catalog;
   catalogLoading: boolean;
+  /** Earlier steps with no data on this Test with source yet. */
+  missing?: string[];
+  loadingInput?: boolean;
+  onLoadInput?: () => void;
   pinned: boolean;
   /** 3.4: a join's items per input port; one tab each. */
   ports?: Record<string, JoinPort>;
@@ -680,6 +836,21 @@ function InputPane({
         </div>
       )}
       <Tabs tabs={INPUT_TABS} value={tab} onChange={setTab} />
+      {loadingInput ? (
+        <p className="flex items-center gap-2 rounded bg-surface-2 px-2 py-1.5 text-xs text-ink-2" data-testid="input-loading">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden /> Running the earlier steps on your test data…
+        </p>
+      ) : missing.length > 0 && onLoadInput ? (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded bg-surface-2 px-2 py-1.5 text-xs text-ink-2" data-testid="input-missing">
+          <span>
+            {missing.join(', ')} {missing.length === 1 ? "hasn't" : "haven't"} run on this test data
+            {catalog.steps.some((group) => group.kindLabel === 'last run') ? ' (showing the last run)' : ''}.
+          </span>
+          <button type="button" onClick={onLoadInput} className="font-[650] text-brand-ink underline">
+            Run earlier steps
+          </button>
+        </p>
+      ) : null}
       {tab === 'fields' ? (
         <InputFields flowId={flowId} catalog={catalog} loading={catalogLoading} />
       ) : items.length === 0 ? (
@@ -803,12 +974,20 @@ function useInputCatalog({
   upstreamSteps,
   variables,
   onEditVariables,
+  data,
+  onLoadInput,
+  loadingInput = false,
 }: {
   flowId?: string;
   runId?: string;
   upstreamSteps: UpstreamRef[];
   variables?: readonly VariableSpec[];
   onEditVariables?: () => void;
+  /** Real items by step: a group with data lists its values. */
+  data: Record<string, StepData>;
+  /** Offered on a group with no data yet. */
+  onLoadInput?: () => void;
+  loadingInput?: boolean;
 }): { catalog: Catalog; loading: boolean } {
   const reads = useMemo(() => upstreamPorts(upstreamSteps), [upstreamSteps]);
   const queries = useStepContracts(
@@ -823,7 +1002,40 @@ function useInputCatalog({
     return byRead;
   }, [reads, ...contractData]);
   const catalog = useMemo(() => {
-    const built = buildExpressionCatalog({ upstreamSteps: reads, contracts, variables });
+    const declared = buildExpressionCatalog({ upstreamSteps: reads, contracts, variables });
+    const built: Catalog = {
+      ...declared,
+      steps: declared.steps.map((group, index) => {
+        const ref = reads[index];
+        if (!ref || group.id !== refKey(ref.id, ref.port)) return group;
+        const known = data[ref.id];
+        const items = known?.ports[ref.port ?? 'main'];
+        if (known && items && items.length > 0) {
+          return {
+            ...group,
+            kindLabel: ORIGIN_LABEL[known.origin],
+            live: true,
+            fields: dataFields(items),
+          };
+        }
+        if (loadingInput) {
+          return { ...group, fields: [], emptyState: { text: `Running ${ref.name} on your test data…` } };
+        }
+        const sampled = contracts[refKey(ref.id, ref.port)]?.sample_source;
+        if (sampled && group.fields.length > 0) {
+          return { ...group, kindLabel: sampled === 'run' ? 'last run' : 'pinned' };
+        }
+        return {
+          ...group,
+          emptyState: {
+            text: group.fields.length
+              ? `${ref.name} hasn't run with this test data yet; these are the fields it declares.`
+              : `${ref.name} hasn't run with this test data yet.`,
+            action: onLoadInput ? { label: 'Run earlier steps to load their data', onSelect: onLoadInput } : undefined,
+          },
+        };
+      }),
+    };
     const varsEmpty = built.steps.some(
       (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
     );
@@ -832,7 +1044,7 @@ function useInputCatalog({
       ...built,
       snippets: [{ id: 'declare-variable', label: 'Declare one in Flow settings', onSelect: onEditVariables }],
     };
-  }, [reads, contracts, variables, onEditVariables]);
+  }, [reads, contracts, variables, onEditVariables, data, onLoadInput, loadingInput]);
   return { catalog, loading: queries.some((query) => query.isFetching && !query.isError) };
 }
 
@@ -928,97 +1140,142 @@ function OutputPane({
   hasRun,
   attempt,
   nextStep,
+  nextName,
   controls,
   changedSinceRun,
   delta,
+  onTest,
+  testing,
+  sourceLabel,
 }: {
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
   nextStep?: () => void;
+  nextName?: string;
   controls?: ReactNode;
   changedSinceRun?: boolean;
   delta?: ShapeDelta | null;
+  /** The empty state's one action. */
+  onTest?: () => void;
+  testing?: boolean;
+  /** What a test runs on, for the empty state ("Ada, inbound · dry run"). */
+  sourceLabel?: string;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   if (!hasRun) {
     return (
-      <div className="flex flex-col gap-2">
-        {controls}
-        <p className="text-sm text-ink-3">
-          Nothing yet. Test this step, or open a run with Test with, to see what it produces.
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="output-empty">
+        <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
+          <Play className="size-5" aria-hidden />
+        </span>
+        <p className="text-sm font-[650] text-ink-1">See what this step produces</p>
+        <p className="max-w-[34ch] text-xs text-ink-3">
+          Test step runs it on {sourceLabel ?? 'your test data'}, with every earlier step it needs. Nothing is sent
+          for real in a dry run.
         </p>
+        {onTest && (
+          <Button size="sm" onClick={onTest} disabled={testing} data-testid="output-test-step">
+            {testing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
+            Test step
+            <kbd className="ml-1 text-xs opacity-70">⌘↵</kbd>
+          </Button>
+        )}
       </div>
     );
   }
   if (state.loading) return <p className="text-sm text-ink-3">Loading the output…</p>;
   const ports = Object.entries(state.ports);
+  const count = ports.reduce((sum, [, items]) => sum + items.length, 0);
   const dryRun = Boolean(state.sent && state.sent.dry_run);
+  const status =
+    state.status === 'succeeded'
+      ? { text: 'Succeeded', tone: 'text-success-ink' }
+      : state.status === 'failed'
+        ? { text: 'Failed', tone: 'text-danger-ink' }
+        : state.status === 'needs_run'
+          ? { text: 'Needs a real run', tone: 'text-warning-ink' }
+          : state.status === 'test_data'
+            ? { text: 'Test data', tone: 'text-ink-1' }
+            : { text: state.status ?? '', tone: 'text-ink-2' };
   return (
-    <div className="flex flex-col gap-2 text-sm">
-      {controls}
+    <div className="flex flex-col gap-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="output-status">
+        <span className={cn('font-[750]', status.tone)}>
+          {state.status === 'succeeded' ? '✓ ' : state.status === 'failed' ? '✗ ' : ''}
+          {status.text}
+        </span>
+        <span className="text-xs text-ink-3">
+          {[
+            dryRun ? 'Dry run' : null,
+            `${count} item${count === 1 ? '' : 's'}`,
+            state.durationMs != null ? `${state.durationMs} ms` : null,
+            state.costUsd != null ? `$${state.costUsd.toFixed(4)}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        {attempt && attempt.total > 1 && (
+          <span className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
+            <button
+              type="button"
+              aria-label="Older attempt"
+              disabled={attempt.index >= attempt.total - 1}
+              onClick={attempt.onOlder}
+              className="rounded px-1 disabled:opacity-40"
+            >
+              ◂
+            </button>
+            attempt {attempt.total - attempt.index} of {attempt.total}
+            <button
+              type="button"
+              aria-label="Newer attempt"
+              disabled={attempt.index === 0}
+              onClick={attempt.onNewer}
+              className="rounded px-1 disabled:opacity-40"
+            >
+              ▸
+            </button>
+          </span>
+        )}
+        {attempt && attempt.total === 1 && (
+          <span className="sr-only" data-testid="attempt-nav">
+            attempt 1 of 1
+          </span>
+        )}
+        {nextStep && state.status === 'succeeded' && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="ml-auto"
+            onClick={nextStep}
+            data-testid="open-next-step"
+          >
+            Open {nextName ?? 'next step'}
+            <ChevronRight className="size-4" aria-hidden />
+          </Button>
+        )}
+      </div>
+      {state.error && (
+        <p className="rounded bg-danger-soft px-2 py-1.5 text-xs text-danger-ink">{state.error}</p>
+      )}
       {changedSinceRun && (
         <p className="rounded bg-warning-soft px-2 py-1 text-xs text-warning-ink" data-testid="changed-since-run">
           ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
         </p>
       )}
-      <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
-      {delta && <DeltaLine delta={delta} />}
-      {attempt && (
-        <p className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
-          <button
-            type="button"
-            aria-label="Older attempt"
-            disabled={attempt.index >= attempt.total - 1}
-            onClick={attempt.onOlder}
-            className="rounded px-1 disabled:opacity-40"
-          >
-            ◂
-          </button>
-          attempt {attempt.total - attempt.index} of {attempt.total}
-          <button
-            type="button"
-            aria-label="Newer attempt"
-            disabled={attempt.index === 0}
-            onClick={attempt.onNewer}
-            className="rounded px-1 disabled:opacity-40"
-          >
-            ▸
-          </button>
-        </p>
+      {controls && state.status !== 'test_data' && (
+        <div className="flex items-start gap-1">{controls}</div>
       )}
-      {state.error && (
-        <p className="rounded bg-danger-soft px-2 py-1 text-xs text-danger-ink">{state.error}</p>
+      {state.status === 'test_data' ? (
+        <p className="text-xs text-ink-3">What this trigger hands the next step in a test. Change it in Test with.</p>
+      ) : (
+        <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
       )}
-      {nextStep && state.status === 'succeeded' && (
-        <button
-          type="button"
-          onClick={nextStep}
-          className="self-end text-xs font-[650] text-brand-ink hover:underline"
-          data-testid="open-next-step"
-        >
-          Open next step →
-        </button>
-      )}
-      <p className="text-xs text-ink-3" data-testid="output-status">
-        {[
-          state.status === 'succeeded'
-            ? '✓ Succeeded'
-            : state.status === 'failed'
-              ? '✗ Failed'
-              : state.status === 'needs_run'
-                ? 'Needs a real run'
-                : state.status,
-          dryRun ? 'Dry run' : null,
-          state.durationMs != null ? `${state.durationMs} ms` : null,
-          state.costUsd != null ? `$${state.costUsd.toFixed(4)}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      {tab === 'output' && delta && <DeltaLine delta={delta} />}
       {tab === 'output' &&
         (ports.length === 0 ? (
-          <p className="text-sm text-ink-3">This step emitted nothing in that run.</p>
+          <p className="text-sm text-ink-3">This step emitted nothing.</p>
         ) : (
           ports.map(([port, items]) => (
             <div key={port}>

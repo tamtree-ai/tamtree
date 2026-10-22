@@ -1,0 +1,167 @@
+/**
+ * Step Workbench: the flow's data, step by step, for the Test with source on
+ * screen — what the Input pane shows and what a trigger's Output shows.
+ *
+ * The panes used to read only pins and an open run, so a selected test case
+ * and every Test step left them empty. This is one answer for "what did step
+ * X hand on?", newest evidence first:
+ *
+ * 1. **This session's tests** on the same source: a Test step returns its own
+ *    output and every earlier step's (`upstream_outputs`), kept here.
+ * 2. **The open run**'s recorded outputs.
+ * 3. **The selected test case**: its trigger payload and its step mocks.
+ * 4. **Pins** in the draft.
+ *
+ * Session data lives in memory for the editor session (like attempts, D11),
+ * keyed by flow and source so switching Test with never shows another case's
+ * values.
+ */
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { createContext, useSyncExternalStore } from 'react';
+
+import { flowSuitesKey, getFlowSuites } from '../../lib/evals';
+import { getNodeOutput } from '../../lib/flows';
+import type { PinnedData } from '../types';
+import type { TestWithSelection } from '../use-test-with';
+
+export type Ports = Record<string, Array<{ json: Record<string, unknown> }>>;
+
+export type DataOrigin = 'test' | 'run' | 'case' | 'mock' | 'pin';
+
+export interface StepData {
+  ports: Ports;
+  origin: DataOrigin;
+}
+
+export function sourceKey(selection: TestWithSelection): string {
+  if (selection.kind === 'case') return `case:${selection.caseId}`;
+  if (selection.kind === 'run') return `run:${selection.runId}`;
+  return 'none';
+}
+
+const store = new Map<string, Record<string, Ports>>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+const storeKey = (flowId: string, source: string) => `${flowId}|${source}`;
+
+/** Keep what a Test step saw: its own output and every earlier step's. */
+export function recordStepData(flowId: string, source: string, outputs: Record<string, Ports>): void {
+  const key = storeKey(flowId, source);
+  store.set(key, { ...(store.get(key) ?? {}), ...outputs });
+  version += 1;
+  listeners.forEach((listener) => listener());
+}
+
+export function clearStepData(): void {
+  store.clear();
+  version += 1;
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function useSessionData(flowId: string | undefined, source: string): Record<string, Ports> {
+  useSyncExternalStore(subscribe, () => version);
+  return flowId ? (store.get(storeKey(flowId, source)) ?? {}) : {};
+}
+
+export interface FlowDataOptions {
+  flowId?: string;
+  selection: TestWithSelection;
+  runId?: string;
+  pinnedData?: PinnedData;
+  /** The steps to answer for (the open step's ancestors). */
+  stepIds: readonly string[];
+  /** The flow's trigger, which a case's payload belongs to. */
+  triggerId?: string;
+}
+
+/** Every listed step's data, by node id; a step with none is absent. */
+export function useFlowData({
+  flowId,
+  selection,
+  runId,
+  pinnedData,
+  stepIds,
+  triggerId,
+}: FlowDataOptions): Record<string, StepData> {
+  const session = useSessionData(flowId, sourceKey(selection));
+  const suites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId!),
+    enabled: Boolean(flowId) && selection.kind === 'case',
+  });
+  const testCase =
+    selection.kind === 'case'
+      ? [suites.data?.own, ...(suites.data?.gates ?? [])]
+          .flatMap((suite) => suite?.cases ?? [])
+          .find((candidate) => candidate.id === selection.caseId)
+      : undefined;
+  const run = useQueries({
+    queries: stepIds.map((id) => ({
+      queryKey: ['node-output', runId, id],
+      queryFn: () => getNodeOutput(runId!, id),
+      enabled: Boolean(runId),
+      retry: false,
+    })),
+  });
+
+  const data: Record<string, StepData> = {};
+  stepIds.forEach((id, index) => {
+    if (session[id]) {
+      data[id] = { ports: session[id], origin: 'test' };
+      return;
+    }
+    const recorded = run[index]?.data?.ports as Ports | undefined;
+    if (recorded && Object.keys(recorded).length > 0) {
+      data[id] = { ports: recorded, origin: 'run' };
+      return;
+    }
+    const fixture = testCase?.fixture;
+    const triggerNode = fixture?.trigger?.node ?? triggerId;
+    if (fixture?.trigger && id === triggerNode) {
+      data[id] = { ports: { main: fixture.trigger.items as Ports['main'] }, origin: 'case' };
+      return;
+    }
+    const mock = fixture?.mocks?.[id];
+    if (mock) {
+      data[id] = { ports: { [mock.port]: mock.items as Ports['main'] }, origin: 'mock' };
+      return;
+    }
+    const pin = pinnedData?.[id];
+    if (pin && pin.length > 0) data[id] = { ports: { main: pin as Ports['main'] }, origin: 'pin' };
+  });
+  return data;
+}
+
+/** The selected test case's name, for copy that says what a test runs on. */
+export function useCaseName(flowId: string | undefined, selection: TestWithSelection): string | undefined {
+  const suites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId!),
+    enabled: Boolean(flowId) && selection.kind === 'case',
+  });
+  if (selection.kind !== 'case') return undefined;
+  return [suites.data?.own, ...(suites.data?.gates ?? [])]
+    .flatMap((suite) => suite?.cases ?? [])
+    .find((candidate) => candidate.id === selection.caseId)?.name;
+}
+
+/** The trigger payload the Test with case supplies, handed down by the
+ *  workbench to the trigger's own card (`DataStrip`), which otherwise only
+ *  knows the draft's pin. Absent outside the drawer. */
+export const CaseTriggerContext = createContext<
+  { name: string; items: Array<{ json: Record<string, unknown> }> } | undefined
+>(undefined);
+
+export const ORIGIN_LABEL: Record<DataOrigin, string> = {
+  test: 'last test',
+  run: 'open run',
+  case: 'test data',
+  mock: 'mocked',
+  pin: 'pinned',
+};

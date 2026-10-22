@@ -137,7 +137,7 @@ export function ExpressionModeField({
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const firstRender = useRef(true);
+  const lastFxMode = useRef(fxMode);
   const [focused, setFocused] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   /* Not "is a drag happening" — only whether one carrying a field is over
@@ -216,11 +216,13 @@ export function ExpressionModeField({
   const hasPickerData = upstreamSteps.length > 0 || variables !== undefined || Boolean(payload);
 
   // On a mode switch (not initial mount), move focus into the newly shown editor.
+  // Compared with the last mode seen, not a "first render" flag: React re-runs
+  // effects on a kept tree (StrictMode, a rail move), and a flag spent on the
+  // first run let the re-run focus every field in turn — the panel opened
+  // scrolled to its last field, which also claimed the insert target.
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (lastFxMode.current === fxMode) return;
+    lastFxMode.current = fxMode;
     if (fxMode) {
       const el = textareaRef.current;
       if (el) {
@@ -501,7 +503,7 @@ export function ExpressionModeField({
           {placeholder && text === '' && (
             <span
               aria-hidden
-              className="pointer-events-none absolute top-2 left-2.5 font-mono text-sm text-ink-3"
+              className="pointer-events-none absolute top-2 right-2.5 left-2.5 truncate font-mono text-sm text-ink-3"
             >
               {placeholder}
             </span>

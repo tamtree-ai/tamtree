@@ -418,6 +418,7 @@ async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapsho
             "scope": {"kind": "step", "node": "send"},
             "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
             "variables": {"tier": "gold"},
+            "overrides": {"send": {"subject": "Final notice"}},
         },
         [],
     )
@@ -446,6 +447,7 @@ async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapsho
         "scope": "step",
         "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
         "variables": {"tier": "gold"},
+        "overrides": {"send": {"subject": "Final notice"}},
         "dry_run": True,
     }
     assert await store.get_json(draft_definition_key(ws, run_id)) == {

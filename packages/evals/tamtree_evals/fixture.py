@@ -3,9 +3,11 @@
 A conversation case is an `input` (`{message}`); a workflow case is a fixture:
 which part of the flow runs (`scope`), what the trigger emits, which steps
 don't run and what they output instead (`mocks`, one port each — that is how a
-test picks an If's branch or a Switch's case), `$vars` overrides, and which
-side-effecting steps may really run (`live`). Every other side-effecting step
-dry-runs, or the side-effect guard refuses it (D8).
+test picks an If's branch or a Switch's case), `$vars` overrides, step setting
+overrides (`overrides`: the same flow under another configuration — a model, a
+prompt, a threshold), and which side-effecting steps may really run (`live`).
+Every other side-effecting step dry-runs, or the side-effect guard refuses it
+(D8).
 
 Stored as `eval_cases.fixture` (jsonb, `v: 1`). Validated here so the API, the
 template package parser and the eval gateway agree on one shape.
@@ -67,6 +69,9 @@ class FlowFixture(BaseModel):
     trigger: FixtureTrigger | None = None
     mocks: dict[str, FixtureMock] = Field(default_factory=dict)
     variables: dict[str, Any] = Field(default_factory=dict)
+    #: Step settings this case runs with instead of the flow's: `{step: {param:
+    #: value}}`, each value replacing that param (flow-test-management R1).
+    overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     live: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -81,7 +86,7 @@ class FlowFixture(BaseModel):
 
 def fixture_node_ids(fixture: FlowFixture) -> set[str]:
     """Every step id the fixture names."""
-    named = set(fixture.mocks) | set(fixture.live)
+    named = set(fixture.mocks) | set(fixture.live) | set(fixture.overrides)
     if fixture.scope.node:
         named.add(fixture.scope.node)
     if fixture.trigger is not None and fixture.trigger.node:

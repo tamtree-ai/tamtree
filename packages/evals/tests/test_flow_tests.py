@@ -141,6 +141,11 @@ def test_a_fixture_validates_its_shape() -> None:
 
 def test_a_deleted_step_makes_the_case_stale() -> None:
     fixture = FlowFixture.model_validate(
-        {"scope": {"kind": "from", "node": "send"}, "mocks": {"gone": {}}, "live": ["also_gone"]}
+        {
+            "scope": {"kind": "from", "node": "send"},
+            "mocks": {"gone": {}},
+            "live": ["also_gone"],
+            "overrides": {"renamed": {"model": "x"}, "route": {"threshold": 2}},
+        }
     )
-    assert stale_steps(fixture, {"send", "route"}) == ["also_gone", "gone"]
+    assert stale_steps(fixture, {"send", "route"}) == ["also_gone", "gone", "renamed"]

@@ -43,6 +43,8 @@ export interface FlowFixture {
   trigger?: { node?: string | null; items: Array<Record<string, unknown>> } | null;
   mocks?: Record<string, { port: string; items: Array<Record<string, unknown>> }>;
   variables?: Record<string, unknown>;
+  /** Step settings this case runs with instead of the flow's: `{step: {param: value}}`. */
+  overrides?: Record<string, Record<string, unknown>>;
   live?: string[];
 }
 

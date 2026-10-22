@@ -20,6 +20,7 @@ import {
   flowSuitesKey,
   updateEvalCase,
 } from '../lib/evals';
+import { assertionClause } from '../lib/eval-card';
 import { getFlow } from '../lib/flows';
 import {
   CHECK_LABEL,
@@ -82,6 +83,9 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
   const nodes: NodeInstance[] = flow.data?.definition?.nodes ?? [];
   const variables = flow.data?.definition?.variables ?? [];
   const nodeById = (id: string) => nodes.find((node) => node.id === id);
+  /** A step the case names that the draft no longer has — said only once the
+   *  draft has loaded, so nothing reads as gone while it loads. */
+  const gone = (id: string) => flow.isSuccess && !nodeById(id);
 
   const update = (patch: Partial<CaseForm>) => setForm((current) => ({ ...current, ...patch }));
   const setRow = <K extends 'variables' | 'overrides' | 'checks' | 'stubs'>(
@@ -217,7 +221,9 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
                         {candidate.id}
                       </option>
                     ))}
-                    {row.step && !node && <option value={row.step}>{row.step} (gone)</option>}
+                    {row.step && !node && (
+                      <option value={row.step}>{gone(row.step) ? `${row.step} (gone)` : row.step}</option>
+                    )}
                   </select>
                   <select
                     aria-label="Setting"
@@ -314,9 +320,17 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
               </div>
             ))}
             {form.otherChecks.length > 0 && (
-              <p className="text-xs text-ink-3">
-                Also kept: {form.otherChecks.map((check) => check.type).join(', ')}
-              </p>
+              <div className="text-xs text-ink-3">
+                <p>Also checked, kept as they are:</p>
+                <ul className="ml-4 list-disc">
+                  {form.otherChecks.map((check, index) => (
+                    <li key={index}>
+                      {typeof check.step === 'string' ? `Step ${check.step}: ` : ''}
+                      {assertionClause(check)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             <div>
               <AddButton
@@ -353,7 +367,7 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
                       </option>
                     ))}
                     {stub.step && !nodeById(stub.step) && (
-                      <option value={stub.step}>{stub.step} (gone)</option>
+                      <option value={stub.step}>{gone(stub.step) ? `${stub.step} (gone)` : stub.step}</option>
                     )}
                   </select>
                   <Input

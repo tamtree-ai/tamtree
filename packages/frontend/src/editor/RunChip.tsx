@@ -63,7 +63,7 @@ export interface RunChipProps {
   triggerError?: string | null;
   /** Run view modes (V2): the run is being *viewed*, on the definition that
    *  ran — named here (`v7`, `draft`; empty while it loads). The chip then
-   *  reads `#ccbc70 · v7 · Done · … · Read-only`, so nothing on the bar
+   *  reads `#<short id> · v7 · Done · … · Read-only`, so nothing on the bar
    *  suggests the run can be edited or saved. */
   readOnlyVersion?: string;
   /** V3: viewing → editing the draft with this run's data. */

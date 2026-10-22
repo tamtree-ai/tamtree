@@ -19,8 +19,7 @@ import { Link, useNavigate } from 'react-router';
 import { RunStatusBadge } from '../components/runs/RunStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { humaniseNodeId } from '../components/runs/runtree/run-tree';
-import { buttonClass } from '../components/ui/button';
-import { EmptyState } from '../components/ui/empty-state';
+import { buttonClass, EmptyState } from '../components/ui';
 import { getRun, getRunSteps } from '../lib/flows';
 import { formatDuration, runDurationMs } from '../lib/format';
 

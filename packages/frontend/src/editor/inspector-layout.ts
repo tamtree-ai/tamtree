@@ -323,6 +323,11 @@ export interface EditorGridState {
   crew: boolean;
   /** An occupant that takes a real track down the right — see `hasRightDock`. */
   rightDock: boolean;
+  /** No dock is mounted at all — a viewed run on a pipeline has no Composer
+   *  and no crew chat (run view modes). Its track has to go with it: grid
+   *  children are auto-placed, so a reserved track nobody fills is taken by
+   *  the canvas, which is then squeezed into the dock's 52–400px. */
+  noDock?: boolean;
 }
 
 /**
@@ -350,7 +355,7 @@ export function editorLeftTrackPx(state: Pick<EditorGridState, 'chatDockOpen' | 
 
 export function editorGridColumns(state: EditorGridState): string {
   const chat = state.chatDockOpen ? (state.crew ? CHAT_DOCK_CREW_PX : CHAT_DOCK_PX) : CHAT_RAIL_PX;
-  const columns = [`${chat}px`, 'minmax(0,1fr)'];
+  const columns = state.noDock ? ['minmax(0,1fr)'] : [`${chat}px`, 'minmax(0,1fr)'];
   if (state.rightDock) columns.push(RIGHT_DOCK_TRACK);
   return columns.join(' ');
 }

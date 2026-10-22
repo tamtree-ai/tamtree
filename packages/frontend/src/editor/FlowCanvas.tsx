@@ -6512,6 +6512,8 @@ function FlowCanvasInner({
             chatDockOpen: dockOpen,
             crew: showCrewChat,
             rightDock: hasRightDock(rightOccupant),
+            // `EditorChatDock` renders nothing with neither chat to show.
+            noDock: readOnly && !showCrewChat,
           }),
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
@@ -6631,92 +6633,95 @@ function FlowCanvasInner({
             stacking below the pill — that is where canvas controls sit by
             convention (React Flow's own `<Controls>` shipped there), and the
             bottom-left is the one corner nothing else in this editor claims. */}
-        <div
-          className={cn(
-            'absolute z-10 flex items-center gap-1 rounded-full border border-line bg-surface/95 p-1 backdrop-blur',
-            focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
-          )}
-        >
-          {/* T4.3: with the rail gone this is the standing "add" affordance —
-              the one that does not require an edge to hover or an empty canvas
-              to be looking at. It rides the existing cluster rather than
-              becoming a second floating thing: the canvas already has a pill
-              here in both modes, and two competing floating clusters is how a
-              chrome diet grows its own chrome back.
+        {/* Every control here edits the draft; a viewed run has none (V2). */}
+        {!readOnly && (
+          <div
+            className={cn(
+              'absolute z-10 flex items-center gap-1 rounded-full border border-line bg-surface/95 p-1 backdrop-blur',
+              focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
+            )}
+          >
+            {/* T4.3: with the rail gone this is the standing "add" affordance —
+                the one that does not require an edge to hover or an empty canvas
+                to be looking at. It rides the existing cluster rather than
+                becoming a second floating thing: the canvas already has a pill
+                here in both modes, and two competing floating clusters is how a
+                chrome diet grows its own chrome back.
 
-              CF1.2: **both** flow types, which is the point. This was gated on
-              `flow_type === 'pipeline'` and commented "a crew builds from its
-              palette column, not from the catalogue" — one sentence that was
-              the entire divergence between the two canvases. The column is
-              gone; only the label, the title and which catalogue opens differ,
-              and those are vocabulary, which is all `flow_type` is allowed to
-              decide. */}
-          <Button
-            type="button"
-            variant="accent"
-            size="sm"
-            title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
-            disabled={frozen}
-            onClick={() => openAddCatalogue()}
-            icon={<Plus className="h-4 w-4" aria-hidden />}
-            className="pointer-coarse:min-h-[44px]"
-          >
-            {isCrew ? 'Add member' : 'Add step'}
-          </Button>
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            aria-label="Undo"
-            title="Undo (⌘Z)"
-            disabled={frozen || !canUndo(history)}
-            onClick={undo}
-            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-          >
-            <Undo2 className="h-4 w-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label="Redo"
-            title="Redo (⇧⌘Z)"
-            disabled={frozen || !canRedo(history)}
-            onClick={redo}
-            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-          >
-            <Redo2 className="h-4 w-4" aria-hidden />
-          </button>
-          {/* T3.1. Always on a pipeline canvas, never hidden when it can't
-              fire: the disabled tooltip is how an author finds out the action
-              exists at all, and then why this particular selection isn't a loop
-              body yet. `title` carries the reason verbatim from the pure rule.
-              Icon-only (title carries the label) to keep this cluster from
-              growing as wide as its longest verb.
+                CF1.2: **both** flow types, which is the point. This was gated on
+                `flow_type === 'pipeline'` and commented "a crew builds from its
+                palette column, not from the catalogue" — one sentence that was
+                the entire divergence between the two canvases. The column is
+                gone; only the label, the title and which catalogue opens differ,
+                and those are vocabulary, which is all `flow_type` is allowed to
+                decide. */}
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
+              disabled={frozen}
+              onClick={() => openAddCatalogue()}
+              icon={<Plus className="h-4 w-4" aria-hidden />}
+              className="pointer-coarse:min-h-[44px]"
+            >
+              {isCrew ? 'Add member' : 'Add step'}
+            </Button>
+            <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              aria-label="Undo"
+              title="Undo (⌘Z)"
+              disabled={frozen || !canUndo(history)}
+              onClick={undo}
+              className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="h-4 w-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="Redo"
+              title="Redo (⇧⌘Z)"
+              disabled={frozen || !canRedo(history)}
+              onClick={redo}
+              className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="h-4 w-4" aria-hidden />
+            </button>
+            {/* T3.1. Always on a pipeline canvas, never hidden when it can't
+                fire: the disabled tooltip is how an author finds out the action
+                exists at all, and then why this particular selection isn't a loop
+                body yet. `title` carries the reason verbatim from the pure rule.
+                Icon-only (title carries the label) to keep this cluster from
+                growing as wide as its longest verb.
 
-              CF4.1 — pipeline-only, and genuinely so: the action takes a
-              *selection of steps* and moves them into a sub-workflow that runs
-              once per item. A crew's canvas holds a lead and its delegates, not
-              a run of steps to lift out, so there is nothing here for the rule
-              to be true of. This is the one gate in the cluster `flow_type` is
-              deciding *behaviour* with rather than vocabulary. */}
-          {definition.flow_type === 'pipeline' && (
-            <>
-              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-              <button
-                type="button"
-                aria-label={extracting ? 'Moving into a loop…' : 'Move into a loop'}
-                title={
-                  extraction.ok
-                    ? 'Move into a loop — run these steps once per item, in a loop of their own'
-                    : extraction.reason
-                }
-                disabled={frozen || extracting || !extraction.ok}
-                onClick={() => void moveIntoLoop()}
-                className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-              >
-                <Repeat2 className="h-4 w-4" aria-hidden />
-              </button>
-            </>
-          )}
-        </div>
+                CF4.1 — pipeline-only, and genuinely so: the action takes a
+                *selection of steps* and moves them into a sub-workflow that runs
+                once per item. A crew's canvas holds a lead and its delegates, not
+                a run of steps to lift out, so there is nothing here for the rule
+                to be true of. This is the one gate in the cluster `flow_type` is
+                deciding *behaviour* with rather than vocabulary. */}
+            {definition.flow_type === 'pipeline' && (
+              <>
+                <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+                <button
+                  type="button"
+                  aria-label={extracting ? 'Moving into a loop…' : 'Move into a loop'}
+                  title={
+                    extraction.ok
+                      ? 'Move into a loop — run these steps once per item, in a loop of their own'
+                      : extraction.reason
+                  }
+                  disabled={frozen || extracting || !extraction.ok}
+                  onClick={() => void moveIntoLoop()}
+                  className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                >
+                  <Repeat2 className="h-4 w-4" aria-hidden />
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {/* The same action at the pointer. One item, because one action is all
             the canvas has — a menu that only ever shows what it can do beats a
             list of greyed-out verbs. */}

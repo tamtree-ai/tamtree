@@ -119,6 +119,9 @@ async function saveRunAsCase(page: Page, flowId: string, runId: string, name: st
   await page.getByLabel('Test case name').fill(name);
   await page.getByRole('button', { name: 'Save test case' }).click();
   await keepChecks(page, shotName);
+  // A viewed run is read-only, so the bench's Run all (which runs the draft)
+  // is not offered there: go back to the draft to run the flow's tests.
+  await page.goto(`/flows/${flowId}/edit`);
 }
 
 async function testStep(page: Page) {

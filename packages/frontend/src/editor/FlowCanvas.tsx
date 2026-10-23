@@ -260,7 +260,7 @@ import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
-import { drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
+import { type RunDrawerMode, drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunList } from './rundrawer/useRunList';
@@ -1566,6 +1566,13 @@ export interface ChildDraft {
 }
 
 export interface FlowCanvasProps {
+  /** The run drawer's mode to open in, when the page remounts the canvas
+   *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
+   *  Absent: docked on a pinned run, else collapsed. */
+  initialDrawerMode?: RunDrawerMode;
+  /** Told each time the run drawer's mode changes, so the page can hand it
+   *  back as `initialDrawerMode` across a remount. */
+  onDrawerModeChange?: (mode: RunDrawerMode) => void;
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
   /** Persisted flow id — crew chat threads are keyed on this. */
@@ -1674,6 +1681,8 @@ export interface FlowCanvasProps {
 }
 
 function FlowCanvasInner({
+  initialDrawerMode,
+  onDrawerModeChange,
   definition,
   manifests,
   flowId,
@@ -2470,7 +2479,10 @@ function FlowCanvasInner({
      here to show that run, not to hide it — and collapsed otherwise, for both
      flow types, so a plain visit to the editor starts on the canvas rather than
      the run history. */
-  const runDrawer = useRunDrawer(pinnedRunId ? 'docked' : 'collapsed');
+  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'));
+  useEffect(() => {
+    onDrawerModeChange?.(runDrawer.mode);
+  }, [runDrawer.mode, onDrawerModeChange]);
 
   /* Pinning a run after mount — pressing Run, stepping Newer/Older, picking a
      row once the list is open — opens a folded drawer the same way

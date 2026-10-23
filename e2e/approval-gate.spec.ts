@@ -88,7 +88,7 @@ test('a parked run shows an expression-resolved banner, and approving runs the p
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/approval-banner.png` });
 
   await page.getByPlaceholder(/Add a note/).fill('cleared by e2e');
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await page.getByRole('button', { name: 'Yes, approve', exact: true }).click();
 
   // the gate releases, the run finishes down the `approved` port
   await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 30_000 });
@@ -115,7 +115,7 @@ test('rejecting a parked run takes the rejected port and carries the note', asyn
   await openBanner(page, runId);
 
   await page.getByPlaceholder(/Add a note/).fill('not a duplicate after all');
-  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await page.getByRole('button', { name: 'No, reject', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 30_000 });
 
@@ -160,7 +160,7 @@ test('the same gate can be answered from the editor, without leaving it', async 
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/approval-editor-banner.png` });
 
   await page.getByPlaceholder(/Add a note/).fill('approved from the editor');
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await page.getByRole('button', { name: 'Yes, approve', exact: true }).click();
 
   // The gate releases and the run finishes — without the reader ever leaving
   // the canvas they started it from.

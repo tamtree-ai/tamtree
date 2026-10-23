@@ -29,6 +29,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RunDrawerMode } from '../editor/rundrawer/drawer-layout';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
@@ -493,6 +494,10 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  const drawerMode = useRef<RunDrawerMode | undefined>(undefined);
+  const rememberDrawerMode = useCallback((mode: RunDrawerMode) => {
+    drawerMode.current = mode;
+  }, []);
   const [savingRunAsCase, setSavingRunAsCase] = useState(false);
   const viewedDefinition = useQuery({
     queryKey: ['run-definition', editorRun.runId],
@@ -1491,6 +1496,11 @@ export function FlowEditorPage() {
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
             key={viewing ? `view:${editorRun.runId}` : `${flow!.flow_type}:${id}`}
+            /* Leaving a viewed run remounts the canvas (the key above); the run
+               drawer comes back as it was — on the list, with its filters —
+               rather than folding to its resting state. */
+            initialDrawerMode={viewing ? undefined : drawerMode.current}
+            onDrawerModeChange={rememberDrawerMode}
             flowId={id}
             flowName={flow!.name}
             onChildDraftsChange={draftOnly(onChildDraftsChange)}

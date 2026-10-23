@@ -129,6 +129,9 @@ test('the editor shows the run you asked for, and every run of this flow is one 
 
   await page.goto('/flows');
   await page.getByRole('button', { name: 'New workflow' }).click();
+  // A name of its own: the default one is taken after the first run against a
+  // long-lived dev database (409), and the dialog then never navigates.
+  await page.getByLabel('Name').fill(`run history ${Date.now()}`);
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];

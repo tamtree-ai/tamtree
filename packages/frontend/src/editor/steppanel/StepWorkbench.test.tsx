@@ -252,7 +252,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       children: <ClaimingField onText={onText} />,
     });
     fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
-    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert it into Prompt');
+    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert into Prompt');
     fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
     expect(onText).toHaveBeenCalledWith(expect.stringContaining('total'));
   });

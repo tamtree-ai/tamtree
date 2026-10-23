@@ -88,7 +88,7 @@ async function newCase(page: Page, name: string, payload: object) {
 
 /** Saving opens "Saved …" with the suggested checks; keep them. */
 async function keepChecks(page: Page, name: string) {
-  const keep = page.getByRole('button', { name: 'Keep checked', exact: true });
+  const keep = page.getByRole('button', { name: 'Add these checks', exact: true });
   await keep.waitFor({ state: 'visible', timeout: 15_000 });
   await shot(page, name);
   await keep.click();
@@ -114,10 +114,14 @@ async function runFlow(page: Page, flowId: string, input: object): Promise<strin
 /** Open the run in the editor and save it as a test case, keeping its checks. */
 async function saveRunAsCase(page: Page, flowId: string, runId: string, name: string, shotName: string) {
   await page.goto(`/flows/${flowId}/edit?run=${runId}`);
-  await page.getByTestId('save-run-as-case').click();
+  // Viewing the run: Save as test case sits in Save's slot (run view modes, W1).
+  await page.getByRole('button', { name: 'Save as test case' }).click();
   await page.getByLabel('Test case name').fill(name);
   await page.getByRole('button', { name: 'Save test case' }).click();
   await keepChecks(page, shotName);
+  // A viewed run is read-only, so the bench's Run all (which runs the draft)
+  // is not offered there: go back to the draft to run the flow's tests.
+  await page.goto(`/flows/${flowId}/edit`);
 }
 
 async function testStep(page: Page) {
@@ -182,7 +186,15 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
     })
     .toBe('failed');
 
+  /* Run view modes: a linked run opens read-only, on the definition that ran.
+     Fixing it is editing the draft with its data — the chip's ▾ says so. */
   await page.goto(`/flows/${flowId}/edit?run=${runId}`);
+  await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Run details' }).click();
+  await page.getByRole('menuitem', { name: 'Edit the draft with this data' }).click();
+  await expect(page).toHaveURL(/[?&]mode=edit/);
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
   await openStep(page, 'label');
   await expect(page.getByTestId('output-status')).toContainText('Failed');
   await shot(page, 'b7-1-failed');

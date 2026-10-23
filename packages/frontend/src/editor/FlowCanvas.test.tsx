@@ -738,6 +738,21 @@ describe('EditorSidePanel', () => {
     expect(screen.getByRole('combobox', { name: 'Agent' }).closest('[inert]')).not.toBeNull();
   });
 
+  it('holds param edits on a viewed run, and says it is a past run rather than the Composer', () => {
+    stubChatApi();
+    const { container } = renderPanel({
+      showCrewChat: false,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+      // What the canvas hands the panel while a run is viewed (V2).
+      composerBusy: true,
+      readOnlyNote: 'A past run, shown as it ran.',
+    });
+    expect(screen.getByText('A past run, shown as it ran.')).toBeInTheDocument();
+    expect(screen.queryByText(/your changes are paused/i)).toBeNull();
+    expect(container.querySelector('[inert]')).not.toBeNull();
+  });
+
   it('holds crew member edits while a Build turn is in flight (P5.1)', () => {
     stubChatApi();
     const member = {

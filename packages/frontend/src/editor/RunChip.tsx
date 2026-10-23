@@ -21,7 +21,7 @@
  * nothing extra to hide.
  */
 
-import { ChevronDown, ExternalLink, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -60,6 +60,18 @@ export interface RunChipProps {
   onClear?: () => void;
   /** POST …/test-run itself failed, so there is no run to summarise. */
   triggerError?: string | null;
+  /** Run view modes (V2): the run is being *viewed*, on the definition that
+   *  ran — named here (`v7`, `draft`; empty while it loads). The chip then
+   *  reads `#<short id> · v7 · Done · … · Read-only`, so nothing on the bar
+   *  suggests the run can be edited or saved. */
+  readOnlyVersion?: string;
+  /** V3: viewing → editing the draft with this run's data. */
+  onEditWithData?: () => void;
+  /** W2: drawing the draft with this run's data → back to the run as it ran. */
+  onViewAsRan?: () => void;
+  /** V3: start a run of the *draft* on this run's data. There is no running a
+   *  past definition again; the label says which one runs. */
+  onRerun?: () => void;
 }
 
 /**
@@ -93,7 +105,17 @@ function ChipProgress({ fraction, className }: { fraction: number; className?: s
   );
 }
 
-export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunChipProps) {
+export function RunChip({
+  progress,
+  run,
+  isLatest,
+  onClear,
+  triggerError,
+  readOnlyVersion,
+  onEditWithData,
+  onViewAsRan,
+  onRerun,
+}: RunChipProps) {
   const navigate = useNavigate();
   const running = progress?.status === 'running';
   const [now, setNow] = useState(() => Date.now());
@@ -169,23 +191,34 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
   }
 
   const detailsTo = runId ? `/runs/${runId}` : null;
+  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun);
 
   return (
     <div className="flex shrink-0 items-center">
       <span
         role="status"
         className={cn(
-          'inline-flex h-7 max-w-[46ch] items-center gap-1 rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
+          'inline-flex h-7 max-w-[46ch] items-center gap-1 overflow-hidden rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
           tone,
         )}
       >
         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
         {label && <span className="shrink-0">{`${label} · `}</span>}
+        {readOnlyVersion && <span className="shrink-0">{`${readOnlyVersion} · `}</span>}
+        {/* Up front, beside what ran, so a narrow bar truncates the
+            attribution rather than the one word that says it can't be edited. */}
+        {readOnlyVersion !== undefined && (
+          <span className="mr-1 shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
+            Read-only
+          </span>
+        )}
         {/* Truncated rather than allowed to grow: `runSummary` names the step a
             run failed at, and a step can be named anything at all. */}
-        <span className="truncate">{headline}</span>
-        {attribution && (
-          <span className="shrink-0 font-normal opacity-80">{` · ${attribution}`}</span>
+        <span className="min-w-[4ch] truncate">{headline}</span>
+        {/* Viewing, the bar carries the version and Read-only instead, and
+            this moves into the menu — the bar has no room for all three. */}
+        {attribution && readOnlyVersion === undefined && (
+          <span className="min-w-0 shrink-[8] truncate font-normal opacity-80">{` · ${attribution}`}</span>
         )}
         {/* A4: the tag answers the question a reader of an older run is about
             to ask. Its absence is information too, which is why the run list
@@ -212,6 +245,9 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
         <MenuContent className="min-w-[240px]" align="end">
           <div className="px-4 py-2">
             <div className={cn('text-sm font-semibold', runStatusTone(status).ink)}>{headline}</div>
+            {attribution && readOnlyVersion !== undefined && (
+              <p className="mt-0.5 text-xs text-ink-3">{attribution}</p>
+            )}
             {summary && (
               <>
                 <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>
@@ -230,6 +266,25 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
               <p className="mt-1.5 text-sm leading-snug text-danger-ink">{error}</p>
             )}
           </div>
+          {/* V3/W2: moving between the run as it ran and the one draft. A run is
+              immutable, so each leaves it as it is. Save as test case is the
+              header's while viewing (W1) and the drawer's otherwise. */}
+          {hasActions && <MenuSeparator />}
+          {onEditWithData && (
+            <MenuItem icon={<Pencil className="h-4 w-4" aria-hidden />} onSelect={onEditWithData}>
+              Edit the draft with this data
+            </MenuItem>
+          )}
+          {onViewAsRan && (
+            <MenuItem icon={<Eye className="h-4 w-4" aria-hidden />} onSelect={onViewAsRan}>
+              View this run as it ran
+            </MenuItem>
+          )}
+          {onRerun && (
+            <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
+              Re-run on the draft
+            </MenuItem>
+          )}
           {(detailsTo || onClear) && <MenuSeparator />}
           {detailsTo && (
             <MenuItem

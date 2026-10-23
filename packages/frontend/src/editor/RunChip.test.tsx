@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -252,5 +253,47 @@ describe('RunChip naming a pinned run', () => {
     expect(
       screen.queryByRole('menuitem', { name: 'Stop showing this run' }),
     ).not.toBeInTheDocument();
+  });
+
+  describe('run view modes (V2–V3)', () => {
+    function mountWithQueries(ui: ReactElement) {
+      return mount(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+    }
+
+    it('reads as read-only, with the version that ran, while a run is viewed', () => {
+      mountWithQueries(<RunChip run={record()} readOnlyVersion="v7" />);
+      const chip = screen.getByRole('status');
+      expect(chip).toHaveTextContent('v7 ·');
+      expect(chip).toHaveTextContent('Read-only');
+    });
+
+    it('says nothing about read-only outside view mode', () => {
+      mountWithQueries(<RunChip run={record()} />);
+      expect(screen.getByRole('status')).not.toHaveTextContent('Read-only');
+    });
+
+    it('offers editing the draft with the data, and a re-run of the draft', () => {
+      const onEditWithData = vi.fn();
+      const onRerun = vi.fn();
+      mountWithQueries(
+        <RunChip run={record()} readOnlyVersion="v7" onEditWithData={onEditWithData} onRerun={onRerun} />,
+      );
+      openDetails();
+      // W1: saving as a test case is the header's while viewing, not the chip's.
+      expect(screen.queryByRole('menuitem', { name: 'Save as test case' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit the draft with this data' }));
+      expect(onEditWithData).toHaveBeenCalled();
+      openDetails();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Re-run on the draft' }));
+      expect(onRerun).toHaveBeenCalled();
+    });
+
+    it('offers the way back to the run as it ran, from the draft with its data (W2)', () => {
+      const onViewAsRan = vi.fn();
+      mountWithQueries(<RunChip run={record()} onViewAsRan={onViewAsRan} />);
+      openDetails();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'View this run as it ran' }));
+      expect(onViewAsRan).toHaveBeenCalled();
+    });
   });
 });

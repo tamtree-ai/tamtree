@@ -5,7 +5,10 @@
  * on, where Continue from here starts, and what Run all runs. Sections:
  *
  * - **This flow's tests**, each with its last result (a pass/fail dot).
- * - **Past runs** of this flow.
+ * - Not past runs (run view modes, 2026-10-23): a run's data reaches the draft
+ *   by saving the run as a test case, or by *Edit the draft with this data*
+ *   while viewing it. A run picked here read as "open this run" and landed
+ *   on the editable draft instead.
  * - **Payloads from other suites** — a gate suite is run-only here (O5), but
  *   its payloads can be *copied* into a new case of this flow.
  * - **+ New**: type or paste a payload, or generate one from the trigger's
@@ -39,9 +42,7 @@ import {
   flowSuitesKey,
   getFlowSuites,
 } from '../lib/evals';
-import { listRuns } from '../lib/flows';
 import { cn } from '../lib/utils';
-import { formatRelativeTime } from './last-run';
 import { edgeCases } from './edge-cases';
 import { exampleFromSchema } from './schema-example';
 import { shortRunId } from './use-editor-run';
@@ -85,12 +86,8 @@ function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
 export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWithMenuProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { selection, chooseCase, chooseRun, clear } = useTestWith();
+  const { selection, chooseCase, clear } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
-  const runs = useQuery({
-    queryKey: ['flow-runs-recent', flowId],
-    queryFn: () => listRuns({ flowId, limit: 8 }),
-  });
   const [draft, setDraft] = useState<{ name: string; json: string; synthetic: boolean } | null>(
     null,
   );
@@ -140,8 +137,7 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
         .map((testCase) => ({ suite: suite.suite.name, testCase, payload: payloadOf(testCase) }))
         .filter((entry) => entry.payload !== null),
     );
-  const pastRuns = runs.data?.items ?? [];
-  const empty = own.length === 0 && pastRuns.length === 0;
+  const empty = own.length === 0;
 
   const defaultCase = own.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
   const selectedCase =
@@ -223,21 +219,6 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
                   {(testCase.stale?.length ?? 0) > 0 && (
                     <span className="ml-auto text-xs text-warn-ink">stale</span>
                   )}
-                </MenuItem>
-              ))}
-              <MenuSeparator />
-            </>
-          )}
-          {pastRuns.length > 0 && (
-            <>
-              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">Past runs</p>
-              {pastRuns.map((run) => (
-                <MenuItem key={run.id} onSelect={() => chooseRun(run.id)}>
-                  <span className="font-mono text-xs">#{shortRunId(run.id)}</span>
-                  <span className="text-ink-3">{run.status}</span>
-                  <span className="ml-auto text-xs text-ink-3">
-                    {formatRelativeTime(run.created_at, Date.now())}
-                  </span>
                 </MenuItem>
               ))}
               <MenuSeparator />

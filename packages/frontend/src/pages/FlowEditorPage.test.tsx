@@ -145,6 +145,26 @@ function stubApi(
       /* A4/A6: the pinned run's record, which the toolbar chip names it from —
          and which the guard checks belongs to this flow. `run-elsewhere` is
          the one that does not, so a test can walk that path. */
+      /* Run view modes (V2): a viewed run is drawn on the definition that ran.
+         These fixtures' runs ran the flow as it stands; `run-missing` has no
+         record of anything. */
+      const ran = /\/api\/runs\/([\w-]+)\/definition$/.exec(url);
+      if (ran) {
+        if (ran[1] === 'run-missing' || ran[1] === 'run-unrecorded')
+          return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        /* `run-older` ran a definition the draft has since changed: one step's
+           params differ, which is what puts G10/W3 to work. */
+        if (ran[1] === 'run-older' && current.definition) {
+          const drafted = current.definition;
+          const nodes = drafted.nodes.map((node, index) =>
+            index === drafted.nodes.length - 1
+              ? { ...node, params: { ...node.params, changed_since: 'the run' } }
+              : node,
+          );
+          return json({ source: 'snapshot', flow_version: 0, definition: { ...drafted, nodes } });
+        }
+        return json({ source: 'snapshot', flow_version: 0, definition: current.definition });
+      }
       const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
       if (pinned) {
         if (pinned[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
@@ -508,7 +528,8 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
        the floating Run pill steps aside (Step Workbench W7). */
     renderAt('/flows/flow-1/edit?from=share');
     fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
-    await waitFor(() => expect(search()).toBe('?from=share&run=run-7'));
+    // In edit mode: the run is of the draft on screen (run view modes, V1).
+    await waitFor(() => expect(search()).toBe('?from=share&run=run-7&mode=edit'));
   });
 
   /* A6 — never substitute. The failure mode this replaces is the whole bug in
@@ -551,6 +572,118 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
    started. `cancelRun` is at the `_EDITOR` rung like everything else here, so
    there was never a permissions reason for the gap; the button was simply
    wired to `progress.runId`. */
+/* Run view modes: a past run is viewed read-only on the definition that ran;
+   editing the draft with its data is a mode of its own, said in the URL. */
+describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
+  function LocationProbe() {
+    return <span data-testid="search">{useLocation().search}</span>;
+  }
+
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route
+                path="/flows/:id/edit"
+                element={
+                  <>
+                    <FlowEditorPage />
+                    <LocationProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  const search = () => screen.getByTestId('search').textContent;
+
+  function openRunMenu() {
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Run details' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+  }
+
+  it('views a linked run read-only: no Save, no Test with', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText('Test with')).toBeNull();
+    expect(screen.queryByTestId('editing-with-run')).toBeNull();
+  });
+
+  it('goes from viewing to the draft with the run’s data, and back', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    await screen.findByText('Read-only');
+
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByText('Read-only')).toBeNull();
+    // W2: the run is named once, as the data — no separate "using data from" label.
+    expect(screen.queryByText(/using data from run/)).toBeNull();
+
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View this run as it ran' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1'));
+    expect(await screen.findByText('Read-only')).toBeInTheDocument();
+  });
+
+  it('offers Save as test case in Save’s place while viewing a finished run (W1)', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as test case' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Save this run as a test case' }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no Save as test case for a run still going', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-live-1');
+    await screen.findByText('Read-only');
+    expect(screen.queryByRole('button', { name: 'Save as test case' })).toBeNull();
+  });
+
+  it('draws the draft with an older run’s data without looping (a step changed since)', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-older&mode=edit');
+    // Before the fix this mount hit "Maximum update depth exceeded" and blanked.
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('opens straight into editing when the link says so', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByText('Read-only')).toBeNull();
+  });
+
+  it('shows a run with no record of what ran without a canvas, and keeps it', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-unrecorded');
+    expect(await screen.findByText('This run can’t be drawn')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open run details' })).toHaveAttribute(
+      'href',
+      '/runs/run-unrecorded',
+    );
+    // Never refused: the link still names the run.
+    expect(search()).toBe('?run=run-unrecorded');
+  });
+});
+
 describe('FlowEditorPage stopping a pinned run', () => {
   function renderAt(entry: string) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -67,7 +67,7 @@ describe('SaveRunAsCase (R5)', () => {
       '/evals/s1',
     );
     fireEvent.click(within(checks).getAllByRole('checkbox')[1]);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep checked' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add these checks' }));
     await waitFor(() =>
       expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c9', {
         assertions: [{ type: 'equals', path: 'queue', value: 'fix-contact-details' }],
@@ -85,7 +85,7 @@ describe('SaveRunAsCase (R5)', () => {
         suggest_checks: true,
       }),
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep no checks' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip checks' }));
     expect(updateEvalCase).not.toHaveBeenCalled();
   });
 });

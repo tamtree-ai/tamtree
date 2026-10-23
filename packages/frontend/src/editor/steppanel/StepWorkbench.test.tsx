@@ -308,3 +308,32 @@ describe('planSummary', () => {
     ]);
   });
 });
+
+describe('StepWorkbench: a past output only next to the config that made it (run view modes, W3)', () => {
+  beforeEach(() => {
+    clearAttempts();
+    // An earlier test may have collapsed Output; the layout is remembered.
+    localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+  });
+
+  it('withholds the run’s output for a step changed since that run', () => {
+    renderBench({ runId: 'run-abc123', changedSinceRun: true });
+    const withheld = screen.getByTestId('output-withheld');
+    expect(withheld).toHaveTextContent('Changed since run #abc123');
+    expect(within(withheld).getByTestId('output-test-step')).toBeInTheDocument();
+  });
+
+  it('withholds it when a step before this one changed', () => {
+    renderBench({ runId: 'run-abc123', inputStale: true });
+    expect(screen.getByTestId('output-withheld')).toHaveTextContent(
+      'An earlier step changed since run #abc123',
+    );
+  });
+
+  it('withholds nothing for a step unchanged since the run', () => {
+    renderBench({ runId: 'run-abc123' });
+    expect(screen.queryByTestId('output-withheld')).toBeNull();
+  });
+});
+

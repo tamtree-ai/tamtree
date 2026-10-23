@@ -32,7 +32,35 @@ describe('useEditorRun', () => {
 
     const pinned = renderEditorRun(['/flows/f1/edit?run=r-9']);
     expect(pinned.result.current.run.runId).toBe('r-9');
-    expect(pinned.result.current.run.mode).toBe('run');
+    // A bare `?run=` (runs list, run page, pasted link) views the run.
+    expect(pinned.result.current.run.mode).toBe('view');
+
+    const editing = renderEditorRun(['/flows/f1/edit?run=r-9&mode=edit']);
+    expect(editing.result.current.run.mode).toBe('edit');
+
+    // `?mode=` with no run is noise, not a mode.
+    const stray = renderEditorRun(['/flows/f1/edit?mode=edit']);
+    expect(stray.result.current.run.mode).toBe('build');
+  });
+
+  it('pins in view mode unless told otherwise, and switches mode through the URL', () => {
+    const { result } = renderEditorRun(['/flows/f1/edit?node=step_2']);
+
+    act(() => result.current.run.pin('r-1', { mode: 'edit' }));
+    expect(result.current.run.mode).toBe('edit');
+    expect(result.current.location.search).toBe('?node=step_2&run=r-1&mode=edit');
+
+    act(() => result.current.run.setMode('view'));
+    expect(result.current.run.mode).toBe('view');
+    expect(result.current.location.search).toBe('?node=step_2&run=r-1');
+
+    act(() => result.current.run.pin('r-2'));
+    expect(result.current.run.mode).toBe('view');
+
+    act(() => result.current.run.setMode('edit'));
+    act(() => result.current.run.clear());
+    // Clearing the run takes its mode with it.
+    expect(result.current.location.search).toBe('?node=step_2');
   });
 
   it('pins and clears through the URL, leaving every other param alone', () => {

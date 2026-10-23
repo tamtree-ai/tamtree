@@ -87,6 +87,12 @@ describe('hasRightDock', () => {
 });
 
 describe('editorGridColumns (E7)', () => {
+  it('reserves no dock track when no dock is mounted (a viewed run on a pipeline)', () => {
+    expect(editorGridColumns({ chatDockOpen: true, crew: false, rightDock: false, noDock: true })).toBe(
+      'minmax(0,1fr)',
+    );
+  });
+
   const open = { chatDockOpen: true, crew: false, rightDock: false };
 
   it('puts the Composer first on a pipeline, canvas taking the rest', () => {

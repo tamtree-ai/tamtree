@@ -260,7 +260,7 @@ import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
-import { drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
+import { type RunDrawerMode, drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunList } from './rundrawer/useRunList';
@@ -307,6 +307,9 @@ const NODE_TYPES = {
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+
+/** The step panel's line while a past run is viewed (run view modes, V2). */
+const VIEWING_RUN_NOTE = 'A past run, shown as it ran. Edit the flow with this run’s data to change anything.';
 
 /** B1: the resting value of the two node-id sets this file keeps — a shared
  *  empty rather than a fresh `new Set()` per render, which would make every
@@ -556,6 +559,9 @@ export interface EditorSidePanelProps {
   proposedEdit?: NodeEdit;
   /** Soft freeze: hold the user's param edits while a turn is in flight. */
   composerBusy?: boolean;
+  /** What the inert step panel says about why. Defaults to the Composer's
+   *  soft-freeze line; a viewed run (V2) says it is a past run instead. */
+  readOnlyNote?: string;
   /** Persisted flow id. */
   flowId: string;
   /** The selected node, or null when nothing is selected. */
@@ -1145,6 +1151,7 @@ export function EditorSidePanel({
   showCrewChat,
   proposedEdit,
   composerBusy,
+  readOnlyNote,
   flowId,
   selected,
   selectedId,
@@ -1284,6 +1291,7 @@ export function EditorSidePanel({
   const inspector = (
     <ParamPanel
       readOnly={composerBusy}
+      readOnlyNote={readOnlyNote}
       instance={selected?.data.instance ?? null}
       manifest={selected?.data.manifest ?? null}
       health={selected?.data.health}
@@ -1558,6 +1566,13 @@ export interface ChildDraft {
 }
 
 export interface FlowCanvasProps {
+  /** The run drawer's mode to open in, when the page remounts the canvas
+   *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
+   *  Absent: docked on a pinned run, else collapsed. */
+  initialDrawerMode?: RunDrawerMode;
+  /** Told each time the run drawer's mode changes, so the page can hand it
+   *  back as `initialDrawerMode` across a remount. */
+  onDrawerModeChange?: (mode: RunDrawerMode) => void;
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
   /** Persisted flow id — crew chat threads are keyed on this. */
@@ -1657,9 +1672,17 @@ export interface FlowCanvasProps {
    *  control, the way out of focus mode) straight on the panel's header. The
    *  page still owns what these are; the canvas owns where they may reach. */
   canvasOverlay?: React.ReactNode;
+  /** Run view modes (V2): the canvas is showing a past run on the definition
+   *  that ran, which is immutable. Every edit is refused at the same guards as
+   *  the composer's soft freeze, the step panel is inert, and the Composer is
+   *  not offered. The page withholds `onDefinitionChange` alongside this, so the
+   *  run's graph can never reach the draft. */
+  readOnly?: boolean;
 }
 
 function FlowCanvasInner({
+  initialDrawerMode,
+  onDrawerModeChange,
   definition,
   manifests,
   flowId,
@@ -1690,6 +1713,7 @@ function FlowCanvasInner({
   trail,
   restoreViewport,
   canvasOverlay,
+  readOnly = false,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -1764,6 +1788,9 @@ function FlowCanvasInner({
      follow-up). `composerStop` is the turn's own abort, surfaced on the canvas
      overlay so the user does not have to find the panel footer. */
   const [composerBusy, setComposerBusy] = useState(false);
+  /* Every edit guard asks this, not `composerBusy`: a composer turn freezes the
+     canvas for a while, a viewed run (V2) for as long as it is on screen. */
+  const frozen = composerBusy || readOnly;
   const composerStop = useRef<(() => void) | null>(null);
   const onComposerTurnActive = useCallback((active: boolean, stop?: () => void) => {
     composerStop.current = stop ?? null;
@@ -1919,16 +1946,16 @@ function FlowCanvasInner({
   );
 
   const undo = useCallback(() => {
-    if (composerBusy || !canUndo(history)) return;
+    if (frozen || !canUndo(history)) return;
     applySnapshot(history.past[history.past.length - 1]!);
     dispatchHistory({ type: 'undo' });
-  }, [history, applySnapshot, composerBusy]);
+  }, [history, applySnapshot, frozen]);
 
   const redo = useCallback(() => {
-    if (composerBusy || !canRedo(history)) return;
+    if (frozen || !canRedo(history)) return;
     applySnapshot(history.future[0]!);
     dispatchHistory({ type: 'redo' });
-  }, [history, applySnapshot, composerBusy]);
+  }, [history, applySnapshot, frozen]);
 
   /* §20.3 §4: an open item names a step; clicking it lands the user on that
      step's params, which is where the credential or the missing value actually
@@ -2452,7 +2479,10 @@ function FlowCanvasInner({
      here to show that run, not to hide it — and collapsed otherwise, for both
      flow types, so a plain visit to the editor starts on the canvas rather than
      the run history. */
-  const runDrawer = useRunDrawer(pinnedRunId ? 'docked' : 'collapsed');
+  const runDrawer = useRunDrawer(initialDrawerMode ?? (pinnedRunId ? 'docked' : 'collapsed'));
+  useEffect(() => {
+    onDrawerModeChange?.(runDrawer.mode);
+  }, [runDrawer.mode, onDrawerModeChange]);
 
   /* Pinning a run after mount — pressing Run, stepping Newer/Older, picking a
      row once the list is open — opens a folded drawer the same way
@@ -2726,7 +2756,7 @@ function FlowCanvasInner({
      mount. */
   const migratedPins = useRef(false);
   useEffect(() => {
-    if (migratedPins.current || !onMigratePins || composerBusy) return;
+    if (migratedPins.current || !onMigratePins || frozen) return;
     const stepPins = Object.fromEntries(
       Object.entries(pinnedData).filter(([nodeId, items]) => {
         const node = nodes.find((candidate) => candidate.id === nodeId);
@@ -2760,13 +2790,13 @@ function FlowCanvasInner({
         // Left in the draft, where the engine still reads them; next load retries.
         migratedPins.current = false;
       });
-  }, [pinnedData, nodes, onMigratePins, composerBusy]);
+  }, [pinnedData, nodes, onMigratePins, frozen]);
 
   /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
      pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
   const pinNode = useCallback(
     (nodeId: string, items: PinnedItem[], source?: TestDataSource) => {
-      if (composerBusy) return;
+      if (frozen) return;
       setPinnedData((current) => ({ ...current, [nodeId]: items }));
       /* Written in the same gesture as the pin, so the card can never show a
          payload whose stated source belongs to the one before it. A pin with
@@ -2780,12 +2810,12 @@ function FlowCanvasInner({
       });
       pendingCommit.current = true; // pin is its own discrete undo entry
     },
-    [composerBusy],
+    [frozen],
   );
 
   const unpinNode = useCallback(
     (nodeId: string) => {
-      if (composerBusy) return;
+      if (frozen) return;
       setPinnedData((current) =>
         Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
       );
@@ -2794,7 +2824,7 @@ function FlowCanvasInner({
       );
       pendingCommit.current = true; // unpin is its own discrete undo entry
     },
-    [composerBusy],
+    [frozen],
   );
 
   /* Live run progress → the tile's state layer, plus the failure reason and
@@ -3129,7 +3159,34 @@ function FlowCanvasInner({
      graph, and the graph decides which steps to draw as never having run. Two
      call sites would be two derivations of one rule — which is the disagreement
      E1/E2 exist to prevent, so it is not repeated here. */
-  const runGraphState = runTree.graph;
+  /* W3: on the draft, a step changed since the run on screen — or downstream
+     of one — is not painted with that run's outcome, and neither is what flows
+     out of it: that outcome belongs to a configuration the draft no longer
+     has. Empty in view mode (the canvas *is* the run's definition) and in build
+     mode (no run), so this only ever trims the draft-with-a-run's-data case. */
+  /* Keyed on the ids, not the sets: both are rebuilt from `nodes` on every
+     node update, and a fresh identity here would re-derive `runGraphState`,
+     whose effect writes `nodes` — a loop (Maximum update depth). */
+  const invalidKey = [...new Set([...changedSinceRun, ...staleInputs])].sort().join('\u0000');
+  const invalidSinceRun = useMemo(
+    () => new Set(invalidKey ? invalidKey.split('\u0000') : []),
+    [invalidKey],
+  );
+  const runGraphState = useMemo(() => {
+    const graph = runTree.graph;
+    if (invalidSinceRun.size === 0) return graph;
+    return {
+      ...graph,
+      nodes: Object.fromEntries(
+        Object.entries(graph.nodes).filter(([nodeId]) => !invalidSinceRun.has(nodeId)),
+      ),
+      edges: Object.fromEntries(
+        Object.entries(graph.edges).filter(
+          ([edgeId]) => !invalidSinceRun.has(edges.find((edge) => edge.id === edgeId)?.source ?? ''),
+        ),
+      ),
+    };
+  }, [runTree.graph, invalidSinceRun, edges]);
 
   /* The graph's verdict → the tile's border and badge. Its own effect rather
      than folded into the live-status one above, because the two have different
@@ -3138,14 +3195,19 @@ function FlowCanvasInner({
      reloaded editor has. Merging them would make the tile's drawn state depend
      on a stream that may never arrive. */
   useEffect(() => {
-    setNodes((current) =>
-      current.map((node) => {
+    setNodes((current) => {
+      // The same array when no tile moves: a new one re-renders every reader
+      // of `nodes`, and some of those (G10) feed back into this graph.
+      if (current.every((node) => node.data.runState === (runGraphState.nodes[node.id] ?? 'idle'))) {
+        return current;
+      }
+      return current.map((node) => {
         const runState = runGraphState.nodes[node.id] ?? 'idle';
         return node.data.runState === runState
           ? node
           : { ...node, data: { ...node.data, runState } };
-      }),
-    );
+      });
+    });
   }, [runGraphState, setNodes]);
 
   /* A live run's terminal transition (this session's `run` prop, from the SSE
@@ -3586,7 +3648,7 @@ function FlowCanvasInner({
    */
   const editChildDoc = useCallback(
     (stepId: string, edit: (child: FlowDefinition) => FlowDefinition): boolean => {
-      if (composerBusy) return false;
+      if (frozen) return false;
       const held = frameOrigins.current.get(stepId);
       if (!held) return false;
       const doc = docRegistryRef.current.get(held.childId);
@@ -3603,7 +3665,7 @@ function FlowCanvasInner({
       });
       return true;
     },
-    [composerBusy, flowId],
+    [frozen, flowId],
   );
 
   /**
@@ -3637,7 +3699,7 @@ function FlowCanvasInner({
 
   const onConnect = useCallback(
     (connection: RFConnection) => {
-      if (composerBusy) return; // soft freeze (§20.3)
+      if (frozen) return; // soft freeze (§20.3)
       /* Inside a frame the edge belongs to the child, not to this canvas.
          `isValidConnection` has already refused anything crossing documents, so
          by here both endpoints are in the same one. */
@@ -3664,7 +3726,7 @@ function FlowCanvasInner({
       setEdges((current) => addEdge({ ...connection, id, type: 'data' }, current));
       pendingCommit.current = true;
     },
-    [setEdges, composerBusy, editChildDoc],
+    [setEdges, frozen, editChildDoc],
   );
 
   /**
@@ -3688,7 +3750,7 @@ function FlowCanvasInner({
    */
   const onReconnect = useCallback(
     (oldEdge: Edge, connection: RFConnection) => {
-      if (composerBusy) return; // soft freeze (§20.3)
+      if (frozen) return; // soft freeze (§20.3)
       const projected = parseSubflowEdgeId(oldEdge.id);
       const source = parseSubflowNodeId(connection.source);
       const target = parseSubflowNodeId(connection.target);
@@ -3712,12 +3774,12 @@ function FlowCanvasInner({
       setEdges((current) => reconnectEdges(current, oldEdge.id, connection));
       pendingCommit.current = true;
     },
-    [setEdges, composerBusy, editChildDoc],
+    [setEdges, frozen, editChildDoc],
   );
 
   const addNode = useCallback(
     (manifest: NodeManifest, position: { x: number; y: number }) => {
-      if (composerBusy) return; // soft freeze (§20.3)
+      if (frozen) return; // soft freeze (§20.3)
       setNodes((current) => {
         const existing = new Set(current.map((node) => node.id));
         const instance = newNodeInstance(manifest, position, existing);
@@ -3737,7 +3799,7 @@ function FlowCanvasInner({
       });
       pendingCommit.current = true;
     },
-    [setNodes, composerBusy],
+    [setNodes, frozen],
   );
 
   /* Add a step immediately after `anchor` and wire it up, as one undo entry.
@@ -3820,7 +3882,7 @@ function FlowCanvasInner({
      produce exactly one snapshot. */
   const insertIntoEdge = useCallback(
     (target: EdgeInsertTarget, manifest: NodeManifest) => {
-      if (composerBusy) return; // soft freeze (§20.3)
+      if (frozen) return; // soft freeze (§20.3)
       const from = nodes.find((node) => node.id === target.source);
       const to = nodes.find((node) => node.id === target.target);
       if (!from || !to) return;
@@ -3865,7 +3927,7 @@ function FlowCanvasInner({
           : { nodeId: instance.id, targetId: target.target, name: manifest.display_name },
       );
     },
-    [composerBusy, nodes, edges, setNodes, setEdges],
+    [frozen, nodes, edges, setNodes, setEdges],
   );
 
   /* Pan to a step and select it — ⌘K's "go to step". The framing is the Focus
@@ -4095,13 +4157,13 @@ function FlowCanvasInner({
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
       if (catalogueOpen || paletteOpen) return;
       if (isEditableTarget(event.target)) return;
-      if (composerBusy) return; // soft freeze (§20.3)
+      if (frozen) return; // soft freeze (§20.3)
       event.preventDefault();
       openAddCatalogue();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [catalogueOpen, paletteOpen, composerBusy, openAddCatalogue]);
+  }, [catalogueOpen, paletteOpen, frozen, openAddCatalogue]);
 
   /* A1 gives the run view the whole window; **D4** (answered 2026-08-17) decides
      which key does it.
@@ -4765,7 +4827,7 @@ function FlowCanvasInner({
      document*, so they sit below the frame hit-test rather than above it. */
   const onPaletteAdd = useCallback(
     (manifest: NodeManifest) => {
-      if (composerBusy) return;
+      if (frozen) return;
       /* A selection inside a frame anchors there: "add a step" while a child's
          step is selected means add it to that child, next to what you are
          looking at. */
@@ -4794,12 +4856,12 @@ function FlowCanvasInner({
         y: center.y - DROP_OFFSET.y + Math.floor(slot / 4) * (TILE_SIZE + 80),
       });
     },
-    [addNode, appendAfter, composerBusy, nodes, screenToFlowPosition, selectedId],
+    [addNode, appendAfter, frozen, nodes, screenToFlowPosition, selectedId],
   );
 
   const addAfterStep = useCallback(
     (nodeId: string, manifest: NodeManifest) => {
-      if (composerBusy) return;
+      if (frozen) return;
       /* The `+` on a step inside a frame appends into *that child*, beside the
          step it was pressed on — the anchor's document decides, never the
          canvas's. */
@@ -4835,7 +4897,7 @@ function FlowCanvasInner({
       if (anchor) appendAfter(anchor, manifest);
       setAddAfterId(null);
     },
-    [appendAfter, composerBusy, nodes, nodeOffsets, subflowGraph, addStepInFrame],
+    [appendAfter, frozen, nodes, nodeOffsets, subflowGraph, addStepInFrame],
   );
 
   /* CF1.3: a step used to arrive on the canvas by being *dragged* off the
@@ -5131,7 +5193,7 @@ function FlowCanvasInner({
          canvas while the composer is mid-turn (§20.3): the graph is about to
          be replaced wholesale. */
       const insertable =
-        !composerBusy &&
+        !frozen &&
         isInsertableEdge(
           typeOf(edge.source, edge.sourceHandle, 'outputs'),
           typeOf(edge.target, edge.targetHandle, 'inputs'),
@@ -5182,7 +5244,7 @@ function FlowCanvasInner({
       ...memberGraph.edges.map(highlightIfConnected),
       ...subflowGraph.edges.map(highlightIfConnected),
     ];
-  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph, selectedId]);
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, frozen, proposalView, ghostGraph, selectedId]);
   /* The ghost is in `memberGraph.nodes` too and is `selectable: false`, so it
      can never be `selectedId` — but the narrowing has to be written down
      anyway: everything downstream reads `data.member`, which a ghost does not
@@ -5274,7 +5336,7 @@ function FlowCanvasInner({
       // and its commit would sit between the pre-turn canvas and the turn's,
       // costing the single-⌘Z guarantee. The three member callbacks below all
       // funnel through here.
-      if (composerBusy || !selectedMember) return;
+      if (frozen || !selectedMember) return;
       const { agentNodeId, id: memberId } = selectedMember.data.member;
       setNodes((current) =>
         current.map((node) =>
@@ -5291,7 +5353,7 @@ function FlowCanvasInner({
       );
       if (commit) pendingCommit.current = true;
     },
-    [selectedMember, setNodes, composerBusy],
+    [selectedMember, setNodes, frozen],
   );
 
   const onMemberInput = useCallback(
@@ -5310,7 +5372,7 @@ function FlowCanvasInner({
     [editSelectedMember],
   );
   const onMemberRemove = useCallback(() => {
-    if (composerBusy || !selectedMember) return;
+    if (frozen || !selectedMember) return;
     const { agentNodeId, id: memberId } = selectedMember.data.member;
     setNodes((current) =>
       current.map((node) =>
@@ -5328,7 +5390,7 @@ function FlowCanvasInner({
     forgetMemberLayout(memberId);
     pendingCommit.current = true;
     setSelectedId(null); // the member node is gone
-  }, [selectedMember, setNodes, composerBusy, forgetMemberLayout]);
+  }, [selectedMember, setNodes, frozen, forgetMemberLayout]);
 
   /* Append a member to the crew lead — the one place a member is created, from
      any card in the crew catalogue. The seed is the card's whole contribution:
@@ -5338,7 +5400,7 @@ function FlowCanvasInner({
      the reference is safe where seeding `instructions` would not be). */
   const addCrewMember = useCallback(
     (seed: MemberSeed) => {
-      if (composerBusy) return; // soft freeze (§20.3), as for the catalogue's steps
+      if (frozen) return; // soft freeze (§20.3), as for the catalogue's steps
       setNodes((current) => {
         const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
         if (!lead) return current;
@@ -5366,7 +5428,7 @@ function FlowCanvasInner({
       });
       pendingCommit.current = true;
     },
-    [setNodes, composerBusy],
+    [setNodes, frozen],
   );
 
   /* One card, picked. The lead is a real flow node and goes through the same
@@ -5689,7 +5751,7 @@ function FlowCanvasInner({
      deliberate toggle rather than a stream of keystrokes. */
   const onSettingsChange = useCallback(
     (patch: Partial<NodeSettings>) => {
-      if (!panelId || composerBusy) return;
+      if (!panelId || frozen) return;
       setNodes((current) =>
         current.map((node) =>
           node.id === panelId
@@ -5708,7 +5770,7 @@ function FlowCanvasInner({
       );
       pendingCommit.current = true;
     },
-    [panelId, setNodes, composerBusy],
+    [panelId, setNodes, frozen],
   );
 
   /* Duplicate: a copy of the step, offset so it doesn't land underneath the
@@ -5717,7 +5779,7 @@ function FlowCanvasInner({
      `newNodeInstance` mints the id against the existing set, so the copy can
      never collide with a node an expression already references. */
   const onDuplicateNode = useCallback(() => {
-    if (!panelId || composerBusy) return;
+    if (!panelId || frozen) return;
     setNodes((current) => {
       const source = current.find((node) => node.id === panelId);
       if (!source || !source.data.manifest) return current;
@@ -5745,7 +5807,7 @@ function FlowCanvasInner({
       ];
     });
     pendingCommit.current = true;
-  }, [panelId, setNodes, composerBusy]);
+  }, [panelId, setNodes, frozen]);
 
   /* Delete: the same thing Backspace does, said out loud. The keyboard route
      is undiscoverable and unavailable to anyone who can't reach that key.
@@ -5755,13 +5817,13 @@ function FlowCanvasInner({
      the panel naming one step — so it has to be that one. Backspace still acts
      on the selection, which is what a key pressed over the canvas should do. */
   const onDeleteNode = useCallback(() => {
-    if (!panelId || composerBusy) return;
+    if (!panelId || frozen) return;
     setNodes((current) => current.filter((node) => node.id !== panelId));
     setEdges((current) =>
       current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
     );
     pendingCommit.current = true;
-  }, [panelId, setNodes, setEdges, composerBusy]);
+  }, [panelId, setNodes, setEdges, frozen]);
 
   /* T1.3 Rename: a step's id is its name — the tile's caption, the pill menu's
      section header, and what `$node("id")` means in every expression in the
@@ -5783,7 +5845,7 @@ function FlowCanvasInner({
      would refactor whichever step won a race the caller cannot see. */
   const renameNodeById = useCallback(
     (fromId: string, nextId: string) => {
-      if (!fromId || composerBusy) return;
+      if (!fromId || frozen) return;
       const name = nextId.trim();
       if (name === fromId) return;
       const existing = new Set(nodes.map((node) => node.id));
@@ -5831,7 +5893,7 @@ function FlowCanvasInner({
       setSelectedIds((current) => current.map((id) => (id === selectedId ? name : id)));
       pendingCommit.current = true;
     },
-    [nodes, setNodes, setEdges, setPinnedData, setSelectedIds, composerBusy],
+    [nodes, setNodes, setEdges, setPinnedData, setSelectedIds, frozen],
   );
 
   /** The panel's signature, unchanged: rename the selection. */
@@ -5851,24 +5913,24 @@ function FlowCanvasInner({
      exist before this runs. */
   const canvasActions = useMemo(
     () => ({
-      onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId),
+      onAddAfter: frozen ? undefined : (nodeId: string) => setAddAfterId(nodeId),
       onEditNode: openNodePanel,
       /* Soft freeze (§20.3): a rename is a refactor of the definition, so it is
          frozen mid-turn exactly like a drag or a delete. Dropping the callback
          is also what makes the tile render its name as plain text again, so the
          freeze is visible rather than silent. */
-      onRenameNode: composerBusy ? undefined : renameNodeById,
+      onRenameNode: frozen ? undefined : renameNodeById,
       renameProblem: (nodeId: string, nextId: string) =>
         nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
       /* CF1.4: the ghost's own click. Same catalogue the pill opens — dropped
          mid-turn like every other edit gesture, which is also what makes the
          freeze visible on the ghost rather than silent. */
-      onAddCrewMember: composerBusy ? undefined : () => openAddCatalogue(),
+      onAddCrewMember: frozen ? undefined : () => openAddCatalogue(),
       // Step Workbench 8.3: what an edge's hover reads its shape from.
       flowId,
       runId: pinnedRunId,
     }),
-    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue, flowId, pinnedRunId],
+    [frozen, openNodePanel, renameNodeById, nodes, openAddCatalogue, flowId, pinnedRunId],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -5927,7 +5989,7 @@ function FlowCanvasInner({
    */
   const onBeforeDelete = useCallback(
     async ({ nodes: doomedNodes, edges: doomedEdges }: { nodes: CanvasNode[]; edges: Edge[] }) => {
-      if (composerBusy) return false; // soft freeze (§20.3)
+      if (frozen) return false; // soft freeze (§20.3)
       const docs = new Set<string>();
       for (const node of doomedNodes) docs.add(parseSubflowNodeId(node.id)?.stepId ?? '');
       for (const edge of doomedEdges) {
@@ -5945,7 +6007,7 @@ function FlowCanvasInner({
       }
       return true;
     },
-    [composerBusy, toast],
+    [frozen, toast],
   );
 
   /* A projected edge is not in `edges` state (IC1), so React Flow's own reducer
@@ -6025,7 +6087,7 @@ function FlowCanvasInner({
   }, [definition.flow_type, nodes, edges, selectedId, selectedIds]);
 
   const moveIntoLoop = useCallback(async () => {
-    if (composerBusy || extracting || !extraction.ok) return;
+    if (frozen || extracting || !extraction.ok) return;
     setMenuAt(null);
     const loopManifest = manifests.get(LOOP_TYPE);
     const body = loopBodyDefinition(nodes, extraction.chain, manifests);
@@ -6091,7 +6153,7 @@ function FlowCanvasInner({
       publishFailure === null ? 'success' : 'error',
     );
   }, [
-    composerBusy,
+    frozen,
     extracting,
     extraction,
     manifests,
@@ -6329,7 +6391,8 @@ function FlowCanvasInner({
             )}
             {/* flow-test-management R5: a test case is saved from a whole
                 run — its input, and its final output as suggested checks. */}
-            {flowId && runTree.context.runFinished && (
+            {/* W1: not while viewing — the header carries it in Save's slot. */}
+            {flowId && runTree.context.runFinished && !readOnly && (
               <SaveRunAsCase flowId={flowId} runId={pinnedRunId} />
             )}
             {onTestRun && !runPending ? (
@@ -6498,6 +6561,8 @@ function FlowCanvasInner({
             chatDockOpen: dockOpen,
             crew: showCrewChat,
             rightDock: hasRightDock(rightOccupant),
+            // `EditorChatDock` renders nothing with neither chat to show.
+            noDock: readOnly && !showCrewChat,
           }),
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
@@ -6521,7 +6586,9 @@ function FlowCanvasInner({
           right and neither displaces it. */}
       <EditorChatDock
         showCrewChat={showCrewChat}
-        showComposer
+        /* A viewed run is not a draft: there is nothing for the Composer to
+           change (V2). */
+        showComposer={!readOnly}
         flowType={definition.flow_type}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
@@ -6615,92 +6682,95 @@ function FlowCanvasInner({
             stacking below the pill — that is where canvas controls sit by
             convention (React Flow's own `<Controls>` shipped there), and the
             bottom-left is the one corner nothing else in this editor claims. */}
-        <div
-          className={cn(
-            'absolute z-10 flex items-center gap-1 rounded-full border border-line bg-surface/95 p-1 backdrop-blur',
-            focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
-          )}
-        >
-          {/* T4.3: with the rail gone this is the standing "add" affordance —
-              the one that does not require an edge to hover or an empty canvas
-              to be looking at. It rides the existing cluster rather than
-              becoming a second floating thing: the canvas already has a pill
-              here in both modes, and two competing floating clusters is how a
-              chrome diet grows its own chrome back.
+        {/* Every control here edits the draft; a viewed run has none (V2). */}
+        {!readOnly && (
+          <div
+            className={cn(
+              'absolute z-10 flex items-center gap-1 rounded-full border border-line bg-surface/95 p-1 backdrop-blur',
+              focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
+            )}
+          >
+            {/* T4.3: with the rail gone this is the standing "add" affordance —
+                the one that does not require an edge to hover or an empty canvas
+                to be looking at. It rides the existing cluster rather than
+                becoming a second floating thing: the canvas already has a pill
+                here in both modes, and two competing floating clusters is how a
+                chrome diet grows its own chrome back.
 
-              CF1.2: **both** flow types, which is the point. This was gated on
-              `flow_type === 'pipeline'` and commented "a crew builds from its
-              palette column, not from the catalogue" — one sentence that was
-              the entire divergence between the two canvases. The column is
-              gone; only the label, the title and which catalogue opens differ,
-              and those are vocabulary, which is all `flow_type` is allowed to
-              decide. */}
-          <Button
-            type="button"
-            variant="accent"
-            size="sm"
-            title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
-            disabled={composerBusy}
-            onClick={() => openAddCatalogue()}
-            icon={<Plus className="h-4 w-4" aria-hidden />}
-            className="pointer-coarse:min-h-[44px]"
-          >
-            {isCrew ? 'Add member' : 'Add step'}
-          </Button>
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            aria-label="Undo"
-            title="Undo (⌘Z)"
-            disabled={composerBusy || !canUndo(history)}
-            onClick={undo}
-            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-          >
-            <Undo2 className="h-4 w-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label="Redo"
-            title="Redo (⇧⌘Z)"
-            disabled={composerBusy || !canRedo(history)}
-            onClick={redo}
-            className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-          >
-            <Redo2 className="h-4 w-4" aria-hidden />
-          </button>
-          {/* T3.1. Always on a pipeline canvas, never hidden when it can't
-              fire: the disabled tooltip is how an author finds out the action
-              exists at all, and then why this particular selection isn't a loop
-              body yet. `title` carries the reason verbatim from the pure rule.
-              Icon-only (title carries the label) to keep this cluster from
-              growing as wide as its longest verb.
+                CF1.2: **both** flow types, which is the point. This was gated on
+                `flow_type === 'pipeline'` and commented "a crew builds from its
+                palette column, not from the catalogue" — one sentence that was
+                the entire divergence between the two canvases. The column is
+                gone; only the label, the title and which catalogue opens differ,
+                and those are vocabulary, which is all `flow_type` is allowed to
+                decide. */}
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
+              disabled={frozen}
+              onClick={() => openAddCatalogue()}
+              icon={<Plus className="h-4 w-4" aria-hidden />}
+              className="pointer-coarse:min-h-[44px]"
+            >
+              {isCrew ? 'Add member' : 'Add step'}
+            </Button>
+            <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              aria-label="Undo"
+              title="Undo (⌘Z)"
+              disabled={frozen || !canUndo(history)}
+              onClick={undo}
+              className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="h-4 w-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="Redo"
+              title="Redo (⇧⌘Z)"
+              disabled={frozen || !canRedo(history)}
+              onClick={redo}
+              className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="h-4 w-4" aria-hidden />
+            </button>
+            {/* T3.1. Always on a pipeline canvas, never hidden when it can't
+                fire: the disabled tooltip is how an author finds out the action
+                exists at all, and then why this particular selection isn't a loop
+                body yet. `title` carries the reason verbatim from the pure rule.
+                Icon-only (title carries the label) to keep this cluster from
+                growing as wide as its longest verb.
 
-              CF4.1 — pipeline-only, and genuinely so: the action takes a
-              *selection of steps* and moves them into a sub-workflow that runs
-              once per item. A crew's canvas holds a lead and its delegates, not
-              a run of steps to lift out, so there is nothing here for the rule
-              to be true of. This is the one gate in the cluster `flow_type` is
-              deciding *behaviour* with rather than vocabulary. */}
-          {definition.flow_type === 'pipeline' && (
-            <>
-              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-              <button
-                type="button"
-                aria-label={extracting ? 'Moving into a loop…' : 'Move into a loop'}
-                title={
-                  extraction.ok
-                    ? 'Move into a loop — run these steps once per item, in a loop of their own'
-                    : extraction.reason
-                }
-                disabled={composerBusy || extracting || !extraction.ok}
-                onClick={() => void moveIntoLoop()}
-                className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-              >
-                <Repeat2 className="h-4 w-4" aria-hidden />
-              </button>
-            </>
-          )}
-        </div>
+                CF4.1 — pipeline-only, and genuinely so: the action takes a
+                *selection of steps* and moves them into a sub-workflow that runs
+                once per item. A crew's canvas holds a lead and its delegates, not
+                a run of steps to lift out, so there is nothing here for the rule
+                to be true of. This is the one gate in the cluster `flow_type` is
+                deciding *behaviour* with rather than vocabulary. */}
+            {definition.flow_type === 'pipeline' && (
+              <>
+                <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+                <button
+                  type="button"
+                  aria-label={extracting ? 'Moving into a loop…' : 'Move into a loop'}
+                  title={
+                    extraction.ok
+                      ? 'Move into a loop — run these steps once per item, in a loop of their own'
+                      : extraction.reason
+                  }
+                  disabled={frozen || extracting || !extraction.ok}
+                  onClick={() => void moveIntoLoop()}
+                  className="rounded-full p-1.5 text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                >
+                  <Repeat2 className="h-4 w-4" aria-hidden />
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {/* The same action at the pointer. One item, because one action is all
             the canvas has — a menu that only ever shows what it can do beats a
             list of greyed-out verbs. */}
@@ -6714,7 +6784,7 @@ function FlowCanvasInner({
               type="button"
               role="menuitem"
               title={extraction.ok ? undefined : extraction.reason}
-              disabled={composerBusy || extracting || !extraction.ok}
+              disabled={frozen || extracting || !extraction.ok}
               onClick={() => void moveIntoLoop()}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm font-medium text-ink-2 hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
@@ -6798,7 +6868,7 @@ function FlowCanvasInner({
             the request comes back up by context rather than through a dozen
             props. `null` while the composer holds the freeze — the affordance
             is already hidden, this is the second lock. */}
-        <EdgeInsertContext.Provider value={composerBusy ? null : setInsertTarget}>
+        <EdgeInsertContext.Provider value={frozen ? null : setInsertTarget}>
         <CanvasActionsProvider value={canvasActions}>
         <ReactFlow
           // Member nodes are dispatched to `MemberNode` by their `type` string
@@ -6884,11 +6954,11 @@ function FlowCanvasInner({
              applied as-is — and its drag-stop commit would sit between the
              pre-turn canvas and the turn's commit, costing the single-⌘Z
              guarantee. */
-          nodesDraggable={!composerBusy}
+          nodesDraggable={!frozen}
           /* Soft freeze (§20.3): `null` unbinds the delete keys outright, so a
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */
-          deleteKeyCode={composerBusy ? null : ['Backspace', 'Delete']}
+          deleteKeyCode={frozen ? null : ['Backspace', 'Delete']}
           /* Edges get their own token, not `--line-2`: that is a *border*
              colour, and once tiles carry borders of their own an edge drawn in
              the same value stops reading as a connection. */
@@ -7149,7 +7219,8 @@ function FlowCanvasInner({
         inboundSources={inboundSources}
         showCrewChat={showCrewChat}
         proposedEdit={panelId ? proposalView?.edits.get(panelId) : undefined}
-        composerBusy={composerBusy}
+        composerBusy={frozen}
+        readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         flowId={flowId}
         selected={selected}
         selectedId={panelId}
@@ -7161,7 +7232,8 @@ function FlowCanvasInner({
         runId={pinnedRunId ?? undefined}
         pinnedData={pinnedData}
         onPinnedChange={
-          panelId
+          // Pins are draft state; a viewed run has no draft to pin into (V2).
+          panelId && !readOnly
             ? (items, source) => (items ? pinNode(panelId, items, source) : unpinNode(panelId))
             : undefined
         }

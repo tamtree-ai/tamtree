@@ -39,9 +39,21 @@ import type { RunProgress } from './run';
 /** The search param. Exported so links can be built without spelling it. */
 export const RUN_PARAM = 'run';
 
-/** `run`: a run is pinned and every run-shaped surface derives from it.
- *  `build`: none is, and none of them show anything. */
-export type EditorRunMode = 'build' | 'run';
+/** Run view modes (V1): beside `?run=`, `?mode=edit` says the draft is being
+ *  edited with that run's data. Absent means *viewing* the run, so every link
+ *  that only carries `?run=` (the runs list, a run page, a pasted URL) opens
+ *  it read-only, as it ran. Meaningless, and dropped, without a run. */
+export const MODE_PARAM = 'mode';
+
+/** `build`: no run is pinned and no run-shaped surface shows anything.
+ *  `view`: a past run is shown as it ran, on its own definition, read-only — a
+ *  run is immutable, so nothing on screen may suggest it can be edited.
+ *  `edit`: the draft, editable, using the pinned run's data (Test with, Test
+ *  step, Continue from here), with the steps changed since it flagged (G10). */
+export type EditorRunMode = 'build' | 'view' | 'edit';
+
+/** The two modes a pinned run can be in. */
+export type PinnedRunMode = Exclude<EditorRunMode, 'build'>;
 
 export interface EditorRunController {
   /** The pinned run, or `null` in build mode. The only run id the editor has. */
@@ -53,11 +65,26 @@ export interface EditorRunController {
    * stream describes an execution the screen is not showing.
    */
   live: RunProgress | null;
-  /** Show this run. `replace` for a run *started* here: pressing Run is an
-   *  action, not navigation, so Back should return to where the user was. */
-  pin: (runId: string, options?: { replace?: boolean }) => void;
+  /** Show this run, viewing it unless `mode` says otherwise. `replace` for a
+   *  run *started* here: pressing Run is an action, not navigation, so Back
+   *  should return to where the user was. */
+  pin: (runId: string, options?: { replace?: boolean; mode?: PinnedRunMode }) => void;
+  /** Switch the pinned run between viewing and editing with its data. A
+   *  history entry, so Back undoes it. No-op in build mode. */
+  setMode: (mode: PinnedRunMode) => void;
   /** Back to build mode. */
   clear: (options?: { replace?: boolean }) => void;
+}
+
+/** The URL patch that pins `runId` in `mode`: view is the absent param. */
+export function runParams(runId: string | null, mode: PinnedRunMode = 'view'): Record<string, string | null> {
+  return { [RUN_PARAM]: runId, [MODE_PARAM]: runId && mode === 'edit' ? 'edit' : null };
+}
+
+/** Which mode `params` describe. A stray `?mode=` without a run is build. */
+export function runModeFrom(params: URLSearchParams): EditorRunMode {
+  if (!params.get(RUN_PARAM)) return 'build';
+  return params.get(MODE_PARAM) === 'edit' ? 'edit' : 'view';
 }
 
 /** A run's id, shortened to something a person can read back over a desk. Runs
@@ -131,37 +158,44 @@ export function useEditorRun(session?: RunProgress | null): EditorRunController 
   const { params, setParams } = useEditorParams();
 
   const runId = params.get(RUN_PARAM) || null;
-
-  const write = useCallback(
-    (next: string | null, replace: boolean) => setParams({ [RUN_PARAM]: next }, { replace }),
-    [setParams],
-  );
+  const mode = runModeFrom(params);
 
   const pin = useCallback(
-    (next: string, options?: { replace?: boolean }) => {
-      // Re-pinning the run already showing is not a history entry.
-      if (next === runId) return;
-      write(next, options?.replace ?? false);
+    (next: string, options?: { replace?: boolean; mode?: PinnedRunMode }) => {
+      const nextMode = options?.mode ?? 'view';
+      // Re-pinning the run already showing, as it is shown, is not a history
+      // entry (setParams also drops a write that changes nothing).
+      if (next === runId && nextMode === mode) return;
+      setParams(runParams(next, nextMode), { replace: options?.replace ?? false });
     },
-    [runId, write],
+    [runId, mode, setParams],
+  );
+
+  const setMode = useCallback(
+    (next: PinnedRunMode) => {
+      if (runId === null || next === mode) return;
+      setParams(runParams(runId, next));
+    },
+    [runId, mode, setParams],
   );
 
   const clear = useCallback(
     (options?: { replace?: boolean }) => {
       if (runId === null) return;
-      write(null, options?.replace ?? false);
+      setParams(runParams(null), { replace: options?.replace ?? false });
     },
-    [runId, write],
+    [runId, setParams],
   );
 
   return useMemo(
     () => ({
       runId,
-      mode: runId ? 'run' : 'build',
+      mode,
       live: session && session.runId === runId ? session : null,
       pin,
+      setMode,
       clear,
     }),
-    [runId, session, pin, clear],
+    [runId, mode, session, pin, setMode, clear],
   );
 }

@@ -13,6 +13,7 @@ import {
   CircleHelp,
   Download,
   FileCode2,
+  FlaskConical,
   History,
   LayoutDashboard,
   Maximize2,
@@ -28,6 +29,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RunDrawerMode } from '../editor/rundrawer/drawer-layout';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
@@ -71,6 +73,8 @@ import { blockingLint, type FlowLintIssue } from '../editor/flow-lint';
 import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
+import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
+import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { useTriggerTestData } from '../editor/use-trigger-test-data';
@@ -104,6 +108,7 @@ import {
   getFlow,
   getNodeOutput,
   getRun,
+  getRunDefinition,
   listRuns,
   publishFlow,
   startTestRun,
@@ -316,6 +321,13 @@ export function FlowEditorPage() {
   /* The canvas owns the live graph; the latest serializable definition is
      kept here (ref, not state — no re-render per drag) for save/run. */
   const draft = useRef<FlowDefinition | null>(null);
+  /* Which flow `draft.current` is a draft *of*. The page is not remounted on
+     editor→editor navigation, so the ref can outlive its flow; anything that
+     hands the draft back to a remounting canvas (leaving a viewed run, V2)
+     must check it is this flow's. Synced from render, like `activeRunIdRef`. */
+  const flowIdRef = useRef(id);
+  flowIdRef.current = id;
+  const draftFlowId = useRef<string | null>(null);
   /* What the server currently holds, so edits can be told apart from the
      canvas's own mount-time echo of the definition it was handed. That echo
      is *not* the raw `editorDefinition` — `FlowCanvas` re-serializes through
@@ -339,6 +351,7 @@ export function FlowEditorPage() {
 
   const onDefinitionChange = useCallback((definition: FlowDefinition) => {
     draft.current = definition;
+    draftFlowId.current = flowIdRef.current;
     if (!seededRef.current) {
       seededRef.current = true;
       persistedDefinitionRef.current = definition;
@@ -461,6 +474,37 @@ export function FlowEditorPage() {
     queryFn: () => getRun(editorRun.runId as string),
     enabled: Boolean(editorRun.runId),
     staleTime: 5 * 60_000,
+  });
+  /* Run view modes (V2): viewing a run shows the definition that ran, not the
+     draft with the run painted over it. Same key as the canvas's G10 query and
+     the run page's, so it is one fetch; immutable, hence `Infinity`. A 404 is
+     a run with no record of what ran (a pruned version, a pre-snapshot draft
+     run): its results are still shown, without a canvas. */
+  /* A run that 404s or belongs to another flow is not viewed: the draft canvas
+     mounts as before, and its own A1 effect drops the bad `?run=` with a toast.
+     Sticky per run id: that canvas's own query refetches on mount, and reading
+     the passing `pending` as "maybe viewable" would swap the canvas back out,
+     unmounting the very effect that clears the link — round and round. */
+  const runIsUnknown =
+    (pinnedRun.error instanceof ApiError && pinnedRun.error.status === 404) ||
+    Boolean(pinnedRun.data && pinnedRun.data.flow_id !== id);
+  const [unknownRunId, setUnknownRunId] = useState<string | null>(null);
+  useEffect(() => {
+    if (runIsUnknown && editorRun.runId) setUnknownRunId(editorRun.runId);
+  }, [runIsUnknown, editorRun.runId]);
+  const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
+  const viewing = editorRun.mode === 'view' && !unknownRun;
+  const drawerMode = useRef<RunDrawerMode | undefined>(undefined);
+  const rememberDrawerMode = useCallback((mode: RunDrawerMode) => {
+    drawerMode.current = mode;
+  }, []);
+  const [savingRunAsCase, setSavingRunAsCase] = useState(false);
+  const viewedDefinition = useQuery({
+    queryKey: ['run-definition', editorRun.runId],
+    queryFn: () => getRunDefinition(editorRun.runId as string),
+    enabled: viewing && Boolean(editorRun.runId),
+    staleTime: Infinity,
+    retry: false,
   });
   const latestRun = useQuery({
     queryKey: ['runs', id, 'latest'],
@@ -774,8 +818,10 @@ export function FlowEditorPage() {
          navigation — Back should return to wherever the reader came from, not
          to the same editor one run ago. This is the *only* place a started run
          reaches the URL: the stream's terminal event, every poll and every
-         invalidate deliberately leave it alone (see `use-editor-run.ts`). */
-      editorRun.pin(started.id, { replace: true });
+         invalidate deliberately leave it alone (see `use-editor-run.ts`).
+         In edit mode: the run is of the draft on screen, which the person was
+         just editing and will most likely keep editing (run view modes). */
+      editorRun.pin(started.id, { replace: true, mode: 'edit' });
     },
   });
 
@@ -1053,10 +1099,44 @@ export function FlowEditorPage() {
       (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
     )?.params.input_schema as Record<string, unknown> | undefined) ?? null;
 
+  /* W1: a test case is saved from what a run produced, so from a finished
+     run only — and not for a crew, which has no whole-flow test cases. */
+  const canSaveViewedRunAsCase =
+    viewing &&
+    flow!.flow_type !== 'crew' &&
+    Boolean(pinnedRun.data) &&
+    !isRunInFlight(pinnedRun.data?.status);
+
+  /* V2: what the chip says the viewed run ran — a published version by number,
+     else the draft as it was snapshotted. Unknown until the definition loads. */
+  const viewedVersionLabel = viewedDefinition.data
+    ? viewedDefinition.data.source === 'version'
+      ? `v${viewedDefinition.data.flow_version}`
+      : 'draft'
+    : '';
+  /* What a mounting canvas starts from. Viewing: the run's own definition. Not
+     viewing: the draft as edited when there is one for *this* flow — leaving a
+     viewed run remounts the canvas, and seeding it from the server would throw
+     away unsaved edits — else what the server holds. */
+  const canvasDefinition: FlowDefinition | null = viewing
+    ? viewedDefinition.data
+      ? { ...viewedDefinition.data.definition, flow_type: flow!.flow_type }
+      : null
+    : draft.current && draftFlowId.current === id
+      ? { ...draft.current, flow_type: flow!.flow_type }
+      : editorDefinition;
+  /* V2: a callback that writes the draft, or starts a run from it, is withheld
+     while a run is viewed. The canvas refuses edits too (`readOnly`); this is
+     the half that guarantees the run's graph never reaches the draft. */
+  const draftOnly = <T,>(callback: T | undefined): T | undefined => (viewing ? undefined : callback);
+
   const runCluster = (
     <>
       {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
-      {flowQuery.data?.flow_type !== 'crew' && (
+      {/* Not while viewing a run: there is nothing to test on a run that already
+          happened, and "Test with Run #x" beside it is what made a past run
+          read as editable (V2). */}
+      {flowQuery.data?.flow_type !== 'crew' && !viewing && (
         <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
       )}
       {(progress || pinnedRun.data || run.isError) && (
@@ -1065,6 +1145,19 @@ export function FlowEditorPage() {
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
+          readOnlyVersion={viewing ? viewedVersionLabel : undefined}
+          onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+          /* W2: the draft with this run's data names the run once — in Test
+             with, as its data — and the way back to the run lives here. */
+          onViewAsRan={editorRun.mode === 'edit' ? () => editorRun.setMode('view') : undefined}
+          /* V3: the draft, on this run's data — `?run=` is the Test with
+             selection, which the run mutation reads. It pins the new run in
+             edit mode, since it is a run of the draft. */
+          onRerun={
+            viewing && affordance.kind === 'test_run' && !run.isPending && !running
+              ? () => run.mutate(undefined)
+              : undefined
+          }
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
         />
       )}
@@ -1096,15 +1189,31 @@ export function FlowEditorPage() {
             what it does". Kept as an explicit flush even with autosave on — the
             moment before Publish or Run, and the code-managed flow's only path
             in, since that flow never autosaves (see SaveStatus). */}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onSave}
-          disabled={save.isPending}
-          icon={<Save className="h-4 w-4" aria-hidden />}
-        >
-          {save.isPending ? 'Saving…' : 'Save'}
-        </Button>
+        {/* W1: viewing a finished run, this slot keeps the one thing a run can
+            be saved as. A run is immutable and has no draft to save. */}
+        {viewing && canSaveViewedRunAsCase && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setSavingRunAsCase(true)}
+            icon={<FlaskConical className="h-4 w-4" aria-hidden />}
+          >
+            Save as test case
+          </Button>
+        )}
+        {/* V2: hidden while viewing a run. It would save the draft, which is
+            not what is on screen, beside a run that cannot be saved at all. */}
+        {!viewing && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onSave}
+            disabled={save.isPending}
+            icon={<Save className="h-4 w-4" aria-hidden />}
+          >
+            {save.isPending ? 'Saving…' : 'Save'}
+          </Button>
+        )}
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -1369,126 +1478,153 @@ export function FlowEditorPage() {
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        <FlowCanvas
-          /* Keyed on the flow, not just its type. The canvas seeds its node
-             state from `definition` once, at mount, and nothing syncs it
-             afterwards — so navigating editor→editor (which does NOT remount
-             this page) used to leave the previous flow's graph on screen under
-             the new flow's name. Unreachable until T2.6, because the only way
-             into a child flow was a new tab. A remount is also the right reset
-             for everything else that is per-flow: undo history, selection, and
-             the inspector. */
-          key={`${flow!.flow_type}:${id}`}
-          flowId={id}
-          flowName={flow!.name}
-          onChildDraftsChange={onChildDraftsChange}
-          savedChildren={savedChildren}
-          publishedVersion={flow!.published_version}
-          definition={editorDefinition}
-          /* P2c: the draft's §6.7 variables, for the step panel's "This run"
-             group. Read the same way the settings dialog reads them — the live
-             draft when there is one, the loaded definition otherwise — because
-             the canvas seeds `definition` once at mount and a variable declared
-             this session would otherwise be missing from the menu that offers
-             it. Saving settings closes the dialog, which re-renders this page,
-             which is what carries the new list down. */
-          variables={(draft.current ?? editorDefinition)?.variables}
-          onEditVariables={() => setSettingsOpen(true)}
-          onDeclareVariable={onDeclareVariable}
-          manifests={manifests}
-          chatFocusSignal={chatFocusSignal}
-          /* CF3.2: the member panel's "Test this member" asks for the same
-             bump the header's "Test chat" makes, so both routes into the Test
-             tab are one counter and one behaviour. */
-          onTestChat={() => setChatFocusSignal((signal) => signal + 1)}
-          onDefinitionChange={onDefinitionChange}
-          onLintChange={setLintIssues}
-          run={progress}
-          // Partial "Run from here" is a pipeline test-run path; keeping it
-          // behind the same helper as the header button means a crew editor has
-          // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
-          onRunFrom={
-            affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
-          }
-          // The whole-draft run, for ⌘K. Behind the same affordance helper, so
-          // a crew editor still has no route to `startTestRun` at all — not
-          // from a control and not from a keystroke.
-          onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
-          /* Step Workbench 4.2: Test step sends the draft as edited; Continue
-             from here is a real run of the step and everything after it, on
-             the Test with source, dry-run unless sent for real (D8, D11). */
-          getDefinition={() => draft.current ?? flowQuery.data?.definition}
-          onBuildProgress={(progress) =>
-            setOnlyDryRun((current) =>
-              current.join() === progress.onlyDryRun.join() ? current : progress.onlyDryRun,
-            )
-          }
-          onMigratePins={async (body) => {
-            await pinsToDefaultCase(id, {
-              ports: body.ports,
-              triggers: body.triggers,
-              pins: body.pins as unknown as Record<string, Array<Record<string, unknown>>>,
-            });
-            await queryClient.invalidateQueries({ queryKey: flowSuitesKey(id) });
-          }}
-          /* 6.1: re-run only the step feeding a stale input, on the open run's
-             data for everything before it; nothing downstream executes. */
-          onRefreshInput={
-            affordance.kind === 'test_run'
-              ? (sourceId, sourceRunId) =>
-                  run.mutate({
-                    startNodeId: sourceId,
-                    options: { scope: 'step', sourceRunId, dryRun: true },
-                  })
-              : undefined
-          }
-          onContinueFrom={
-            affordance.kind === 'test_run'
-              ? (nodeId, mode) => {
-                  const selection = selectionFrom(new URLSearchParams(window.location.search));
-                  run.mutate({
-                    startNodeId: nodeId,
-                    options: {
-                      scope: 'from',
-                      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
-                      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
-                      dryRun: mode !== 'live',
-                      live: mode === 'live' ? [nodeId] : [],
-                    },
-                  });
-                }
-              : undefined
-          }
-          /* C8: the way out of the inspector's "another run is in progress"
-             banner. Cancel first and start only once the run is actually
-             terminal — firing both together would race the worker, and the
-             backend refuses a second run while one is in flight, so the
-             optimistic version's failure mode is "nothing happened" with a
-             banner still saying a run is in progress. */
-          onStopAndRun={
-            affordance.kind === 'test_run'
-              ? (nodeId) =>
-                  cancelTestRun.mutateAsync(progress!.runId).then(
-                    () => run.mutate(nodeId),
-                    // A refused cancel already surfaced through `setRefusal`;
-                    // starting a second run on top of one we failed to stop
-                    // would be the worse of the two outcomes.
-                    () => undefined,
-                  )
-              : undefined
-          }
-          runPending={run.isPending || running}
-          focusNodeId={issueFocusNodeId ?? focusNodeId}
-          /* The canvas owns the keyboard and the command palette, so ⌘. and the
-             "show the chrome" command live there; the state lives here because
-             it also drives the app shell. */
-          focusMode={focusMode}
-          onToggleFocusMode={toggleFocusMode}
-          trail={trail}
-          restoreViewport={drillIn?.viewport ?? null}
-          canvasOverlay={canvasOverlay}
-        />
+        {/* V2: a viewed run whose definition is gone (or still loading) has no
+            canvas to draw — its results are shown without one, never refused. */}
+        {canvasDefinition === null ? (
+          <ViewedRunWithoutCanvas
+            runId={editorRun.runId as string}
+            loading={viewedDefinition.isPending}
+          />
+        ) : (
+          <FlowCanvas
+            /* Keyed on the flow, not just its type. The canvas seeds its node
+               state from `definition` once, at mount, and nothing syncs it
+               afterwards — so navigating editor→editor (which does NOT remount
+               this page) used to leave the previous flow's graph on screen under
+               the new flow's name. Unreachable until T2.6, because the only way
+               into a child flow was a new tab. A remount is also the right reset
+               for everything else that is per-flow: undo history, selection, and
+               the inspector. */
+            key={viewing ? `view:${editorRun.runId}` : `${flow!.flow_type}:${id}`}
+            /* Leaving a viewed run remounts the canvas (the key above); the run
+               drawer comes back as it was — on the list, with its filters —
+               rather than folding to its resting state. */
+            initialDrawerMode={viewing ? undefined : drawerMode.current}
+            onDrawerModeChange={rememberDrawerMode}
+            flowId={id}
+            flowName={flow!.name}
+            onChildDraftsChange={draftOnly(onChildDraftsChange)}
+            savedChildren={savedChildren}
+            publishedVersion={flow!.published_version}
+            /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
+            definition={canvasDefinition}
+            readOnly={viewing}
+            /* P2c: the draft's §6.7 variables, for the step panel's "This run"
+               group. Read the same way the settings dialog reads them — the live
+               draft when there is one, the loaded definition otherwise — because
+               the canvas seeds `definition` once at mount and a variable declared
+               this session would otherwise be missing from the menu that offers
+               it. Saving settings closes the dialog, which re-renders this page,
+               which is what carries the new list down. */
+            variables={(draft.current ?? editorDefinition)?.variables}
+            onEditVariables={draftOnly(() => setSettingsOpen(true))}
+            onDeclareVariable={draftOnly(onDeclareVariable)}
+            manifests={manifests}
+            chatFocusSignal={chatFocusSignal}
+            /* CF3.2: the member panel's "Test this member" asks for the same
+               bump the header's "Test chat" makes, so both routes into the Test
+               tab are one counter and one behaviour. */
+            onTestChat={draftOnly(() => setChatFocusSignal((signal) => signal + 1))}
+            onDefinitionChange={draftOnly(onDefinitionChange)}
+            onLintChange={draftOnly(setLintIssues)}
+            run={progress}
+            // Partial "Run from here" is a pipeline test-run path; keeping it
+            // behind the same helper as the header button means a crew editor has
+            // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
+            onRunFrom={draftOnly(
+              affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
+            )}
+            // The whole-draft run, for ⌘K. Behind the same affordance helper, so
+            // a crew editor still has no route to `startTestRun` at all — not
+            // from a control and not from a keystroke.
+            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined)}
+            /* Step Workbench 4.2: Test step sends the draft as edited; Continue
+               from here is a real run of the step and everything after it, on
+               the Test with source, dry-run unless sent for real (D8, D11). */
+            getDefinition={() => draft.current ?? flowQuery.data?.definition}
+            onBuildProgress={draftOnly((progress) =>
+              setOnlyDryRun((current) =>
+                current.join() === progress.onlyDryRun.join() ? current : progress.onlyDryRun,
+              )
+            )}
+            onMigratePins={draftOnly(async (body) => {
+              await pinsToDefaultCase(id, {
+                ports: body.ports,
+                triggers: body.triggers,
+                pins: body.pins as unknown as Record<string, Array<Record<string, unknown>>>,
+              });
+              await queryClient.invalidateQueries({ queryKey: flowSuitesKey(id) });
+            })}
+            /* 6.1: re-run only the step feeding a stale input, on the open run's
+               data for everything before it; nothing downstream executes. */
+            onRefreshInput={draftOnly(
+              affordance.kind === 'test_run'
+                ? (sourceId, sourceRunId) =>
+                    run.mutate({
+                      startNodeId: sourceId,
+                      options: { scope: 'step', sourceRunId, dryRun: true },
+                    })
+                : undefined
+            )}
+            onContinueFrom={draftOnly(
+              affordance.kind === 'test_run'
+                ? (nodeId, mode) => {
+                    const selection = selectionFrom(new URLSearchParams(window.location.search));
+                    run.mutate({
+                      startNodeId: nodeId,
+                      options: {
+                        scope: 'from',
+                        ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+                        ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+                        dryRun: mode !== 'live',
+                        live: mode === 'live' ? [nodeId] : [],
+                      },
+                    });
+                  }
+                : undefined
+            )}
+            /* C8: the way out of the inspector's "another run is in progress"
+               banner. Cancel first and start only once the run is actually
+               terminal — firing both together would race the worker, and the
+               backend refuses a second run while one is in flight, so the
+               optimistic version's failure mode is "nothing happened" with a
+               banner still saying a run is in progress. */
+            onStopAndRun={draftOnly(
+              affordance.kind === 'test_run'
+                ? (nodeId) =>
+                    cancelTestRun.mutateAsync(progress!.runId).then(
+                      () => run.mutate(nodeId),
+                      // A refused cancel already surfaced through `setRefusal`;
+                      // starting a second run on top of one we failed to stop
+                      // would be the worse of the two outcomes.
+                      () => undefined,
+                    )
+                : undefined
+            )}
+            runPending={run.isPending || running}
+            focusNodeId={issueFocusNodeId ?? focusNodeId}
+            /* The canvas owns the keyboard and the command palette, so ⌘. and the
+               "show the chrome" command live there; the state lives here because
+               it also drives the app shell. */
+            focusMode={focusMode}
+            onToggleFocusMode={toggleFocusMode}
+            trail={trail}
+            restoreViewport={drillIn?.viewport ?? null}
+            canvasOverlay={canvasOverlay}
+          />
+        )}
       </div>
+      {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a
+          portal, and the header pill's backdrop blur makes it the containing
+          block — inside it the dialog was clipped to the pill. */}
+      {canSaveViewedRunAsCase && (
+        <SaveRunAsCaseDialog
+          flowId={id}
+          runId={editorRun.runId as string}
+          open={savingRunAsCase}
+          onClose={() => setSavingRunAsCase(false)}
+        />
+      )}
       {historyOpen && (
         <VersionHistoryDialog
           flowId={id}

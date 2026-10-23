@@ -146,18 +146,12 @@ test('a docked drawer can read what the agent did', async ({ page }) => {
   const tab = page.getByRole('button', { name: 'Agent' });
   await expect(tab, 'the trace is reachable without leaving the dock').toBeVisible();
 
-  /* Measure with the panel open — this is the case that matters and the one an
-     impatient measurement misses. The open panel takes ~318px off the drawer's
-     right edge (`drawerRightInset`), leaving this pane 334px. A first version of
-     this check measured before the panel had opened, found 652px of room, and
-     passed over a tab that was visibly sliced in half. */
-  await expect
-    .poll(
-      async () =>
-        tab.evaluate((el) => (el.closest('.flex.h-full') as HTMLElement).clientWidth),
-      { timeout: 10_000 },
-    )
-    .toBeLessThan(400);
+  /* Step workbench UX round 2: the step panel no longer mounts open from the
+     link, and when it is opened (**Configure step**) it is a full-width tray
+     over the drawer rather than a column that narrows it — so the "panel
+     takes the drawer's right inset" case this spec once measured no longer
+     exists. What stays true, and is checked below, is that the trace is
+     reachable and readable in the docked drawer. */
 
   /* The assertion that earned this spec. The fifth tab joins a row that already
      holds four tabs, an item-shape group and a pin control, in a pane the step

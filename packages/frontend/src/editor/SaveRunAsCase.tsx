@@ -12,7 +12,7 @@ import { FlaskConical } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Input, Modal } from '../components/ui';
+import { Button, Checkbox, Field, Input, Modal } from '../components/ui';
 import { assertionClause } from '../lib/eval-card';
 import {
   type EvalAssertion,
@@ -177,15 +177,21 @@ export function SaveRunAsCaseDialog({
           </ul>
         )
       ) : (
-        <div className="flex flex-col gap-2">
-          <Input
-            aria-label="Test case name"
-            placeholder={`Run #${shortRunId(runId)}`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          {error && <p className="text-sm text-danger-ink">{error}</p>}
-        </div>
+        <Field
+          htmlFor="save-run-case-name"
+          label="Test case name"
+          hint={`Leave it empty to name it Run #${shortRunId(runId)}.`}
+          error={error ?? undefined}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              placeholder={`Run #${shortRunId(runId)}`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          )}
+        </Field>
       )}
     </Modal>
   );

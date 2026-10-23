@@ -1196,14 +1196,6 @@ export function FlowEditorPage() {
             Save as test case
           </Button>
         )}
-        {canSaveViewedRunAsCase && (
-          <SaveRunAsCaseDialog
-            flowId={id}
-            runId={editorRun.runId as string}
-            open={savingRunAsCase}
-            onClose={() => setSavingRunAsCase(false)}
-          />
-        )}
         {/* V2: hidden while viewing a run. It would save the draft, which is
             not what is on screen, beside a run that cannot be saved at all. */}
         {!viewing && (
@@ -1608,6 +1600,17 @@ export function FlowEditorPage() {
           />
         )}
       </div>
+      {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a
+          portal, and the header pill's backdrop blur makes it the containing
+          block — inside it the dialog was clipped to the pill. */}
+      {canSaveViewedRunAsCase && (
+        <SaveRunAsCaseDialog
+          flowId={id}
+          runId={editorRun.runId as string}
+          open={savingRunAsCase}
+          onClose={() => setSavingRunAsCase(false)}
+        />
+      )}
       {historyOpen && (
         <VersionHistoryDialog
           flowId={id}

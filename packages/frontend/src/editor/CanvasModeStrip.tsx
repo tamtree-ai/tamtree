@@ -35,7 +35,7 @@ export interface CanvasModeActions {
 
 const TONE = {
   // Read-only is the neutral of the two: nothing here can change.
-  view: { strip: 'border-neutral-ink/40 bg-neutral-soft text-neutral-ink', frame: 'border-neutral-ink/50' },
+  view: { strip: 'border-neutral-ink/50 bg-band text-ink', frame: 'border-neutral-ink' },
   // The draft on test data is still the draft — the brand colour Run wears.
   data: { strip: 'border-brand/40 bg-brand-soft text-brand-ink', frame: 'border-brand/60' },
 } as const;

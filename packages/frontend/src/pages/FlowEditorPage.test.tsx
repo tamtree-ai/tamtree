@@ -152,6 +152,16 @@ function stubApi(
       if (ran) {
         if (ran[1] === 'run-missing' || ran[1] === 'run-unrecorded')
           return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        /* `run-older` ran a definition the draft has since changed: one step's
+           params differ, which is what puts G10/W3 to work. */
+        if (ran[1] === 'run-older') {
+          const nodes = current.definition.nodes.map((node, index) =>
+            index === current.definition.nodes.length - 1
+              ? { ...node, params: { ...node.params, changed_since: 'the run' } }
+              : node,
+          );
+          return json({ source: 'snapshot', flow_version: 0, definition: { ...current.definition, nodes } });
+        }
         return json({ source: 'snapshot', flow_version: 0, definition: current.definition });
       }
       const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
@@ -642,6 +652,15 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     renderAt('/flows/flow-1/edit?run=run-live-1');
     await screen.findByText('Read-only');
     expect(screen.queryByRole('button', { name: 'Save as test case' })).toBeNull();
+  });
+
+  it('draws the draft with an older run’s data without looping (a step changed since)', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-older&mode=edit');
+    // Before the fix this mount hit "Maximum update depth exceeded" and blanked.
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
   it('opens straight into editing when the link says so', async () => {

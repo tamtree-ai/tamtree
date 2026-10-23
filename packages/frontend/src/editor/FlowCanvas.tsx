@@ -3148,9 +3148,13 @@ function FlowCanvasInner({
      out of it: that outcome belongs to a configuration the draft no longer
      has. Empty in view mode (the canvas *is* the run's definition) and in build
      mode (no run), so this only ever trims the draft-with-a-run's-data case. */
+  /* Keyed on the ids, not the sets: both are rebuilt from `nodes` on every
+     node update, and a fresh identity here would re-derive `runGraphState`,
+     whose effect writes `nodes` — a loop (Maximum update depth). */
+  const invalidKey = [...new Set([...changedSinceRun, ...staleInputs])].sort().join('\u0000');
   const invalidSinceRun = useMemo(
-    () => new Set([...changedSinceRun, ...staleInputs]),
-    [changedSinceRun, staleInputs],
+    () => new Set(invalidKey ? invalidKey.split('\u0000') : []),
+    [invalidKey],
   );
   const runGraphState = useMemo(() => {
     const graph = runTree.graph;
@@ -3175,14 +3179,19 @@ function FlowCanvasInner({
      reloaded editor has. Merging them would make the tile's drawn state depend
      on a stream that may never arrive. */
   useEffect(() => {
-    setNodes((current) =>
-      current.map((node) => {
+    setNodes((current) => {
+      // The same array when no tile moves: a new one re-renders every reader
+      // of `nodes`, and some of those (G10) feed back into this graph.
+      if (current.every((node) => node.data.runState === (runGraphState.nodes[node.id] ?? 'idle'))) {
+        return current;
+      }
+      return current.map((node) => {
         const runState = runGraphState.nodes[node.id] ?? 'idle';
         return node.data.runState === runState
           ? node
           : { ...node, data: { ...node.data, runState } };
-      }),
-    );
+      });
+    });
   }, [runGraphState, setNodes]);
 
   /* A live run's terminal transition (this session's `run` prop, from the SSE

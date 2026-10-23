@@ -275,13 +275,13 @@ async def test_retention_keeps_30_days_then_one_a_day_to_90(
         for revision_id, age in zip(ids, ages, strict=True):
             await conn.execute(
                 text(
-                    "UPDATE flow_draft_revisions SET created_at = now() - make_interval(days => :age)"
-                    " WHERE id = :id"
+                    "UPDATE flow_draft_revisions"
+                    " SET created_at = now() - make_interval(days => :age) WHERE id = :id"
                 ),
                 {"id": revision_id, "age": age},
             )
     async with _tx(engine_role_engine, ws) as conn:
-        assert await prune_draft_revisions(conn, flow_id) == 3
+        assert await prune_draft_revisions(conn, ws, flow_id) == 3
     kept = [r.id for r in await _revisions(admin_engine, flow_id)]
     assert kept == [ids[3], ids[4], ids[5], ids[6]]
 
@@ -301,4 +301,4 @@ async def test_the_newest_revision_is_never_pruned(
             {"fid": flow_id},
         )
     async with _tx(engine_role_engine, ws) as conn:
-        assert await prune_draft_revisions(conn, flow_id) == 0
+        assert await prune_draft_revisions(conn, ws, flow_id) == 0

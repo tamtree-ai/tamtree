@@ -210,10 +210,12 @@ async def record_draft_revision(
         await conn.execute(
             text(
                 "UPDATE flow_draft_revisions SET definition = CAST(:definition AS jsonb),"
-                " summary = CAST(:summary AS jsonb), updated_at = now() WHERE id = :id"
+                " summary = CAST(:summary AS jsonb), updated_at = now()"
+                " WHERE id = :id AND workspace_id = :ws"
             ),
             {
                 "id": newest.id,
+                "ws": workspace_id,
                 "definition": _json(definition),
                 "summary": _json(summarize(predecessor, definition)),
             },
@@ -230,7 +232,7 @@ async def record_draft_revision(
         restored_from,
         summarize(newest.definition if newest is not None else None, definition),
     )
-    await prune_draft_revisions(conn, flow_id)
+    await prune_draft_revisions(conn, workspace_id, flow_id)
     return revision_id
 
 
@@ -265,7 +267,7 @@ async def _insert(
     return revision_id
 
 
-async def prune_draft_revisions(conn: AsyncConnection, flow_id: str) -> int:
+async def prune_draft_revisions(conn: AsyncConnection, workspace_id: str, flow_id: str) -> int:
     """Apply retention to one flow; returns how many revisions went.
 
     Older than `KEEP_DAILY`: gone. Between `KEEP_ALL` and `KEEP_DAILY`: only
@@ -278,13 +280,13 @@ async def prune_draft_revisions(conn: AsyncConnection, flow_id: str) -> int:
             "   row_number() OVER (PARTITION BY date_trunc('day', created_at AT TIME ZONE 'UTC')"
             "                      ORDER BY id DESC) AS day_rank,"
             "   row_number() OVER (ORDER BY id DESC) AS rank"
-            "  FROM flow_draft_revisions WHERE flow_id = :fid"
+            "  FROM flow_draft_revisions WHERE flow_id = :fid AND workspace_id = :ws"
             " ) r"
-            " WHERE d.id = r.id AND r.rank > 1 AND ("
+            " WHERE d.id = r.id AND d.workspace_id = :ws AND r.rank > 1 AND ("
             "  r.created_at < now() - make_interval(days => :daily)"
             "  OR (r.created_at < now() - make_interval(days => :all) AND r.day_rank > 1))"
         ),
-        {"fid": flow_id, "daily": KEEP_DAILY.days, "all": KEEP_ALL.days},
+        {"fid": flow_id, "ws": workspace_id, "daily": KEEP_DAILY.days, "all": KEEP_ALL.days},
     )
     return result.rowcount or 0
 

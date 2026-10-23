@@ -3105,6 +3105,130 @@ export interface components {
              */
             media_type: string;
         };
+        /**
+         * DraftPublishMarkerOut
+         * @description A publish that falls inside the listed revisions' span, so the list can
+         *     say "Published as v7" between them. Read from `flow_versions`.
+         */
+        DraftPublishMarkerOut: {
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_gate" | "published" | "blocked" | "archived";
+            /** Version */
+            version: number;
+        };
+        /** DraftRestoreIn */
+        DraftRestoreIn: {
+            /**
+             * Override Managed
+             * @default false
+             */
+            override_managed: boolean;
+        };
+        /** DraftRestoreStepIn */
+        DraftRestoreStepIn: {
+            /** Node Id */
+            node_id: string;
+            /**
+             * Override Managed
+             * @default false
+             */
+            override_managed: boolean;
+        };
+        /**
+         * DraftRevisionDetailOut
+         * @description A revision plus the full draft it holds (the diff view's data source).
+         */
+        DraftRevisionDetailOut: {
+            /** Author Id */
+            author_id?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            definition: components["schemas"]["FlowDefinition"];
+            /** Id */
+            id: string;
+            /** Restored From */
+            restored_from?: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            /**
+             * Summary
+             * @default {}
+             */
+            summary: {
+                [key: string]: unknown;
+            };
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DraftRevisionOut
+         * @description One `flow_draft_revisions` checkpoint, as Draft history lists it.
+         *     `updated_at` moves while an editor checkpoint is still open. `summary` is
+         *     `draft_history.summarize`'s change list against the revision before.
+         */
+        DraftRevisionOut: {
+            /** Author Id */
+            author_id?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Restored From */
+            restored_from?: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            /**
+             * Summary
+             * @default {}
+             */
+            summary: {
+                [key: string]: unknown;
+            };
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DraftRevisionPage */
+        DraftRevisionPage: {
+            /** Items */
+            items: components["schemas"]["DraftRevisionOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Published
+             * @default []
+             */
+            published: components["schemas"]["DraftPublishMarkerOut"][];
+        };
         /** EditorInsights */
         EditorInsights: {
             /** Editor Llm Cost Usd */

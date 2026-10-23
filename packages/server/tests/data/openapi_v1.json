@@ -5995,6 +5995,263 @@
         "title": "DownloadBlock",
         "type": "object"
       },
+      "DraftPublishMarkerOut": {
+        "description": "A publish that falls inside the listed revisions' span, so the list can\nsay \"Published as v7\" between them. Read from `flow_versions`.",
+        "properties": {
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending_gate",
+              "published",
+              "blocked",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "published_at"
+        ],
+        "title": "DraftPublishMarkerOut",
+        "type": "object"
+      },
+      "DraftRestoreIn": {
+        "properties": {
+          "override_managed": {
+            "default": false,
+            "title": "Override Managed",
+            "type": "boolean"
+          }
+        },
+        "title": "DraftRestoreIn",
+        "type": "object"
+      },
+      "DraftRestoreStepIn": {
+        "properties": {
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "override_managed": {
+            "default": false,
+            "title": "Override Managed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "title": "DraftRestoreStepIn",
+        "type": "object"
+      },
+      "DraftRevisionDetailOut": {
+        "description": "A revision plus the full draft it holds (the diff view's data source).",
+        "properties": {
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
+          },
+          "source": {
+            "enum": [
+              "editor",
+              "restore",
+              "rollback",
+              "proposal",
+              "push",
+              "import",
+              "baseline"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "created_at",
+          "updated_at",
+          "definition"
+        ],
+        "title": "DraftRevisionDetailOut",
+        "type": "object"
+      },
+      "DraftRevisionOut": {
+        "description": "One `flow_draft_revisions` checkpoint, as Draft history lists it.\n`updated_at` moves while an editor checkpoint is still open. `summary` is\n`draft_history.summarize`'s change list against the revision before.",
+        "properties": {
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
+          },
+          "source": {
+            "enum": [
+              "editor",
+              "restore",
+              "rollback",
+              "proposal",
+              "push",
+              "import",
+              "baseline"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DraftRevisionOut",
+        "type": "object"
+      },
+      "DraftRevisionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DraftRevisionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "published": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DraftPublishMarkerOut"
+            },
+            "title": "Published",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DraftRevisionPage",
+        "type": "object"
+      },
       "EditorInsights": {
         "properties": {
           "editor_llm_cost_usd": {

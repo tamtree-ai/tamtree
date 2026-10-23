@@ -149,6 +149,17 @@ from .document_page import DocumentPage
 from .document_patch import DocumentPatch
 from .document_preview import DocumentPreview
 from .download_block import DownloadBlock
+from .draft_publish_marker_out import DraftPublishMarkerOut
+from .draft_publish_marker_out_status import DraftPublishMarkerOutStatus
+from .draft_restore_in import DraftRestoreIn
+from .draft_restore_step_in import DraftRestoreStepIn
+from .draft_revision_detail_out import DraftRevisionDetailOut
+from .draft_revision_detail_out_source import DraftRevisionDetailOutSource
+from .draft_revision_detail_out_summary import DraftRevisionDetailOutSummary
+from .draft_revision_out import DraftRevisionOut
+from .draft_revision_out_source import DraftRevisionOutSource
+from .draft_revision_out_summary import DraftRevisionOutSummary
+from .draft_revision_page import DraftRevisionPage
 from .editor_insights import EditorInsights
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
@@ -859,6 +870,17 @@ __all__ = (
     "DocumentPatch",
     "DocumentPreview",
     "DownloadBlock",
+    "DraftPublishMarkerOut",
+    "DraftPublishMarkerOutStatus",
+    "DraftRestoreIn",
+    "DraftRestoreStepIn",
+    "DraftRevisionDetailOut",
+    "DraftRevisionDetailOutSource",
+    "DraftRevisionDetailOutSummary",
+    "DraftRevisionOut",
+    "DraftRevisionOutSource",
+    "DraftRevisionOutSummary",
+    "DraftRevisionPage",
     "EditorInsights",
     "EgressPolicyBody",
     "EgressPolicyOut",

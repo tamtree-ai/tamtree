@@ -24,6 +24,11 @@
  *
  * The label is a pure function of state + two timestamps so the wording is
  * testable without a clock or a mounted component.
+ *
+ * **The receipt opens Draft history** (`onOpenHistory`). "Saved · 2m ago" is
+ * where an author looks after an autosave they did not want, so it is where
+ * the way back starts: every saved state is kept server-side, and the receipt
+ * is one click from them.
  */
 
 import { RotateCcw, Save } from 'lucide-react';
@@ -105,6 +110,8 @@ export interface SaveStatusProps {
   autosave?: boolean;
   /** D2: child workflows edited in this canvas and not yet saved. */
   pendingChildren?: number;
+  /** Draft history: clicking the receipt opens it. */
+  onOpenHistory?: () => void;
 }
 
 export function SaveStatus({
@@ -114,6 +121,7 @@ export function SaveStatus({
   savedAt,
   autosave = AUTOSAVE_ENABLED,
   pendingChildren = 0,
+  onOpenHistory,
 }: SaveStatusProps) {
   const [now, setNow] = useState(() => Date.now());
   // Only the "Saved · N ago" wording ages, so only that case pays for a timer.
@@ -144,13 +152,42 @@ export function SaveStatus({
   if (!label && !button) return null;
   return (
     <>
-      {label && <StatusLabel state={state} label={label} />}
+      {label && (
+        <StatusLabel
+          state={state}
+          label={label}
+          onClick={state === 'error' ? undefined : onOpenHistory}
+        />
+      )}
       {button}
     </>
   );
 }
 
-function StatusLabel({ state, label }: { state: SaveState; label: string }) {
+function StatusLabel({
+  state,
+  label,
+  onClick,
+}: {
+  state: SaveState;
+  label: string;
+  onClick?: () => void;
+}) {
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        data-testid="save-status"
+        data-state={state}
+        aria-live="polite"
+        onClick={onClick}
+        title="Draft history — every saved draft, ready to restore"
+        className="shrink-0 rounded-sm text-sm text-ink-3 hover:text-ink hover:underline"
+      >
+        {label}
+      </button>
+    );
+  }
   return (
     <span
       data-testid="save-status"

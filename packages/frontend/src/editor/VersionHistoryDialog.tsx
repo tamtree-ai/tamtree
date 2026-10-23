@@ -1,5 +1,7 @@
 /**
- * VersionHistoryDialog — P9.1 flow version history, diff and rollback.
+ * VersionHistoryDialog — P9.1 flow version history, diff and rollback, and
+ * (draft history, H5) a second tab listing the draft's saved checkpoints with
+ * Restore — see `DraftHistory`.
  *
  * Lists every published/gating version newest-first; selecting one shows a
  * plain-language structural diff (via `diffDefinitions`) against the currently
@@ -12,7 +14,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
-import { Button, Label, Modal, fieldClass } from '../components/ui';
+import { Button, Label, Modal, SegmentedTabs, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   getFlowVersion,
@@ -23,6 +25,8 @@ import {
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
 import { diffDefinitions, isEmptyDiff } from './diff';
+import { DiffList } from './DiffList';
+import { DraftHistory } from './DraftHistory';
 import type { FlowDefinition } from './types';
 
 export interface VersionHistoryDialogProps {
@@ -32,7 +36,15 @@ export interface VersionHistoryDialogProps {
   onClose: () => void;
   /** Fired after a successful rollback (a new candidate is now gating). */
   onRolledBack: () => void;
+  /** Which tab opens first. The save receipt opens Draft history. */
+  initialTab?: HistoryTab;
+  /** Restore a draft checkpoint (Draft history). Absent: no Draft history tab. */
+  onRestoreDraft?: (revisionId: string) => Promise<void>;
+  /** A code-managed flow: the restore confirm says the next push overwrites it. */
+  managedByCode?: boolean;
 }
+
+export type HistoryTab = 'published' | 'drafts';
 
 type CompareBase = number | 'draft';
 
@@ -91,42 +103,7 @@ function DiffView({
     return <p className="text-sm text-ink-3">No changes — these versions are identical.</p>;
   }
 
-  return (
-    <ul className="space-y-1 text-sm leading-relaxed">
-      {diff.nodesAdded.map((n) => (
-        <li key={`+n${n.id}`} className="text-good-ink">
-          + Added step “{n.label}”
-        </li>
-      ))}
-      {diff.nodesRemoved.map((n) => (
-        <li key={`-n${n.id}`} className="text-danger-ink">
-          − Removed step “{n.label}”
-        </li>
-      ))}
-      {diff.nodesChanged.map((n) => {
-        const parts: string[] = [];
-        if (n.typeChanged) parts.push('type');
-        if (n.nameChanged) parts.push('name');
-        parts.push(...n.changedParams);
-        if (n.noteChanged) parts.push('note');
-        return (
-          <li key={`~n${n.id}`} className="text-ink-2">
-            ± “{n.label}” — changed: {parts.join(', ')}
-          </li>
-        );
-      })}
-      {diff.connectionsAdded.map((c, i) => (
-        <li key={`+c${i}`} className="text-good-ink">
-          + Connected “{c.fromLabel}” → “{c.toLabel}”
-        </li>
-      ))}
-      {diff.connectionsRemoved.map((c, i) => (
-        <li key={`-c${i}`} className="text-danger-ink">
-          − Removed link “{c.fromLabel}” → “{c.toLabel}”
-        </li>
-      ))}
-    </ul>
-  );
+  return <DiffList diff={diff} />;
 }
 
 export function VersionHistoryDialog({
@@ -134,7 +111,11 @@ export function VersionHistoryDialog({
   currentDraft,
   onClose,
   onRolledBack,
+  initialTab = 'published',
+  onRestoreDraft,
+  managedByCode,
 }: VersionHistoryDialogProps) {
+  const [tab, setTab] = useState<HistoryTab>(onRestoreDraft ? initialTab : 'published');
   const versionsQuery = useQuery({
     queryKey: ['flow-versions', flowId],
     queryFn: () => listFlowVersions(flowId),
@@ -171,150 +152,176 @@ export function VersionHistoryDialog({
       isOpen
       onClose={onClose}
       title="Version history"
-      description="Every published version, and what changed between them. Roll back to republish an older one through its gate."
+      description={
+        tab === 'drafts'
+          ? 'Every saved draft from the last 90 days. Restore one to take a change back — your current draft stays in history.'
+          : 'Every published version, and what changed between them. Roll back to republish an older one through its gate.'
+      }
       maxWidth={640}
       bodyClassName="p-0"
     >
-      <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-line">
-        {/* Version list */}
-        <div className="max-h-[70vh] overflow-y-auto border-r border-line">
-          {versionsQuery.isLoading && (
-            <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>
-          )}
-          {!versionsQuery.isLoading && versions.length === 0 && (
-            <p className="px-4 py-6 text-sm text-ink-3">
-              No published versions yet. Publish this workflow to start its history.
-            </p>
-          )}
-          {versions.map((version) => {
-            const chip = statusChip(version);
-            const isSelected = version.version === selectedVersion;
-            const canRollBack = version.status === 'published' && !version.active;
-            return (
-              <div
-                key={version.version}
-                className={cn(
-                  'border-b border-line last:border-b-0',
-                  isSelected && 'bg-surface-2',
-                )}
-              >
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
-                  onClick={() => {
-                    setSelected(version.version);
-                    setConfirming(null);
-                  }}
-                >
-                  <span className="min-w-0 grow">
-                    <span className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-ink">
-                        v{version.version}
-                      </span>
-                      <span
-                        className={cn(
-                          'rounded-full px-2 py-0.5 text-xs font-semibold',
-                          chip.className,
-                        )}
-                      >
-                        {chip.text}
-                      </span>
-                    </span>
-                    <span className="mt-0.5 block text-sm text-ink-3">
-                      {formatTimestamp(version.published_at)}
-                      {version.published_by && <> · by {version.published_by}</>}
-                    </span>
-                  </span>
-                  {version.eval_score != null && (
-                    <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
-                      {Math.round(version.eval_score * 100)}%
-                    </span>
+      {onRestoreDraft && (
+        <div className="px-5 pb-3">
+          <SegmentedTabs
+            aria-label="History"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'published', label: 'Published' },
+              { value: 'drafts', label: 'Draft history' },
+            ]}
+          />
+        </div>
+      )}
+      {tab === 'drafts' && onRestoreDraft ? (
+        <DraftHistory
+          flowId={flowId}
+          currentDraft={currentDraft}
+          managedByCode={managedByCode}
+          onRestore={onRestoreDraft}
+        />
+      ) : (
+        <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-line">
+          {/* Version list */}
+          <div className="max-h-[70vh] overflow-y-auto border-r border-line">
+            {versionsQuery.isLoading && (
+              <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>
+            )}
+            {!versionsQuery.isLoading && versions.length === 0 && (
+              <p className="px-4 py-6 text-sm text-ink-3">
+                No published versions yet. Publish this workflow to start its history.
+              </p>
+            )}
+            {versions.map((version) => {
+              const chip = statusChip(version);
+              const isSelected = version.version === selectedVersion;
+              const canRollBack = version.status === 'published' && !version.active;
+              return (
+                <div
+                  key={version.version}
+                  className={cn(
+                    'border-b border-line last:border-b-0',
+                    isSelected && 'bg-surface-2',
                   )}
-                </button>
-                {canRollBack && (
-                  <div className="px-4 pb-3">
-                    {confirming === version.version ? (
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-ink-3">Republish v{version.version}?</span>
-                        <span className="ml-auto" />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setConfirming(null)}
-                          disabled={rollback.isPending}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => rollback.mutate(version.version)}
-                          disabled={rollback.isPending}
-                        >
-                          {rollback.isPending ? 'Rolling back…' : 'Confirm'}
-                        </Button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="text-sm font-medium text-brand-ink hover:underline"
-                        onClick={() => setConfirming(version.version)}
-                      >
-                        Roll back to this version
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Diff panel */}
-        <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
-          {friendlyRollbackError && (
-            <p className="mb-3 rounded border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-              {friendlyRollbackError}
-            </p>
-          )}
-          {selectedVersion == null ? (
-            <p className="text-sm text-ink-3">
-              Select a version to see what changed.
-            </p>
-          ) : (
-            <>
-              <div className="mb-3 flex items-center gap-2">
-                <Label htmlFor="compare-base">Compare v{selectedVersion} with</Label>
-                <select
-                  id="compare-base"
-                  className={cn(fieldClass, 'w-40')}
-                  value={String(compareBase)}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setBase(value === 'draft' ? 'draft' : Number(value));
-                  }}
                 >
-                  <option value="draft">Current draft</option>
-                  {versions
-                    .filter((v) => v.version !== selectedVersion)
-                    .map((v) => (
-                      <option key={v.version} value={v.version}>
-                        v{v.version}
-                        {v.active ? ' (Live)' : ''}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <DiffView
-                flowId={flowId}
-                targetVersion={selectedVersion}
-                base={compareBase}
-                currentDraft={currentDraft}
-              />
-            </>
-          )}
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
+                    onClick={() => {
+                      setSelected(version.version);
+                      setConfirming(null);
+                    }}
+                  >
+                    <span className="min-w-0 grow">
+                      <span className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          v{version.version}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-xs font-semibold',
+                            chip.className,
+                          )}
+                        >
+                          {chip.text}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block text-sm text-ink-3">
+                        {formatTimestamp(version.published_at)}
+                        {version.published_by && <> · by {version.published_by}</>}
+                      </span>
+                    </span>
+                    {version.eval_score != null && (
+                      <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
+                        {Math.round(version.eval_score * 100)}%
+                      </span>
+                    )}
+                  </button>
+                  {canRollBack && (
+                    <div className="px-4 pb-3">
+                      {confirming === version.version ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm text-ink-3">Republish v{version.version}?</span>
+                          <span className="ml-auto" />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirming(null)}
+                            disabled={rollback.isPending}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => rollback.mutate(version.version)}
+                            disabled={rollback.isPending}
+                          >
+                            {rollback.isPending ? 'Rolling back…' : 'Confirm'}
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-sm font-medium text-brand-ink hover:underline"
+                          onClick={() => setConfirming(version.version)}
+                        >
+                          Roll back to this version
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Diff panel */}
+          <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
+            {friendlyRollbackError && (
+              <p className="mb-3 rounded border border-danger-soft bg-danger-soft px-3 py-2 text-sm text-danger-ink">
+                {friendlyRollbackError}
+              </p>
+            )}
+            {selectedVersion == null ? (
+              <p className="text-sm text-ink-3">
+                Select a version to see what changed.
+              </p>
+            ) : (
+              <>
+                <div className="mb-3 flex items-center gap-2">
+                  <Label htmlFor="compare-base">Compare v{selectedVersion} with</Label>
+                  <select
+                    id="compare-base"
+                    className={cn(fieldClass, 'w-40')}
+                    value={String(compareBase)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setBase(value === 'draft' ? 'draft' : Number(value));
+                    }}
+                  >
+                    <option value="draft">Current draft</option>
+                    {versions
+                      .filter((v) => v.version !== selectedVersion)
+                      .map((v) => (
+                        <option key={v.version} value={v.version}>
+                          v{v.version}
+                          {v.active ? ' (Live)' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <DiffView
+                  flowId={flowId}
+                  targetVersion={selectedVersion}
+                  base={compareBase}
+                  currentDraft={currentDraft}
+                />
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </Modal>
   );
 }

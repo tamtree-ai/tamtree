@@ -1640,6 +1640,8 @@ export interface ParamPanelProps {
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** Draft history: this step's saved settings, ready to restore. */
+  onSettingsHistory?: () => void;
   /** T1.3: rename the step. A step's id is its name (§17.10 has no separate
    *  label), so the canvas owns the refactor — edges, pinned data and every
    *  `$node("id")` reference move with it. Omit and the title is plain text. */
@@ -1732,6 +1734,7 @@ export function ParamPanel({
   onDeclareVariable,
   onDuplicate,
   onDelete,
+  onSettingsHistory,
   onRename,
   nodeIds = [],
   stepOrderIds,
@@ -2936,6 +2939,7 @@ export function ParamPanel({
         onScopeHover={onRunScopeHover}
         onDuplicate={onDuplicate}
         onDelete={onDelete}
+        onSettingsHistory={readOnly ? undefined : onSettingsHistory}
         readOnly={readOnly}
       />
       {isCloudFunction && cloudCall.dialog}

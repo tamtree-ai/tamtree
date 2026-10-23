@@ -60,7 +60,7 @@ import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { PublishControls } from '../editor/PublishControls';
-import { VersionHistoryDialog } from '../editor/VersionHistoryDialog';
+import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
   conversionEligibility,
   crewFromPipelineDefinition,
@@ -112,6 +112,8 @@ import {
   getRunDefinition,
   listRuns,
   publishFlow,
+  restoreDraftRevision,
+  restoreDraftStep,
   startTestRun,
   type TestRunOptions,
   updateFlow,
@@ -523,6 +525,11 @@ export function FlowEditorPage() {
   const [historyOpen, setHistoryOpen] = useState(
     () => new URLSearchParams(location.search).get('history') === '1',
   );
+  const [historyTab, setHistoryTab] = useState<HistoryTab>('published');
+  const openDraftHistory = useCallback(() => {
+    setHistoryTab('drafts');
+    setHistoryOpen(true);
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /* B2: publishing this flow as a workspace template. Its own state rather
      than a route, because it is an action on the flow you are editing and
@@ -665,6 +672,50 @@ export function FlowEditorPage() {
   });
   saveMutateRef.current = save.mutate;
   savePendingRef.current = save.isPending;
+
+  /* Draft history: a restore is written by the server (which records it as its
+     own checkpoint, so the draft it replaces stays in history) and then handed
+     to the canvas as one ⌘Z entry (`restoredDraft`). Pending edits are saved
+     first, so the server restores into the draft on screen rather than one a
+     debounce behind it; a code-managed flow has no autosave to flush, and its
+     unsaved edits stay one ⌘Z away. */
+  const [restoredDraft, setRestoredDraft] = useState<{
+    definition: FlowDefinition;
+    nonce: number;
+  } | null>(null);
+  const applyRestore = useCallback(
+    async (write: (override: boolean) => Promise<StudioFlow>) => {
+      if (autosaveTimer.current) {
+        clearTimeout(autosaveTimer.current);
+        autosaveTimer.current = null;
+      }
+      if (dirty && !isManagedByCode) await save.mutateAsync(false);
+      const flow = await write(isManagedByCode);
+      if (!flow.definition) return;
+      draft.current = flow.definition;
+      markPersisted(flow.definition);
+      setSavedAt(Date.now());
+      onFlowChanged(flow);
+      void queryClient.invalidateQueries({ queryKey: ['draft-revisions', id] });
+      setRestoredDraft((current) => ({
+        definition: flow.definition as FlowDefinition,
+        nonce: (current?.nonce ?? 0) + 1,
+      }));
+    },
+    [dirty, isManagedByCode, save, markPersisted, onFlowChanged, queryClient, id],
+  );
+  const onRestoreDraft = useCallback(
+    async (revisionId: string) => {
+      await applyRestore((override) => restoreDraftRevision(id, revisionId, override));
+      setHistoryOpen(false);
+    },
+    [applyRestore, id],
+  );
+  const onRestoreStep = useCallback(
+    (revisionId: string, nodeId: string) =>
+      applyRestore((override) => restoreDraftStep(id, revisionId, nodeId, override)),
+    [applyRestore, id],
+  );
 
   const onSave = useCallback(() => {
     if (isManagedByCode) setConfirmSaveOpen(true);
@@ -1228,6 +1279,7 @@ export function FlowEditorPage() {
           pendingChildren={childDraftCount}
           onSave={onSave}
           needsPress={isManagedByCode || childDraftCount > 0}
+          onOpenHistory={openDraftHistory}
         />
       )}
         {/* W1: viewing a finished run, this slot keeps the one thing a run can
@@ -1547,6 +1599,8 @@ export function FlowEditorPage() {
             flowName={flow!.name}
             onChildDraftsChange={draftOnly(onChildDraftsChange)}
             savedChildren={savedChildren}
+            restoredDraft={draftOnly(restoredDraft ?? undefined)}
+            onRestoreStep={draftOnly(onRestoreStep)}
             publishedVersion={flow!.published_version}
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
@@ -1671,8 +1725,14 @@ export function FlowEditorPage() {
         <VersionHistoryDialog
           flowId={id}
           currentDraft={draft.current ?? editorDefinition}
-          onClose={() => setHistoryOpen(false)}
+          onClose={() => {
+            setHistoryOpen(false);
+            setHistoryTab('published');
+          }}
           onRolledBack={onRolledBack}
+          initialTab={historyTab}
+          onRestoreDraft={onRestoreDraft}
+          managedByCode={isManagedByCode}
         />
       )}
       {exportOpen && (

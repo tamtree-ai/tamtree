@@ -23,7 +23,7 @@
  * *which* steps.
  */
 
-import { Copy, Play, Trash2 } from 'lucide-react';
+import { Copy, History, Play, Trash2 } from 'lucide-react';
 
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
@@ -54,6 +54,8 @@ export interface StepPanelFooterProps {
   onScopeHover?: (active: boolean) => void;
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** Draft history: this step's saved settings. Omitted on a viewed run. */
+  onSettingsHistory?: () => void;
   readOnly?: boolean;
 }
 
@@ -79,9 +81,10 @@ export function StepPanelFooter({
   onScopeHover,
   onDuplicate,
   onDelete,
+  onSettingsHistory,
   readOnly,
 }: StepPanelFooterProps) {
-  if (!onRunFrom && !onDuplicate && !onDelete) return null;
+  if (!onRunFrom && !onDuplicate && !onDelete && !onSettingsHistory) return null;
 
   const last = lastRunLine(runState);
   const scope =
@@ -112,6 +115,16 @@ export function StepPanelFooter({
     return (
       <footer className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
         <div className="min-w-0 flex-1">{meta}</div>
+        {onSettingsHistory && (
+          <Button
+            variant="icon"
+            onClick={onSettingsHistory}
+            aria-label="Settings history"
+            title="Settings history — this step’s saved settings"
+            className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
+            icon={<History className="size-4" aria-hidden />}
+          />
+        )}
         {onDuplicate && (
           <Button
             variant="icon"
@@ -167,6 +180,16 @@ export function StepPanelFooter({
         >
           {runLabel}
         </Button>
+        {onSettingsHistory && (
+          <Button
+            variant="secondary"
+            onClick={onSettingsHistory}
+            aria-label="Settings history"
+            title="Settings history — this step’s saved settings"
+            className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
+            icon={<History className="size-[18px]" aria-hidden />}
+          />
+        )}
         {onDuplicate && (
           <Button
             variant="secondary"

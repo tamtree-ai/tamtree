@@ -91,7 +91,7 @@ import { TriggerDataStrip } from './steppanel/DataStrip';
 import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { ReadOnlyProvider, useReadOnlyGuard } from './steppanel/read-only';
+import { ReadOnlyBand, ReadOnlyProvider, useReadOnlyGuard } from './steppanel/read-only';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
@@ -2533,9 +2533,9 @@ export function ParamPanel({
       />
 
       {readOnly && (
-        <p className="border-b border-line bg-surface-2 px-4 py-2 text-sm text-ink-3">
-          {readOnlyNote}
-        </p>
+        <div className="border-b border-line px-4 py-2">
+          <ReadOnlyBand note={readOnlyNote} />
+        </div>
       )}
       {caseBand && !readOnly && <div className="border-b border-line px-4 py-2">{caseBand}</div>}
 

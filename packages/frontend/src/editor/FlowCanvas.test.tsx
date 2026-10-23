@@ -750,6 +750,7 @@ describe('EditorSidePanel', () => {
       readOnlyNote: 'A past run, shown as it ran.',
     });
     expect(screen.getByText('A past run, shown as it ran.')).toBeInTheDocument();
+    expect(screen.getByTestId('read-only-band')).toHaveTextContent('Read-only view');
     expect(screen.queryByText(/your changes are paused/i)).toBeNull();
     expect(container.querySelector('[data-read-only]')).not.toBeNull();
   });

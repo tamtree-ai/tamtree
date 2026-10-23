@@ -22,6 +22,7 @@
  *    that only change what you are looking at (`isViewControl`).
  */
 
+import { Lock } from 'lucide-react';
 import { createContext, useContext, useEffect, type ReactNode, type RefObject } from 'react';
 
 const ReadOnlyContext = createContext(false);
@@ -34,6 +35,26 @@ export function ReadOnlyProvider({ readOnly, children }: { readOnly: boolean; ch
  *  surfaces portalled out of the body (the ⌘E code workspace). */
 export function useReadOnly(): boolean {
   return useContext(ReadOnlyContext);
+}
+
+/** The band above a read-only panel's fields, shaped like the test-case band
+ *  (`CaseScopeBand`) beside it: what the panel is, in its heading, so nobody
+ *  types into a field before learning it will not take; then why. */
+export function ReadOnlyBand({ note }: { note: ReactNode }) {
+  return (
+    <div
+      className="flex flex-col gap-1.5 rounded border border-line-2 bg-surface-2 px-3 py-2 text-sm"
+      role="note"
+      data-testid="read-only-band"
+    >
+      <p className="flex items-center gap-2 font-semibold text-ink">
+        <Lock size={14} aria-hidden />
+        Read-only view
+      </p>
+      <p className="text-xs text-ink-2">Values are shown as they are set and can’t be changed here.</p>
+      <p className="text-xs text-ink-2">{note}</p>
+    </div>
+  );
 }
 
 /** Opt a control in as a view switch the heuristics below would not catch. */

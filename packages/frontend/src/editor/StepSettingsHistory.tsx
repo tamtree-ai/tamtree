@@ -12,8 +12,9 @@
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 
-import { Button, Modal } from '../components/ui';
+import { Button, Modal, Skeleton } from '../components/ui';
 import { getDraftRevision, listDraftRevisions } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
@@ -88,7 +89,14 @@ function RevisionStep({
   const then = detail.data?.definition.nodes.find((node) => node.id === nodeId) ?? null;
   const changes = useMemo(() => (then ? stepChanges(then, current) : []), [then, current]);
 
-  if (detail.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (detail.isLoading) {
+    return (
+      <div className="space-y-2" aria-busy="true">
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+    );
+  }
   if (!detail.data) return <p className="text-sm text-danger-ink">Couldn’t load this draft.</p>;
   if (!then) return <p className="text-sm text-ink-3">This step wasn’t in the workflow yet.</p>;
   return (
@@ -157,7 +165,9 @@ export function StepSettingsHistory({
     }
   };
 
-  return (
+  /* Portalled: it opens from the step panel, inside the canvas, whose stacking
+     context would otherwise put the inspector over the dialog. */
+  return createPortal(
     <Modal
       isOpen
       onClose={onClose}
@@ -168,7 +178,13 @@ export function StepSettingsHistory({
     >
       <div className="grid max-h-[70vh] grid-cols-[0.4fr_0.6fr] border-t border-line">
         <div className="max-h-[70vh] overflow-y-auto border-r border-line">
-          {pages.isLoading && <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>}
+          {pages.isLoading && (
+          <div className="space-y-3 px-4 py-4" aria-busy="true">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+        )}
           {!pages.isLoading && revisions.length === 0 && (
             <p className="px-4 py-6 text-sm text-ink-3">No saved settings for this step yet.</p>
           )}
@@ -227,6 +243,7 @@ export function StepSettingsHistory({
           )}
         </div>
       </div>
-    </Modal>
+    </Modal>,
+    document.body,
   );
 }

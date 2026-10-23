@@ -18,7 +18,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button } from '../components/ui';
+import { Button, Skeleton } from '../components/ui';
 import {
   getDraftRevision,
   listDraftRevisions,
@@ -86,7 +86,14 @@ function RevisionDiff({
     () => (detail.data && currentDraft ? diffDefinitions(currentDraft, detail.data.definition) : null),
     [detail.data, currentDraft],
   );
-  if (detail.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (detail.isLoading) {
+    return (
+      <div className="space-y-2" aria-busy="true">
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+    );
+  }
   if (!diff) return <p className="text-sm text-danger-ink">Couldn’t load this draft.</p>;
   if (isEmptyDiff(diff)) {
     return <p className="text-sm text-ink-3">Same as the draft on screen — nothing to restore.</p>;
@@ -131,7 +138,13 @@ export function DraftHistory({ flowId, currentDraft, managedByCode, onRestore }:
   return (
     <div className="grid max-h-[70vh] grid-cols-[0.42fr_0.58fr] border-t border-line">
       <div className="max-h-[70vh] overflow-y-auto border-r border-line" data-testid="draft-history-list">
-        {pages.isLoading && <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>}
+        {pages.isLoading && (
+          <div className="space-y-3 px-4 py-4" aria-busy="true">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+        )}
         {!pages.isLoading && revisions.length === 0 && (
           <p className="px-4 py-6 text-sm text-ink-3">
             No saved drafts yet. Every save from now on is kept here for 90 days.

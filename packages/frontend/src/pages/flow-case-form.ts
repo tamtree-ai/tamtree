@@ -9,7 +9,7 @@
  * anything else is a string.
  */
 
-import type { EvalAssertion, FlowCase, FlowFixture } from '../lib/evals';
+import type { CaseIssue, EvalAssertion, FlowCase, FlowFixture } from '../lib/evals';
 
 /** The check types the editor writes; any other type is kept as it is. */
 export const EDITABLE_CHECKS = ['equals', 'contains', 'not_contains', 'regex'] as const;
@@ -40,6 +40,8 @@ export interface CaseForm {
   /** Checks of a type this editor doesn't write (judge, item_count…): kept. */
   otherChecks: EvalAssertion[];
   stubs: Array<{ step: string; port: string; items: string }>;
+  /** Side-effecting steps allowed to really run (not shown; a fix can drop one). */
+  live: string[];
 }
 
 /** Text for a value: strings as they are, everything else as JSON. */
@@ -80,6 +82,7 @@ export function emptyForm(): CaseForm {
     checks: [{ target: '', type: 'equals', path: '', value: '' }],
     otherChecks: [],
     stubs: [],
+    live: [],
   };
 }
 
@@ -110,6 +113,7 @@ export function formFromCase(testCase: FlowCase): CaseForm {
       port: mock.port,
       items: pretty(mock.items.map((item) => (item as { json?: unknown }).json ?? item)),
     })),
+    live: fixture?.live ?? [],
   };
 }
 
@@ -129,8 +133,15 @@ const asItems = (value: unknown) =>
   (Array.isArray(value) ? value : [value]).map((json) => ({ json }) as Record<string, unknown>);
 
 /** The case to save, or the first thing wrong with the form. `base` keeps
- *  what the editor doesn't show (the trigger's node, the live list). */
-export function caseFromForm(form: CaseForm, base?: FlowFixture | null): FormResult {
+ *  what the editor doesn't show (the trigger's node, the basis). `stepTypes`,
+ *  the draft's step kinds, re-stamps the basis for the steps the case names
+ *  (test-case-configuration K2), so a step kept from the draft now is checked
+ *  as the kind of step it is now. */
+export function caseFromForm(
+  form: CaseForm,
+  base?: FlowFixture | null,
+  stepTypes?: Record<string, string>,
+): FormResult {
   const payload = parseJson(form.payload, 'The input');
   if (!payload.ok) return payload;
 
@@ -178,8 +189,106 @@ export function caseFromForm(form: CaseForm, base?: FlowFixture | null): FormRes
       mocks,
       variables,
       overrides,
-      live: (base?.live ?? []).filter((step) => !(step in mocks)),
+      live: form.live.filter((step) => !(step in mocks)),
+      ...(base?.basis ? { basis: restamp(base.basis, [...Object.keys(mocks), ...Object.keys(overrides)], stepTypes) } : {}),
     },
     assertions: [...checks, ...form.otherChecks],
   };
+}
+
+function restamp(
+  basis: NonNullable<FlowFixture['basis']>,
+  named: string[],
+  stepTypes?: Record<string, string>,
+): NonNullable<FlowFixture['basis']> {
+  if (!stepTypes) return basis;
+  const steps: Record<string, string> = {};
+  for (const step of named) {
+    const type = stepTypes[step] ?? basis.steps?.[step];
+    if (type) steps[step] = type;
+  }
+  return { ...basis, steps };
+}
+
+/**
+ * test-case-configuration K7: the form with one issue's fix applied — the
+ * case editor's twin of `fixFixture`, so a fix shows at once and is saved
+ * with the rest of the form.
+ */
+export function fixForm(form: CaseForm, issue: CaseIssue): CaseForm {
+  const step = issue.step ?? '';
+  switch (issue.fix) {
+    case 'forget_step':
+      return {
+        ...form,
+        stubs: form.stubs.filter((row) => row.step !== step),
+        overrides: form.overrides.filter((row) => row.step !== step),
+        live: form.live.filter((id) => id !== step),
+      };
+    case 'drop_setting':
+    case 'use_workflow_value':
+      return {
+        ...form,
+        overrides: form.overrides.filter((row) => !(row.step === step && row.param === issue.setting)),
+      };
+    case 'stub_main_port':
+      return { ...form, stubs: form.stubs.map((row) => (row.step === step ? { ...row, port: 'main' } : row)) };
+    case 'remove_stub':
+      return { ...form, stubs: form.stubs.filter((row) => row.step !== step) };
+    case 'remove_variable':
+      return { ...form, variables: form.variables.filter((row) => row.name !== issue.variable) };
+    default:
+      return form;
+  }
+}
+
+/** Whether the form no longer has what the issue is about (fixed, by its fix
+ *  or by hand). A changed setting value is judged again only on save. */
+export function issueResolved(form: CaseForm, issue: CaseIssue): boolean {
+  const step = issue.step ?? '';
+  switch (issue.kind) {
+    case 'step_removed':
+    case 'step_type_changed':
+      return (
+        !form.stubs.some((row) => row.step === step) &&
+        !form.overrides.some((row) => row.step === step) &&
+        !form.live.includes(step)
+      );
+    case 'setting_unknown':
+    case 'setting_invalid':
+      return !form.overrides.some((row) => row.step === step && row.param === issue.setting);
+    case 'stub_port_unknown': {
+      const stub = form.stubs.find((row) => row.step === step);
+      return !stub || (issue.fix === 'stub_main_port' && stub.port === 'main');
+    }
+    case 'variable_undeclared':
+      return !form.variables.some((row) => row.name === issue.variable);
+    default:
+      return false;
+  }
+}
+
+/** A step's settings as they run: its stored params over its manifest's
+ *  non-null defaults (the server's `_effective_params`). */
+export function effectiveParams(
+  params: Record<string, unknown>,
+  declared?: Array<{ name: string; default?: unknown }>,
+): Record<string, unknown> {
+  const defaults = Object.fromEntries(
+    (declared ?? []).filter((p) => p.default !== undefined && p.default !== null).map((p) => [p.name, p.default]),
+  );
+  return { ...defaults, ...params };
+}
+
+/** test-case-configuration K6: rows keeping a step's every setting as the
+ *  workflow has it now, replacing what the case kept for it before. */
+export function keepStepNow(
+  overrides: CaseForm['overrides'],
+  step: string,
+  params: Record<string, unknown>,
+): CaseForm['overrides'] {
+  return [
+    ...overrides.filter((row) => row.step !== step),
+    ...Object.entries(params).map(([param, value]) => ({ step, param, value: valueText(value) })),
+  ];
 }

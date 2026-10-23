@@ -5,6 +5,10 @@
  * comes back as suggested checks, one per field, which the author keeps or
  * drops. The new case appears in Test with; it isn't selected, because
  * choosing a case clears `?run=`, which would close the run on screen.
+ *
+ * test-case-configuration K5: the case is saved keeping every step's settings
+ * as the run ran them; the second step also says which of them it keeps
+ * (`KeepConfigSection`), written back when the dialog closes.
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -21,6 +25,8 @@ import {
   saveFlowCaseFromRun,
   updateEvalCase,
 } from '../lib/evals';
+import { type Selection, overridesFor, selectionFor } from './case-config';
+import { KeepConfigSection } from './KeepConfigSection';
 import { shortRunId } from './use-editor-run';
 
 /** E2: why the suggested checks don't read the run's last step — it is
@@ -72,6 +78,7 @@ export function SaveRunAsCaseDialog({
   const [name, setName] = useState('');
   const [saved, setSaved] = useState<SeededCase | null>(null);
   const [keep, setKeep] = useState<boolean[]>([]);
+  const [selection, setSelection] = useState<Selection>({});
   const [error, setError] = useState<string | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
@@ -86,24 +93,37 @@ export function SaveRunAsCaseDialog({
       setError(null);
       setSaved(result);
       setKeep(result.suggested_checks.map(() => true));
+      setSelection(
+        selectionFor('all', result.fixture?.overrides ?? {}, result.config_differences ?? {}),
+      );
       await refresh();
     },
     onError: (failure: unknown) =>
       setError(failure instanceof Error ? failure.message : 'Couldn’t save the test case.'),
   });
 
-  const keepChecks = useMutation({
-    mutationFn: async () => {
+  /** Close the second step: write back the settings kept (when narrowed
+   *  from "everything") and, with `withChecks`, the chosen checks. */
+  const finish = useMutation({
+    mutationFn: async (withChecks: boolean) => {
       if (!saved) return;
-      const chosen = saved.suggested_checks.filter((_, index) => keep[index]) as EvalAssertion[];
-      if (chosen.length > 0) {
+      const chosen = withChecks
+        ? (saved.suggested_checks.filter((_, index) => keep[index]) as EvalAssertion[])
+        : [];
+      const all = saved.fixture?.overrides ?? {};
+      const overrides = overridesFor(selection, all);
+      const narrowed = JSON.stringify(overrides) !== JSON.stringify(all);
+      if (chosen.length > 0 || (narrowed && saved.fixture)) {
         await updateEvalCase(saved.suite_id, saved.id, {
-          assertions: [...saved.assertions, ...chosen],
+          ...(chosen.length > 0 ? { assertions: [...saved.assertions, ...chosen] } : {}),
+          ...(narrowed && saved.fixture ? { fixture: { ...saved.fixture, overrides } } : {}),
         });
       }
       await refresh();
     },
     onSuccess: () => close(),
+    onError: (failure: unknown) =>
+      setError(failure instanceof Error ? failure.message : 'Couldn’t update the test case.'),
   });
 
   const close = () => {
@@ -120,8 +140,8 @@ export function SaveRunAsCaseDialog({
       title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
       description={
         saved
-          ? 'The test case is saved. Choose what it checks when it reruns this run’s input; nothing is added until you confirm.'
-          : 'The case reruns the whole workflow with this run’s input. Its configuration and stubs can be set on the test case afterwards.'
+          ? 'The test case is saved. Choose which step settings it keeps and what it checks when it reruns this run’s input.'
+          : 'The case reruns the whole workflow with this run’s input, and keeps every step’s settings as they ran. You can change that next, or on the test case later.'
       }
       footer={
         saved ? (
@@ -132,10 +152,11 @@ export function SaveRunAsCaseDialog({
             >
               Open the workflow’s tests
             </Link>
-            <Button variant="ghost" onClick={close}>
+            {error && <p className="text-sm text-danger-ink">{error}</p>}
+            <Button variant="ghost" onClick={() => finish.mutate(false)} disabled={finish.isPending}>
               Skip checks
             </Button>
-            <Button onClick={() => keepChecks.mutate()} disabled={keepChecks.isPending}>
+            <Button onClick={() => finish.mutate(true)} disabled={finish.isPending}>
               Add these checks
             </Button>
           </div>
@@ -151,6 +172,17 @@ export function SaveRunAsCaseDialog({
         )
       }
     >
+      {saved?.fixture && (
+        <div className="mb-4">
+          <KeepConfigSection
+            overrides={saved.fixture.overrides ?? {}}
+            differences={saved.config_differences ?? {}}
+            notKept={saved.config_not_kept ?? []}
+            selection={selection}
+            onChange={setSelection}
+          />
+        </div>
+      )}
       {saved && stubNote(saved) && (
         <p className="mb-2 rounded bg-warn-soft px-3 py-2 text-sm text-warn-ink" data-testid="stubbed-output-note">
           {stubNote(saved)}

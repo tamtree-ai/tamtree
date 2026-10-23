@@ -182,6 +182,12 @@ describe('payloadLine and configLine', () => {
       configLine({ v: 1, scope: { kind: 'flow' }, variables: { tier: 'gold' }, overrides: { draft: { temperature: 0 } } }),
     ).toEqual(['$vars.tier = gold', 'draft.temperature = 0']);
   });
+
+  it('counts the settings of a step that keeps many (test-case-configuration K1)', () => {
+    expect(
+      configLine({ v: 1, scope: { kind: 'flow' }, overrides: { post: { a: 1, b: 2, c: 3, d: 4 } } }),
+    ).toEqual(['post: 4 settings kept']);
+  });
 });
 
 describe('EvalSuiteDetailPage for a flow suite', () => {
@@ -235,8 +241,8 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     const input = within(editor).getByLabelText('Input (JSON)');
     expect(input).toHaveValue('{\n  "email": "ada@example.com"\n}');
     fireEvent.change(input, { target: { value: '{"email": null}' } });
-    // The case already overrides draft_reminder.model; change its value.
-    await within(editor).findByRole('option', { name: 'model' });
+    // The case already keeps draft_reminder.model; change its value on the step's card.
+    await within(editor).findByTestId('case-step-draft_reminder');
     fireEvent.change(within(editor).getByLabelText('Value of draft_reminder.model'), {
       target: { value: 'anthropic/claude-opus' },
     });

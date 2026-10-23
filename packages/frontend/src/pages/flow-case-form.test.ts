@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { FlowCase } from '../lib/evals';
-import { caseFromForm, emptyForm, formFromCase, parseValue } from './flow-case-form';
+import {
+  caseFromForm,
+  effectiveParams,
+  emptyForm,
+  fixForm,
+  formFromCase,
+  issueResolved,
+  keepStepNow,
+  parseValue,
+} from './flow-case-form';
 
 const CASE: FlowCase = {
   id: 'c1',
@@ -101,5 +110,54 @@ describe('flow case form', () => {
     const form = { ...formFromCase(CASE), stubs: [{ step: 'send', port: 'main', items: '{}' }] };
     const result = caseFromForm(form, CASE.fixture);
     expect(result.ok && result.fixture.live).toEqual([]);
+  });
+});
+
+describe('test case configuration (test-case-configuration K6/K7)', () => {
+  const BASED = {
+    ...CASE,
+    fixture: { ...CASE.fixture!, basis: { flow_version: 3, definition_hash: 'h', steps: { draft: 'tamtree.ai' } } },
+  };
+
+  it('keeps the basis on save, re-stamped with the draft’s step kinds', () => {
+    const form = { ...formFromCase(BASED), overrides: keepStepNow([], 'post', { method: 'PUT' }) };
+    const result = caseFromForm(form, BASED.fixture, { post: 'tamtree.http_request', draft: 'tamtree.ai' });
+    expect(result.ok && result.fixture.basis).toEqual({
+      flow_version: 3,
+      definition_hash: 'h',
+      steps: { draft: 'tamtree.ai', post: 'tamtree.http_request' },
+    });
+  });
+
+  it('reads a step’s settings over its defaults, and keeps them whole', () => {
+    expect(effectiveParams({ url: 'a' }, [{ name: 'method', default: 'GET' }, { name: 'body', default: null }])).toEqual({
+      method: 'GET',
+      url: 'a',
+    });
+    const rows = keepStepNow([{ step: 'post', param: 'old', value: '1' }], 'post', { method: 'GET', n: 2 });
+    expect(rows).toEqual([
+      { step: 'post', param: 'method', value: 'GET' },
+      { step: 'post', param: 'n', value: '2' },
+    ]);
+  });
+
+  it('applies a fix to the form and sees it resolved', () => {
+    const form = formFromCase(CASE);
+    const forget = { kind: 'step_removed' as const, step: 'draft', message: '', fix: 'forget_step' as const };
+    expect(issueResolved(form, forget)).toBe(false);
+    const fixed = fixForm(form, forget);
+    expect(fixed.stubs).toEqual([]);
+    expect(fixed.overrides).toEqual([]);
+    expect(issueResolved(fixed, forget)).toBe(true);
+
+    const setting = { kind: 'setting_unknown' as const, step: 'draft', setting: 'temperature', message: '', fix: 'drop_setting' as const };
+    expect(fixForm(form, setting).overrides).toEqual([{ step: 'draft', param: 'model', value: 'anthropic/claude-haiku' }]);
+
+    const live = { kind: 'step_removed' as const, step: 'send', message: '', fix: 'forget_step' as const };
+    const noLive = fixForm(form, live);
+    expect(caseFromForm(noLive, CASE.fixture).ok && (caseFromForm(noLive, CASE.fixture) as { fixture: { live: string[] } }).fixture.live).toEqual([]);
+
+    const variable = { kind: 'variable_undeclared' as const, variable: 'tier', message: '', fix: 'remove_variable' as const };
+    expect(issueResolved(fixForm(form, variable), variable)).toBe(true);
   });
 });

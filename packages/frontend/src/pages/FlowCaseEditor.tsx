@@ -5,15 +5,19 @@
  * **Stubs** (steps that return a fixed output instead of running).
  *
  * The steps, their current settings and the flow's variables come from the
- * draft, so an override starts from what the step has now.
+ * draft, so an override starts from what the step has now. Step settings are a
+ * card per step (`CaseStepSettings`, test-case-configuration K6), and a case
+ * that no longer fits the draft opens with what doesn't, each with its fix (K7).
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 
+import { CaseIssuesNotice, issueText } from '../components/evals/CaseIssuesNotice';
 import { Button, Input, Modal, Textarea } from '../components/ui';
-import type { NodeInstance } from '../editor/types';
+import type { NodeInstance, NodeManifest } from '../editor/types';
+import { api } from '../lib/api';
 import {
   type FlowCase,
   createFlowCase,
@@ -21,7 +25,8 @@ import {
   updateEvalCase,
 } from '../lib/evals';
 import { assertionClause } from '../lib/eval-card';
-import { getFlow } from '../lib/flows';
+import { getFlow, getRunDefinition } from '../lib/flows';
+import { CaseStepSettings } from './CaseStepSettings';
 import {
   CHECK_LABEL,
   type CaseForm,
@@ -29,7 +34,9 @@ import {
   type EditableCheck,
   caseFromForm,
   emptyForm,
+  fixForm,
   formFromCase,
+  issueResolved,
   valueText,
 } from './flow-case-form';
 
@@ -83,6 +90,26 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
   const nodes: NodeInstance[] = flow.data?.definition?.nodes ?? [];
   const variables = flow.data?.definition?.variables ?? [];
   const nodeById = (id: string) => nodes.find((node) => node.id === id);
+  const manifests = useQuery({
+    queryKey: ['node-types'],
+    queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
+    staleTime: 5 * 60_000,
+  });
+  // The run the case was saved from, to show what it ran with — when the run
+  // is still stored (retention may have purged it).
+  const sourceRunId = testCase?.source_run_id ?? null;
+  const ran = useQuery({
+    queryKey: ['run-definition', sourceRunId],
+    queryFn: () => getRunDefinition(sourceRunId as string),
+    enabled: sourceRunId !== null,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const issues = testCase?.issues ?? [];
+  const openIssues = issues.filter((issue) => !issueResolved(form, issue));
+  const STUB_ISSUES = ['step_removed', 'step_type_changed', 'stub_port_unknown'];
+  const stubIssue = (step: string) =>
+    openIssues.find((issue) => issue.step === step && STUB_ISSUES.includes(issue.kind));
   /** A step the case names that the draft no longer has — said only once the
    *  draft has loaded, so nothing reads as gone while it loads. */
   const gone = (id: string) => flow.isSuccess && !nodeById(id);
@@ -102,7 +129,8 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
 
   const save = useMutation({
     mutationFn: async () => {
-      const result = caseFromForm(form, testCase?.fixture);
+      const stepTypes = Object.fromEntries(nodes.map((node) => [node.id, node.type]));
+      const result = caseFromForm(form, testCase?.fixture, stepTypes);
       if (!result.ok) throw new Error(result.error);
       if (testCase) {
         return updateEvalCase(suiteId, testCase.id, {
@@ -147,6 +175,11 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
       }
     >
       <div className="flex flex-col gap-6" data-testid="flow-case-editor">
+        <CaseIssuesNotice
+          issues={issues}
+          onFix={(issue) => setForm((current) => fixForm(current, issue))}
+          isResolved={(issue) => issueResolved(form, issue)}
+        />
         <Input
           aria-label="Name"
           placeholder="Name, e.g. Overdue invoice over $1,000"
@@ -171,7 +204,7 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
         <section>
           <SectionHead
             title="Configuration"
-            detail="Run the flow with these variables and step settings instead of its own. Values are read as JSON when they parse (42, true, {…}), otherwise as text."
+            detail="Run the flow with these variables and step settings instead of its own. A step that keeps no settings of its own uses the workflow’s. Values are read as JSON when they parse (42, true, {…}), otherwise as text."
           />
           <div className="flex flex-col gap-2">
             {form.variables.map((row, index) => (
@@ -203,67 +236,22 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
                 <RemoveButton label="Remove variable" onClick={() => removeRow('variables', index)} />
               </div>
             ))}
-            {form.overrides.map((row, index) => {
-              const node = nodeById(row.step);
-              const params = Object.keys(node?.params ?? {});
-              return (
-                <div key={`ovr-${index}`} className="flex items-center gap-2">
-                  <span className="w-20 shrink-0 text-xs text-ink-3">Step setting</span>
-                  <select
-                    aria-label="Step"
-                    className={SELECT}
-                    value={row.step}
-                    onChange={(event) => setRow('overrides', index, { step: event.target.value, param: '' })}
-                  >
-                    <option value="">Step…</option>
-                    {nodes.map((candidate) => (
-                      <option key={candidate.id} value={candidate.id}>
-                        {candidate.id}
-                      </option>
-                    ))}
-                    {row.step && !node && (
-                      <option value={row.step}>{gone(row.step) ? `${row.step} (gone)` : row.step}</option>
-                    )}
-                  </select>
-                  <select
-                    aria-label="Setting"
-                    className={SELECT}
-                    value={row.param}
-                    onChange={(event) => setRow('overrides', index, { param: event.target.value })}
-                  >
-                    <option value="">Setting…</option>
-                    {params.map((param) => (
-                      <option key={param} value={param}>
-                        {param}
-                      </option>
-                    ))}
-                    {row.param && !params.includes(row.param) && (
-                      <option value={row.param}>{row.param}</option>
-                    )}
-                  </select>
-                  <Input
-                    aria-label={`Value of ${row.step || 'step'}.${row.param || 'setting'}`}
-                    className="flex-1 font-mono text-xs"
-                    placeholder={row.param ? valueText(node?.params[row.param] ?? '') : 'Value'}
-                    value={row.value}
-                    onChange={(event) => setRow('overrides', index, { value: event.target.value })}
-                  />
-                  <RemoveButton label="Remove step setting" onClick={() => removeRow('overrides', index)} />
-                </div>
-              );
-            })}
             <div className="flex gap-1">
               <AddButton
                 label="Variable"
                 onClick={() => update({ variables: [...form.variables, { name: '', value: '' }] })}
               />
-              <AddButton
-                label="Step setting"
-                onClick={() =>
-                  update({ overrides: [...form.overrides, { step: '', param: '', value: '' }] })
-                }
-              />
             </div>
+            <h4 className="mt-2 text-xs font-semibold uppercase text-ink-3">Step settings</h4>
+            <CaseStepSettings
+              rows={form.overrides}
+              onChange={(overrides) => update({ overrides })}
+              nodes={nodes}
+              manifests={manifests.data?.items ?? []}
+              ranNodes={ran.data?.definition.nodes}
+              issues={openIssues}
+              loaded={flow.isSuccess}
+            />
           </div>
         </section>
 
@@ -378,6 +366,9 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
                   />
                   <RemoveButton label="Remove stub" onClick={() => removeRow('stubs', index)} />
                 </div>
+                {stubIssue(stub.step) && (
+                  <p className="text-xs text-danger-ink">{issueText(stubIssue(stub.step)?.message ?? '')}</p>
+                )}
                 <Textarea
                   aria-label={`Output of ${stub.step || 'stub'} (JSON)`}
                   rows={4}

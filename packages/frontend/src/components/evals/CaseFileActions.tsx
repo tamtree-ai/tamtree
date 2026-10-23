@@ -13,6 +13,7 @@ import { Download, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { Button, Modal } from '../ui';
+import { issueText } from './CaseIssuesNotice';
 import { ApiError } from '../../lib/api';
 import {
   type SuiteImportResult,
@@ -179,6 +180,18 @@ export function CaseFileActions({
                 <p key={warning} className="rounded bg-warn-soft px-3 py-2 text-sm text-warn-ink">
                   {warning}
                 </p>
+              ))}
+              {/* test-case-configuration K3: each case that won't run as it
+                  is, and why — it still imports, to be fixed in the editor. */}
+              {Object.entries(preview.issues ?? {}).map(([name, issues]) => (
+                <div key={name} className="flex flex-col gap-1" data-testid="import-case-issues">
+                  <p className="text-sm font-semibold text-ink">{name}</p>
+                  <ul className="ml-4 list-disc text-sm text-ink-2">
+                    {issues.map((issue, index) => (
+                      <li key={index}>{issueText(issue.message)}</li>
+                    ))}
+                  </ul>
+                </div>
               ))}
             </>
           )}

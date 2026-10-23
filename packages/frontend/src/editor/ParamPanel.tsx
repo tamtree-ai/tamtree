@@ -84,6 +84,18 @@ import {
   missingInputs,
   useDescribeFunction,
 } from './steppanel/CloudFunctionFields';
+import {
+  RECORD_COLUMN_PARAMS,
+  RECORDS_NODE_TYPES,
+  RecordColumnRow,
+  RecordConditionsRow,
+  RecordOrderRow,
+  RecordsListRow,
+  RecordsPreview,
+  recordsCredentialId,
+  recordsPreviewSummary,
+  useRecordsInspection,
+} from './steppanel/RecordsFields';
 import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
@@ -1895,6 +1907,18 @@ export function ParamPanel({
       onRunFrom();
       if (cloudParams.mode !== 'raw') describe.ask(false);
     });
+  // sheet-records: one read of the step's list, shared by its tab list,
+  // column choices and preview. Inert (no credential) for every other node.
+  const isRecordsStep = Boolean(manifest && instance && RECORDS_NODE_TYPES.has(manifest.name));
+  const recordsSource =
+    typeof instance?.params?.source === 'string' && instance.params.source
+      ? instance.params.source
+      : 'google_sheets';
+  const recordsCredential =
+    isRecordsStep && instance ? recordsCredentialId(recordsSource, instance.credentials) : null;
+  const records = useRecordsInspection(isRecordsStep ? (instance?.params ?? {}) : {}, recordsCredential);
+  const recordColumns = records.data?.columns ?? [];
+
   const cloudCall = useCloudCallConfirm(
     isCloudStep ? runCloudStep : onRunFrom,
     isCloudStep && instance ? cloudConnectionId(instance.params, instance.credentials) : null,
@@ -2251,6 +2275,56 @@ export function ParamPanel({
                 kbId={typeof values.kb_id === 'string' ? values.kb_id : null}
                 value={values.filters ?? field.default ?? null}
                 onChange={onChange}
+              />
+            ) : isRecordsStep && field.name === 'location' ? (
+              <RecordsListRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                value={values.location}
+                inspection={records.data}
+                credentialId={recordsCredential}
+                onChange={(next) => onChange('location', next)}
+              />
+            ) : isRecordsStep && field.name === 'filters' ? (
+              <RecordConditionsRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                columns={recordColumns}
+                value={values.filters}
+                onChange={(next) => (onInput ?? onChange)('filters', next)}
+                expression={{
+                  nodeNames,
+                  upstreamSteps: upstreamReads,
+                  upstreamNames,
+                  contracts,
+                  contractsLoading,
+                  variables,
+                  onEditVariables,
+                  payload: payloadContract,
+                  onWantContracts: () => setWantsContracts(true),
+                  flowId,
+                  wantsDock: true,
+                  overlayHost,
+                  onDockOpenChange: onInsertDockOpenChange,
+                }}
+              />
+            ) : isRecordsStep && field.name === 'sort' ? (
+              <RecordOrderRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                columns={recordColumns}
+                value={values.sort}
+                onChange={(next) => onChange('sort', next)}
+              />
+            ) : isRecordsStep && RECORD_COLUMN_PARAMS.has(field.name) ? (
+              <RecordColumnRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                description={field.description}
+                required={field.required}
+                columns={recordColumns}
+                value={values[field.name]}
+                onChange={(next) => onChange(field.name, next)}
               />
             ) : isKnowledgeSearch && field.name === 'alpha' ? (
               <AlphaSliderRow
@@ -2677,6 +2751,23 @@ export function ParamPanel({
                   outputs={manifest.outputs ?? []}
                   runId={runId}
                 />
+              );
+            }
+            if (spec.extra === 'records-preview') {
+              return (
+                <StepCard
+                  key={`${instance.id}:records-preview`}
+                  title={spec.title}
+                  icon={spec.icon}
+                  description={recordsPreviewSummary(records.data, manifest.name) ?? undefined}
+                >
+                  <RecordsPreview
+                    inspection={records.data}
+                    isFetching={records.isFetching}
+                    enabled={records.enabled}
+                    nodeType={manifest.name}
+                  />
+                </StepCard>
               );
             }
             if (spec.extra === 'merge-inputs') {

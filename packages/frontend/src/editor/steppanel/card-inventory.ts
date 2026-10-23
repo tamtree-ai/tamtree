@@ -29,6 +29,12 @@
 import {
   Braces,
   Cloud,
+  Eye,
+  FileSpreadsheet,
+  Filter,
+  KeyRound,
+  Lock,
+  PencilLine,
   Code2,
   FileText,
   GitBranch,
@@ -50,7 +56,7 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs';
+export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview';
 
 export interface CardSpec {
   title: string;
@@ -91,6 +97,24 @@ function packageNames(value: unknown): string[] {
   return value
     .map((entry) => (typeof entry === 'string' ? entry : (entry as { name?: unknown })?.name))
     .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
+}
+
+/** "Videos tab" once a sheet is chosen; what to do first until then. */
+function listSummary(values: Record<string, unknown>): string {
+  const location =
+    values.location && typeof values.location === 'object' && !Array.isArray(values.location)
+      ? (values.location as Record<string, unknown>)
+      : {};
+  if (!location.spreadsheet) return 'No spreadsheet chosen';
+  return typeof location.sheet === 'string' && location.sheet ? `${location.sheet} tab` : 'First tab';
+}
+
+/** "2 conditions · oldest first" — what the step will pick, in a line. */
+function conditionsSummary(values: Record<string, unknown>): string {
+  const count = Array.isArray(values.filters) ? values.filters.length : 0;
+  const which = count ? `${count} condition${count === 1 ? '' : 's'}` : 'Every record';
+  const sort = Array.isArray(values.sort) && values.sort.length ? ' · in your order' : '';
+  return `${which}${sort}`;
 }
 
 /**
@@ -139,6 +163,75 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
         return `${timeoutPart} · ${networkPart}`;
       },
     },
+  ],
+  // sheet-records: which list, which records, and — before anything runs —
+  // what the step would read or take right now. Claiming and identity are
+  // set once and rarely why the step is opened again, so they fold away.
+  'tamtree.records_claim': [
+    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+    {
+      title: 'Which record',
+      icon: Filter,
+      fields: ['filters', 'match', 'sort', 'count'],
+      summary: conditionsSummary,
+    },
+    { title: 'What it would take', icon: Eye, extra: 'records-preview' },
+    {
+      title: 'Taking and giving back',
+      icon: Lock,
+      fields: [
+        'claim_column',
+        'claim_value',
+        'if_run_fails',
+        'failed_value',
+        'error_column',
+        'lease_minutes',
+        'key_column',
+      ],
+      collapsible: true,
+      summary: (values) => {
+        const column = typeof values.claim_column === 'string' ? values.claim_column.trim() : '';
+        const marks = column ? `${column} → ${String(values.claim_value || 'In progress')}` : 'Tracked by Tamtree';
+        const fails =
+          values.if_run_fails === 'mark'
+            ? 'marked failed if the run fails'
+            : values.if_run_fails === 'keep'
+              ? 'kept if the run fails'
+              : 'put back if the run fails';
+        return `${marks} · ${fails}`;
+      },
+    },
+  ],
+  'tamtree.records_find': [
+    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+    {
+      title: 'Which records',
+      icon: Filter,
+      fields: ['filters', 'match', 'sort', 'limit'],
+      summary: conditionsSummary,
+    },
+    { title: 'What it would read', icon: Eye, extra: 'records-preview' },
+    { title: 'Identity', icon: KeyRound, fields: ['key_column'], collapsible: true, openWhenFilled: true },
+  ],
+  'tamtree.records_update': [
+    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+    {
+      title: 'Which record',
+      icon: Filter,
+      fields: ['target', 'record', 'match_column', 'match_value', 'add_if_missing', 'key_column'],
+      summary: (values) =>
+        values.target === 'item'
+          ? 'The record each item came from'
+          : values.target === 'match'
+            ? `Where ${String(values.match_column || '…')} is ${String(values.match_value || '…')}`
+            : 'The record this run took',
+    },
+    { title: 'What it writes', icon: PencilLine, fields: ['fields', 'release'] },
+  ],
+  'tamtree.records_add': [
+    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+    { title: 'What it writes', icon: PencilLine, fields: ['fields'] },
+    { title: 'Identity', icon: KeyRound, fields: ['key_column'], collapsible: true, openWhenFilled: true },
   ],
   // §17.13: where the function runs (its Function field lists what the
   // connection can see), what is sent, and the waits and limits that land on

@@ -287,6 +287,17 @@ class GoogleSheetsRecordSource:
         header = [str(cell).strip() for cell in grid[0]] if grid else []
         return _Tab(spreadsheet, title, int(chosen.get("sheetId", 0)), header, list(grid[1:]))
 
+    async def lists(self, ctx: ExecutionContext, location: Mapping[str, Any]) -> list[str]:
+        """The spreadsheet's tabs, in order — what the step's Tab dropdown offers.
+
+        Not part of `RecordSource`: a source whose address has nothing to
+        choose between (one table, one view) simply does not have it."""
+        spreadsheet = spreadsheet_id(location.get("spreadsheet") or location.get("spreadsheet_id"))
+        meta = await self._request(
+            ctx, "GET", f"{API}/{spreadsheet}", params={"fields": "sheets.properties(title)"}
+        )
+        return [str(sheet["properties"]["title"]) for sheet in meta.get("sheets", [])]
+
     async def schema(self, ctx: ExecutionContext, location: Mapping[str, Any]) -> RecordSchema:
         tab = await self._tab(ctx, location)
         rules = await self._request(

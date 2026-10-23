@@ -354,7 +354,7 @@ class FindRecordsNode:
     name: ClassVar[str] = "tamtree.records_find"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.records_find",
-        display_name="Find records",
+        display_name="Google Sheets — Find records",
         description=(
             "Reads the records in a sheet or table that match your conditions, one item "
             "per record. Nothing is changed."
@@ -523,7 +523,7 @@ class TakeNextRecordNode:
     name: ClassVar[str] = "tamtree.records_claim"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.records_claim",
-        display_name="Take next record",
+        display_name="Google Sheets — Take next record",
         description=(
             "Takes the next record that matches your conditions and marks it as taken, "
             "so another run never picks the same one. Use it as a work queue: take a "
@@ -709,7 +709,7 @@ class RecordTriggerNode:
     name: ClassVar[str] = "tamtree.records_trigger"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.records_trigger",
-        display_name="When a record matches",
+        display_name="Google Sheets — When a record matches",
         description=(
             "Checks a sheet or table on a schedule and starts the flow for each record "
             "that matches your conditions, taking it so no other run works on it."
@@ -855,7 +855,7 @@ class UpdateRecordNode:
     name: ClassVar[str] = "tamtree.records_update"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.records_update",
-        display_name="Update record",
+        display_name="Google Sheets — Update record",
         description=(
             "Writes values back to a record — by default to the one this run took with "
             "Take next record, e.g. Status = DONE and the video's link."
@@ -1055,7 +1055,7 @@ class AddRecordNode:
     name: ClassVar[str] = "tamtree.records_add"
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.records_add",
-        display_name="Add record",
+        display_name="Google Sheets — Add record",
         description="Adds a record to a sheet or table, one for each input item.",
         side_effecting=True,
         supports_dry_run=True,

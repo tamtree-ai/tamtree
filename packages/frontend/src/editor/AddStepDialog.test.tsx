@@ -103,14 +103,14 @@ describe('AddStepDialog', () => {
     expect(within(dialog()).getByText(/Nothing matches/)).toBeInTheDocument();
   });
 
-  it('finds the Records steps by "google sheets", which neither their names nor descriptions say', () => {
+  it('finds the Records steps by "spreadsheet", which neither their names nor descriptions say', () => {
     const manifests = new Map(MANIFESTS);
     const take = manifest('tamtree.records_claim', 'Take next record', 'Data');
     manifests.set(take.name, take);
     renderDialog({ manifests });
 
     fireEvent.change(screen.getByLabelText('Search all steps'), {
-      target: { value: 'Google Sheets' },
+      target: { value: 'spreadsheet' },
     });
     expect(card(/Take next record/)).toHaveLength(1);
   });

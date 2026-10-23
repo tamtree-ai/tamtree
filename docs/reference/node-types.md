@@ -361,7 +361,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.records_add`
 
-**Add record** — Adds a record to a sheet or table, one for each input item.
+**Google Sheets — Add record** — Adds a record to a sheet or table, one for each input item.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
@@ -374,7 +374,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.records_claim`
 
-**Take next record** — Takes the next record that matches your conditions and marks it as taken, so another run never picks the same one. Use it as a work queue: take a record, do the work, then mark it done with Update record.
+**Google Sheets — Take next record** — Takes the next record that matches your conditions and marks it as taken, so another run never picks the same one. Use it as a work queue: take a record, do the work, then mark it done with Update record.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `none` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
@@ -397,7 +397,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.records_find`
 
-**Find records** — Reads the records in a sheet or table that match your conditions, one item per record. Nothing is changed.
+**Google Sheets — Find records** — Reads the records in a sheet or table that match your conditions, one item per record. Nothing is changed.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `none` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
@@ -413,7 +413,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.records_update`
 
-**Update record** — Writes values back to a record — by default to the one this run took with Take next record, e.g. Status = DONE and the video's link.
+**Google Sheets — Update record** — Writes values back to a record — by default to the one this run took with Take next record, e.g. Status = DONE and the video's link.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
@@ -884,7 +884,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.records_trigger`
 
-**When a record matches** — Checks a sheet or table on a schedule and starts the flow for each record that matches your conditions, taking it so no other run works on it.
+**Google Sheets — When a record matches** — Checks a sheet or table on a schedule and starts the flow for each record that matches your conditions, taking it so no other run works on it.
 
 `kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 

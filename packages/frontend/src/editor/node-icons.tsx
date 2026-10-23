@@ -101,7 +101,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.webhook_trigger': Zap,
   'tamtree.schedule_trigger': Clock,
   'tamtree.poll_trigger': RefreshCw,
-  'tamtree.records_trigger': ListChecks,
+  'tamtree.records_trigger': Table2,
   'tamtree.digest_trigger': Inbox,
   'tamtree.subworkflow_trigger': Workflow,
   'tamtree.error_trigger': TriangleAlert,
@@ -142,6 +142,12 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.gmail_send': Mail,
   'tamtree.telegram_send_message': Send,
   'tamtree.google_sheets_append': Table2,
+  // sheet-records: the Records steps read and write a Google Sheet by default,
+  // so they wear its mark like Append row does.
+  'tamtree.records_find': Table2,
+  'tamtree.records_claim': Table2,
+  'tamtree.records_update': Table2,
+  'tamtree.records_add': Table2,
   'tamtree.postgres_query': Database,
   'tamtree.s3_put_object': HardDrive,
   'tamtree.s3_get_object': HardDrive,
@@ -167,8 +173,9 @@ const TYPE_ICON: Record<string, LucideIcon> = {
 };
 
 /** Node type → brand slug, checked *before* `TYPE_ICON` (see `iconFor`). Only
- *  the eight connector types with a real vendored mark (`./brand-marks`) are
- *  here — everything else resolves through `TYPE_ICON`/`CATEGORY_ICON`. */
+ *  the types with a real vendored mark (`./brand-marks`) are here: the eight
+ *  connectors, plus the Records steps, which work on a Google Sheet — everything
+ *  else resolves through `TYPE_ICON`/`CATEGORY_ICON`. */
 const BRAND_ICON_TYPE: Record<string, BrandSlug> = {
   'tamtree.slack_post_message': 'slack',
   'tamtree.gmail_send': 'gmail',
@@ -176,6 +183,11 @@ const BRAND_ICON_TYPE: Record<string, BrandSlug> = {
   'tamtree.telegram_send_message': 'telegram',
   'tamtree.notion_create_page': 'notion',
   'tamtree.google_sheets_append': 'google-sheets',
+  'tamtree.records_find': 'google-sheets',
+  'tamtree.records_claim': 'google-sheets',
+  'tamtree.records_update': 'google-sheets',
+  'tamtree.records_add': 'google-sheets',
+  'tamtree.records_trigger': 'google-sheets',
   'tamtree.postgres_query': 'postgresql',
   'tamtree.s3_put_object': 'aws',
   'tamtree.s3_get_object': 'aws',

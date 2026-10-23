@@ -67,10 +67,9 @@ export interface AddStepDialogProps {
   initialQuery?: string;
 }
 
-/** Words a step is looked for by that its name and description never say. The
- *  Records steps are named for what they do to a list, so a search for "google
- *  sheets" found only the Append row connector — the one that cannot read,
- *  claim or update a row. Search matches the whole query as one substring, so
+/** Words a step is looked for by that its name and description never say —
+ *  "spreadsheet", "row", "queue" for the Google Sheets Records steps, whose
+ *  names speak of records. Search matches the whole query as one substring, so
  *  each phrase is written the way it is typed. */
 const SEARCH_ALIASES: Record<string, string> = {
   'tamtree.records_find': 'google sheets spreadsheet rows lookup read table',

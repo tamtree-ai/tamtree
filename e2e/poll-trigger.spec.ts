@@ -12,6 +12,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const ADDRESS = 'https://feed.example.com/items';
@@ -83,7 +85,7 @@ test('builds, configures, and activates a polling trigger', async ({ page }) => 
   await fields.fill('{"seen": "yes"}');
   await fields.blur();
 
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
 
   // the stored definition carries the poll node with its address
   const pollAddress = async () => {

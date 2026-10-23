@@ -18,6 +18,7 @@
  * | `⌘K` | Command palette | `CommandPalette` |
  * | `⌘\` | Toggle the side dock | `FlowCanvas` (T4.4) |
  * | `⌘.` | Focus mode | `FlowEditorPage` (T4.7) |
+ * | `⌘S` | Save now (autosave aside) | `FlowEditorPage` |
  * | `⌘⇧F` | Expand / restore the run drawer | `FlowCanvas` (D4) |
  * | `Esc` | Dismiss the topmost transient layer | here |
  *

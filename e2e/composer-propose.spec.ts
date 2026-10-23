@@ -184,7 +184,7 @@ async function saveAndRead(page: Page, flowId: string): Promise<string[]> {
       (response) =>
         response.url().includes(`/api/flows/${flowId}`) && response.request().method() === 'PUT',
     ),
-    page.getByRole('button', { name: 'Save' }).click(),
+    page.keyboard.press('ControlOrMeta+s'),
   ]);
   const res = await page.request.get(`/api/flows/${flowId}`, { headers: CSRF });
   const body = (await res.json()) as { definition: { nodes: { id: string }[] } };

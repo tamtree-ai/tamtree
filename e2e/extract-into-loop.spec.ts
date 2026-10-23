@@ -13,6 +13,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -160,7 +162,7 @@ test('a run of steps moves into a Loop, and the rewritten flow still runs', asyn
   const parentUrl = page.url();
   // Save before leaving: the rewrite is a canvas edit like any other, so it
   // lives in the draft until the author saves it.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await canvasNode(page, 'Loop').click();
   const bodyPicker = page.getByLabel('Loop body');
   await expect(bodyPicker).toContainText('— loop body');

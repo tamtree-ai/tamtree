@@ -17,6 +17,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -139,7 +141,7 @@ test('runs a reusable agent as a pipeline step, streaming tokens', async ({ page
   await expect(page.getByRole('link', { name: /Edit this agent/ })).toBeVisible();
 
   // -- run --------------------------------------------------------------------
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 

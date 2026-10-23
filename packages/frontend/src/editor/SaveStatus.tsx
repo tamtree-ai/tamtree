@@ -6,12 +6,15 @@
  * tells the author it actually happened — "Saving…" while the debounced PUT is
  * in flight, then "Saved · Ns ago", ageing as `agoLabel` describes.
  *
- * The Save button in the Publish cluster **stays**, deliberately — it did not
- * "go" the way the original two-state design here once described. It is now
- * an explicit flush rather than the only way to persist: useful the moment
- * before Publish or a test Run, and the control several e2e specs still click.
- * A code-managed flow never autosaves at all (B4) — its override is a
- * confirmed, deliberate act — so for that flow the button is the only path in.
+ * **One slot, not a label beside a button.** The Save button stood next to
+ * this label for a while as "an explicit flush", but nothing needed one:
+ * Publish persists the draft before it publishes, and a test run sends the
+ * draft as it is. Two controls for one fact read as two different saves. So
+ * the slot is the receipt, and grows a button only when a press is the only
+ * way the work gets saved (`needsPress`): a code-managed flow, which never
+ * autosaves (B4 — its override is a confirmed, deliberate act), and child
+ * workflows edited in this canvas (D2), which autosave does not write. A
+ * failed save offers Retry. `⌘S` saves from anywhere, for the habit.
  *
  * The label is deliberately *not* hidden in focus mode (T4.7): "Saving…" /
  * "Saved" is the trust autosave trades on, and chrome you have to summon
@@ -23,7 +26,10 @@
  * testable without a clock or a mounted component.
  */
 
+import { RotateCcw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
+
+import { Button } from '../components/ui';
 
 /** The editor saves on its own now, on a debounce after each edit
  *  (`FlowEditorPage`'s `onDefinitionChange`). Save stays on screen as an
@@ -90,6 +96,10 @@ export function saveStatusLabel(
 
 export interface SaveStatusProps {
   state: SaveState;
+  /** Save now — the Save or Retry button, when the slot shows one. */
+  onSave?: () => void;
+  /** Only a press saves this work: a code-managed flow, or unsaved children. */
+  needsPress?: boolean;
   /** When the last successful save landed (`Date.now()`), or null if none has. */
   savedAt: number | null;
   autosave?: boolean;
@@ -99,6 +109,8 @@ export interface SaveStatusProps {
 
 export function SaveStatus({
   state,
+  onSave,
+  needsPress = false,
   savedAt,
   autosave = AUTOSAVE_ENABLED,
   pendingChildren = 0,
@@ -113,8 +125,32 @@ export function SaveStatus({
     return () => clearInterval(timer);
   }, [ticking, savedAt]);
 
-  const label = saveStatusLabel(state, savedAt, now, autosave, pendingChildren);
-  if (!label) return null;
+  /* A code-managed flow has no autosave for "Saved" to vouch for: its slot is
+     the button alone, unless a press is in flight or failed. */
+  const label =
+    needsPress && pendingChildren === 0 && (state === 'idle' || state === 'saved')
+      ? null
+      : saveStatusLabel(state, savedAt, now, autosave, pendingChildren);
+  const button =
+    !onSave || state === 'saving' ? null : state === 'error' ? (
+      <Button variant="ghost" size="sm" onClick={onSave} icon={<RotateCcw className="h-4 w-4" aria-hidden />}>
+        Retry
+      </Button>
+    ) : needsPress ? (
+      <Button variant="ghost" size="sm" onClick={onSave} icon={<Save className="h-4 w-4" aria-hidden />}>
+        Save
+      </Button>
+    ) : null;
+  if (!label && !button) return null;
+  return (
+    <>
+      {label && <StatusLabel state={state} label={label} />}
+      {button}
+    </>
+  );
+}
+
+function StatusLabel({ state, label }: { state: SaveState; label: string }) {
   return (
     <span
       data-testid="save-status"

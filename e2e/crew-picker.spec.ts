@@ -14,6 +14,8 @@
 
 import { expect, test } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT_DIR = process.env.SHOT_DIR;
@@ -60,7 +62,7 @@ test('the Crew step offers a crew picker, not a UUID box', async ({ page }) => {
 
   // The stored value is still the flow id under the same key — only the
   // control changed, so existing definitions are untouched.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await expect
     .poll(async () => {
       const flow = await page.request.get(`/api/flows/${flowId}`).then((r) => r.json());

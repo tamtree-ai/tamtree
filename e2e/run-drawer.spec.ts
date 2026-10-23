@@ -14,6 +14,8 @@
 
 import { expect, test } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -55,7 +57,7 @@ test('the run drawer docks under the canvas, expands on F, and restores on Esc',
   await page.getByRole('button', { name: 'Show run drawer' }).click();
   await expect(page.getByText('No runs yet.')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 

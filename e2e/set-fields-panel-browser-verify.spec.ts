@@ -10,6 +10,8 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT = process.env.SHOT_DIR ?? '/tmp/set-fields-browser-verify';
@@ -171,7 +173,7 @@ test.describe('Set Fields panel — browser verification', () => {
     await page.waitForTimeout(400);
 
     await addStepAfter(page, 'code_1', 'set fields', /^Set Fields/);
-    await page.getByRole('button', { name: 'Save' }).click();
+    await saveFlow(page);
     await page.waitForTimeout(2000);
 
     await page.getByRole('button', { name: /Add field/i }).first().click({ force: true });
@@ -333,7 +335,7 @@ test.describe('Set Fields panel — browser verification', () => {
     await page.waitForTimeout(400);
 
     await addStepAfter(page, 'code_1', 'append row', /Append row/i);
-    await page.getByRole('button', { name: 'Save' }).click();
+    await saveFlow(page);
     await page.waitForTimeout(2000);
     await page.screenshot({ path: `${SHOT}/07-append-row-panel.png` });
 

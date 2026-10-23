@@ -22,7 +22,6 @@ import {
   Moon,
   MoreHorizontal,
   Play,
-  Save,
   Settings,
   Share2,
   Sun,
@@ -672,6 +671,20 @@ export function FlowEditorPage() {
     else save.mutate(false);
   }, [isManagedByCode, save]);
 
+  /* ⌘S: save now, from anywhere in the editor — a text field included, since
+     the habit does not check where the caret is. The browser's own "save page"
+     is never what is meant here. A viewed run has nothing to save. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (!viewing && !save.isPending) onSave();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onSave, viewing, save.isPending]);
+
   const onSaveSettings = useCallback(
     (settings: FlowSettings, variables: VariableSpec[]) => {
       const base = draft.current ?? flowQuery.data?.definition;
@@ -1209,13 +1222,14 @@ export function FlowEditorPage() {
           case. Saved, Publish and Run all act on the draft, which is not what
           is on screen; the canvas mode strip's Exit is the way back to it. */}
       {!viewing && (
-        <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
+        <SaveStatus
+          state={saveState}
+          savedAt={savedAt}
+          pendingChildren={childDraftCount}
+          onSave={onSave}
+          needsPress={isManagedByCode || childDraftCount > 0}
+        />
       )}
-        {/* T4.2: Save sits *in* the publish cluster rather than beside the run
-            control. Both are "commit what I typed"; the run control is "show me
-            what it does". Kept as an explicit flush even with autosave on — the
-            moment before Publish or Run, and the code-managed flow's only path
-            in, since that flow never autosaves (see SaveStatus). */}
         {/* W1: viewing a finished run, this slot keeps the one thing a run can
             be saved as. A run is immutable and has no draft to save. */}
         {viewing && canSaveViewedRunAsCase && (
@@ -1226,19 +1240,6 @@ export function FlowEditorPage() {
             icon={<FlaskConical className="h-4 w-4" aria-hidden />}
           >
             Save as test case
-          </Button>
-        )}
-        {/* V2: hidden while viewing a run. It would save the draft, which is
-            not what is on screen, beside a run that cannot be saved at all. */}
-        {!viewing && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onSave}
-            disabled={save.isPending}
-            icon={<Save className="h-4 w-4" aria-hidden />}
-          >
-            {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         )}
         {!viewing && (

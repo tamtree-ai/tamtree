@@ -835,7 +835,7 @@ export function KvModeTabs({
   ariaLabel: string;
 }) {
   return (
-    <div className="flex gap-0.5 rounded-btn bg-surface-2 p-0.5" role="group" aria-label={ariaLabel}>
+    <div className="flex gap-0.5 rounded-btn border border-line-2 bg-surface-2 p-0.5" role="group" aria-label={ariaLabel}>
       <ModeTab active={mode === 'rows'} onClick={() => onModeChange('rows')}>
         {rowsLabel}
       </ModeTab>
@@ -861,10 +861,10 @@ function ModeTab({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'touch-target rounded-btn px-2.5 py-1 text-sm font-semibold transition-colors',
-        active
-          ? 'bg-surface text-brand-ink shadow-sm'
-          : 'text-ink-3 hover:text-ink-2',
+        // The workbench panes' segmented control, exactly: a view switch is
+        // not an action, so the active side is ink on white, not brand.
+        'touch-target h-6 rounded-sm px-2 text-xs font-[650] transition-colors',
+        active ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
       )}
     >
       {children}

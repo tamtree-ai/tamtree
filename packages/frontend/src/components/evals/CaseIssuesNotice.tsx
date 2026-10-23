@@ -60,7 +60,7 @@ export function CaseIssuesNotice({ issues, onFix, isResolved, children }: CaseIs
       </p>
       <ul className="flex flex-col gap-1.5">
         {open.map((issue, index) => (
-          <li key={`${issue.kind}:${issue.step ?? issue.variable}:${issue.setting ?? ''}:${index}`} className="flex flex-wrap items-center gap-2 text-sm text-ink-1">
+          <li key={`${issue.kind}:${issue.step ?? issue.variable}:${issue.setting ?? ''}:${index}`} className="flex flex-wrap items-center gap-2 text-sm text-ink">
             <span className="min-w-0 flex-1">{issueText(issue.message)}</span>
             {onFix && issue.fix && (
               <Button variant="ghost" size="sm" onClick={() => onFix(issue)}>

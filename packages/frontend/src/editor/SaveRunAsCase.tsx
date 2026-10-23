@@ -201,7 +201,7 @@ export function SaveRunAsCaseDialog({
             <p className="text-sm text-ink-2">
               {saved.checked_step ? (
                 <>
-                  To pass, step <span className="font-mono font-semibold text-ink-1">{saved.checked_step}</span>
+                  To pass, step <span className="font-mono font-semibold text-ink">{saved.checked_step}</span>
                   {saved.checked_step === saved.output_step ? ', the workflow’s last step,' : ''} must still output
                   these values:
                 </>
@@ -236,11 +236,11 @@ export function SaveRunAsCaseDialog({
                       </Td>
                       {assertion.type === 'equals' && field ? (
                         <>
-                          <Td className="pr-3 font-mono text-ink-1">{field}</Td>
+                          <Td className="pr-3 font-mono text-ink">{field}</Td>
                           <Td className="break-all font-mono text-ink-2">{JSON.stringify(assertion.value)}</Td>
                         </>
                       ) : (
-                        <Td colSpan={2} className="text-ink-1">
+                        <Td colSpan={2} className="text-ink">
                           {assertionClause(assertion)}
                         </Td>
                       )}

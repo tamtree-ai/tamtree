@@ -73,10 +73,15 @@ export function CaseStrip({
 
   return (
     <div
-      className="pointer-events-auto mt-2 flex items-center gap-2 overflow-x-auto rounded-lg border border-line-2 bg-surface px-3 py-1.5 shadow-pop"
+      className="pointer-events-auto mt-2 flex min-h-11 items-center gap-2 overflow-x-auto rounded-lg border border-line-2 bg-surface px-3 py-1.5"
       data-testid="case-strip"
     >
-      <span className="shrink-0 text-xs font-[750] text-ink-2">{own.suite.name}:</span>
+      {/* The suite's name is the flow's, already on screen; "Tests" is what
+          this row is. */}
+      <span className="shrink-0 text-sm font-[750] text-ink" title={own.suite.name}>
+        Tests
+      </span>
+      <span className="h-4 w-px shrink-0 bg-line-2" aria-hidden />
       {own.cases.map((testCase) => {
         const outcome = outcomes[testCase.id];
         const passed = outcome ? outcome.passed : testCase.last?.passed;
@@ -88,14 +93,19 @@ export function CaseStrip({
             onClick={() => chooseCase(testCase.id)}
             title={failure ?? undefined}
             className={cn(
-              'flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs',
+              'flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-[650]',
               selection.kind === 'case' && selection.caseId === testCase.id
-                ? 'border-brand text-brand-ink'
-                : 'border-line-2 text-ink-2 hover:border-ink-3',
+                ? 'border-brand bg-brand-soft text-brand-ink'
+                : 'border-line-2 text-ink-2 hover:border-line-strong hover:text-ink',
             )}
             data-testid="case-chip"
           >
-            <span aria-hidden="true">{passed === undefined ? '○' : passed ? '✓' : '✗'}</span>
+            <span
+              aria-hidden="true"
+              className={passed === undefined ? 'text-ink-3' : passed ? 'text-good-ink' : 'text-danger-ink'}
+            >
+              {passed === undefined ? '○' : passed ? '✓' : '✗'}
+            </span>
             {testCase.name || 'case'}
             {testCase.source === 'synthetic' && <span className="text-ink-3">synthetic</span>}
           </button>

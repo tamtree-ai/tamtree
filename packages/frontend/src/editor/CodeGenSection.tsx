@@ -152,7 +152,7 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
         <span className="text-sm font-[650] text-ink">
           {gen.mode === 'fix' ? 'Fix with AI' : 'Generate with AI'}
         </span>
-        <span className="rounded-sm bg-brand-soft px-1.5 py-[1px] text-xs font-bold tracking-wide text-brand-ink uppercase">
+        <span className="rounded-sm bg-compose-soft px-1.5 py-[1px] text-xs font-bold tracking-wide text-compose-ink uppercase">
           Beta
         </span>
       </div>

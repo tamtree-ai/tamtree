@@ -71,7 +71,7 @@ function CaseDot({ testCase }: { testCase: FlowCase }) {
       aria-label={passed === undefined ? 'not run' : passed ? 'passed' : 'failed'}
       className={cn(
         'inline-block size-2 shrink-0 rounded-full',
-        passed === undefined ? 'bg-line-2' : passed ? 'bg-success' : 'bg-danger',
+        passed === undefined ? 'bg-line-2' : passed ? 'bg-good' : 'bg-danger',
       )}
     />
   );
@@ -220,7 +220,8 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
         <MenuTrigger asChild>
           <Button variant="ghost" size="sm" data-testid="test-with-trigger">
             <FlaskConical className="h-4 w-4" aria-hidden />
-            <span className="text-ink-3">Test with</span>
+            {/* In the workbench bar the flask says it; the label goes when that bar is narrow. */}
+            <span className="text-ink-3 @max-[960px]/bar:sr-only">Test with</span>
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
             {(selectedCase?.issues?.length ?? 0) > 0 && (
@@ -254,7 +255,7 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
                     <span className="ml-auto text-xs text-danger-ink">doesn’t fit</span>
                   ) : (
                     (testCase.stale?.length ?? 0) > 0 && (
-                      <span className="ml-auto text-xs text-warning-ink">stale</span>
+                      <span className="ml-auto text-xs text-warn-ink">stale</span>
                     )
                   )}
                 </MenuItem>

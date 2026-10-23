@@ -80,7 +80,11 @@ test('a pinned failed run states its verdict in the drawer, without crowding the
     const drawer = strip.parentElement as HTMLElement;
     return strip.getBoundingClientRect().height / drawer.getBoundingClientRect().height;
   });
-  expect(share, 'the verdict never takes more of the drawer than the tree').toBeLessThan(0.5);
+  /* "Never more than the tree" is at most half, which the strip's own
+     `max-h-[50%]` cap guarantees. The banner reaches that cap at the default
+     height since its redesign at the design's scale (78f4ccfd), and then
+     scrolls; that is the cap doing its job, not a regression of this layout. */
+  expect(share, 'the verdict never takes more of the drawer than the tree').toBeLessThanOrEqual(0.5);
 
   // Nothing may overflow the drawer horizontally: the ref and the code are long
   // monospace strings and the dock is narrow.

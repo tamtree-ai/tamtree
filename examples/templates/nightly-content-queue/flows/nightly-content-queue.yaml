@@ -1,0 +1,76 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: nightly-content-queue
+  display_name: Nightly content queue
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # Installs inactive, like every trigger in a template: the schedule only
+    # starts when you publish the flow and turn the trigger on.
+    - id: nightly
+      type: tamtree.schedule_trigger
+      position: [0.0, 0.0]
+      params:
+        cron: "0 2 * * *"   # 02:00 every night
+        timezone: UTC
+        overlap: skip
+        catchup_minutes: 0
+
+    # The sheet needs a header row with at least Title and Status. Choose your
+    # spreadsheet and tab under "List" once you have connected Google.
+    - id: take_next
+      type: tamtree.records_claim
+      position: [240.0, 0.0]
+      params:
+        source: google_sheets
+        location:
+          spreadsheet: ""
+          sheet: Queue
+        filters:
+          - {column: Status, op: eq, value: TODO}
+        match: all
+        sort: []
+        count: 1
+        claim_column: Status
+        claim_value: In progress
+        if_run_fails: mark
+        failed_value: Failed
+        error_column: Error
+        run_link_column: Last run
+        lease_minutes: 360
+
+    # Replace this step with your own work: an agent that writes the post, a
+    # video render, an HTTP call. The row's columns are on $json, e.g.
+    # $json['Title'].
+    - id: do_the_work
+      type: tamtree.set
+      position: [480.0, 0.0]
+      params:
+        fields:
+          Result: "{{ 'Done: ' + str($json['Title']) }}"
+
+    # Writes back to the row this run took. Nothing to map: Update record
+    # knows which row it was.
+    - id: mark_done
+      type: tamtree.records_update
+      position: [720.0, 0.0]
+      params:
+        source: google_sheets
+        location:
+          spreadsheet: ""
+          sheet: Queue
+        target: taken
+        fields:
+          Status: DONE
+          Result: "{{ $json['Result'] }}"
+        processed_at_column: Processed at
+        release: true
+
+  connections:
+    - {from_node: nightly, to_node: take_next}
+    - {from_node: take_next, to_node: do_the_work}
+    - {from_node: do_the_work, to_node: mark_done}
+
+  nodes_in_order: [nightly, take_next, do_the_work, mark_done]

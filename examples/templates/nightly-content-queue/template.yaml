@@ -1,0 +1,32 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: nightly-content-queue
+  version: 1.0.0
+  description: >-
+    Uses a Google Sheet as a to-do list. Every night it takes the next row
+    whose Status is TODO, marks it In progress so no other run picks it up,
+    runs your work on that row, and marks it DONE. If the run fails, the row
+    is marked Failed with the reason, so you can see it from the sheet.
+    Installs with the schedule off: connect Google, choose your sheet, put
+    your own steps in the middle, then publish and turn it on.
+  catalog:
+    title: Nightly content queue from a Google Sheet
+    category: content
+    integrations: [google-sheets]
+    primitives: [pipeline]
+    tags: [google-sheets, queue, schedule, content, records]
+    summary: >-
+      A Google Sheet becomes a work queue. Each night it takes the next TODO
+      row, does the work you put in the middle, and writes DONE and the result
+      back to the same row. Two runs never take the same row, and a failed
+      run says why in the sheet.
+    setup_minutes: 10
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/nightly-content-queue.yaml

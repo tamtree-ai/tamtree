@@ -16,6 +16,7 @@ from tamtree_ai.composer_prompt import (
     CODE_NODE_GUIDE,
     MAX_TRANSCRIPT_CHARS,
     MAX_TRANSCRIPT_TURNS,
+    RECORDS_GUIDE,
     build_composer_messages,
     build_composer_prompt,
     catalog_line,
@@ -1107,3 +1108,22 @@ def test_grounding_size_is_recorded_for_the_checkpoint() -> None:
     prompt = _prompt()
 
     assert len(prompt) // 4 < 8_000
+
+
+# -- the records guide (sheet-records SR4.3) ----------------------------------
+
+
+def test_the_records_guide_rides_along_on_a_sheet_queue_turn() -> None:
+    prompt = _prompt(user_message="Every night take the next TODO row from my Videos sheet")
+    assert RECORDS_GUIDE in prompt
+    assert "tamtree.records_claim" in RECORDS_GUIDE
+    assert 'target` "taken"' in RECORDS_GUIDE
+
+
+def test_the_records_guide_stays_out_of_an_unrelated_turn() -> None:
+    assert RECORDS_GUIDE not in _prompt(user_message="throw an error when the recording fails")
+    assert RECORDS_GUIDE not in _prompt(user_message="add a Slack step at the end")
+
+
+def test_the_records_guide_teaches_no_dotted_expression() -> None:
+    assert re.search(r"\$(json|vars)\.[A-Za-z_]", RECORDS_GUIDE) is None

@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { agoLabel, SaveStatus, saveStatusLabel } from './SaveStatus';
 
@@ -99,5 +99,19 @@ describe('the pending-children count', () => {
   it('renders the count in the status slot', () => {
     render(<SaveStatus state="saved" savedAt={NOW} pendingChildren={2} />);
     expect(screen.getByText('2 sub-workflows to save')).toBeInTheDocument();
+  });
+});
+
+describe('the receipt opens Draft history', () => {
+  it('is a button when history is available, and calls it', () => {
+    const onOpenHistory = vi.fn();
+    render(<SaveStatus state="saved" savedAt={Date.now()} onOpenHistory={onOpenHistory} />);
+    fireEvent.click(screen.getByRole('button', { name: /Saved/ }));
+    expect(onOpenHistory).toHaveBeenCalledOnce();
+  });
+
+  it('stays plain text on a failure, where Retry is the action', () => {
+    render(<SaveStatus state="error" savedAt={null} onSave={() => {}} onOpenHistory={() => {}} />);
+    expect(screen.getByTestId('save-status').tagName).toBe('SPAN');
   });
 });

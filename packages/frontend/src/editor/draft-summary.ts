@@ -95,12 +95,12 @@ export function removedCount(before: unknown, after: unknown): number {
   }
   if (Array.isArray(before) && Array.isArray(after)) {
     const shrunk = Math.max(0, before.length - after.length);
-    return shrunk || before.reduce<number>((n, item, i) => n + Math.min(1, removedCount(item, after[i])), 0);
+    return shrunk || before.reduce<number>((n, item, i) => n + removedCount(item, after[i]), 0);
   }
   if (typeof before === 'object' && typeof after === 'object' && !Array.isArray(before)) {
     const a = after as Record<string, unknown>;
     return Object.entries(before as Record<string, unknown>).reduce(
-      (n, [key, value]) => n + (key in a ? Math.min(1, removedCount(value, a[key])) : 1),
+      (n, [key, value]) => n + (key in a ? removedCount(value, a[key]) : 1),
       0,
     );
   }

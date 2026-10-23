@@ -215,6 +215,7 @@ function StepGroup({
       <button
         type="button"
         onClick={onToggle}
+        aria-expanded={expanded}
         disabled={searching}
         title={!step.direct ? `${step.name} — needs an Input Data row to reach` : undefined}
         style={{ borderLeftColor: tile.ink, backgroundColor: tile.soft }}
@@ -503,6 +504,9 @@ function PickerBody({
   // variables yet would otherwise "already be open" and keep every real
   // API group collapsed — the picker then looks like it only contains
   // "This flow declares no variables yet."
+  //
+  // `autoCollapseOver={0}` opts out of the floor: the Input pane asks for
+  // every group to start shut, a list of step names to pick from.
   const anySmallOpen = useMemo(
     () =>
       stepsForTab.some((step) => {
@@ -512,7 +516,7 @@ function PickerBody({
     [stepsForTab, fieldsByStep, autoCollapseOver],
   );
   const firstOversizedId = useMemo(() => {
-    if (anySmallOpen) return null;
+    if (anySmallOpen || autoCollapseOver === 0) return null;
     return (
       stepsForTab.find((step) => (fieldsByStep.get(step.id) ?? []).length > autoCollapseOver)?.id ??
       null
@@ -855,7 +859,7 @@ export function InsertPanel({
       onInsert={onInsert}
       targetLabel={targetLabel}
       loading={loading}
-      autoCollapseOver={Number.POSITIVE_INFINITY}
+      autoCollapseOver={0}
       searchRef={searchRef}
       onRequestClose={() => undefined}
       pointerFine={pointerFine}

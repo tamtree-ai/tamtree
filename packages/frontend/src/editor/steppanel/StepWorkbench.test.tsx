@@ -234,9 +234,16 @@ describe('StepWorkbench (3.3-4.4)', () => {
       variables: [],
     });
     const fields = screen.getByTestId('input-fields');
-    expect(await within(fields).findByText('total')).toBeInTheDocument();
-    expect(within(fields).getByText('email')).toBeInTheDocument();
+    // Every group starts shut; the step names are the list.
+    const orders = await within(fields).findByRole('group', { name: 'orders' });
+    const header = await within(orders).findByRole('button', { expanded: false });
+    expect(within(fields).queryByText('total')).not.toBeInTheDocument();
     expect(within(fields).getByText('Variables')).toBeInTheDocument();
+    fireEvent.click(header);
+    expect(await within(fields).findByText('total')).toBeInTheDocument();
+    const webhook = within(fields).getByRole('group', { name: 'webhook' });
+    fireEvent.click(await within(webhook).findByRole('button', { expanded: false }));
+    expect(await within(fields).findByText('email')).toBeInTheDocument();
   });
 
   it('inserts a picked field into the Settings field that last held the caret', async () => {
@@ -253,6 +260,8 @@ describe('StepWorkbench (3.3-4.4)', () => {
     });
     fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
     expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert it into Prompt');
+    const orders = await screen.findByRole('group', { name: 'orders' });
+    fireEvent.click(await within(orders).findByRole('button', { expanded: false }));
     fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
     expect(onText).toHaveBeenCalledWith(expect.stringContaining('total'));
   });

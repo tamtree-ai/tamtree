@@ -282,6 +282,9 @@ import type {
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
+import { effectiveParams } from '../pages/flow-case-form';
+import { CaseScopeBand } from './CaseScopeBand';
+import { useCaseStepConfig } from './use-case-step-config';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
@@ -562,6 +565,8 @@ export interface EditorSidePanelProps {
   /** What the inert step panel says about why. Defaults to the Composer's
    *  soft-freeze line; a viewed run (V2) says it is a past run instead. */
   readOnlyNote?: string;
+  /** test-case-configuration K9: the loaded test case's band on the step panel. */
+  caseBand?: ReactNode;
   /** Persisted flow id. */
   flowId: string;
   /** The selected node, or null when nothing is selected. */
@@ -1148,6 +1153,7 @@ export function EditorSidePanel({
   proposedEdit,
   composerBusy,
   readOnlyNote,
+  caseBand,
   flowId,
   selected,
   selectedId,
@@ -1288,6 +1294,7 @@ export function EditorSidePanel({
     <ParamPanel
       readOnly={composerBusy}
       readOnlyNote={readOnlyNote}
+      caseBand={caseBand}
       instance={selected?.data.instance ?? null}
       manifest={selected?.data.manifest ?? null}
       health={selected?.data.health}
@@ -4933,6 +4940,32 @@ function FlowCanvasInner({
     return (subflowGraph.nodes.find((node) => node.id === panelId) as CanvasNode) ?? null;
   }, [nodes, panelId, subflowGraph]);
 
+  /* test-case-configuration K9: with a test case loaded, a step it keeps its
+     own settings for shows and edits the case's settings, not the workflow's. */
+  const caseConfig = useCaseStepConfig(flowId, !frozen);
+  const caseKept = panelId ? caseConfig.kept(panelId) : undefined;
+  const panelSelected = useMemo(() => {
+    if (!selected || !caseKept) return selected;
+    const instance = selected.data.instance;
+    return { ...selected, data: { ...selected.data, instance: { ...instance, params: { ...instance.params, ...caseKept } } } };
+  }, [selected, caseKept]);
+  const caseBand =
+    caseConfig.testCase && panelId && selected ? (
+      <CaseScopeBand
+        caseName={caseConfig.testCase.name || 'Test case'}
+        kept={Boolean(caseKept)}
+        onKeep={() =>
+          caseConfig.keepStep(
+            panelId,
+            effectiveParams(selected.data.instance.params, selected.data.manifest?.params),
+          )
+        }
+        onRelease={() => caseConfig.releaseStep(panelId)}
+        saving={caseConfig.saving}
+        error={caseConfig.error}
+      />
+    ) : undefined;
+
   /* Bring a newly expanded frame into view, framed from the projection's own
      geometry rather than from the DOM.
 
@@ -7205,8 +7238,9 @@ function FlowCanvasInner({
         proposedEdit={panelId ? proposalView?.edits.get(panelId) : undefined}
         composerBusy={frozen}
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
+        caseBand={caseBand}
         flowId={flowId}
-        selected={selected}
+        selected={panelSelected}
         selectedId={panelId}
         selectedMember={selectedMember}
         configFacet={configFacet}
@@ -7221,9 +7255,18 @@ function FlowCanvasInner({
             ? (items, source) => (items ? pinNode(panelId, items, source) : unpinNode(panelId))
             : undefined
         }
-        onParamChange={onParamChange}
-        onParamInput={onParamInput}
-        onParamCommit={onParamCommit}
+        onParamChange={
+          caseKept && panelId
+            ? (name, value) => {
+                caseConfig.set(panelId, name, value);
+                caseConfig.commit();
+              }
+            : onParamChange
+        }
+        onParamInput={
+          caseKept && panelId ? (name, value) => caseConfig.set(panelId, name, value) : onParamInput
+        }
+        onParamCommit={caseKept ? caseConfig.commit : onParamCommit}
         onCredentialChange={onCredentialChange}
         onMemberInput={onMemberInput}
         onMemberModelChange={onMemberModelChange}

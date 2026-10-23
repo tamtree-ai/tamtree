@@ -84,9 +84,11 @@ import {
   DEFAULT_CASE_NAME,
   type FlowSuites,
   flowSuitesKey,
+  getFlowSuites,
   pinsToDefaultCase,
 } from '../lib/evals';
-import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
+import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
+import { CanvasModeFrame, CanvasModeStrip, type CanvasMode } from '../editor/CanvasModeStrip';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -886,7 +888,14 @@ export function FlowEditorPage() {
     triggerFixture(editorDefinition, manifests)?.nodeId,
   );
   // Read at run time, from the router rather than `window.location`.
-  const { selection: testWith } = useTestWith();
+  const { selection: testWith, clear: clearTestWith } = useTestWith();
+  /* The canvas mode strip names a chosen case. The same query Test with makes,
+     so it is one request between them. */
+  const flowSuites = useQuery({
+    queryKey: flowSuitesKey(id),
+    queryFn: () => getFlowSuites(id),
+    enabled: testWith.kind === 'case',
+  });
   const testWithRef = useRef(testWith);
   testWithRef.current = testWith;
 
@@ -1114,6 +1123,20 @@ export function FlowEditorPage() {
       ? `v${viewedDefinition.data.flow_version}`
       : 'draft'
     : '';
+  /* Which canvas this is, said on the canvas (`CanvasModeStrip`). */
+  const canvasMode: CanvasMode = viewing
+    ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
+    : editorRun.mode === 'edit' && editorRun.runId
+      ? { kind: 'run-data', runLabel: `Run #${shortRunId(editorRun.runId)}` }
+      : testWith.kind === 'case'
+        ? {
+            kind: 'case',
+            caseName:
+              flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name ||
+              'Test case',
+          }
+        : { kind: 'draft' };
+
   /* What a mounting canvas starts from. Viewing: the run's own definition. Not
      viewing: the draft as edited when there is one for *this* flow — leaving a
      viewed run remounts the canvas, and seeding it from the server would throw
@@ -1477,7 +1500,14 @@ export function FlowEditorPage() {
           {actionCluster}
         </div>
       )}
+      <CanvasModeStrip
+        mode={canvasMode}
+        onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+        onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
+        onDraft={clearTestWith}
+      />
       <div className="relative min-h-0 flex-1">
+        <CanvasModeFrame mode={canvasMode} />
         {/* V2: a viewed run whose definition is gone (or still loading) has no
             canvas to draw — its results are shown without one, never refused. */}
         {canvasDefinition === null ? (

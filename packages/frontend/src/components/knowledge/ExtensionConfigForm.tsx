@@ -251,7 +251,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
               role="status"
               className={cn(
                 'text-sm',
-                probe.ok ? 'text-success-ink' : 'text-danger-ink',
+                probe.ok ? 'text-good-ink' : 'text-danger-ink',
               )}
             >
               {probe.ok ? 'Connected.' : 'Could not connect.'} {probe.detail}

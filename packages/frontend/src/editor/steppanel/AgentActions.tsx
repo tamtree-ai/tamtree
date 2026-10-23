@@ -154,9 +154,11 @@ export function AgentActions({
     <>
       <Menu>
         <MenuTrigger asChild>
-          <Button size="sm" variant="ghost" data-testid="ask-ai">
+          {/* The Composer's violet: everything a model does for you is that colour. */}
+          <Button size="sm" variant="ghost" data-testid="ask-ai" title="Ask AI" className="text-compose-ink hover:bg-compose-soft">
             <Sparkles className="h-4 w-4" aria-hidden />
-            Ask AI
+            {/* A narrow Output pane keeps the sparkle and drops the words. */}
+            <span className="@max-[360px]/actions:sr-only">Ask AI</span>
           </Button>
         </MenuTrigger>
         <MenuContent align="end">
@@ -174,7 +176,7 @@ export function AgentActions({
         </MenuContent>
       </Menu>
       {explanation && (
-        <div className="rounded border border-line-2 bg-surface-2 p-2 text-xs text-ink-1" data-testid="explanation">
+        <div className="rounded border border-line-2 bg-surface-2 p-2 text-xs text-ink" data-testid="explanation">
           {explanation}
           <button type="button" className="ml-2 text-ink-3 underline" onClick={() => setExplanation(null)}>
             Dismiss
@@ -230,7 +232,7 @@ export function AgentActions({
           {problem && <p className="text-sm text-danger-ink">{problem}</p>}
           {proposal && (
             <div className="flex flex-col gap-2 text-xs" data-testid="proposal">
-              {proposal.summary && <p className="text-sm text-ink-1">{proposal.summary}</p>}
+              {proposal.summary && <p className="text-sm text-ink">{proposal.summary}</p>}
               <ul className="font-mono">
                 {diffValues(params, proposal.params).map((line) => (
                   <li key={line.path}>{describeLine(line)}</li>

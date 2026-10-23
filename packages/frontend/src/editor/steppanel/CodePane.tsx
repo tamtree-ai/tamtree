@@ -409,10 +409,10 @@ export function CodePane({
               type="button"
               onClick={onGenerate}
               aria-label="Generate with AI"
-              className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold text-brand-ink hover:bg-brand-soft"
+              className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold text-compose-ink hover:bg-compose-soft"
             >
               ✦ Generate
-              <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
+              <span className="rounded-sm bg-compose-soft px-1 text-xs font-bold tracking-wide uppercase">
                 Beta
               </span>
             </button>

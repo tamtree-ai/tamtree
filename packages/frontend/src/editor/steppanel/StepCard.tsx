@@ -27,19 +27,18 @@ import type { CardSummary } from './card-inventory';
 
 /** The panel's advisory tones.
  *
- *  `ai` borrows **brand**, which is the Composer's own tint (`ComposerChatPanel`
- *  uses `bg-brand-soft`/`text-brand-ink` for exactly this), so a model-authored
- *  suggestion reads as coming from the same place the Composer does. This does
- *  not contradict D2's "brand is actions only" — that rule is about the
- *  *canvas*, where brand competed with running and selected for one tile. There
- *  is no run state in the inspector's body to collide with. */
+ *  `ai` is **compose**, the Composer's violet, so a model-authored suggestion
+ *  reads as coming from the same place the Composer does — and so does every
+ *  other AI control in the panel (Ask AI, Generate). It used to borrow brand,
+ *  back when brand *was* the Composer's tint; once the Composer went violet,
+ *  that left AI in two colours and orange meaning both "act" and "a model". */
 export type StripTone = 'info' | 'warn' | 'error' | 'ai';
 
 const STRIP_CLASS: Record<StripTone, string> = {
   info: 'border-line-2 bg-surface-2 text-ink-2',
   warn: 'border-warn/40 bg-warn-soft text-warn-ink',
   error: 'border-danger/40 bg-danger-soft text-danger-ink',
-  ai: 'border-brand/40 bg-brand-soft text-brand-ink',
+  ai: 'border-compose/40 bg-compose-soft text-compose-ink',
 };
 
 export interface AdvisoryStripProps {

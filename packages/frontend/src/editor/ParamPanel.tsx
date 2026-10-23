@@ -1447,7 +1447,7 @@ function PreviewLine({ preview }: { preview?: FieldPreview }) {
     preview?.status === 'ok'
       ? 'text-ink-3'
       : preview?.status === 'warning'
-        ? 'text-warning-ink'
+        ? 'text-warn-ink'
         : 'text-danger-ink';
   return (
     <p
@@ -2780,8 +2780,8 @@ export function ParamPanel({
               This step has nothing to configure.
               {hasAdvanced &&
                 (onSettingsChange
-                  ? ' Its retries and timeout are at the foot of this panel.'
-                  : ' Its note is at the foot of this panel.')}
+                  ? ' Its retries and timeout are under Error handling & retries.'
+                  : ' Its note is below.')}
             </CompactEmpty>
           ) : (
             <>

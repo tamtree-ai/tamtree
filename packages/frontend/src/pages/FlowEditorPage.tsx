@@ -1408,7 +1408,7 @@ export function FlowEditorPage() {
      every floating section in the editor shares one top edge (see
      `FLOAT_TOP_CLASS`). */
   const PILL =
-    `pointer-events-auto absolute ${FLOAT_TOP_CLASS} z-40 flex items-center gap-2 rounded-full ` +
+    'pointer-events-auto flex items-center gap-2 rounded-full ' +
     'border border-line-2 bg-surface/95 px-2 py-1 shadow-pop backdrop-blur';
 
   /* Chrome that floats over the canvas. Handed to `FlowCanvas` rather than
@@ -1447,9 +1447,13 @@ export function FlowEditorPage() {
       {focusMode && (
         /* `pointer-events-none` on the layer, `auto` on each pill: the canvas
             underneath must stay pannable everywhere the pills are not. */
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-40">
-          <div className={`${PILL} left-3 max-w-[48%]`}>{identityCluster}</div>
-          <div className={`${PILL} right-3`}>
+        <div className={`pointer-events-none absolute inset-x-3 ${FLOAT_TOP_CLASS} z-40 flex items-start justify-between gap-3`}>
+          {/* One row, not two pills each placed on its own: the actions keep
+              their width and the identity gives way (its name truncates),
+              where a fixed 48 % cap let the right pill land on the left one
+              and cut "Step-by-step" to "Ste". */}
+          <div className={`${PILL} min-w-0 overflow-hidden`}>{identityCluster}</div>
+          <div className={`${PILL} shrink-0`}>
             {runCluster}
             {actionCluster}
           </div>

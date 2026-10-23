@@ -49,6 +49,8 @@ import {
 } from './field-prefs';
 import { useDockSlot } from './dock-slot';
 import { useMediaMatches, usePickerFrame } from './frame';
+import type { RowType } from '../schema-rows';
+import { TYPE_META, TypeGlyph } from '../schema-types';
 import { commitField, type InsertSideEffect, type InsertStrategy } from './insert-strategy';
 
 /** Over this many fields, a step's group starts collapsed (design spec §A3's
@@ -301,6 +303,12 @@ function StepGroup({
   );
 }
 
+/** A catalogue type as the schema glyph reads it: the same marker the Output
+ *  pane and the schema editor draw, so a field looks alike on both sides. */
+function rowType(type: string): RowType {
+  return type in TYPE_META ? (type as RowType) : 'any';
+}
+
 /** One insertable row: drag dot (fine pointers only), type glyph, label at
  *  `depth × 16px`, type word, sample (only when `step.live`), star. */
 function FieldRow({
@@ -356,13 +364,11 @@ function FieldRow({
         onClick={onPick}
         title={`Insert ${spelled}`}
         style={{ paddingLeft: field.depth * 16 }}
-        className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-left"
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-left"
       >
         {/* The type glyph: decorative shorthand, `aria-hidden` per §A5 — the
             full type word right after it is what carries the meaning. */}
-        <span aria-hidden className="shrink-0 rounded-sm bg-surface-2 px-1 text-xs font-bold text-ink-3 uppercase">
-          {field.type.slice(0, 3)}
-        </span>
+        <TypeGlyph type={rowType(field.type)} compact className="self-center" />
         <span className="min-w-0 truncate font-mono text-sm font-medium text-ink">{field.label}</span>
         <span className="shrink-0 text-xs text-ink-3">{field.type}</span>
         {step.live && field.sample != null && field.sample !== '' && (
@@ -535,8 +541,14 @@ function PickerBody({
   }, [query, tab]);
 
   const rowId = (row: Row) => `insert-picker-row-${row.step.id}::${row.field.id}`;
+  // A popover opens with the search focused, so its keyboard row is live and
+  // shown. Laid flat in a pane (no header), nothing has focus until you reach
+  // in, and a lit first row there reads as a choice nobody made: the row is
+  // shown while the search box (whose arrows move it) has focus.
+  const [focusWithin, setFocusWithin] = useState(false);
   const highlightedRow = visibleRows[highlight] ?? null;
-  const highlightedId = highlightedRow ? rowId(highlightedRow) : null;
+  const highlightedId =
+    highlightedRow && (!hideHeader || focusWithin) ? rowId(highlightedRow) : null;
 
   const commit = (row: Row) => {
     if (onPickField?.(row.step, row.field)) {
@@ -595,6 +607,10 @@ function PickerBody({
   return (
     <div
       onKeyDown={onKeyDown}
+      onFocus={(event) => setFocusWithin(event.target === searchRef.current)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusWithin(false);
+      }}
       className={cn('flex min-h-0 flex-col', fillHeight && 'flex-1')}
     >
       {!hideHeader && (

@@ -243,6 +243,24 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             ),
         ],
     ),
+    "google_service_account": CredentialTypeSpec(
+        type="google_service_account",
+        display_name="Google service account",
+        description=(
+            "A Google Cloud service account for Google Sheets. Share each spreadsheet "
+            "with the account's email (it ends in .iam.gserviceaccount.com) as an Editor; "
+            "nothing else in your Google account is reachable."
+        ),
+        auth_kind="api_key",
+        fields=[
+            CredentialFieldSpec(
+                name="key_json",
+                label="Key file (JSON)",
+                secret=True,
+                placeholder='Paste the whole key file: {"type": "service_account", …}',
+            ),
+        ],
+    ),
     "aws_s3": CredentialTypeSpec(
         type="aws_s3",
         display_name="AWS S3 (and S3-compatible)",

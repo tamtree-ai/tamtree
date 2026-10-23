@@ -140,7 +140,10 @@ def _manifest(**overrides: Any) -> NodeManifest:
         "params": [],
         # One slot per connection type a source accepts; the step binds the one
         # its source needs (the Cloud Function node's pattern).
-        "credentials": [{"type": "google_api", "required": False}],
+        "credentials": [
+            {"type": "google_service_account", "required": False},
+            {"type": "google_api", "required": False},
+        ],
     }
     return NodeManifest.model_validate(base | overrides)
 

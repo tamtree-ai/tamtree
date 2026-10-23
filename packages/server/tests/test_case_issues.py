@@ -130,8 +130,7 @@ def test_every_kind_of_issue_names_the_step_and_its_fix(
 ) -> None:
     fixture = _fixture(
         mocks={"gone": FixtureMock(items=[]), "greet": FixtureMock(port="maybe", items=[])},
-        overrides={"post": {"method": "FETCH", "verb": "x"}},
-        live=["gone"],
+        overrides={"post": {"method": "FETCH", "verb": "x"}, "gone": {"url": "x"}},
         variables={"tier": "gold", "region": "eu"},
     )
     issues = case_issues(fixture, _definition(), manifests)
@@ -145,7 +144,7 @@ def test_every_kind_of_issue_names_the_step_and_its_fix(
     }
     gone = next(i for i in issues if i.kind == "step_removed")
     assert gone.message == (
-        "The workflow has no step `gone` any more; the case still has its stub and runs live."
+        "The workflow has no step `gone` any more; the case still has its stub and kept settings."
     )
 
 

@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.case_issue import CaseIssue
     from ..models.eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
     from ..models.eval_case_out_input import EvalCaseOutInput
 
@@ -28,6 +29,7 @@ class EvalCaseOut:
         weight (float):
         basis_changed (Union[None, Unset, bool]):
         fixture (Union['EvalCaseOutFixtureType0', None, Unset]):
+        issues (Union[Unset, list['CaseIssue']]):
         stale (Union[Unset, list[str]]):
         stale_variables (Union[Unset, list[str]]):
     """
@@ -42,6 +44,7 @@ class EvalCaseOut:
     weight: float
     basis_changed: Union[None, Unset, bool] = UNSET
     fixture: Union["EvalCaseOutFixtureType0", None, Unset] = UNSET
+    issues: Union[Unset, list["CaseIssue"]] = UNSET
     stale: Union[Unset, list[str]] = UNSET
     stale_variables: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -80,6 +83,13 @@ class EvalCaseOut:
         else:
             fixture = self.fixture
 
+        issues: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.issues, Unset):
+            issues = []
+            for issues_item_data in self.issues:
+                issues_item = issues_item_data.to_dict()
+                issues.append(issues_item)
+
         stale: Union[Unset, list[str]] = UNSET
         if not isinstance(self.stale, Unset):
             stale = self.stale
@@ -106,6 +116,8 @@ class EvalCaseOut:
             field_dict["basis_changed"] = basis_changed
         if fixture is not UNSET:
             field_dict["fixture"] = fixture
+        if issues is not UNSET:
+            field_dict["issues"] = issues
         if stale is not UNSET:
             field_dict["stale"] = stale
         if stale_variables is not UNSET:
@@ -115,6 +127,7 @@ class EvalCaseOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.case_issue import CaseIssue
         from ..models.eval_case_out_fixture_type_0 import EvalCaseOutFixtureType0
         from ..models.eval_case_out_input import EvalCaseOutInput
 
@@ -166,6 +179,13 @@ class EvalCaseOut:
 
         fixture = _parse_fixture(d.pop("fixture", UNSET))
 
+        issues = []
+        _issues = d.pop("issues", UNSET)
+        for issues_item_data in _issues or []:
+            issues_item = CaseIssue.from_dict(issues_item_data)
+
+            issues.append(issues_item)
+
         stale = cast(list[str], d.pop("stale", UNSET))
 
         stale_variables = cast(list[str], d.pop("stale_variables", UNSET))
@@ -181,6 +201,7 @@ class EvalCaseOut:
             weight=weight,
             basis_changed=basis_changed,
             fixture=fixture,
+            issues=issues,
             stale=stale,
             stale_variables=stale_variables,
         )

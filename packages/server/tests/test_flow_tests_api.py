@@ -421,6 +421,7 @@ async def test_the_template_is_a_valid_suite_naming_the_flow(api: httpx.AsyncCli
         "updated": [],
         "warnings": [],
         "dry_run": False,
+        "issues": {},
     }
 
 

@@ -7,6 +7,8 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.case_issue import CaseIssue
+    from ..models.seeded_eval_case_out_config_differences import SeededEvalCaseOutConfigDifferences
     from ..models.seeded_eval_case_out_fixture_type_0 import SeededEvalCaseOutFixtureType0
     from ..models.seeded_eval_case_out_input import SeededEvalCaseOutInput
     from ..models.seeded_eval_case_out_suggested_checks_item import SeededEvalCaseOutSuggestedChecksItem
@@ -29,7 +31,10 @@ class SeededEvalCaseOut:
         weight (float):
         basis_changed (Union[None, Unset, bool]):
         checked_step (Union[None, Unset, str]):
+        config_differences (Union[Unset, SeededEvalCaseOutConfigDifferences]):
+        config_not_kept (Union[Unset, list[str]]):
         fixture (Union['SeededEvalCaseOutFixtureType0', None, Unset]):
+        issues (Union[Unset, list['CaseIssue']]):
         output_step (Union[None, Unset, str]):
         stale (Union[Unset, list[str]]):
         stale_variables (Union[Unset, list[str]]):
@@ -46,7 +51,10 @@ class SeededEvalCaseOut:
     weight: float
     basis_changed: Union[None, Unset, bool] = UNSET
     checked_step: Union[None, Unset, str] = UNSET
+    config_differences: Union[Unset, "SeededEvalCaseOutConfigDifferences"] = UNSET
+    config_not_kept: Union[Unset, list[str]] = UNSET
     fixture: Union["SeededEvalCaseOutFixtureType0", None, Unset] = UNSET
+    issues: Union[Unset, list["CaseIssue"]] = UNSET
     output_step: Union[None, Unset, str] = UNSET
     stale: Union[Unset, list[str]] = UNSET
     stale_variables: Union[Unset, list[str]] = UNSET
@@ -85,6 +93,14 @@ class SeededEvalCaseOut:
         else:
             checked_step = self.checked_step
 
+        config_differences: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.config_differences, Unset):
+            config_differences = self.config_differences.to_dict()
+
+        config_not_kept: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.config_not_kept, Unset):
+            config_not_kept = self.config_not_kept
+
         fixture: Union[None, Unset, dict[str, Any]]
         if isinstance(self.fixture, Unset):
             fixture = UNSET
@@ -92,6 +108,13 @@ class SeededEvalCaseOut:
             fixture = self.fixture.to_dict()
         else:
             fixture = self.fixture
+
+        issues: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.issues, Unset):
+            issues = []
+            for issues_item_data in self.issues:
+                issues_item = issues_item_data.to_dict()
+                issues.append(issues_item)
 
         output_step: Union[None, Unset, str]
         if isinstance(self.output_step, Unset):
@@ -132,8 +155,14 @@ class SeededEvalCaseOut:
             field_dict["basis_changed"] = basis_changed
         if checked_step is not UNSET:
             field_dict["checked_step"] = checked_step
+        if config_differences is not UNSET:
+            field_dict["config_differences"] = config_differences
+        if config_not_kept is not UNSET:
+            field_dict["config_not_kept"] = config_not_kept
         if fixture is not UNSET:
             field_dict["fixture"] = fixture
+        if issues is not UNSET:
+            field_dict["issues"] = issues
         if output_step is not UNSET:
             field_dict["output_step"] = output_step
         if stale is not UNSET:
@@ -147,6 +176,8 @@ class SeededEvalCaseOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.case_issue import CaseIssue
+        from ..models.seeded_eval_case_out_config_differences import SeededEvalCaseOutConfigDifferences
         from ..models.seeded_eval_case_out_fixture_type_0 import SeededEvalCaseOutFixtureType0
         from ..models.seeded_eval_case_out_input import SeededEvalCaseOutInput
         from ..models.seeded_eval_case_out_suggested_checks_item import SeededEvalCaseOutSuggestedChecksItem
@@ -191,6 +222,15 @@ class SeededEvalCaseOut:
 
         checked_step = _parse_checked_step(d.pop("checked_step", UNSET))
 
+        _config_differences = d.pop("config_differences", UNSET)
+        config_differences: Union[Unset, SeededEvalCaseOutConfigDifferences]
+        if isinstance(_config_differences, Unset):
+            config_differences = UNSET
+        else:
+            config_differences = SeededEvalCaseOutConfigDifferences.from_dict(_config_differences)
+
+        config_not_kept = cast(list[str], d.pop("config_not_kept", UNSET))
+
         def _parse_fixture(data: object) -> Union["SeededEvalCaseOutFixtureType0", None, Unset]:
             if data is None:
                 return data
@@ -207,6 +247,13 @@ class SeededEvalCaseOut:
             return cast(Union["SeededEvalCaseOutFixtureType0", None, Unset], data)
 
         fixture = _parse_fixture(d.pop("fixture", UNSET))
+
+        issues = []
+        _issues = d.pop("issues", UNSET)
+        for issues_item_data in _issues or []:
+            issues_item = CaseIssue.from_dict(issues_item_data)
+
+            issues.append(issues_item)
 
         def _parse_output_step(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -239,7 +286,10 @@ class SeededEvalCaseOut:
             weight=weight,
             basis_changed=basis_changed,
             checked_step=checked_step,
+            config_differences=config_differences,
+            config_not_kept=config_not_kept,
             fixture=fixture,
+            issues=issues,
             output_step=output_step,
             stale=stale,
             stale_variables=stale_variables,

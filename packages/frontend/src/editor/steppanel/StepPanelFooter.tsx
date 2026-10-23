@@ -91,37 +91,82 @@ export function StepPanelFooter({
         ? 'Nothing runs after this step'
         : `${downstreamCount} step${downstreamCount === 1 ? '' : 's'} downstream will re-run`;
 
+  const meta = (scope || last || upstreamName) && (
+    <p className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-ink-3')}>
+      {scope && <span>{scope}</span>}
+      {scope && upstreamName && <span aria-hidden>·</span>}
+      {upstreamName && (
+        <span>
+          input from <span className="font-[650] text-ink-2">{upstreamName}</span>
+        </span>
+      )}
+      {last && (scope || upstreamName) && <span aria-hidden>·</span>}
+      {last && <span>{last}</span>}
+    </p>
+  );
+
+  // With no Run button (the workbench runs from its header), the footer is
+  // housekeeping: one quiet line, the scope on the left and the two icon verbs
+  // on the right, instead of 38px boxes and a red square under the form.
+  if (!onRunFrom) {
+    return (
+      <footer className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
+        <div className="min-w-0 flex-1">{meta}</div>
+        {onDuplicate && (
+          <Button
+            variant="icon"
+            onClick={onDuplicate}
+            disabled={readOnly}
+            aria-label="Duplicate step"
+            title="Duplicate step"
+            className="size-8 shrink-0 rounded-btn pointer-coarse:size-11"
+            icon={<Copy className="size-4" aria-hidden />}
+          />
+        )}
+        {onDelete && (
+          <Button
+            variant="icon"
+            onClick={onDelete}
+            disabled={readOnly}
+            aria-label="Delete step"
+            title="Delete step (⌫)"
+            className="size-8 shrink-0 rounded-btn hover:bg-danger-soft hover:text-danger-ink pointer-coarse:size-11"
+            icon={<Trash2 className="size-4" aria-hidden />}
+          />
+        )}
+      </footer>
+    );
+  }
+
   return (
     <footer className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 py-2.5">
-      {onRunFrom && runFromDisabled && (
+      {runFromDisabled && (
         <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
           {runFromDisabledReason ?? "This step can't be run from here right now"}
         </p>
       )}
-      {onRunFrom && !runFromDisabled && runFromNotice && (
+      {!runFromDisabled && runFromNotice && (
         <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
           {runFromNotice}
         </p>
       )}
 
       <div className="flex items-center gap-2">
-        {onRunFrom && (
-          <Button
-            variant="run"
-            icon={<Play className="size-3.5 fill-current" aria-hidden />}
-            onClick={onRunFrom}
-            disabled={runFromDisabled || readOnly}
-            // Focus counts as hover here: the dim is an explanation of what the
-            // button is about to do, and a keyboard user is owed it too.
-            onMouseEnter={() => onScopeHover?.(true)}
-            onMouseLeave={() => onScopeHover?.(false)}
-            onFocus={() => onScopeHover?.(true)}
-            onBlur={() => onScopeHover?.(false)}
-            className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
-          >
-            {runLabel}
-          </Button>
-        )}
+        <Button
+          variant="run"
+          icon={<Play className="size-3.5 fill-current" aria-hidden />}
+          onClick={onRunFrom}
+          disabled={runFromDisabled || readOnly}
+          // Focus counts as hover here: the dim is an explanation of what the
+          // button is about to do, and a keyboard user is owed it too.
+          onMouseEnter={() => onScopeHover?.(true)}
+          onMouseLeave={() => onScopeHover?.(false)}
+          onFocus={() => onScopeHover?.(true)}
+          onBlur={() => onScopeHover?.(false)}
+          className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
+        >
+          {runLabel}
+        </Button>
         {onDuplicate && (
           <Button
             variant="secondary"
@@ -146,19 +191,7 @@ export function StepPanelFooter({
         )}
       </div>
 
-      {(scope || last || upstreamName) && (
-        <p className={cn('flex flex-wrap items-center gap-x-1.5 text-xs text-ink-3')}>
-          {scope && <span>{scope}</span>}
-          {scope && upstreamName && <span aria-hidden>·</span>}
-          {upstreamName && (
-            <span>
-              input from <span className="font-[650] text-ink-2">{upstreamName}</span>
-            </span>
-          )}
-          {last && (scope || upstreamName) && <span aria-hidden>·</span>}
-          {last && <span>{last}</span>}
-        </p>
-      )}
+      {meta}
     </footer>
   );
 }

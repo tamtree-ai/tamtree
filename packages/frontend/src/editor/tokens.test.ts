@@ -250,6 +250,32 @@ describe('token references resolve', () => {
     }
     expect(offenders, 'reference a token that is not declared').toEqual([]);
   });
+
+  /* The same silent failure one layer up. Tailwind compiles `text-ink-1` or
+     `bg-warning-soft` to nothing when the theme has no such colour, so the
+     text inherits and the banner loses its wash. The workbench shipped eleven
+     of these: "✓ Succeeded" with no green, warnings with no background. Only
+     the theme's own families are checked; Tailwind's palette is not ours. */
+  it('every colour utility on a theme family names a declared --color-*', async () => {
+    const { globSync } = await import('node:fs');
+    const colours = new Set(
+      [...indexCss.matchAll(/^\s*--color-([a-z0-9-]+)\s*:/gm)].map((m) => m[1]),
+    );
+    const families =
+      'ink|line|surface|brand|compose|good|warn|danger|success|warning|error|running|live|neutral|page|band|nested|popover|overlay|focus|series|edge|grid';
+    const utility = new RegExp(
+      `(?<![\\w-])(?:text|bg|border(?:-[trblxy])?|ring|fill|stroke|divide|outline|decoration|from|to|via|placeholder|caret|accent)-((?:${families})(?:-[a-z0-9]+)*)(?:/\\d+)?(?![\\w-])`,
+      'g',
+    );
+    const offenders: string[] = [];
+    for (const file of globSync('src/**/*.{ts,tsx}')) {
+      if (/\.test\.tsx?$/.test(file)) continue;
+      for (const [, name] of read(file).matchAll(utility)) {
+        if (!colours.has(name)) offenders.push(`${file}: ${name}`);
+      }
+    }
+    expect(offenders, 'name a colour the theme does not define').toEqual([]);
+  });
 });
 
 /* The panel's drawer and the canvas's pan have to last the same length of time

@@ -72,7 +72,7 @@ export function DeclarativeNodeTest({ nodeType, params, credentialId }: Declarat
       {result && (
         <p
           role="status"
-          className={cn('text-sm', result.ok ? 'text-success-ink' : 'text-danger-ink')}
+          className={cn('text-sm', result.ok ? 'text-good-ink' : 'text-danger-ink')}
         >
           {result.ok ? 'Request succeeded.' : 'Request failed.'} {result.detail}
         </p>

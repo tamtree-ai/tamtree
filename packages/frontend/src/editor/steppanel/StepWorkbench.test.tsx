@@ -103,7 +103,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     });
     const output = screen.getByRole('region', { name: 'Output' });
     expect(within(output).getByTestId('output-status')).toHaveTextContent('Dry run');
-    fireEvent.click(within(output).getByRole('tab', { name: 'sent' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'Sent' }));
     expect(within(output).getByTestId('output-sent')).toHaveTextContent('ada@acme.io');
   });
 
@@ -173,10 +173,10 @@ describe('StepWorkbench (3.3-4.4)', () => {
     fireEvent.click(screen.getByTestId('test-step'));
     await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
     const output = screen.getByRole('region', { name: 'Output' });
-    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'Compare' }));
     expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');
     fireEvent.click(within(output).getByRole('button', { name: 'Older attempt' }));
-    fireEvent.click(within(output).getByRole('tab', { name: 'compare' }));
+    fireEvent.click(within(output).getByRole('tab', { name: 'Compare' }));
     expect(output).toHaveTextContent('This is the first attempt.');
     fireEvent.click(within(output).getByRole('button', { name: 'Newer attempt' }));
     fireEvent.click(within(output).getByTestId('restore-config'));
@@ -204,7 +204,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       },
       onMoveTo: vi.fn(),
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'records' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Records' }));
     const ports = screen.getByTestId('input-ports');
     expect(within(ports).getByRole('tab', { name: /main · 2/ })).toBeInTheDocument();
     fireEvent.click(within(ports).getByRole('tab', { name: /secondary · 1/ }));

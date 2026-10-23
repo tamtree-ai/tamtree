@@ -146,7 +146,7 @@ test('B6: case, test step, pin, carry, run, save the run as a case, run all', as
   await shot(page, 'b6-3-pinned');
 
   await page.getByTestId('open-next-step').click();
-  await page.getByRole('region', { name: 'Input' }).getByRole('tab', { name: 'records' }).click();
+  await page.getByRole('region', { name: 'Input' }).getByRole('tab', { name: 'Records' }).click();
   await expect(page.getByRole('region', { name: 'Input' })).toContainText('greeting');
   await testStep(page);
   await expect(page.getByTestId('output-status')).toContainText('Succeeded');

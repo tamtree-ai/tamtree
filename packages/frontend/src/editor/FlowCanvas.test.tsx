@@ -474,9 +474,9 @@ describe('EditorSidePanel', () => {
 
     const panel = screen.getByTestId('inspector-panel');
     expect(panel).toHaveAttribute('data-open', 'true');
-    // The canvas column but a 40 px strip (clear of the Composer), all of it
-    // below 1100 px — not the 360-560 px form it used to be.
-    expect(panel.className).toContain('min-[1100px]:w-[calc(100%-var(--editor-left,0px)-40px)]');
+    // The whole canvas column (clear of the Composer), all of it below
+    // 1100 px — not the 360-560 px form it used to be.
+    expect(panel.className).toContain('min-[1100px]:w-[calc(100%-var(--editor-left,0px))]');
     expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
     // Input · Settings · Output, with the step's params in Settings. Nothing is
     // wired into this step, so Input rests as a spine.
@@ -485,11 +485,12 @@ describe('EditorSidePanel', () => {
     expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Output' })).toBeInTheDocument();
     expect(panel.className).toContain('absolute');
-    // Laid on the canvas, not over it behind a scrim: the workflow underneath
-    // stays visible and stays live.
+    // No scrim over the editor: the Composer beside it stays live.
     expect(document.querySelector('.bg-black\\/35')).toBeNull();
-    // …and the inset around the card is canvas you can still reach.
-    expect(panel.className).toContain('pointer-events-none');
+    // An opaque tray over the canvas column, not panes floating on it: no
+    // tile, edge or canvas control shows through or around the drawer.
+    expect(panel.className).toContain('bg-surface-2');
+    expect(panel.className).toContain('pointer-events-auto');
   });
 
   it('runs from the top of the editor to its floor', () => {

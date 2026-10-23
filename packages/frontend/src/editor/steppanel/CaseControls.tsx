@@ -13,7 +13,7 @@
  *   including checks on what the step sent.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Pin } from 'lucide-react';
+import { ChevronDown, ListChecks, Pin } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -146,7 +146,7 @@ export function CaseControls({
 
   return (
     <div className="flex flex-col gap-2" data-testid="case-controls">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1">
         {pinned ? (
           <span className="flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-[650] text-brand-ink" data-testid="pinned-chip">
             <Pin className="h-3 w-3" aria-hidden /> Pinned
@@ -166,10 +166,9 @@ export function CaseControls({
         ) : (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step">
+              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step" className="gap-0.5 px-1.5">
                 <Pin className="h-4 w-4" aria-hidden />
-                Pin
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
@@ -193,10 +192,12 @@ export function CaseControls({
           <Button
             size="sm"
             variant="ghost"
-            title="Add expectation: a check this case asserts on the output"
+            aria-label="Add check"
+            title="Add check: an expectation this case asserts on the output"
             onClick={() => setRule({ type: 'equals', path: '', value: '' })}
+            className="px-1.5"
           >
-            Add check
+            <ListChecks className="h-4 w-4" aria-hidden />
           </Button>
         )}
       </div>

@@ -1233,7 +1233,7 @@ describe('Setup / Advanced', () => {
   it('still offers Advanced when only the settings live there', () => {
     panel([], {}, [], { props: { onSettingsChange: vi.fn() } });
     expect(
-      screen.getByText(/retries and timeout are at the foot of this panel/),
+      screen.getByText(/retries and timeout are under Error handling & retries/),
     ).toBeInTheDocument();
     openTab('Advanced');
     expect(screen.getByLabelText('Retry if it fails')).toBeInTheDocument();

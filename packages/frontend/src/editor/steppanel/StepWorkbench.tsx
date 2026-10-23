@@ -14,7 +14,21 @@
  *   items, duration and cost.
  */
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Loader2, Play } from 'lucide-react';
+import {
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  FlaskConical,
+  Loader2,
+  MousePointerClick,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Play,
+  X,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '../../components/ui';
@@ -90,6 +104,10 @@ const SAFE_TO_AUTORUN = new Set(['Triggers', 'Logic', 'Data']);
 
 const PANE_LABEL: Record<PaneId, string> = { input: 'Input', settings: 'Settings', output: 'Output' };
 
+/** Settings is the pane you work in, so it takes the larger share: the side
+ *  panes are what you read from and what you check. */
+const SETTINGS_GROW = 1.45;
+
 export interface StepWorkbenchProps {
   nodeId: string;
   runId?: string;
@@ -132,6 +150,8 @@ export interface StepWorkbenchProps {
   isTrigger?: boolean;
   /** For Test with's "Generate from the trigger's schema". */
   triggerSchema?: Record<string, unknown> | null;
+  /** Close the drawer: the header bar's ×, beside the run controls. */
+  onClose?: () => void;
 }
 
 export function StepWorkbench({
@@ -160,6 +180,7 @@ export function StepWorkbench({
   onEditVariables,
   isTrigger = false,
   triggerSchema: triggerSchemaProp,
+  onClose,
 }: StepWorkbenchProps) {
   const triggerSchema = useMemo(
     () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
@@ -333,6 +354,19 @@ export function StepWorkbench({
     onError: (error: unknown) =>
       setTestError(error instanceof Error ? error.message : 'The earlier steps could not run'),
   });
+  // Pending is tracked off the promise, not `loadInput.isPending`: the
+  // auto-load below starts from an effect, and StrictMode's dev remount
+  // detaches the mutation observer from a mutation already in flight, so
+  // `isPending` stayed true forever and "Running the earlier steps…" never
+  // cleared, though the data had landed (`onSuccess` is the mutation's own).
+  const [loadingInput, setLoadingInput] = useState(false);
+  const startLoadInput = useCallback(() => {
+    setLoadingInput(true);
+    loadInput
+      .mutateAsync()
+      .catch(() => undefined)
+      .finally(() => setLoadingInput(false));
+  }, [loadInput]);
   const canLoadInput = Boolean(flowId && direct && !carried);
   // Fill the Input pane on open when the missing steps are free to run: no
   // model calls, no waits, nothing sent (a dry run guards the rest anyway).
@@ -347,10 +381,10 @@ export function StepWorkbench({
   const autoLoaded = useRef<string | null>(null);
   useEffect(() => {
     const key = `${nodeId}|${source}`;
-    if (!autoLoad || autoLoaded.current === key || loadInput.isPending) return;
+    if (!autoLoad || autoLoaded.current === key || loadingInput) return;
     autoLoaded.current = key;
-    loadInput.mutate();
-  }, [autoLoad, nodeId, source, loadInput]);
+    startLoadInput();
+  }, [autoLoad, nodeId, source, loadingInput, startLoadInput]);
   const fields = useInputCatalog({
     flowId,
     runId,
@@ -358,8 +392,8 @@ export function StepWorkbench({
     variables,
     onEditVariables,
     data: flowData,
-    onLoadInput: canLoadInput ? () => loadInput.mutate() : undefined,
-    loadingInput: loadInput.isPending,
+    onLoadInput: canLoadInput ? startLoadInput : undefined,
+    loadingInput,
   });
 
   const summaries: Record<PaneId, string> = {
@@ -367,13 +401,21 @@ export function StepWorkbench({
       ? isTrigger
         ? 'trigger · no input'
         : 'nothing wired in'
-      : input.isLoading || loadInput.isPending
+      : input.isLoading || loadingInput
         ? 'loading…'
         : input.items.length === 0
           ? 'no items yet'
           : `${input.items.length} item${input.items.length === 1 ? '' : 's'}`,
     settings: '',
     output: output.summary,
+  };
+  const hasOutput = Boolean(runId) || Boolean(shown) || Boolean(triggerData);
+  const outputCount = Object.values(output.ports).reduce((sum, items) => sum + items.length, 0);
+  // The count beside each side pane's title: the same fact, said the same way.
+  const badges: Record<PaneId, string | undefined> = {
+    input: isFirstStep ? undefined : summaries.input,
+    settings: undefined,
+    output: hasOutput && !output.loading ? `${outputCount} item${outputCount === 1 ? '' : 's'}` : undefined,
   };
 
   /** Move along the rail. Forward, the newest attempt rides along as the next
@@ -417,38 +459,56 @@ export function StepWorkbench({
       onMove={moveTo}
     />
   ) : (
-    <p className="truncate text-sm font-[750] text-ink-1">{stepName ?? nodeId}</p>
+    <p className="truncate text-sm font-[750] text-ink">{stepName ?? nodeId}</p>
   );
-  // One bar: where you are on the flow, what data the test uses, and the
-  // run controls. The rail used to be a second bar under this one, and the
-  // Settings card a third place naming the step and its neighbours.
+  // One bar: where you are on the flow, what data the test uses, the run
+  // controls and the way out. The rail used to be a second bar under this
+  // one, and the Settings card a third place naming the step and its
+  // neighbours; the close lived inside the Settings card, a pane away from
+  // everything else that acts on the drawer.
+  const closeButton = onClose ? (
+    <Button
+      variant="icon"
+      onClick={onClose}
+      aria-label="Close the step panel"
+      title="Close (Esc)"
+      className="size-8 shrink-0 rounded-btn"
+      icon={<X className="size-[18px]" aria-hidden />}
+    />
+  ) : null;
   const header =
-    flowId !== undefined ? (
-      <div className="pointer-events-auto mb-2 flex items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
+    flowId !== undefined || railShown || closeButton ? (
+      <div
+        className="@container/bar pointer-events-auto mb-2 flex min-h-12 items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-1.5"
+        data-testid="workbench-bar"
+      >
         <div className="min-w-0 flex-1">{stepTitle}</div>
         <div className="flex shrink-0 items-center gap-2">
-        <TestWithMenu
-          flowId={flowId}
-          triggerSchema={triggerSchema}
-          hasPins={Object.values(pinnedData ?? {}).some((items) => (items?.length ?? 0) > 0)}
-        />
-        <WorkbenchHeader
-          flowId={flowId}
-          nodeId={nodeId}
-          stepName={stepName ?? nodeId}
-          selection={selection}
-          hasDownstream={hasDownstream}
-          hasPin={Boolean(pinnedData?.[nodeId]?.length)}
-          sideEffecting={sideEffecting}
-          testing={test.isPending}
-          onTestStep={(mode) => test.mutate(mode)}
-          onContinue={onContinue}
-        />
+          {flowId !== undefined && (
+            <>
+              <TestWithMenu
+                flowId={flowId}
+                triggerSchema={triggerSchema}
+                hasPins={Object.values(pinnedData ?? {}).some((items) => (items?.length ?? 0) > 0)}
+              />
+              <span className="h-5 w-px bg-line-2" aria-hidden />
+              <WorkbenchHeader
+                flowId={flowId}
+                nodeId={nodeId}
+                stepName={stepName ?? nodeId}
+                selection={selection}
+                hasDownstream={hasDownstream}
+                hasPin={Boolean(pinnedData?.[nodeId]?.length)}
+                sideEffecting={sideEffecting}
+                testing={test.isPending}
+                onTestStep={(mode) => test.mutate(mode)}
+                onContinue={onContinue}
+              />
+            </>
+          )}
+          {closeButton && flowId !== undefined && <span className="h-5 w-px bg-line-2" aria-hidden />}
+          {closeButton}
         </div>
-      </div>
-    ) : railShown ? (
-      <div className="pointer-events-auto mb-2 rounded-lg border border-line-2 bg-surface px-3 py-2 shadow-pop">
-        {stepTitle}
       </div>
     ) : null;
 
@@ -461,7 +521,7 @@ export function StepWorkbench({
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
     {testError && (
-      <p className="pointer-events-auto mb-2 rounded bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
+      <p className="pointer-events-auto mb-2 rounded-lg border border-danger/40 bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
         {testError}
       </p>
     )}
@@ -473,12 +533,13 @@ export function StepWorkbench({
           open={layout[pane]}
           summary={summaries[pane]}
           onToggle={() => toggle(pane)}
-          grow={pane === 'settings' ? 1.2 : 1}
+          grow={pane === 'settings' ? SETTINGS_GROW : 1}
+          badge={badges[pane]}
         >
           {pane === 'input' ? (
             <>
             {inputStale && !carried && (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded bg-warning-soft px-2 py-1.5 text-xs text-warning-ink" data-testid="input-stale">
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-btn border border-warn/40 bg-warn-soft px-2 py-1.5 text-xs text-warn-ink" data-testid="input-stale">
                 <span>⟳ A step before this one changed since this run.</span>
                 {onRefreshInput && input.source && (
                   <button
@@ -505,10 +566,10 @@ export function StepWorkbench({
               catalog={fields.catalog}
               catalogLoading={fields.loading}
               missing={
-                canLoadInput && !loadInput.isPending && !autoLoad ? missing.map((step) => step.name) : []
+                canLoadInput && !loadingInput && !autoLoad ? missing.map((step) => step.name) : []
               }
-              loadingInput={loadInput.isPending}
-              onLoadInput={canLoadInput ? () => loadInput.mutate() : undefined}
+              loadingInput={loadingInput}
+              onLoadInput={canLoadInput ? startLoadInput : undefined}
               pinned={input.hasPin}
               ports={carried ? undefined : joinPorts}
               sourceId={carried ? carried.from : input.source?.id}
@@ -558,7 +619,7 @@ export function StepWorkbench({
                 shown && rail?.next[0] && onMoveTo ? () => moveTo(rail.next[0], 'next') : undefined
               }
               state={output}
-              hasRun={Boolean(runId) || Boolean(shown) || Boolean(triggerData)}
+              hasRun={hasOutput}
               nextName={rail?.next[0]?.id}
               onTest={flowId ? () => test.mutate('dry_run') : undefined}
               testing={test.isPending}
@@ -644,6 +705,7 @@ function Pane({
   id,
   open,
   summary,
+  badge,
   onToggle,
   grow,
   children,
@@ -651,11 +713,17 @@ function Pane({
   id: PaneId;
   open: boolean;
   summary: string;
+  /** A side pane's count, beside its title. */
+  badge?: string;
   onToggle: () => void;
   grow: number;
   children: ReactNode;
 }) {
   const shortcut = id === 'input' ? '⌘1' : id === 'settings' ? '⌘2' : '⌘3';
+  // Each side pane folds toward its own edge, and its spine opens away from
+  // it: one icon pair per side, so the arrow always points where the pane goes.
+  const OpenIcon = id === 'output' ? PanelRightOpen : PanelLeftOpen;
+  const CloseIcon = id === 'output' ? PanelRightClose : PanelLeftClose;
   if (!open) {
     return (
       <button
@@ -664,14 +732,15 @@ function Pane({
         data-testid={`workbench-spine-${id}`}
         title={`Show ${PANE_LABEL[id]} (${shortcut})`}
         style={{ width: PANE_SPINE_PX }}
-        className="pointer-events-auto flex h-full shrink-0 flex-col items-center gap-3 rounded-lg border border-line-2 bg-surface py-3 text-xs font-[650] text-ink-2 shadow-pop hover:border-brand"
+        className="pointer-events-auto flex h-full shrink-0 flex-col items-center gap-3 rounded-lg border border-line-2 bg-nested py-3 text-xs font-[650] text-ink-2 transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
       >
-        <ChevronRight className="h-4 w-4" aria-hidden />
+        <OpenIcon className="size-4" aria-hidden />
         <span className="[writing-mode:vertical-rl]">{PANE_LABEL[id]}</span>
-        {summary && <span className="text-ink-3 [writing-mode:vertical-rl]">{summary}</span>}
+        {summary && <span className="font-[500] text-ink-3 [writing-mode:vertical-rl]">{summary}</span>}
       </button>
     );
   }
+  const side = id !== 'settings';
   return (
     <section
       aria-label={PANE_LABEL[id]}
@@ -679,15 +748,21 @@ function Pane({
       style={{ flexGrow: grow, flexBasis: 0 }}
       className={cn(
         'pointer-events-auto flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg',
-        id !== 'settings' && 'border border-line-2 bg-surface shadow-pop',
+        // The side panes are read from: recessed, flat, a step back from the
+        // tray. Settings is worked in: the one raised, white surface, so the
+        // eye lands there first.
+        // Floors that fit the 1100 px editor: 2 × 200 + 300, gaps and gutter.
+        side ? 'min-w-[200px] border border-line-2 bg-nested' : 'min-w-[300px] shadow-pop',
       )}
     >
-      {id !== 'settings' && (
-        <header className="flex items-center justify-between border-b border-line-2 px-3 py-2">
-          <h3 className="text-xs font-[750] uppercase tracking-wide text-ink-2">
+      {side && (
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line-2 pl-3 pr-1.5">
+          <h3 className="flex min-w-0 items-center gap-2 text-[13px] font-[750] text-ink">
             {PANE_LABEL[id]}
-            {summary && id === 'input' && (
-              <span className="ml-2 font-[500] normal-case text-ink-3">{summary}</span>
+            {badge && (
+              <span className="truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[600] text-ink-3" data-testid={`pane-badge-${id}`}>
+                {badge}
+              </span>
             )}
           </h3>
           <button
@@ -695,28 +770,32 @@ function Pane({
             onClick={onToggle}
             title={`Collapse ${PANE_LABEL[id]} (${shortcut})`}
             aria-label={`Collapse ${PANE_LABEL[id]}`}
-            className="rounded p-1 text-ink-3 hover:bg-surface-2 hover:text-ink-1"
+            className="flex size-7 items-center justify-center rounded-btn text-ink-3 hover:bg-surface-2 hover:text-ink"
           >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
+            <CloseIcon className="size-4" aria-hidden />
           </button>
         </header>
       )}
-      <div className={cn('min-h-0 flex-1', id !== 'settings' && 'overflow-auto p-3')}>{children}</div>
+      <div className={cn('min-h-0 flex-1', side && 'overflow-auto p-3')}>{children}</div>
     </section>
   );
 }
 
+/** One segmented control for every pane: Input's views, Output's views.
+ *  Labels are given, never derived from the id, so "JSON" stays "JSON". */
 function Tabs<T extends string>({
   tabs,
+  labels,
   value,
   onChange,
 }: {
   tabs: readonly T[];
+  labels: Record<T, string>;
   value: T;
   onChange: (tab: T) => void;
 }) {
   return (
-    <div role="tablist" className="mb-3 flex gap-1 rounded-md bg-surface-2 p-0.5 text-xs">
+    <div role="tablist" className="flex shrink-0 gap-0.5 rounded-btn border border-line-2 bg-surface-2 p-0.5 text-xs">
       {tabs.map((tab) => (
         <button
           key={tab}
@@ -725,11 +804,11 @@ function Tabs<T extends string>({
           aria-selected={tab === value}
           onClick={() => onChange(tab)}
           className={cn(
-            'flex-1 rounded px-2 py-1 font-[650] capitalize',
-            tab === value ? 'bg-surface text-ink-1 shadow-sm' : 'text-ink-3 hover:text-ink-1',
+            'h-6 flex-1 rounded-[5px] px-2 font-[650] transition-colors',
+            tab === value ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
           )}
         >
-          {tab}
+          {labels[tab]}
         </button>
       ))}
     </div>
@@ -737,6 +816,7 @@ function Tabs<T extends string>({
 }
 
 const INPUT_TABS = ['fields', 'records', 'json'] as const;
+const INPUT_TAB_LABEL = { fields: 'Fields', records: 'Records', json: 'JSON' } as const;
 
 function InputPane({
   items: mainItems,
@@ -831,13 +911,13 @@ function InputPane({
           ))}
         </div>
       )}
-      <Tabs tabs={INPUT_TABS} value={tab} onChange={setTab} />
+      <Tabs tabs={INPUT_TABS} labels={INPUT_TAB_LABEL} value={tab} onChange={setTab} />
       {loadingInput ? (
-        <p className="flex items-center gap-2 rounded bg-surface-2 px-2 py-1.5 text-xs text-ink-2" data-testid="input-loading">
+        <p className="flex items-center gap-2 rounded-btn border border-line-2 bg-surface px-2 py-1.5 text-xs text-ink-2" data-testid="input-loading">
           <Loader2 className="size-3.5 animate-spin" aria-hidden /> Running the earlier steps on your test data…
         </p>
       ) : missing.length > 0 && onLoadInput ? (
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded bg-surface-2 px-2 py-1.5 text-xs text-ink-2" data-testid="input-missing">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-btn border border-line-2 bg-surface px-2 py-1.5 text-xs text-ink-2" data-testid="input-missing">
           <span>
             {missing.join(', ')} {missing.length === 1 ? "hasn't" : "haven't"} run on this test data
             {catalog.steps.some((group) => group.kindLabel === 'last run') ? ' (showing the last run)' : ''}.
@@ -924,23 +1004,33 @@ function InputFields({
   useEffect(() => setCopied(null), [target]);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <p className="text-xs text-ink-3" data-testid="input-insert-target">
+      {/* Where a click lands, said in one line. With a target it is the
+          brand's wash, because a click here now edits Settings. */}
+      <p
+        className={cn(
+          'flex items-center gap-1.5 rounded-btn px-2 py-1 text-xs',
+          target ? 'bg-brand-soft text-brand-ink' : 'text-ink-3',
+        )}
+        data-testid="input-insert-target"
+      >
         {target ? (
           <>
-            Click a field to insert it into <span className="font-[650] text-ink-1">{target.label}</span>, or drag it
-            into any field.
+            <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">
+              Click a field to insert it into <span className="font-[750]">{target.label}</span>
+            </span>
           </>
         ) : copied ? (
-          <>
-            Copied <span className="font-mono text-ink-2">{copied}</span>. Put the caret in a Settings field to
-            insert straight into it.
-          </>
+          <span className="min-w-0 truncate">
+            Copied <span className="font-mono text-ink-2">{copied}</span>. Click into a Settings field to insert
+            straight into it.
+          </span>
         ) : (
-          'Put the caret in a Settings field, then click a field here to insert it, or drag it across.'
+          'Click into a Settings field, then click a field here to insert it. Or drag it across.'
         )}
       </p>
       <div
-        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line-2"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line-2 bg-surface"
         data-testid="input-fields"
       >
         <InsertPanel
@@ -1124,6 +1214,7 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
 }
 
 const OUTPUT_TABS = ['output', 'sent', 'logs', 'compare'] as const;
+const OUTPUT_TAB_LABEL = { output: 'Items', sent: 'Sent', logs: 'Logs', compare: 'Compare' } as const;
 
 interface AttemptNav {
   current: Attempt;
@@ -1169,7 +1260,7 @@ function OutputPane({
         <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
           <Play className="size-5" aria-hidden />
         </span>
-        <p className="text-sm font-[650] text-ink-1">See what this step produces</p>
+        <p className="text-sm font-[650] text-ink">See what this step produces</p>
         <p className="max-w-[34ch] text-xs text-ink-3">
           Test step runs it on {sourceLabel ?? 'your test data'}, with every earlier step it needs. Nothing is sent
           for real in a dry run.
@@ -1190,21 +1281,23 @@ function OutputPane({
   const dryRun = Boolean(state.sent && state.sent.dry_run);
   const status =
     state.status === 'succeeded'
-      ? { text: 'Succeeded', tone: 'text-success-ink' }
+      ? { text: 'Succeeded', tone: 'bg-good-soft text-good-ink', Icon: CircleCheck }
       : state.status === 'failed'
-        ? { text: 'Failed', tone: 'text-danger-ink' }
+        ? { text: 'Failed', tone: 'bg-danger-soft text-danger-ink', Icon: CircleX }
         : state.status === 'needs_run'
-          ? { text: 'Needs a real run', tone: 'text-warning-ink' }
+          ? { text: 'Needs a real run', tone: 'bg-warn-soft text-warn-ink', Icon: CircleAlert }
           : state.status === 'test_data'
-            ? { text: 'Test data', tone: 'text-ink-1' }
-            : { text: state.status ?? '', tone: 'text-ink-2' };
+            ? { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
+            : { text: state.status ?? '', tone: 'bg-surface-2 text-ink-2', Icon: null };
   return (
     <div className="flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="output-status">
-        <span className={cn('font-[750]', status.tone)}>
-          {state.status === 'succeeded' ? '✓ ' : state.status === 'failed' ? '✗ ' : ''}
-          {status.text}
-        </span>
+        {status.text && (
+          <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-[750]', status.tone)}>
+            {status.Icon && <status.Icon className="size-3.5" aria-hidden />}
+            {status.text}
+          </span>
+        )}
         <span className="text-xs text-ink-3">
           {[
             dryRun ? 'Dry run' : null,
@@ -1257,20 +1350,22 @@ function OutputPane({
         )}
       </div>
       {state.error && (
-        <p className="rounded bg-danger-soft px-2 py-1.5 text-xs text-danger-ink">{state.error}</p>
+        <p className="rounded-btn border border-danger/40 bg-danger-soft px-2 py-1.5 text-xs text-danger-ink">{state.error}</p>
       )}
       {changedSinceRun && (
-        <p className="rounded bg-warning-soft px-2 py-1 text-xs text-warning-ink" data-testid="changed-since-run">
+        <p className="rounded-btn border border-warn/40 bg-warn-soft px-2 py-1.5 text-xs text-warn-ink" data-testid="changed-since-run">
           ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
         </p>
       )}
       {controls && state.status !== 'test_data' && (
-        <div className="flex items-start gap-1">{controls}</div>
+        <div className="@container/actions flex items-center gap-1 border-y border-line py-1.5" data-testid="output-actions">
+          {controls}
+        </div>
       )}
       {state.status === 'test_data' ? (
         <p className="text-xs text-ink-3">What this trigger hands the next step in a test. Change it in Test with.</p>
       ) : (
-        <Tabs tabs={OUTPUT_TABS} value={tab} onChange={setTab} />
+        <Tabs tabs={OUTPUT_TABS} labels={OUTPUT_TAB_LABEL} value={tab} onChange={setTab} />
       )}
       {tab === 'output' && delta && <DeltaLine delta={delta} />}
       {tab === 'output' &&
@@ -1348,7 +1443,7 @@ function RailBar({
     const steps = rail[direction];
     if (steps.length === 0) return null;
     return (
-      <span className="flex flex-wrap items-center gap-1">
+      <span className="flex shrink-0 items-center gap-1">
         {steps.map((step) => {
           const ready = direction === 'next' && carriedInput(flowId, step.id) !== undefined;
           return (
@@ -1357,13 +1452,13 @@ function RailBar({
               type="button"
               onClick={() => onMove(step, direction)}
               title={`${direction === 'previous' ? 'Previous' : 'Next'} step (⌥${direction === 'previous' ? '[' : ']'})`}
-              className="rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650] text-ink-2 hover:border-brand hover:text-brand-ink"
+              className="max-w-[16ch] truncate whitespace-nowrap rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650] text-ink-2 hover:border-line-strong hover:text-ink"
               data-testid={`rail-${direction}`}
             >
               {direction === 'previous' ? '◂ ' : ''}
               {step.id}
               {step.port !== 'main' && <span className="text-ink-3"> · {step.port}</span>}
-              {ready && <span className="text-success-ink"> · input ready</span>}
+              {ready && <span className="text-good-ink"> · input ready</span>}
               {direction === 'next' ? ' ▸' : ''}
             </button>
           );
@@ -1374,9 +1469,9 @@ function RailBar({
   return (
     <nav aria-label="Step rail" className="flex min-w-0 items-center gap-2">
       {side('previous')}
-      <span className="truncate text-sm font-[750] text-ink-1">
+      <span className="min-w-0 truncate text-sm font-[750] text-ink" title={current}>
         {current}
-        {latestStatus === 'succeeded' && <span className="text-success-ink"> ✓</span>}
+        {latestStatus === 'succeeded' && <span className="text-good-ink"> ✓</span>}
         {latestStatus === 'failed' && <span className="text-danger-ink"> ✗</span>}
       </span>
       {side('next')}
@@ -1413,10 +1508,10 @@ function DeltaView({ attempt }: { attempt: AttemptNav | null }) {
                   key={`${line.kind}:${line.path}`}
                   className={
                     line.kind === 'added'
-                      ? 'text-success-ink'
+                      ? 'text-good-ink'
                       : line.kind === 'removed'
                         ? 'text-danger-ink'
-                        : 'text-ink-1'
+                        : 'text-ink'
                   }
                 >
                   {describeLine(line)}

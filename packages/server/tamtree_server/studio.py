@@ -48,6 +48,7 @@ from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
     TQ_DEFAULT,
+    FlowValidationError,
     ObjectStoreTenantError,
     PipelineWorkflow,
     RunInput,
@@ -58,6 +59,7 @@ from tamtree_engine import (
     StepTestRun,
     StepTestWorkflow,
     WorkspaceObjectStore,
+    compute_execution_order,
     draft_definition_key,
     pin_output_doc,
     run_options_key,
@@ -117,7 +119,7 @@ from tamtree_server.digests import (
     resume_digest_workflows,
     waiting_digest_keys,
 )
-from tamtree_server.draft_history import record_draft_revision
+from tamtree_server.draft_history import DraftSource, record_draft_revision
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
@@ -157,6 +159,7 @@ from tamtree_server.v1 import (
     ConversationCreate,
     ConversationOut,
     DepsDep,
+    FlowValidationApiError,
     MessageAccepted,
     MessageIn,
     RunDecisionIn,
@@ -410,6 +413,51 @@ class FlowVersionDetailOut(FlowVersionOut):
 
 class FlowVersionPage(BaseModel):
     items: list[FlowVersionOut]
+
+
+class DraftRevisionOut(BaseModel):
+    """One `flow_draft_revisions` checkpoint, as Draft history lists it.
+    `updated_at` moves while an editor checkpoint is still open. `summary` is
+    `draft_history.summarize`'s change list against the revision before."""
+
+    id: str
+    source: Literal["editor", "restore", "rollback", "proposal", "push", "import", "baseline"]
+    author_id: str | None = None
+    author_name: str | None = None
+    summary: dict[str, Any] = {}
+    restored_from: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DraftRevisionDetailOut(DraftRevisionOut):
+    """A revision plus the full draft it holds (the diff view's data source)."""
+
+    definition: FlowDefinition
+
+
+class DraftPublishMarkerOut(BaseModel):
+    """A publish that falls inside the listed revisions' span, so the list can
+    say "Published as v7" between them. Read from `flow_versions`."""
+
+    version: int
+    status: Literal["pending_gate", "published", "blocked", "archived"]
+    published_at: datetime
+
+
+class DraftRevisionPage(BaseModel):
+    items: list[DraftRevisionOut]
+    published: list[DraftPublishMarkerOut] = []
+    next_cursor: str | None = None
+
+
+class DraftRestoreIn(BaseModel):
+    # A restore is a hand edit: a code-managed flow needs the B4 override.
+    override_managed: bool = False
+
+
+class DraftRestoreStepIn(DraftRestoreIn):
+    node_id: str
 
 
 class StudioFlowPage(BaseModel):
@@ -1133,23 +1181,8 @@ async def update_flow(
         )
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-        # B4: a code-managed flow's source of truth is the repo. A hand-edit needs an
-        # explicit override (the studio confirms first); without it, refuse rather
-        # than silently clobber what the next `tamtree push` would overwrite.
-        if (
-            body.definition is not None
-            and current.managed_by == "code"
-            and not body.override_managed
-        ):
-            raise ApiError(
-                409,
-                "managed_by_code",
-                "This flow is managed by code — the repository is its source of truth. "
-                "Edit it in code and `tamtree push`, or override to hand-edit "
-                "(your change will be overwritten by the next push).",
-            )
         if body.definition is not None:
-            await _check_skill_attachments(conn, body.definition, deps.registry)
+            await _guard_draft_write(conn, current, body.definition, body.override_managed, deps)
         if body.name is not None:
             try:
                 await conn.execute(
@@ -1170,33 +1203,71 @@ async def update_flow(
                 {"description": body.description, "id": flow_id},
             )
         if body.definition is not None:
-            flow_type, task_queue = _flow_routing(body.definition)
-            await record_draft_revision(
-                conn,
-                workspace_id=ctx.workspace_id,
-                flow_id=flow_id,
-                definition=body.definition.model_dump(mode="json", by_alias=True),
-                source="editor",
-                author_id=_session_user_id(ctx),
-            )
-            await conn.execute(
-                text(
-                    "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
-                    " flow_type = :flow_type, task_queue = :task_queue,"
-                    " updated_at = now() WHERE id = :id"
-                ),
-                {
-                    "definition": json.dumps(
-                        body.definition.model_dump(mode="json", by_alias=True)
-                    ),
-                    "flow_type": flow_type,
-                    "task_queue": task_queue,
-                    "id": flow_id,
-                },
-            )
-            await sync_code_packages(conn, ctx, body.definition, deps=deps)
+            await _write_draft(conn, ctx, deps, flow_id, body.definition, source="editor")
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
+
+
+async def _guard_draft_write(
+    conn: AsyncConnection,
+    current: Any,
+    definition: FlowDefinition,
+    override_managed: bool,
+    deps: V1Deps,
+) -> None:
+    """The checks a hand edit of the draft passes on its transaction (save and
+    the Draft history restores alike); `validate_definition_for_workspace`
+    runs before the transaction opens."""
+    # B4: a code-managed flow's source of truth is the repo. A hand-edit needs an
+    # explicit override (the studio confirms first); without it, refuse rather
+    # than silently clobber what the next `tamtree push` would overwrite.
+    if current.managed_by == "code" and not override_managed:
+        raise ApiError(
+            409,
+            "managed_by_code",
+            "This flow is managed by code — the repository is its source of truth. "
+            "Edit it in code and `tamtree push`, or override to hand-edit "
+            "(your change will be overwritten by the next push).",
+        )
+    await _check_skill_attachments(conn, definition, deps.registry)
+
+
+async def _write_draft(
+    conn: AsyncConnection,
+    ctx: WorkspaceContext,
+    deps: V1Deps,
+    flow_id: str,
+    definition: FlowDefinition,
+    *,
+    source: DraftSource,
+    restored_from: str | None = None,
+) -> None:
+    """Replace the draft, recording the revision first (draft history)."""
+    dumped = definition.model_dump(mode="json", by_alias=True)
+    flow_type, task_queue = _flow_routing(definition)
+    await record_draft_revision(
+        conn,
+        workspace_id=ctx.workspace_id,
+        flow_id=flow_id,
+        definition=dumped,
+        source=source,
+        author_id=_session_user_id(ctx),
+        restored_from=restored_from,
+    )
+    await conn.execute(
+        text(
+            "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
+            " flow_type = :flow_type, task_queue = :task_queue,"
+            " updated_at = now() WHERE id = :id"
+        ),
+        {
+            "definition": json.dumps(dumped),
+            "flow_type": flow_type,
+            "task_queue": task_queue,
+            "id": flow_id,
+        },
+    )
+    await sync_code_packages(conn, ctx, definition, deps=deps)
 
 
 @studio_flows_router.delete("/flows/{flow_id}", status_code=204)
@@ -1943,6 +2014,209 @@ async def rollback_flow_version(
         )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     await dispatch_promotion(deps.temporal_system, staged)
+    return _flow_out(row)
+
+
+# -- draft history ---------------------------------------------------------------
+
+_DRAFT_COLUMNS = (
+    "d.id, d.source, d.author_id, d.summary, d.restored_from, d.created_at, d.updated_at,"
+    " u.display_name AS author_name"
+)
+_DRAFT_FROM = (
+    " FROM flow_draft_revisions d LEFT JOIN users u ON u.id = d.author_id"
+    " WHERE d.flow_id = :fid AND d.workspace_id = :ws"
+)
+
+
+def _draft_out(row: Any) -> DraftRevisionOut:
+    return DraftRevisionOut(
+        id=str(row.id),
+        source=row.source,
+        author_id=str(row.author_id) if row.author_id is not None else None,
+        author_name=row.author_name,
+        summary=row.summary or {},
+        restored_from=str(row.restored_from) if row.restored_from is not None else None,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _fetch_draft_revision(
+    conn: AsyncConnection, ctx: WorkspaceContext, flow_id: str, revision_id: str
+) -> tuple[DraftRevisionOut, FlowDefinition]:
+    _page_query(1, revision_id)  # a malformed id is a 422, not a 500
+    row = (
+        await conn.execute(
+            text(f"SELECT d.definition, {_DRAFT_COLUMNS}{_DRAFT_FROM} AND d.id = :rev"),
+            {"fid": flow_id, "ws": ctx.workspace_id, "rev": revision_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} has no draft revision {revision_id}")
+    try:
+        definition = FlowDefinition.model_validate(row.definition)
+    except ValidationError as error:
+        raise ApiError(
+            409, "revision_unreadable", "this revision no longer reads as a flow definition"
+        ) from error
+    return _draft_out(row), definition
+
+
+@studio_flows_router.get("/flows/{flow_id}/drafts")
+async def list_draft_revisions(
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
+) -> DraftRevisionPage:
+    """The draft's checkpoints, newest first (uuid7 ids are time-ordered), with
+    the publishes that fall inside the page's span for the list's markers."""
+    limit, cursor = _page_query(limit, cursor)
+    params: dict[str, Any] = {"fid": flow_id, "ws": ctx.workspace_id, "limit": limit}
+    after = ""
+    if cursor is not None:
+        after = " AND d.id < :cursor"
+        params["cursor"] = cursor
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        rows = (
+            await conn.execute(
+                text(
+                    f"SELECT {_DRAFT_COLUMNS}{_DRAFT_FROM}{after} ORDER BY d.id DESC LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+        next_cursor = str(rows[-1].id) if len(rows) == limit else None
+        # The span: from this page's oldest checkpoint (or the beginning, on the
+        # last page) up to the previous page's oldest (or now, on the first).
+        span = ["v.flow_id = :fid"]
+        if next_cursor is not None:
+            span.append("v.published_at >= :lower")
+            params["lower"] = rows[-1].created_at
+        if cursor is not None:
+            span.append(
+                "v.published_at < (SELECT created_at FROM flow_draft_revisions WHERE id = :cursor)"
+            )
+        markers = (
+            await conn.execute(
+                text(
+                    "SELECT v.version, v.status, v.published_at FROM flow_versions v"
+                    f" WHERE {' AND '.join(span)} ORDER BY v.published_at DESC"
+                ),
+                params,
+            )
+        ).all()
+    return DraftRevisionPage(
+        items=[_draft_out(row) for row in rows],
+        published=[
+            DraftPublishMarkerOut(version=m.version, status=m.status, published_at=m.published_at)
+            for m in markers
+        ],
+        next_cursor=next_cursor,
+    )
+
+
+@studio_flows_router.get("/flows/{flow_id}/drafts/{revision_id}")
+async def get_draft_revision(
+    flow_id: str, revision_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> DraftRevisionDetailOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        revision, definition = await _fetch_draft_revision(conn, ctx, flow_id, revision_id)
+    return DraftRevisionDetailOut(**revision.model_dump(), definition=definition)
+
+
+@studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore")
+async def restore_draft_revision(
+    flow_id: str, revision_id: str, body: DraftRestoreIn, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    """Put a revision's whole draft back. A restore is an edit like any other:
+    it writes through the save path and records its own `restore` revision, so
+    the draft it replaces stays in history and the restore can be undone."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        _, definition = await _fetch_draft_revision(conn, ctx, flow_id, revision_id)
+    return await _restore_draft(flow_id, revision_id, definition, body, ctx, deps)
+
+
+@studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore-step")
+async def restore_draft_step(
+    flow_id: str, revision_id: str, body: DraftRestoreStepIn, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    """Put one step back as it was in a revision: its params, settings,
+    credentials and note (the canvas position stays where it is now). A step
+    deleted since comes back with the revision's connections whose other end
+    still exists."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        _, past = await _fetch_draft_revision(conn, ctx, flow_id, revision_id)
+    node = next((n for n in past.nodes if n.id == body.node_id), None)
+    if node is None:
+        raise ApiError(404, "not_found", f"revision {revision_id} has no step {body.node_id!r}")
+    if not current.draft_definition:
+        raise ApiError(409, "conflict", "the flow has no draft to restore a step into")
+    draft = FlowDefinition.model_validate(current.draft_definition)
+    present = next((n for n in draft.nodes if n.id == node.id), None)
+    if present is not None:
+        draft.nodes = [
+            node.model_copy(update={"position": present.position}) if n.id == node.id else n
+            for n in draft.nodes
+        ]
+    else:
+        from tamtree_server.declarative_extensions import resolve_node_manifests
+
+        ids = {n.id for n in draft.nodes} | {node.id}
+        draft.nodes = [*draft.nodes, node]
+        draft.connections = [
+            *draft.connections,
+            *(
+                c
+                for c in past.connections
+                if node.id in (c.from_node, c.to_node)
+                and c.from_node in ids
+                and c.to_node in ids
+                and c not in draft.connections
+            ),
+        ]
+        manifests = await resolve_node_manifests(
+            deps.registry, workspace_id=ctx.workspace_id, engine=deps.db
+        )
+        try:
+            draft.nodes_in_order = compute_execution_order(draft, manifests)
+        except FlowValidationError as error:
+            raise FlowValidationApiError(error.issues) from error
+    return await _restore_draft(flow_id, revision_id, draft, body, ctx, deps)
+
+
+async def _restore_draft(
+    flow_id: str,
+    revision_id: str,
+    definition: FlowDefinition,
+    body: DraftRestoreIn,
+    ctx: WorkspaceContext,
+    deps: V1Deps,
+) -> StudioFlowOut:
+    await validate_definition_for_workspace(
+        definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
+    )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await _guard_draft_write(conn, current, definition, body.override_managed, deps)
+        await _write_draft(
+            conn, ctx, deps, flow_id, definition, source="restore", restored_from=revision_id
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.draft_restore",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={"revision_id": revision_id},
+        )
+        row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
 
 

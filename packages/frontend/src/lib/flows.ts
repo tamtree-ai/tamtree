@@ -517,6 +517,90 @@ export const getRunDefinition = (runId: string) =>
 export const rollbackFlowVersion = (id: string, version: number) =>
   api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
 
+/** Draft history: what wrote a revision. `baseline` is the draft a flow had
+ *  before its first recorded write. */
+export type DraftSource =
+  | 'editor'
+  | 'restore'
+  | 'rollback'
+  | 'proposal'
+  | 'push'
+  | 'import'
+  | 'baseline';
+
+/** `draft_history.summarize` against the revision before. Steps are node ids.
+ *  Only the keys with something to say are present. */
+export interface DraftSummary {
+  initial?: boolean;
+  nodes?: number;
+  nodes_added?: string[];
+  nodes_removed?: string[];
+  nodes_changed?: string[];
+  connections_added?: number;
+  connections_removed?: number;
+  params_removed?: Record<string, number>;
+}
+
+/** One draft checkpoint (server `DraftRevisionOut`). `updated_at` moves while
+ *  an editor checkpoint is still open. */
+export interface DraftRevision {
+  id: string;
+  source: DraftSource;
+  author_id: string | null;
+  author_name: string | null;
+  summary: DraftSummary;
+  restored_from: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DraftRevisionDetail extends DraftRevision {
+  definition: FlowDefinition;
+}
+
+/** A publish inside the listed revisions' span ("Published as v7"). */
+export interface DraftPublishMarker {
+  version: number;
+  status: FlowVersion['status'];
+  published_at: string;
+}
+
+export interface DraftRevisionPage {
+  items: DraftRevision[];
+  published: DraftPublishMarker[];
+  next_cursor: string | null;
+}
+
+/** Draft history: the draft's checkpoints, newest first, paged by cursor. */
+export const listDraftRevisions = (id: string, cursor?: string) =>
+  api<DraftRevisionPage>(
+    `/api/flows/${id}/drafts${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+  );
+
+export const getDraftRevision = (id: string, revisionId: string) =>
+  api<DraftRevisionDetail>(`/api/flows/${id}/drafts/${revisionId}`);
+
+/** Put a revision's whole draft back. Recorded as its own `restore` revision,
+ *  so the draft it replaces stays in history. */
+export const restoreDraftRevision = (id: string, revisionId: string, overrideManaged = false) =>
+  api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore`, {
+    method: 'POST',
+    body: { override_managed: overrideManaged },
+  });
+
+/** Put one step back as it was in a revision (params, settings, credentials,
+ *  note). A step deleted since is re-added with the connections that still fit. */
+export const restoreDraftStep = (
+  id: string,
+  revisionId: string,
+  nodeId: string,
+  overrideManaged = false,
+) =>
+  api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore-step`, {
+    method: 'POST',
+    body: { node_id: nodeId, override_managed: overrideManaged },
+  });
+
 /** P12.2 TR10e: this flow's registered triggers and their health. Empty until
  *  the flow is activated — drawing a trigger node does not register one. */
 export const listTriggerHealth = (id: string) =>

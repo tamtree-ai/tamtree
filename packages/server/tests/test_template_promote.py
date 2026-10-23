@@ -308,8 +308,20 @@ async def test_second_promote_import_updates_the_same_flow_with_a_new_draft(
                 {"id": second.json()["install_id"]},
             )
         ).scalar_one()
+        # Draft history: the replaced draft is kept (baseline), then the import.
+        revisions = (
+            await conn.execute(
+                text(
+                    "SELECT source, definition FROM flow_draft_revisions"
+                    " WHERE flow_id = :id ORDER BY id"
+                ),
+                {"id": flow_id},
+            )
+        ).all()
     assert disposition == "updated"
     assert recorded == source
+    assert [r.source for r in revisions] == ["baseline", "import"]
+    assert revisions[1].definition["nodes"][0].get("note") == "v2"
 
 
 async def test_promote_falls_back_to_the_flow_name(api: httpx.AsyncClient) -> None:

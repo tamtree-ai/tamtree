@@ -91,6 +91,7 @@ import { TriggerDataStrip } from './steppanel/DataStrip';
 import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
+import { ReadOnlyProvider, useReadOnlyGuard } from './steppanel/read-only';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
@@ -1665,11 +1666,10 @@ export interface ParamPanelProps {
    *  same picker in different frames (design spec §A3), so one callback
    *  covers either. */
   onInsertDockOpenChange?: (open: boolean) => void;
-  /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
-   *  edits are held until it lands. `inert` (React 19) takes the whole body out
-   *  of pointer *and* keyboard reach in one call — putting `disabled` on each
-   *  control would miss the CodeMirror expression surfaces, which are not form
-   *  fields, and the pill inputs, which are contentEditable. */
+  /** §20.3 soft freeze (a composer turn is editing this flow) or a past run
+   *  viewed as it ran: the settings are shown and can be read — groups open,
+   *  views switch, text selects — but nothing can be changed. Not `inert`: that
+   *  hid the settings it was meant to protect. See `steppanel/read-only`. */
   readOnly?: boolean;
   /** Why `readOnly`, in a line above the fields. The Composer's by default. */
   readOnlyNote?: string;
@@ -2080,6 +2080,7 @@ export function ParamPanel({
   const revealCodeLine = useCallback((line: number) => codeRevealLineRef.current?.(line), []);
   // Stage E: the panel body, for "Open the failing …" to find its field in.
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  useReadOnlyGuard(bodyRef, !!readOnly);
 
   if (!instance || !manifest) {
     return (
@@ -2545,6 +2546,7 @@ export function ParamPanel({
       {/* C1: the Input card writes into the last expression field that held
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
+      <ReadOnlyProvider readOnly={!!readOnly}>
       <InsertTargetProvider resetKey={instance.id}>
       {/* One dock at a time. A Set card has an Insert data per row, so
           without this a second open picker stacks a second identical column on
@@ -2552,14 +2554,13 @@ export function ParamPanel({
       <InsertDockSlotProvider resetKey={instance.id}>
         <div
           ref={bodyRef}
-          inert={readOnly || undefined}
+          data-read-only={readOnly || undefined}
           className={cn(
             // No measure cap: the panel is a column narrower than any reading
             // width worth enforcing, so the fields simply take it. The caps this
             // carried were for the expanded panel, which could be most of a
             // monitor wide.
             '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
-            readOnly && 'opacity-60',
           )}
         >
           {/* C8 — the run banner comes first, because a run is what interrupts
@@ -2878,6 +2879,7 @@ export function ParamPanel({
         </div>
       </InsertDockSlotProvider>
       </InsertTargetProvider>
+      </ReadOnlyProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a
           header action scrolls away on a body that is now one long scroll, and

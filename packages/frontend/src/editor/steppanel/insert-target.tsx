@@ -40,6 +40,7 @@ import {
 } from 'react';
 
 import type { RefSource } from '../pill-types';
+import { useReadOnly } from './read-only';
 
 /** Writes a canonical `{{ … }}` reference into one specific field. Takes a
  *  `RefSource` rather than a node id: what an author clicks to insert is not
@@ -155,7 +156,8 @@ export function useInsertTargetClaim(
   const stableInsertText = useRef((raw: string) => liveText.current?.(raw)).current;
   const stableInsertKey = useRef((key: string) => liveKey.current?.(key) ?? false).current;
 
-  const claim = context?.claim;
+  // A read-only panel's fields are not somewhere the Input pane may write.
+  const claim = useReadOnly() ? undefined : context?.claim;
   const release = context?.release;
 
   const onFocus = useCallback(() => {

@@ -42,6 +42,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { cn } from '../lib/utils';
 import { errorLineExtension, setErrorLine } from './error-line';
 import { FIELD_DRAG_MIME } from './insertpicker/catalog';
+import { useReadOnly } from './steppanel/read-only';
 import {
   chipsExtension,
   type ChipContext,
@@ -289,7 +290,7 @@ export function CodeEditor({
   language,
   value,
   onChange,
-  readOnly = false,
+  readOnly: readOnlyProp = false,
   placeholder,
   onRun,
   wrap = false,
@@ -304,6 +305,9 @@ export function CodeEditor({
   handleRef,
   errorMarker,
 }: CodeEditorProps) {
+  // A read-only step panel reaches here by context, portals included.
+  const panelReadOnly = useReadOnly();
+  const readOnly = readOnlyProp || panelReadOnly;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const languageCompartment = useRef(new Compartment());

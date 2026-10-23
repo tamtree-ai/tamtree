@@ -1168,7 +1168,6 @@ export function FlowEditorPage() {
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
-          readOnlyVersion={viewing ? viewedVersionLabel : undefined}
           onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
           /* W2: the draft with this run's data names the run once — in Test
              with, as its data — and the way back to the run lives here. */
@@ -1206,7 +1205,12 @@ export function FlowEditorPage() {
     <>
       {/* T4.6: autosave's own receipt — "Saving…" / "Saved · Ns ago" — see
           SaveStatus. */}
-      <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
+      {/* Viewing a run, the bar keeps only what acts on the run: Save as test
+          case. Saved, Publish and Run all act on the draft, which is not what
+          is on screen; the canvas mode strip's Exit is the way back to it. */}
+      {!viewing && (
+        <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
+      )}
         {/* T4.2: Save sits *in* the publish cluster rather than beside the run
             control. Both are "commit what I typed"; the run control is "show me
             what it does". Kept as an explicit flush even with autosave on — the
@@ -1237,6 +1241,7 @@ export function FlowEditorPage() {
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         )}
+        {!viewing && (
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -1254,11 +1259,13 @@ export function FlowEditorPage() {
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
         />
+        )}
         {/* T4.2: the run control is a split button, and the test payload is its
             menu. "Test input" was a top-level slot for something that only ever
             modifies the run beside it — a setting on an action, which is what a
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
+        {!viewing && (
         <div className="flex shrink-0 items-center">
           <Button
             size="sm"
@@ -1320,7 +1327,10 @@ export function FlowEditorPage() {
               answerable without opening anything — which is what the 6px dot
               was reaching for and could not say. Pressing it goes to the one
               place the payload lives. */}
-          {affordance.kind === 'test_run' && hasTestData && fixture && (
+          {/* Only when the data is the trigger's own: with a case or a run
+              chosen, Test with and the canvas mode strip already name it,
+              and a third label for it is what overflowed the bar. */}
+          {affordance.kind === 'test_run' && hasTestData && fixture && testWith.kind === 'none' && (
             <button
               type="button"
               onClick={() => setIssueFocusNodeId(fixture.nodeId)}
@@ -1332,6 +1342,7 @@ export function FlowEditorPage() {
             </button>
           )}
         </div>
+        )}
         {/* T4.2: History, Settings and the app header's theme/Help all land
             here. Every one of them opens a dialog or a new tab, none is reached
             more than a few times a session, and between them they were four

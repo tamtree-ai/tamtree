@@ -6704,8 +6704,16 @@ function FlowCanvasInner({
               floating pills (and banners) would only spill over the Composer.
               The drawer's header carries Test with and the run controls. */}
           {!panelOpen && canvasOverlay}
-          {!showCrewChat && !panelOpen && (
-            <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+          {/* Below the floating toolbar in focus mode, which takes the top row
+              and is wide enough to reach the middle. Not on a viewed run:
+              "steps tested" is about the draft, not the run on screen. */}
+          {!showCrewChat && !panelOpen && !readOnly && (
+            <div
+              className={cn(
+                'absolute left-1/2 z-10 -translate-x-1/2',
+                focusMode ? 'top-[60px]' : 'top-3',
+              )}
+            >
               <BuildProgressPill progress={progress} onOpenStep={openNodePanel} />
             </div>
           )}

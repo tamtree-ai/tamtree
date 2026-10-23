@@ -556,7 +556,8 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
   it('honours a run handed in by a link, and never replaces it with another', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-from-a-link');
-    await screen.findByRole('button', { name: /^Run$/ });
+    // A run from a link is viewed as it ran — the canvas says so.
+    expect(await screen.findByTestId('canvas-mode-strip')).toHaveAttribute('data-mode', 'run-view');
     // The flow's latest run is fetched (the tiles' W1 telemetry still reads
     // it) but it does not get to decide what the editor is showing.
     await waitFor(() =>
@@ -736,7 +737,7 @@ describe('FlowEditorPage stopping a pinned run', () => {
   it('offers no Stop for a run that has already finished', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: 'More actions' });
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
@@ -801,7 +802,7 @@ describe('FlowEditorPage run failure banner', () => {
     // cancel's reason is not a classified fault. Neither earns a banner.
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: 'More actions' });
     expect(screen.queryByTestId('run-failure-banner')).toBeNull();
   });
 });

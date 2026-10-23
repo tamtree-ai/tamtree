@@ -27,22 +27,24 @@ describe('CanvasModeStrip', () => {
         <CanvasModeFrame mode={{ kind: 'run-view', runLabel: 'Run #99c43e', version: 'draft' }} />
       </>,
     );
-    expect(screen.getByTestId('canvas-mode-strip')).toHaveTextContent('Viewing Run #99c43e · draft as it ran');
-    expect(screen.getByText(/Read-only/)).toBeInTheDocument();
+    expect(screen.getByTestId('canvas-mode-strip')).toHaveTextContent('Viewing Run #99c43e');
+    expect(screen.getByText('draft as it ran')).toBeInTheDocument();
+    expect(screen.getByText('Read-only')).toBeInTheDocument();
     expect(screen.getByTestId('canvas-mode-frame')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'As it ran' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Draft with this data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit with this data' }));
     expect(onEditWithData).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exit to the draft' }));
     expect(onDraft).toHaveBeenCalledOnce();
   });
 
   it('names the test case the draft is tested with', () => {
     const onDraft = vi.fn();
     render(<CanvasModeStrip mode={{ kind: 'case', caseName: 'Ada, as it ran' }} onDraft={onDraft} />);
-    expect(screen.getByText('Draft, tested with “Ada, as it ran”')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Test case' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Draft' }));
+    expect(screen.getByText('Testing with “Ada, as it ran”')).toBeInTheDocument();
+    // One face, so no switch — only the way out.
+    expect(screen.queryByRole('group', { name: 'Canvas mode' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit to the draft' }));
     expect(onDraft).toHaveBeenCalledOnce();
   });
 });

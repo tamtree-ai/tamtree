@@ -11,7 +11,7 @@
  * The plain draft has neither: the normal state should not look special, so
  * any frame at all reads as "this is not the editor as usual".
  */
-import { Eye, FlaskConical, History } from 'lucide-react';
+import { Eye, FlaskConical, History, X } from 'lucide-react';
 
 import { cn } from '../lib/utils';
 
@@ -33,11 +33,32 @@ export interface CanvasModeActions {
   onDraft?: () => void;
 }
 
+/* Viewing a run is the mode that most needs noticing — nothing on it takes an
+   edit — so it is the loud one: solid ink, the editor's own colour inverted.
+   The draft on test data is still the draft, so it stays in the brand soft
+   tint the Run button's family wears. A grey band read as the page's own
+   chrome and was missed. */
 const TONE = {
-  // Read-only is the neutral of the two: nothing here can change.
-  view: { strip: 'border-neutral-ink/50 bg-band text-ink', frame: 'border-neutral-ink' },
-  // The draft on test data is still the draft — the brand colour Run wears.
-  data: { strip: 'border-brand/40 bg-brand-soft text-brand-ink', frame: 'border-brand/60' },
+  view: {
+    strip: 'bg-ink text-ink-inv',
+    muted: 'text-ink-inv/70',
+    badge: 'bg-ink-inv/15 text-ink-inv',
+    group: 'border-ink-inv/25 bg-ink-inv/10',
+    active: 'bg-ink-inv text-ink',
+    idle: 'text-ink-inv/75 hover:text-ink-inv',
+    exit: 'text-ink-inv/85 hover:bg-ink-inv/15 hover:text-ink-inv',
+    frame: 'border-ink',
+  },
+  data: {
+    strip: 'border-b border-brand/40 bg-brand-soft text-brand-ink',
+    muted: 'text-ink-2',
+    badge: 'bg-surface text-brand-ink',
+    group: 'border-line-2 bg-surface-2',
+    active: 'bg-surface text-ink shadow-sm',
+    idle: 'text-ink-3 hover:text-ink',
+    exit: 'text-ink-2 hover:bg-brand-soft-2 hover:text-ink',
+    frame: 'border-brand/60',
+  },
 } as const;
 
 const toneOf = (mode: CanvasMode) => (mode.kind === 'run-view' ? TONE.view : TONE.data);
@@ -45,70 +66,97 @@ const toneOf = (mode: CanvasMode) => (mode.kind === 'run-view' ? TONE.view : TON
 export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & CanvasModeActions) {
   if (mode.kind === 'draft') return null;
   const tone = toneOf(mode);
-  const { Icon, title, detail } =
+  const { Icon, title, badges, detail } =
     mode.kind === 'run-view'
       ? {
           Icon: History,
-          title: `Viewing ${mode.runLabel}${mode.version ? ` · ${mode.version}` : ''} as it ran`,
-          detail: 'Read-only — nothing here can be changed.',
+          title: `Viewing ${mode.runLabel}`,
+          badges: [mode.version ? `${mode.version} as it ran` : 'as it ran', 'Read-only'],
+          detail: null,
         }
       : mode.kind === 'run-data'
         ? {
             Icon: Eye,
-            title: `Draft, tested with ${mode.runLabel}’s data`,
-            detail: 'Edits change the workflow. Steps changed since the run show no result.',
+            title: `Testing with ${mode.runLabel}’s data`,
+            badges: [],
+            detail: 'Edits change the workflow.',
           }
         : {
             Icon: FlaskConical,
-            title: `Draft, tested with “${mode.caseName}”`,
-            detail: 'Edits change the workflow unless a step keeps its own settings in the test case.',
+            title: `Testing with “${mode.caseName}”`,
+            badges: [],
+            detail: 'Edits change the workflow.',
           };
 
-  /* The modes this one can switch to, in a fixed order so each sits where it
-     did on the last screen: the run, the draft on its data, the plain draft. */
-  const options: { label: string; active: boolean; onSelect?: () => void }[] =
+  /* A run has two faces, so it gets a switch; a test case has one, so it gets
+     only the way out. Exit is not called "Draft": the Publish control beside
+     it already says Draft, about something else. */
+  const views =
     mode.kind === 'case'
-      ? [
-          { label: 'Test case', active: true },
-          { label: 'Draft', active: false, onSelect: actions.onDraft },
-        ]
+      ? []
       : [
           { label: 'As it ran', active: mode.kind === 'run-view', onSelect: actions.onViewAsRan },
-          { label: 'Draft with this data', active: mode.kind === 'run-data', onSelect: actions.onEditWithData },
-          { label: 'Draft', active: false, onSelect: actions.onDraft },
+          { label: 'Edit with this data', active: mode.kind === 'run-data', onSelect: actions.onEditWithData },
         ];
 
   return (
     <div
-      className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-sm', tone.strip)}
+      className={cn('flex items-center gap-3 px-3 py-1.5 text-sm', tone.strip)}
       role="status"
       data-testid="canvas-mode-strip"
       data-mode={mode.kind}
     >
-      <Icon size={14} aria-hidden className="shrink-0" />
-      <span className="min-w-0 truncate font-semibold">{title}</span>
-      <span className="min-w-0 truncate text-xs text-ink-2">{detail}</span>
-      <div
-        className="ml-auto flex shrink-0 gap-0.5 rounded-btn border border-line-2 bg-surface-2 p-0.5"
-        role="group"
-        aria-label="Canvas mode"
-      >
-        {options.map((option) => (
-          <button
-            key={option.label}
-            type="button"
-            aria-pressed={option.active}
-            disabled={!option.active && !option.onSelect}
-            onClick={option.active ? undefined : option.onSelect}
-            className={cn(
-              'touch-target h-6 rounded-sm px-2 text-xs font-[650] transition-colors disabled:opacity-50',
-              option.active ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
-            )}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Icon size={15} aria-hidden className="shrink-0" />
+        <span className="min-w-0 truncate font-semibold">{title}</span>
+        {badges.map((badge) => (
+          <span
+            key={badge}
+            className={cn('hidden shrink-0 rounded-full px-2 py-px text-xs font-semibold sm:inline', tone.badge)}
           >
-            {option.label}
-          </button>
+            {badge}
+          </span>
         ))}
+        {detail && <span className={cn('hidden min-w-0 truncate text-xs xl:inline', tone.muted)}>{detail}</span>}
       </div>
+      {views.length > 0 && (
+        <div
+          className={cn('flex shrink-0 gap-0.5 rounded-btn border p-0.5', tone.group)}
+          role="group"
+          aria-label="Canvas mode"
+        >
+          {views.map((view) => (
+            <button
+              key={view.label}
+              type="button"
+              aria-pressed={view.active}
+              disabled={!view.active && !view.onSelect}
+              onClick={view.active ? undefined : view.onSelect}
+              className={cn(
+                'touch-target h-6 whitespace-nowrap rounded-sm px-2 text-xs font-[650] transition-colors disabled:opacity-50',
+                view.active ? tone.active : tone.idle,
+              )}
+            >
+              {view.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {actions.onDraft && (
+        <button
+          type="button"
+          onClick={actions.onDraft}
+          aria-label="Exit to the draft"
+          title="Back to the draft, with no run or test case"
+          className={cn(
+            'touch-target inline-flex h-6 shrink-0 items-center gap-1 rounded-btn px-2 text-xs font-[650] transition-colors',
+            tone.exit,
+          )}
+        >
+          <X size={13} aria-hidden />
+          Exit
+        </button>
+      )}
     </div>
   );
 }

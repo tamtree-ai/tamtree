@@ -35,12 +35,16 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
 
   await page.goto(`/flows/${FLOW}/edit?run=${RUN}`);
   await expect(strip(page)).toHaveAttribute('data-mode', 'run-view');
-  await expect(strip(page)).toContainText(/Viewing Run #\w+.* as it ran/);
+  await expect(strip(page)).toContainText(/Viewing Run #\w+/);
   await expect(strip(page)).toContainText('Read-only');
   await expect(frame(page)).toBeVisible();
+  // The bar keeps only what acts on the run; the draft's controls wait for Exit.
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
+  await expect(page.getByTestId('build-progress')).toHaveCount(0);
   await shot(page, '2-run-view');
 
-  await strip(page).getByRole('button', { name: 'Draft with this data' }).click();
+  await strip(page).getByRole('button', { name: 'Edit with this data' }).click();
   await expect(page).toHaveURL(/mode=edit/);
   await expect(strip(page)).toHaveAttribute('data-mode', 'run-data');
   await shot(page, '3-run-data');
@@ -49,7 +53,7 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
   await expect(page).not.toHaveURL(/mode=edit/);
   await expect(strip(page)).toHaveAttribute('data-mode', 'run-view');
 
-  await strip(page).getByRole('button', { name: 'Draft', exact: true }).click();
+  await strip(page).getByRole('button', { name: 'Exit to the draft' }).click();
   await expect(strip(page)).toHaveCount(0);
   await expect(page).not.toHaveURL(/run=/);
 
@@ -57,10 +61,10 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
   await page.getByRole('menuitem').filter({ hasNotText: /New test case|Generate|Manage/ }).first().click();
   await expect(page).toHaveURL(/case=/);
   await expect(strip(page)).toHaveAttribute('data-mode', 'case');
-  await expect(strip(page)).toContainText('Draft, tested with “');
+  await expect(strip(page)).toContainText('Testing with “');
   await shot(page, '5-case');
 
-  await strip(page).getByRole('button', { name: 'Draft', exact: true }).click();
+  await strip(page).getByRole('button', { name: 'Exit to the draft' }).click();
   await expect(strip(page)).toHaveCount(0);
   await expect(page).not.toHaveURL(/case=/);
   await shot(page, '6-draft-again');

@@ -244,7 +244,6 @@ import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
 import { changedSince, staleDownstream } from './staleness';
 import { type BuildProgress, buildProgress } from './build-progress';
-import { BuildProgressPill } from './BuildProgressPill';
 import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { effectiveSelection, useDefaultCase } from './use-default-case';
 import { useTestWith } from './use-test-with';
@@ -2697,7 +2696,9 @@ function FlowCanvasInner({
 
   /* Pin state → node badges. */
   /* Step Workbench 8.4 (G11): build progress — tested, stale, untested,
-     failed — from this session's attempts and the run on screen. */
+     failed — from this session's attempts and the run on screen. Its pill
+     ("N of M steps tested") is gone — it told nobody anything they acted on;
+     the publish preflight still reads `onlyDryRun` from here. */
   const attemptsRevision = useAttemptsRevision();
   const progress = useMemo(() => {
     void attemptsRevision;
@@ -6704,19 +6705,6 @@ function FlowCanvasInner({
               floating pills (and banners) would only spill over the Composer.
               The drawer's header carries Test with and the run controls. */}
           {!panelOpen && canvasOverlay}
-          {/* Below the floating toolbar in focus mode, which takes the top row
-              and is wide enough to reach the middle. Not on a viewed run:
-              "steps tested" is about the draft, not the run on screen. */}
-          {!showCrewChat && !panelOpen && !readOnly && (
-            <div
-              className={cn(
-                'absolute left-1/2 z-10 -translate-x-1/2',
-                focusMode ? 'top-[60px]' : 'top-3',
-              )}
-            >
-              <BuildProgressPill progress={progress} onOpenStep={openNodePanel} />
-            </div>
-          )}
         </div>
         {/* T4.7: focus mode floats the identity pill at top-left, which is
             where this cluster lives. It moves to the bottom-left rather than

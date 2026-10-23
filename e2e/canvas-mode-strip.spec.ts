@@ -41,7 +41,6 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
   // The bar keeps only what acts on the run; the draft's controls wait for Exit.
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
-  await expect(page.getByTestId('build-progress')).toHaveCount(0);
   await shot(page, '2-run-view');
 
   await strip(page).getByRole('button', { name: 'Edit with this data' }).click();

@@ -13,6 +13,7 @@ from tamtree_engine import (
     ValidationIssue,
     check_step_timeouts,
     compute_execution_order,
+    node_refs,
     partial_run_nodes,
     scoped_plan,
     upstream_to_run,
@@ -339,6 +340,59 @@ def test_scoped_plan_whole_flow_runs_a_pinned_trigger_and_ignores_records() -> N
     )
     plan = scoped_plan(pinned, MANIFESTS, scope="flow", start_node_id=None, recorded={"route"})
     assert plan.executes == {"trigger", "route", "yes", "no", "join"}
+
+
+def _with_params(definition: FlowDefinition, **params: dict[str, Any]) -> FlowDefinition:
+    data = definition.model_dump(mode="json", by_alias=True)
+    for node in data["nodes"]:
+        node["params"] = {**(node.get("params") or {}), **params.get(node["id"], {})}
+    return FlowDefinition.model_validate(data)
+
+
+def test_node_refs_finds_every_named_step_in_nested_params() -> None:
+    params = {
+        "value": "{{ $node(\"settings\").json['bucket'] }}",
+        "rows": [{"v": "{{ $node('if_1', 'true').json }}"}, {"v": "{{ $json.x }}"}],
+        "n": 3,
+    }
+    assert node_refs(params) == {"settings", "if_1"}
+
+
+def test_upstream_to_run_follows_a_node_reference_past_a_mock() -> None:
+    # The hosted bug: `set` is mocked, so the wired walk from `notify` stops
+    # there; `notify` still reads `$node("trigger")`, which must run.
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    refs = _with_params(definition, notify={"text": '{{ $node("trigger").json.x }}'})
+    plan = scoped_plan(refs, MANIFESTS, scope="step", start_node_id="notify", mocked={"set"})
+    assert plan.executes == {"trigger", "notify"}
+    assert plan.sources["set"] == "mocked"
+    # Without the reference the mock is the whole story, as before.
+    plan = scoped_plan(definition, MANIFESTS, scope="step", start_node_id="notify", mocked={"set"})
+    assert plan.executes == {"notify"}
+
+
+def test_upstream_to_run_follows_references_transitively_and_stops_at_covered() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_branch.json")
+    # Both of `join`'s wired sources are mocked, but it reads `$node("route")`:
+    # `route` runs, and so does the trigger it is wired from.
+    refs = _with_params(definition, join={"x": "{{ $node('route').json }}"})
+    mocked = {"yes", "no"}
+    plan = scoped_plan(refs, MANIFESTS, scope="step", start_node_id="join", mocked=mocked)
+    assert plan.executes == {"trigger", "route", "join"}
+    # A pin on the referenced step is its data: the walk stops there.
+    pinned = refs.model_copy(
+        update={"pinned_data": {"route": [Item.model_validate({"json": {"x": 1}})]}}
+    )
+    plan = scoped_plan(pinned, MANIFESTS, scope="step", start_node_id="join", mocked=mocked)
+    assert plan.executes == {"join"}
+    assert plan.sources["route"] == "pinned"
+
+
+def test_upstream_to_run_ignores_references_downstream_or_unknown() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    # `set` names its own downstream (`notify`) and a step the flow lacks.
+    refs = _with_params(definition, set={"v": "{{ $node('notify').json }} {{ $node('ghost') }}"})
+    assert upstream_to_run(refs, MANIFESTS, "set", scope="step") == {"trigger"}
 
 
 def test_pinned_data_must_reference_flow_nodes() -> None:

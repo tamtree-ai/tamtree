@@ -15,7 +15,9 @@
  * - only **data edges** count — the source's output port is `main` or `error`,
  *   or unknown (so its error still surfaces); an Agent's model or tool
  *   attachment is not something the run waits on;
- * - an **empty pin** is no pin.
+ * - an **empty pin** is no pin;
+ * - a `$node("…")` reference in a step's params counts as an edge from the
+ *   named step (`node_refs`), unless that step is the start or after it.
  *
  * The engine stays the authority. This only decides what the footer says.
  */
@@ -35,6 +37,20 @@ function outputPort(handle: string | null | undefined): string {
   return handle.startsWith('out-') ? handle.slice('out-'.length) : handle;
 }
 
+const NODE_REF = /\$node\(\s*(["'])(.+?)\1/g;
+
+/** The step names `value` reads with `$node("…")`, through nested params. */
+export function nodeRefs(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (typeof value === 'string') {
+    for (const match of value.matchAll(NODE_REF)) into.add(match[2]);
+  } else if (Array.isArray(value)) {
+    for (const item of value) nodeRefs(item, into);
+  } else if (value !== null && typeof value === 'object') {
+    for (const item of Object.values(value)) nodeRefs(item, into);
+  }
+  return into;
+}
+
 /** Ids of the upstream steps a run from `startId` runs first — no pin, walked
  *  back from the steps feeding the run, stopping at pins — sorted. */
 export function stepsRunFirst(
@@ -43,6 +59,7 @@ export function stepsRunFirst(
   manifests: ReadonlyMap<string, NodeManifest>,
   edges: readonly PreflightEdge[],
   pinned: PinnedData,
+  params: ReadonlyMap<string, unknown> = new Map(),
 ): string[] {
   const dataEdges = edges.filter((edge) => {
     if (!nodeTypes.has(edge.source) || !nodeTypes.has(edge.target)) return false;
@@ -72,12 +89,20 @@ export function stepsRunFirst(
     }
   }
 
+  // A step's `$node("…")` references are sources too, except ones into the
+  // run's own steps (they run anyway, after the start).
+  for (const [id, value] of params) {
+    for (const ref of nodeRefs(value)) {
+      if (ref === id || included.has(ref) || !nodeTypes.has(ref)) continue;
+      incoming.set(id, [...(incoming.get(id) ?? []), ref]);
+    }
+  }
+
   // Back from every step feeding that set, through the ones with no pin.
   const upstream = new Set<string>();
-  const frontier = dataEdges
-    .filter((edge) => included.has(edge.target) && !included.has(edge.source))
-    .map((edge) => edge.source)
-    .filter((id) => !isPinned(id));
+  const frontier = [...included]
+    .flatMap((id) => incoming.get(id) ?? [])
+    .filter((id) => !included.has(id) && !isPinned(id));
   while (frontier.length > 0) {
     const id = frontier.pop()!;
     if (upstream.has(id) || included.has(id)) continue;

@@ -5654,9 +5654,16 @@ function FlowCanvasInner({
     () => new Map(nodes.map((node) => [node.id, node.data.instance.type])),
     [nodes],
   );
+  const nodeParams = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node.data.instance.params])),
+    [nodes],
+  );
   const runFirst = useMemo(
-    () => (selectedId ? stepsRunFirst(selectedId, nodeTypes, manifests, edges, pinnedData) : []),
-    [selectedId, nodeTypes, manifests, edges, pinnedData],
+    () =>
+      selectedId
+        ? stepsRunFirst(selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams)
+        : [],
+    [selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams],
   );
   const runFromNotice = useMemo(
     () => runFirstNotice(runFirst, nodeTypes, manifests),

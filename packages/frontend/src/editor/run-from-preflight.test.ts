@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { runFirstNotice, stepsRunFirst } from './run-from-preflight';
+import { nodeRefs, runFirstNotice, stepsRunFirst } from './run-from-preflight';
 import type { NodeManifest, PortSpec } from './types';
 
 const port = (name: string, type: PortSpec['type'] = 'main'): PortSpec => ({
@@ -74,6 +74,28 @@ describe('stepsRunFirst', () => {
     const types = new Map([...TYPES, ['side', 't.action']]);
     const edges = [...EDGES, edge('side', 'after')];
     expect(stepsRunFirst('call', types, MANIFESTS, edges, { fetch: PIN })).toEqual(['side']);
+  });
+
+  it('follows a $node() reference past a pin, as the engine does', () => {
+    const params = new Map([['call', { text: '{{ $node("trigger").json.id }}' }]]);
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { fetch: PIN }, params)).toEqual([
+      'trigger',
+    ]);
+    expect(
+      stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { fetch: PIN, trigger: PIN }, params),
+    ).toEqual([]);
+  });
+
+  it('ignores a reference into the run itself or to a missing step', () => {
+    const params = new Map([['call', { v: "{{ $node('after').json }} {{ $node('ghost') }}" }]]);
+    expect(stepsRunFirst('call', TYPES, MANIFESTS, EDGES, { fetch: PIN }, params)).toEqual([]);
+  });
+});
+
+describe('nodeRefs', () => {
+  it('finds every named step in nested params', () => {
+    const params = { a: "{{ $node('if_1', 'true').json }}", rows: [{ b: '$node("set")' }], n: 1 };
+    expect([...nodeRefs(params)].sort()).toEqual(['if_1', 'set']);
   });
 });
 

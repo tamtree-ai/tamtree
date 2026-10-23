@@ -25,6 +25,7 @@ from tamtree_engine import (
     side_effect_mode,
     step_output_key,
 )
+from tamtree_engine.step_overrides import apply_step_overrides
 from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
@@ -210,8 +211,10 @@ async def resolve_run_options(
             source_run_id,
             [node.id for node in definition.nodes if node.id != start_node_id],
         )
+    # Planned against the params the run will execute: a case's overrides can
+    # add or drop a `$node()` reference, and the planner follows those.
     plan = scoped_plan(
-        definition,
+        apply_step_overrides(definition, options.overrides),
         manifests,
         scope=options.resolved_scope,
         start_node_id=start_node_id,

@@ -465,22 +465,33 @@ describe('ParamPanel field rendering', () => {
   });
 
   it('labels existing input_data rows Inputs, not This step', () => {
-    panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
-      name: 'tamtree.code',
-    });
+    const { container } = panel(
+      [FIELDS.code, inputDataField],
+      { input_data: [{ key: 'number1', value: '1' }] },
+      [],
+      { name: 'tamtree.code' },
+    );
     expect(screen.getByText('Inputs')).toBeInTheDocument();
     expect(screen.queryByText('This step')).not.toBeInTheDocument();
     // §G3: the description says *when* the fetching happens, not which two
     // notations are involved — naming both at once is the confusion itself.
+    // Shut, the summary line is the accessors; open, it is this sentence.
+    const details = container.querySelector('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
     expect(screen.getByText(/before your code runs/i)).toBeInTheDocument();
+    // The Rows | JSON switch rides in the same header row once open.
+    expect(screen.getByRole('group', { name: /view$/ })).toBeInTheDocument();
   });
 
   it('draws an Inputs row as the wire it is — the name inside inputs["…"] (§G1)', () => {
     panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
       name: 'tamtree.code',
     });
-    expect(screen.getByText('inputs["')).toBeInTheDocument();
+    // Said once, as the name column's header, and per row on hover.
+    expect(screen.getByText('inputs["…"]')).toBeInTheDocument();
     expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+    expect(screen.getByLabelText('Input name 1')).toHaveAttribute('title', 'inputs["number1"]');
     expect(screen.getByRole('button', { name: 'Copy inputs["number1"]' })).toBeInTheDocument();
   });
 
@@ -491,7 +502,7 @@ describe('ParamPanel field rendering', () => {
       [],
       { name: 'tamtree.http_request' },
     );
-    expect(screen.queryByText('inputs["')).not.toBeInTheDocument();
+    expect(screen.queryByText('inputs["…"]')).not.toBeInTheDocument();
   });
 
   it('says what is behind a shut card without opening it (B4)', () => {

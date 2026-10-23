@@ -262,12 +262,21 @@ const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
 function CodeInputsFrame({
   active,
   names,
+  help,
+  tabs,
   open,
   onOpenChange,
   children,
 }: {
   active: boolean;
   names: readonly string[];
+  /** The field's own description. Open, the rows' column header already
+   *  spells the accessor, so the summary line says this instead — one line
+   *  the section already had, rather than a paragraph under the rows. */
+  help?: string | null;
+  /** The `Rows | JSON` switch, drawn here while open so the title, the count
+   *  and the switch are one row rather than two. */
+  tabs: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
@@ -277,12 +286,21 @@ function CodeInputsFrame({
     <InlineDisclosure
       title="Inputs"
       description={
-        names.length === 0
-          ? 'Values fetched before your code runs.'
-          : names.map((name) => inputAccessor(name)).join(' · ')
+        open && help
+          ? help
+          : names.length === 0
+            ? 'Values fetched before your code runs.'
+            : names.map((name) => inputAccessor(name)).join(' · ')
       }
       accessory={
-        <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
+        <span className="flex items-center gap-2">
+          {open && (
+            // Inside `<summary>`: a click here would also toggle the section.
+            // The tab's own handler has run by the time this one cancels it.
+            <span onClick={(event) => event.preventDefault()}>{tabs}</span>
+          )}
+          <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
+        </span>
       }
       open={open}
       onOpenChange={onOpenChange}
@@ -1732,6 +1750,12 @@ export function ParamPanel({
   caseBand,
   inWorkbench = false,
 }: ParamPanelProps) {
+  // The dock is a column pinned against `--inspector-w`, placed for the old
+  // side inspector. Inside the workbench that lands mid-drawer over Output,
+  // stays open on an outside click, and repeats the Input pane beside it.
+  // No host there degrades the field pickers to the anchored popover, which
+  // closes on an outside click or Esc. The ⌘E workspace keeps its dock.
+  const dockHost = inWorkbench ? null : overlayHost;
   // Stable identity so PillInput's relabel effect fires only on an actual
   // upstream change, not on every keystroke-driven re-render. Declared before
   // the early return to keep the hook order unconditional.
@@ -2183,6 +2207,8 @@ export function ParamPanel({
       .map(({ fields }) => fields.find((field) => keyValueParam(manifest.name, field.name))!.name),
   );
   const kvMode = (name: string): KvMode => kvModes[name] ?? 'rows';
+  /** The Code step's Inputs rows, which draw inside `CodeInputsFrame`. */
+  const isCodeInputs = (name: string) => isCodeNode && name === 'input_data';
   const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
     plan.rest,
     manifest.name,
@@ -2368,19 +2394,33 @@ export function ParamPanel({
                 onBlur={onCommit}
               >
                 <CodeInputsFrame
-                  active={isCodeNode && field.name === 'input_data'}
+                  active={isCodeInputs(field.name)}
                   names={codeData?.inputs ?? []}
+                  help={field.description}
+                  tabs={
+                    <KvModeTabs
+                      mode={kvMode(field.name)}
+                      onModeChange={(next) =>
+                        setKvModes((current) => ({ ...current, [field.name]: next }))
+                      }
+                      rowsLabel={kvRowsLabel(
+                        keyValueParam(manifest.name, field.name)!.noun,
+                        keyValueParam(manifest.name, field.name)!.shape,
+                      )}
+                      ariaLabel={`${field.label} view`}
+                    />
+                  }
                   open={inputsOpen}
                   onOpenChange={setInputsOpen}
                 >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
                   label={field.label}
-                  description={field.description}
-                  hideLabel={(isCodeNode && field.name === 'input_data') || cardHostedKv.has(field.name)}
-                  mode={cardHostedKv.has(field.name) ? kvMode(field.name) : undefined}
+                  description={isCodeInputs(field.name) ? null : field.description}
+                  hideLabel={isCodeInputs(field.name) || cardHostedKv.has(field.name)}
+                  mode={isCodeInputs(field.name) || cardHostedKv.has(field.name) ? kvMode(field.name) : undefined}
                   onModeChange={
-                    cardHostedKv.has(field.name)
+                    isCodeInputs(field.name) || cardHostedKv.has(field.name)
                       ? (next) => setKvModes((current) => ({ ...current, [field.name]: next }))
                       : undefined
                   }
@@ -2411,7 +2451,7 @@ export function ParamPanel({
                   payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
                   wantsDock
-                  overlayHost={overlayHost}
+                  overlayHost={dockHost}
                   onDockOpenChange={onInsertDockOpenChange}
                 />
                 </CodeInputsFrame>
@@ -2461,7 +2501,7 @@ export function ParamPanel({
                 codeData={isCodeNode ? codeData : undefined}
                 codeCatalog={isCodeNode ? codeCatalog : undefined}
                 codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
-                overlayHost={overlayHost}
+                overlayHost={dockHost}
                 onInsertDockOpenChange={onInsertDockOpenChange}
                 codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
                 codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}

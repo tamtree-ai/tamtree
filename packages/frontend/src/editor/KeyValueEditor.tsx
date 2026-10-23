@@ -212,6 +212,7 @@ export function KeyValueEditor({
   // Aria labels read as sentences ("Input name 1"), so the noun leads them
   // capitalized while the buttons keep it mid-sentence ("+ Add input").
   const Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const nameless = shape === 'list';
 
   // A value rows cannot hold — a whole-param `{{ }}` expression producing the
   // object, or a list where a map belongs. Rows would drop it, so they are not
@@ -262,67 +263,80 @@ export function KeyValueEditor({
       )}
 
       {mode === 'rows' ? (
-        <div className="flex flex-col gap-2">
-          {/* One card per row, not a divided list. A pair is a name, a value
-              and two controls over it — four lines of unequal weight — and a
-              hairline between two of those reads as "one long table" rather
-              than "these belong together". */}
+        // One bordered table, a hairline per pair: a card per row drew a
+        // border around every pair and doubled the height of the section.
+        // `@container/kv` lets a row fold to two lines on a narrow editor
+        // rather than on a narrow window.
+        <div className="@container/kv overflow-hidden rounded-lg border border-line bg-surface">
           {rows.length === 0 ? (
-            <p className="rounded-lg border border-line bg-surface px-3.5 py-3 text-sm text-ink-3">
+            <p className="border-b border-line px-3 py-2.5 text-sm text-ink-3">
               {emptyHint ?? `No ${plural(2)} yet — add one to set a value here.`}
             </p>
           ) : (
-            <div className="flex flex-col gap-2.5">
-                {rows.map((row, index) => (
-                  <PairRow
-                    key={row.id}
-                    row={row}
-                    index={index}
-                    shape={shape}
-                    noun={noun}
-                    label={Noun}
-                    clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
-                    onPatch={(next) => patch(index, next)}
-                    onRemove={() => commit(rows.filter((_, i) => i !== index))}
-                    onDuplicate={() =>
-                      commit([
-                        ...rows.slice(0, index + 1),
-                        { ...row, id: newKvId() },
-                        ...rows.slice(index + 1),
-                      ])
-                    }
-                    onMove={(direction) => {
-                      const target = direction === 'up' ? index - 1 : index + 1;
-                      if (target < 0 || target >= rows.length) return;
-                      const next = [...rows];
-                      [next[index], next[target]] = [next[target], next[index]];
-                      commit(next);
-                    }}
-                    isFirst={index === 0}
-                    isLast={index === rows.length - 1}
-                    accessor={accessor}
-                    resolvedValues={resolvedValues}
-                    directRead={directRead}
-                    typedValues={typedValues}
-                    nodeNames={nodeNames}
-                    upstreamSteps={upstreamSteps}
-                    upstreamNames={upstreamNames}
-                    contracts={contracts}
-                    contractsLoading={contractsLoading}
-                    variables={variables}
-                    onEditVariables={onEditVariables}
-                    payload={payload}
-                    onWantContracts={onWantContracts}
-                    wantsDock={wantsDock}
-                    overlayHost={overlayHost}
-                    onDockOpenChange={onDockOpenChange}
-                  />
-                ))}
-            </div>
+            <>
+              {!nameless && (
+                // Column labels, said once for every row. On a Code step the
+                // name column is the accessor the code reads (§G1).
+                <div
+                  aria-hidden
+                  className="hidden gap-1.5 bg-surface-2/50 px-2 py-1 text-xs font-semibold text-ink-3 @[480px]/kv:flex"
+                >
+                  <span className="w-[30%] max-w-56 font-mono">
+                    {accessor ? accessor.spell('…') : 'Name'}
+                  </span>
+                  <span className={cn(accessor && 'pl-5')}>Value</span>
+                </div>
+              )}
+              {rows.map((row, index) => (
+                <PairRow
+                  key={row.id}
+                  row={row}
+                  index={index}
+                  shape={shape}
+                  noun={noun}
+                  label={Noun}
+                  clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
+                  onPatch={(next) => patch(index, next)}
+                  onRemove={() => commit(rows.filter((_, i) => i !== index))}
+                  onDuplicate={() =>
+                    commit([
+                      ...rows.slice(0, index + 1),
+                      { ...row, id: newKvId() },
+                      ...rows.slice(index + 1),
+                    ])
+                  }
+                  onMove={(direction) => {
+                    const target = direction === 'up' ? index - 1 : index + 1;
+                    if (target < 0 || target >= rows.length) return;
+                    const next = [...rows];
+                    [next[index], next[target]] = [next[target], next[index]];
+                    commit(next);
+                  }}
+                  isFirst={index === 0}
+                  isLast={index === rows.length - 1}
+                  accessor={accessor}
+                  resolvedValues={resolvedValues}
+                  directRead={directRead}
+                  typedValues={typedValues}
+                  nodeNames={nodeNames}
+                  upstreamSteps={upstreamSteps}
+                  upstreamNames={upstreamNames}
+                  contracts={contracts}
+                  contractsLoading={contractsLoading}
+                  variables={variables}
+                  onEditVariables={onEditVariables}
+                  payload={payload}
+                  onWantContracts={onWantContracts}
+                  wantsDock={wantsDock}
+                  overlayHost={overlayHost}
+                  onDockOpenChange={onDockOpenChange}
+                />
+              ))}
+            </>
           )}
           <button
             type="button"
-            className="touch-target self-start rounded-btn border border-dashed border-brand/40 bg-brand-soft/40 px-3 py-2 text-sm font-bold text-brand-ink hover:bg-brand-soft"
+            className="touch-row flex w-full items-center px-3 py-2 text-left text-sm font-semibold text-brand-ink hover:bg-brand-soft/40"
             onClick={() => commit([...rows, emptyKvRow()])}
           >
             + Add {noun}
@@ -427,201 +441,150 @@ function PairRow({
   const nameless = shape === 'list';
   const rowLabel = nameless ? `${label} ${index + 1}` : `${label} value ${index + 1}`;
 
-  return (
-    // Two lines, both visibly fields: the name box over the value box. Each
-    // box carries its own focus border, so the card itself draws none — one
-    // focus mark per row, and it says which of the two has the caret.
-    <div className="overflow-hidden rounded-lg border border-line bg-surface">
-      <div className="touch-row flex items-center gap-2 px-2 pt-2 pb-1">
-        {/* §G1a: the accessor's two halves sit *outside* the input, so the box
-            that highlights on hover/focus is exactly the part you can type in,
-            and the part your code must spell verbatim reads as fixed text.
-            Without an accessor the row still says what the name *is* — a key —
-            in the same fixed-text position, so all three shapes read alike. A
-            `list` puts the position there instead ("cell 2"), because that is
-            what this row's name is, and there is nothing to type. */}
-        {(nameless || accessor) && (
-          <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
-            {nameless ? `${noun} ${index + 1}` : accessor!.affix.prefix}
-          </span>
+  // The value box and what it resolved to. One column, so the hints line up
+  // under the box that produced them.
+  const valueColumn = row.json ? (
+    <Textarea
+      aria-label={rowLabel}
+      rows={2}
+      spellCheck={false}
+      className="font-mono text-sm leading-relaxed"
+      value={row.value}
+      onChange={(event) => onPatch({ value: event.target.value })}
+    />
+  ) : (
+    <>
+      <div className="overflow-hidden rounded-sm border border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus">
+        <ExpressionModeField
+          ariaLabel={rowLabel}
+          paramType="string"
+          // This wrapper draws the box, matching the name box beside it, so
+          // the field's own frame (and its glow) stays off.
+          frame="bare"
+          // One line with ƒx and { } at its end: a footer band per row made
+          // five inputs a screenful (F1 gate, 2026-10-02).
+          compact
+          toolbarPlacement="inline-end"
+          // What the picker drops is an upstream *field*, whatever this row
+          // is called — and "insert a cell" would name the box you are
+          // typing into rather than the thing arriving in it.
+          placeholder={`Type a value, or insert a ${nameless ? 'field' : noun} →`}
+          value={row.value}
+          onChange={(next) => onPatch({ value: next })}
+          fxMode={fxMode}
+          onToggleFx={() => setFxMode((m) => !m)}
+          nodeNames={nodeNames}
+          upstreamSteps={upstreamSteps}
+          upstreamNames={upstreamNames}
+          contracts={contracts}
+          contractsLoading={contractsLoading}
+          variables={variables}
+          onEditVariables={onEditVariables}
+          payload={payload}
+          onWantContracts={onWantContracts}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
+        />
+      </div>
+      {/* `empty:hidden`: with nothing resolved and no hint, this band would
+          still add its padding under every row. */}
+      <div className="empty:hidden">
+        <ResolvedValue name={row.name} values={resolvedValues} />
+        <DirectReadHint hint={directRead?.(row.value) ?? null} />
+        {typedValues && !fxMode && (
+          <SentAsTextHint value={row.value} onSendTyped={() => onPatch({ json: true })} />
         )}
+      </div>
+    </>
+  );
+
+  return (
+    // One line per pair in a divided table: name, arrow, value, then the row's
+    // controls. Below 480px of editor width the value drops under the name,
+    // still inside the same row, rather than squeezing both into slivers.
+    <div className="group/kvrow border-b border-line">
+      <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 px-2 py-1.5 @[480px]/kv:flex-nowrap">
         {nameless ? (
-          // The spacer keeps the pill and the ⋯ menu at the right edge, where
-          // every other row in the editor has them.
-          <span className="min-w-0 flex-1" />
+          // A `list` row has no name: its position is its name, in the same
+          // column a key takes, so all three shapes read alike.
+          <span className="flex min-h-[34px] min-w-0 flex-1 items-center font-mono text-sm text-ink-3 @[480px]/kv:w-24 @[480px]/kv:flex-none">
+            {noun} {index + 1}
+          </span>
         ) : (
           <Input
             aria-label={`${label} name ${index + 1}`}
             placeholder={`${noun} name`}
-            className={cn(
-              // A bordered box, not a ghost input: a ghost beside fixed text
-              // read as more fixed text, and nobody saw that the name could be
-              // typed (F1 gate, 2026-10-02). The glow is dropped because the
-              // box sits in a card; its border alone marks focus.
-              'touch-target min-w-0 flex-1 py-1 font-mono text-sm font-semibold focus:shadow-none',
-              accessor && 'px-1.5',
-            )}
+            // §G1: the accessor this name becomes, on hover. The column header
+            // says it once for every row; this says it for this one.
+            title={accessor && row.name.trim() !== '' ? accessor.spell(row.name) : undefined}
+            className="touch-target min-h-[34px] min-w-0 flex-1 px-2 py-1 font-mono text-sm font-semibold focus:shadow-none @[480px]/kv:w-[30%] @[480px]/kv:max-w-56 @[480px]/kv:flex-none"
             value={row.name}
             spellCheck={false}
             onChange={(event) => onPatch({ name: event.target.value })}
           />
         )}
-        {accessor && (
-          <>
-            <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
-              {accessor.affix.suffix}
-            </span>
-            <CopyAccessor code={accessor.spell(row.name)} disabled={row.name.trim() === ''} />
-          </>
-        )}
-        {!row.json && <ValueKindPill kind={valueKind(row.value, fxMode)} />}
-        <Menu>
-          <Tooltip content={`More actions for ${noun} ${index + 1}`}>
-            <MenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`More actions for ${noun} ${index + 1}`}
-                className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
-              >
-                <MoreHorizontal className="size-4" aria-hidden />
-              </button>
-            </MenuTrigger>
-          </Tooltip>
-          <MenuContent>
-            <MenuCheckboxItem
-              className="touch-row"
-              checked={row.json}
-              onCheckedChange={(checked) => onPatch({ json: checked })}
-            >
-              Value is JSON
-            </MenuCheckboxItem>
-            <MenuSeparator />
-            <MenuItem className="touch-row" icon={<ArrowUp className="h-4 w-4" aria-hidden />} disabled={isFirst} onSelect={() => onMove('up')}>
-              Move up
-            </MenuItem>
-            <MenuItem className="touch-row" icon={<ArrowDown className="h-4 w-4" aria-hidden />} disabled={isLast} onSelect={() => onMove('down')}>
-              Move down
-            </MenuItem>
-            <MenuItem className="touch-row" icon={<Copy className="h-4 w-4" aria-hidden />} onSelect={onDuplicate}>
-              Duplicate
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem className="touch-row" danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={onRemove}>
-              Remove
-            </MenuItem>
-          </MenuContent>
-        </Menu>
-      </div>
-
-      {row.json ? (
-        <div className="px-3 py-2.5">
-          <Textarea
-            aria-label={rowLabel}
-            rows={3}
-            spellCheck={false}
-            className="font-mono text-sm leading-relaxed"
-            value={row.value}
-            onChange={(event) => onPatch({ value: event.target.value })}
-          />
-        </div>
-      ) : (
-        // §G1b: the arrow is the whole statement of direction — this name is
-        // *fed by* what is in the box. One glyph rather than a caption per row,
-        // because five rows of "value comes from" is a card you stop reading;
-        // the word is there for a screen reader and the card's description
-        // says the rest once.
-        <div className="flex items-start gap-1.5">
+        {/* §G1b: the arrow is the whole statement of direction — this name is
+            *fed by* what is in the box. The word is there for a screen reader.
+            On a narrow editor this group takes the second line. */}
+        <div className="order-last flex min-w-0 basis-full items-start gap-1.5 @[480px]/kv:order-none @[480px]/kv:flex-1 @[480px]/kv:basis-auto">
           {accessor && (
-            <span className="shrink-0 pt-2.5 pl-2 text-ink-3">
+            <span className="shrink-0 pt-2.5 text-ink-3">
               <ArrowLeft className="size-3.5" aria-hidden />
               <span className="sr-only">value comes from</span>
             </span>
           )}
-          <div className="min-w-0 flex-1">
-            <div className="mx-2 mb-2 overflow-hidden rounded-sm border border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus">
-            <ExpressionModeField
-              ariaLabel={rowLabel}
-              paramType="string"
-              // This wrapper draws the box, matching the name box above, so the
-              // field's own frame (and its glow) stays off.
-              frame="bare"
-              // One line with ƒx and { } at its end: a footer band per row
-              // made five inputs a screenful (F1 gate, 2026-10-02).
-              compact
-              toolbarPlacement="inline-end"
-              // What the picker drops is an upstream *field*, whatever this row
-              // is called — and "insert a cell" would name the box you are
-              // typing into rather than the thing arriving in it.
-              placeholder={`Type a value, or insert a ${nameless ? 'field' : noun} →`}
-              value={row.value}
-              onChange={(next) => onPatch({ value: next })}
-              fxMode={fxMode}
-              onToggleFx={() => setFxMode((m) => !m)}
-              nodeNames={nodeNames}
-              upstreamSteps={upstreamSteps}
-              upstreamNames={upstreamNames}
-              contracts={contracts}
-              contractsLoading={contractsLoading}
-              variables={variables}
-              onEditVariables={onEditVariables}
-              payload={payload}
-              onWantContracts={onWantContracts}
-              wantsDock={wantsDock}
-              overlayHost={overlayHost}
-              onDockOpenChange={onDockOpenChange}
-            />
-            </div>
-            {/* `empty:hidden`: with nothing resolved and no hint, this band
-                would still add its padding under every row. */}
-            <div className="px-3 pb-1.5 empty:hidden">
-              <ResolvedValue name={row.name} values={resolvedValues} />
-              <DirectReadHint hint={directRead?.(row.value) ?? null} />
-              {typedValues && !fxMode && (
-                <SentAsTextHint value={row.value} onSendTyped={() => onPatch({ json: true })} />
-              )}
-            </div>
-          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">{valueColumn}</div>
         </div>
-      )}
+        {accessor && (
+          <span className="flex min-h-[34px] items-center opacity-100 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/kvrow:opacity-100 pointer-fine:group-focus-within/kvrow:opacity-100">
+            <CopyAccessor code={accessor.spell(row.name)} disabled={row.name.trim() === ''} />
+          </span>
+        )}
+        <span className="flex min-h-[34px] items-center">
+          <Menu>
+            <Tooltip content={`More actions for ${noun} ${index + 1}`}>
+              <MenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More actions for ${noun} ${index + 1}`}
+                  className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+                >
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </button>
+              </MenuTrigger>
+            </Tooltip>
+            <MenuContent>
+              <MenuCheckboxItem
+                className="touch-row"
+                checked={row.json}
+                onCheckedChange={(checked) => onPatch({ json: checked })}
+              >
+                Value is JSON
+              </MenuCheckboxItem>
+              <MenuSeparator />
+              <MenuItem className="touch-row" icon={<ArrowUp className="h-4 w-4" aria-hidden />} disabled={isFirst} onSelect={() => onMove('up')}>
+                Move up
+              </MenuItem>
+              <MenuItem className="touch-row" icon={<ArrowDown className="h-4 w-4" aria-hidden />} disabled={isLast} onSelect={() => onMove('down')}>
+                Move down
+              </MenuItem>
+              <MenuItem className="touch-row" icon={<Copy className="h-4 w-4" aria-hidden />} onSelect={onDuplicate}>
+                Duplicate
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem className="touch-row" danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={onRemove}>
+                Remove
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </span>
+      </div>
 
       {clash && (
-        <p className="px-3 pb-2 text-sm text-danger-ink">Two {noun}s can’t share a name.</p>
+        <p className="px-2.5 pb-1.5 text-sm text-danger-ink">Two {noun}s can’t share a name.</p>
       )}
     </div>
-  );
-}
-
-/**
- * What this row is holding, in one word.
- *
- * Derived on every render, never stored — the row has one value and this is a
- * reading of it, so there is nothing here that can go stale or disagree with
- * the box below it.
- *
- * `expression` is the one that is about the *view* rather than the value, and
- * deliberately so: ƒx mode is the mode where what you see is raw engine
- * dialect, and saying so beside the name is the difference between "why is
- * this box full of braces" and an answer.
- */
-function valueKind(value: string, fxMode: boolean): 'expression' | 'reference' | 'text' {
-  if (fxMode) return 'expression';
-  return value.includes('{{') ? 'reference' : 'text';
-}
-
-function ValueKindPill({ kind }: { kind: ReturnType<typeof valueKind> }) {
-  return (
-    <span
-      className={cn(
-        'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold',
-        kind === 'expression'
-          ? 'bg-brand-soft text-brand-ink'
-          : kind === 'reference'
-            ? 'bg-surface-2 text-ink-2'
-            : 'bg-surface-2 text-ink-3',
-      )}
-    >
-      {kind}
-    </span>
   );
 }
 

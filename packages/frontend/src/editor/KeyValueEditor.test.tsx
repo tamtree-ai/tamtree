@@ -205,15 +205,15 @@ describe('KeyValueEditor with a value rows cannot hold', () => {
 describe('KeyValueEditor with an accessor (§G1 — the row as a wire)', () => {
   it('frames the name in the accessor the row produces, so the card shows the text the code must spell', () => {
     setup({ number1: '' }, { noun: 'input', accessor: INPUT_ACCESSOR });
-    // The two halves are drawn either side of the still-editable name.
-    expect(screen.getByText('inputs["')).toBeInTheDocument();
-    expect(screen.getByText('"]')).toBeInTheDocument();
+    // Once as the name column's header, and per row on the name itself.
+    expect(screen.getByText('inputs["…"]')).toBeInTheDocument();
     expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+    expect(screen.getByLabelText('Input name 1')).toHaveAttribute('title', 'inputs["number1"]');
   });
 
   it('does not draw a frame for a caller with no accessor — a Set field is read back by nobody', () => {
     setup({ email: '' });
-    expect(screen.queryByText('inputs["')).not.toBeInTheDocument();
+    expect(screen.queryByText('inputs["…"]')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^copy inputs/i })).not.toBeInTheDocument();
   });
 

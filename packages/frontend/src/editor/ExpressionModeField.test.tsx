@@ -76,6 +76,38 @@ describe('ExpressionModeField', () => {
     expect(onChange).toHaveBeenCalledWith('  spaced {{ raw }}  ');
   });
 
+  it('ƒx mode says a value without {{ }} is plain text, and wraps it in one click', () => {
+    const { onChange } = renderField({ fxMode: true, value: '40 + 2' });
+    expect(screen.getByText(/so this is sent as plain/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Wrap in {{ }}' }));
+    expect(onChange).toHaveBeenCalledWith('{{ 40 + 2 }}');
+  });
+
+  it('ƒx mode stays quiet once the value has {{ }}, and says what goes where while empty', () => {
+    renderField({ fxMode: true, value: '{{ 40 + 2 }}' });
+    expect(screen.queryByText(/so this is sent as plain/)).not.toBeInTheDocument();
+    renderField({ fxMode: true, value: '' });
+    expect(screen.getByText(/code inside \{\{ \}\}/)).toBeInTheDocument();
+  });
+
+  it('ƒx mode tints what is evaluated, and an unclosed {{ in the warning colour', () => {
+    renderField({ fxMode: true, value: 'Hello {{ $json.name }} and {{ oops' });
+    const marks = within(screen.getByTestId('fx-highlight')).getAllByText(/\{\{/);
+    expect(marks.map((mark) => mark.textContent)).toEqual(['{{ $json.name }}', '{{ oops']);
+    expect(marks[0]).not.toHaveAttribute('data-unclosed');
+    expect(marks[1]).toHaveAttribute('data-unclosed');
+  });
+
+  it('a compact row expands to a tall multi-line editor and back', () => {
+    renderField({ fxMode: true, compact: true, toolbarPlacement: 'inline-end', value: 'a' });
+    const box = () => screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    expect(box().rows).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand to edit more' }));
+    expect(box().rows).toBe(6);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse to one line' }));
+    expect(box().rows).toBe(1);
+  });
+
   it('pill mode renders refs as pills, and $json as the step\u2019s own input', () => {
     const { container } = renderField({ fxMode: false, nodeNames: { n1: 'Trigger' } });
     // The chip's label is the field; the step is its hue and its title.

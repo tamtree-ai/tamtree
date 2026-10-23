@@ -13,7 +13,8 @@
  *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
  *  expression on its word would make the editor's guess authoritative over the
  *  author's intent. */
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { forwardRef, useEffect, useId, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 
 import { Label, Switch, Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
@@ -112,6 +113,12 @@ interface ExpressionModeFieldProps {
   stepManifests?: Record<string, UpstreamRef['manifest']>;
 }
 
+/** Dragged taller than this, a one-line row turns multi-line. */
+const DRAG_TALL_PX = 48;
+
+/** What an empty ƒx box says: text is literal, `{{ }}` is evaluated. */
+const FX_PLACEHOLDER = 'Text, with code inside {{ }}, e.g. {{ 40 + 2 }}';
+
 export function ExpressionModeField({
   ariaLabel,
   value,
@@ -128,7 +135,7 @@ export function ExpressionModeField({
   onEditVariables,
   payload,
   onWantContracts,
-  compact = false,
+  compact: compactProp = false,
   toolbarPlacement = 'bottom',
   toolbarReveal = 'always',
   flowId = '',
@@ -141,6 +148,28 @@ export function ExpressionModeField({
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /* A compact row is one line tall, which is right for `{{ $json.id }}` and
+     wrong for a paragraph — the JSON view has a resize grip, the rows had
+     nothing. Expanded, the row is the tall multi-line editor in place. */
+  const [expanded, setExpanded] = useState(false);
+  /* The other way in: the box's own resize grip, as the JSON view's textarea
+     has. Dragged past one line, the row turns multi-line at whatever height
+     the author dragged to; dragged back down, it is one line again. */
+  const valueRef = useRef<HTMLDivElement>(null);
+  const [dragTall, setDragTall] = useState(false);
+  useEffect(() => {
+    const el = valueRef.current;
+    if (!compactProp || !el || typeof ResizeObserver === 'undefined') return;
+    // Only a drag sets an inline height; content growing on its own does not.
+    const observer = new ResizeObserver(() =>
+      setDragTall(el.style.height !== '' && el.offsetHeight > DRAG_TALL_PX),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compactProp]);
+  const tall = expanded || dragTall;
+  const compact = compactProp && !tall;
+  const highlightRef = useRef<HTMLDivElement>(null);
   const lastFxMode = useRef(fxMode);
   const [focused, setFocused] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -419,7 +448,10 @@ export function ExpressionModeField({
   const showInlineToolbar = toolbarReveal !== 'focus' || hasMapping || focused;
   const inlineToolbar =
     toolbarPlacement === 'inline-end' && showInlineToolbar ? (
-      <div className="flex shrink-0 items-center gap-0.5 border-l border-line bg-surface-2/60 px-0.5">
+      // Pinned to the first line in every height: centred on a one-line row
+      // but top-aligned on a tall one moved the buttons under the cursor that
+      // had just clicked expand. 3px centres a 28px button in the 34px line.
+      <div className="flex shrink-0 items-start gap-0.5 border-l border-line bg-surface-2/60 px-0.5 pt-[3px]">
         <ToolbarButtons
           fxMode={fxMode}
           onToggleFx={onToggleFx}
@@ -438,6 +470,27 @@ export function ExpressionModeField({
           onPickerOpenChange={onPickerOpenChange}
           iconOnly
         />
+        {compactProp && (
+          <button
+            type="button"
+            aria-pressed={tall}
+            aria-label={tall ? 'Collapse to one line' : 'Expand to edit more'}
+            title={tall ? 'Collapse to one line' : 'Expand to edit more'}
+            onClick={() => {
+              // The button's sizes win over a dragged one, in both directions.
+              if (valueRef.current) valueRef.current.style.height = '';
+              setDragTall(false);
+              setExpanded(!tall);
+            }}
+            className="touch-target flex size-7 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+          >
+            {tall ? (
+              <Minimize2 className="size-3.5" aria-hidden />
+            ) : (
+              <Maximize2 className="size-3.5" aria-hidden />
+            )}
+          </button>
+        )}
       </div>
     ) : null;
 
@@ -496,11 +549,20 @@ export function ExpressionModeField({
             under it is buttons, and a field released over the ƒx switch has
             not been dropped into anything. */}
         <div
+          ref={valueRef}
           data-testid="expression-value"
           className={cn(
             'relative min-w-0 overflow-y-auto',
             toolbarPlacement === 'inline-end' ? 'flex-1' : 'w-full',
-            compact ? 'max-h-[72px] min-h-[34px]' : 'max-h-[112px] min-h-[72px]',
+            // A drag sets an inline height, which the cap below still bounds.
+            compactProp && 'resize-y',
+            dragTall
+              ? 'max-h-[480px] min-h-[34px]'
+              : expanded
+                ? 'max-h-[480px] min-h-[120px]'
+                : compact
+                  ? 'max-h-[72px] min-h-[34px]'
+                  : 'max-h-[112px] min-h-[72px]',
           )}
           onDragEnter={onDragEnter}
           onDragOver={onDragOver}
@@ -511,12 +573,15 @@ export function ExpressionModeField({
               `contentEditable`, which has none. An overlay covers both modes
               with one rule and cannot be typed over — `pointer-events-none`
               leaves every click going to the editor underneath. */}
-          {placeholder && text === '' && (
+          {(fxMode || placeholder) && text === '' && (
             <span
               aria-hidden
               className="pointer-events-none absolute top-2 right-2.5 left-2.5 truncate font-mono text-sm text-ink-3"
             >
-              {placeholder}
+              {/* ƒx is raw text where only `{{ }}` is evaluated, and nothing
+                  else on screen says so — the caller's "insert a field"
+                  placeholder describes the pill view, not this one. */}
+              {fxMode ? FX_PLACEHOLDER : placeholder}
             </span>
           )}
           {/* `pointer-events-none`, so the box under it keeps receiving the
@@ -528,14 +593,22 @@ export function ExpressionModeField({
               className="pointer-events-none absolute inset-0 rounded-btn border-2 border-dashed border-brand-ring bg-brand-soft"
             />
           )}
+          {fxMode && (
+            <FxHighlight ref={highlightRef} text={text} className={compact ? 'py-2' : 'py-[7px]'} />
+          )}
           {fxMode ? (
             <Textarea
               ref={textareaRef}
-              rows={compact ? 1 : 3}
+              rows={dragTall ? 1 : expanded ? 6 : compact ? 1 : 3}
               className={cn(
-                'resize-none border-0 bg-transparent font-mono text-sm leading-relaxed shadow-none focus:border-transparent focus:shadow-none focus:outline-none',
+                'relative resize-none border-0 bg-transparent font-mono text-sm leading-relaxed shadow-none focus:border-transparent focus:shadow-none focus:outline-none',
                 compact ? 'min-h-[34px] py-2' : 'min-h-[72px]',
+                // Fill a dragged height rather than sit at six rows inside it.
+                dragTall && 'h-full min-h-[34px]',
               )}
+              onScroll={(event) => {
+                if (highlightRef.current) highlightRef.current.scrollTop = event.currentTarget.scrollTop;
+              }}
               aria-label={ariaLabel}
               spellCheck={false}
               value={text}
@@ -567,6 +640,28 @@ export function ExpressionModeField({
         {bottomToolbar}
       </div>
       {hint && <p className="text-sm text-warn-ink">{hint}</p>}
+      {fxMode && text.trim() !== '' && !text.includes('{{') && (
+        // Typed code with no braces is sent as those characters: `40 + 2`
+        // arrives as the text "40 + 2". Said where it happens, with the fix.
+        <p
+          className={cn(
+            'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-3',
+            frame === 'bare' && 'border-t border-line px-2.5 py-1',
+          )}
+        >
+          <span>
+            No <code className="font-mono text-ink-2">{'{{ }}'}</code>, so this is sent as plain
+            text.
+          </span>
+          <button
+            type="button"
+            className="touch-target font-semibold text-brand-ink underline-offset-2 hover:underline"
+            onClick={() => onChange(`{{ ${text.trim()} }}`)}
+          >
+            Wrap in {'{{ }}'}
+          </button>
+        </p>
+      )}
       {!compact && fxMode && upstreamNames.length > 0 && (
         <p className="text-sm text-ink-3">
           Use data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
@@ -630,7 +725,7 @@ function ToolbarButtons({
           type="button"
           aria-pressed={fxMode}
           aria-label="Edit as expression"
-          title="Edit as expression"
+          title="Edit as expression — code goes inside {{ }}"
           onClick={onToggleFx}
           className={cn(
             'touch-target flex size-7 items-center justify-center rounded-sm font-mono text-xs font-semibold italic',
@@ -691,3 +786,52 @@ function ToolbarButtons({
     </>
   );
 }
+
+/** `{{ … }}` spans, and a trailing `{{` that never closes. */
+const FX_SEGMENT = /(\{\{[\s\S]*?\}\}|\{\{[\s\S]*$)/;
+
+/**
+ * What ƒx mode evaluates, tinted behind the raw text: a `{{ }}` span is code,
+ * everything else is sent as written, and the box used to draw both alike.
+ *
+ * A backdrop under a transparent textarea, laid out with the textarea's own
+ * font, padding and wrapping. Its text is transparent too — it only paints
+ * the tint — so the characters on screen are always the textarea's, and a
+ * pixel of drift costs a misplaced tint, never unreadable text. An unclosed
+ * `{{` tints to the end in the warning colour: that is the typo this catches.
+ */
+const FxHighlight = forwardRef<HTMLDivElement, { text: string; className?: string }>(
+  function FxHighlight({ text, className }, ref) {
+    const parts = text.split(FX_SEGMENT);
+    return (
+      <div
+        ref={ref}
+        aria-hidden
+        data-testid="fx-highlight"
+        className={cn(
+          'pointer-events-none absolute inset-0 overflow-hidden px-2.5 font-mono text-sm leading-relaxed break-words whitespace-pre-wrap text-transparent',
+          className,
+        )}
+      >
+        {parts.map((part, index) =>
+          part.startsWith('{{') ? (
+            <mark
+              key={index}
+              data-unclosed={part.endsWith('}}') ? undefined : true}
+              className={cn(
+                'rounded-[3px] text-transparent',
+                part.endsWith('}}') ? 'bg-brand-soft' : 'bg-warn-soft',
+              )}
+            >
+              {part}
+            </mark>
+          ) : (
+            part
+          ),
+        )}
+        {/* A trailing newline in a textarea opens a line; in a div it does not. */}
+        {text.endsWith('\n') && ' '}
+      </div>
+    );
+  },
+);

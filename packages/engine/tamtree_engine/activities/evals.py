@@ -27,6 +27,7 @@ from tamtree_engine.activities.boundary import (
     worker_misconfigured,
 )
 from tamtree_engine.models import (
+    CaseRunRefused,
     CrewRunInput,
     EvalCaseOutcome,
     EvalCaseRunInput,
@@ -115,6 +116,10 @@ class EvalActivities:
             flow_id=inp.flow_id,
             flow_version=inp.flow_version,
         )
+        if isinstance(run_id, CaseRunRefused):
+            # test-case-configuration K4: the case no longer fits the flow it
+            # runs against — it fails with what doesn't fit, before any run.
+            return EvalCaseOutcome(case_id=inp.case_id, passed=False, detail=run_id.detail)
         if run_id is None:
             # P9.7: the workspace's concurrent-run quota refused the child
             # run — the case fails closed, like any other child-run failure.

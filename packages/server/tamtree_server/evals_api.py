@@ -15,9 +15,9 @@ for a default `judge` assertion.
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -33,21 +33,23 @@ from tamtree_evals import (
     FixtureTrigger,
     FlowFixture,
     parse_assertions,
-    stale_steps,
-    stale_variables,
 )
 from tamtree_kernel import FlowDefinition
 from tamtree_kernel.ids import uuid7
+from tamtree_plugin_sdk import NodeManifest
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.case_files import CaseFileError, export_suite, parse_suite_file, suite_slug
+from tamtree_server.case_issues import CaseIssue, case_issues, stale_issues
 from tamtree_server.case_seeding import (
+    KeepConfig,
     MockChoice,
     SeedError,
     checked_step,
     definition_hash,
     emitted_port,
     fixture_from_run,
+    kept_config,
     load_run_definition,
     merge_assertions,
     suggest_flow_checks,
@@ -127,6 +129,10 @@ class EvalCaseOut(BaseModel):
     #: the case was written against (`fixture.basis`; null with no basis).
     stale_variables: list[str] = Field(default_factory=list)
     basis_changed: bool | None = None
+    #: test-case-configuration K3: every way the case doesn't fit the draft,
+    #: each with its fix. Any issue blocks a run. `stale` and
+    #: `stale_variables` are the `step_removed` / `variable_undeclared` ones.
+    issues: list[CaseIssue] = Field(default_factory=list)
 
 
 class EvalCasePage(BaseModel):
@@ -163,6 +169,10 @@ class SeedFromRun(BaseModel):
     # input. `mock` picks which steps inside the scope are mocked.
     scope: dict[str, Any] | None = None
     mock: MockChoice = "side_effecting"
+    #: test-case-configuration K1: which of the run's step settings the case
+    #: keeps — all of them (the default), those that differ from the
+    #: workflow's, none, or per step.
+    keep_config: KeepConfig = "all"
     suggest_checks: bool = False
     #: Update this case instead of creating one ("Update <case>", Q5).
     case_id: str | None = None
@@ -177,6 +187,11 @@ class SeededEvalCaseOut(EvalCaseOut):
     #: (null: every step before it is stubbed, nothing is under test).
     output_step: str | None = None
     checked_step: str | None = None
+    #: K1: each step's settings where the run differs from the workflow now
+    #: (kept or not), and the steps whose settings couldn't be kept (the
+    #: workflow no longer has them, or they are another kind of step now).
+    config_differences: dict[str, list[str]] = Field(default_factory=dict)
+    config_not_kept: list[str] = Field(default_factory=list)
 
 
 class JudgeProfileOut(BaseModel):
@@ -252,6 +267,8 @@ class FlowDraft:
     variables: set[str]
     definition: FlowDefinition | None
     definition_hash: str | None
+    #: The node manifests a case's kept settings are checked against (K3).
+    manifests: Mapping[str, NodeManifest] = field(default_factory=dict)
 
 
 def _suite_out(row: Any) -> EvalSuiteOut:
@@ -270,6 +287,7 @@ def _case_out(row: Any, draft: FlowDraft | None = None) -> EvalCaseOut:
     fixture = _as_json(getattr(row, "fixture", None), None)
     stale: list[str] = []
     stale_vars: list[str] = []
+    issues: list[CaseIssue] = []
     basis_changed: bool | None = None
     if isinstance(fixture, dict) and draft is not None:
         try:
@@ -277,8 +295,13 @@ def _case_out(row: Any, draft: FlowDraft | None = None) -> EvalCaseOut:
         except ValidationError:
             parsed = None
         if parsed is not None:
-            stale = stale_steps(parsed, draft.node_ids)
-            stale_vars = stale_variables(parsed, draft.variables)
+            issues = (
+                case_issues(parsed, draft.definition, draft.manifests)
+                if draft.definition is not None
+                else stale_issues(parsed, draft.node_ids, draft.variables)
+            )
+            stale = sorted({i.step for i in issues if i.kind == "step_removed" and i.step})
+            stale_vars = [i.variable for i in issues if i.variable is not None]
             if parsed.basis is not None and draft.definition_hash is not None:
                 basis_changed = parsed.basis.definition_hash != draft.definition_hash
     return EvalCaseOut(
@@ -286,6 +309,7 @@ def _case_out(row: Any, draft: FlowDraft | None = None) -> EvalCaseOut:
         stale=stale,
         stale_variables=stale_vars,
         basis_changed=basis_changed,
+        issues=issues,
         id=str(row.id),
         suite_id=str(row.suite_id),
         name=str(row.name or ""),
@@ -328,7 +352,13 @@ async def _require_suite(conn: AsyncConnection, suite_id: str) -> Any:
     return row
 
 
-async def _flow_draft(conn: AsyncConnection, flow_id: Any) -> FlowDraft | None:
+def _manifests(deps: V1Deps) -> dict[str, NodeManifest]:
+    return {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+
+
+async def _flow_draft(
+    conn: AsyncConnection, flow_id: Any, manifests: Mapping[str, NodeManifest] | None = None
+) -> FlowDraft | None:
     if flow_id is None:
         return None
     row = (
@@ -350,6 +380,7 @@ async def _flow_draft(conn: AsyncConnection, flow_id: Any) -> FlowDraft | None:
         variables={str(v.get("name")) for v in declared or [] if isinstance(v, dict)},
         definition=definition,
         definition_hash=definition_hash(definition) if definition is not None else None,
+        manifests=manifests or {},
     )
 
 
@@ -625,7 +656,7 @@ async def list_cases(suite_id: str, ctx: WorkspaceDep, deps: DepsDep) -> EvalCas
                 {"suite_id": suite_id},
             )
         ).all()
-        draft = await _flow_draft(conn, suite.flow_id)
+        draft = await _flow_draft(conn, suite.flow_id, _manifests(deps))
     return EvalCasePage(items=[_case_out(row, draft) for row in rows])
 
 
@@ -664,7 +695,7 @@ async def create_case(
                 },
             )
         ).first()
-        draft = await _flow_draft(conn, suite.flow_id)
+        draft = await _flow_draft(conn, suite.flow_id, _manifests(deps))
     assert row is not None
     return _case_out(row, draft)
 
@@ -708,7 +739,7 @@ async def update_case(
         ).first()
         if row is None:
             raise ApiError(404, "not_found", f"eval case {case_id} not found")
-        draft = await _flow_draft(conn, suite.flow_id)
+        draft = await _flow_draft(conn, suite.flow_id, _manifests(deps))
     return _case_out(row, draft)
 
 
@@ -926,12 +957,21 @@ async def _seed_workflow_case_from_run(
         raise ApiError(
             422, "invalid_fixture", "a test case tests the whole flow: its scope must be 'flow'"
         )
-    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    manifests = _manifests(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         suite = await _require_suite(conn, suite_id)
+        draft = await _flow_draft(conn, suite.flow_id, manifests)
         try:
             _, definition = await load_run_definition(
                 conn, deps.object_store, ctx.workspace_id, run_id
+            )
+            # K1: the settings the run ran with, as the user chose to keep
+            # them, compared with the workflow the case will run against.
+            kept = kept_config(
+                definition,
+                draft.definition if draft is not None else None,
+                manifests,
+                body.keep_config,
             )
             fixture = await fixture_from_run(
                 conn,
@@ -942,6 +982,7 @@ async def _seed_workflow_case_from_run(
                 manifests=manifests,
                 scope=scope,
                 mock=body.mock,
+                overrides=kept.overrides,
             )
         except SeedError as error:
             raise ApiError(error.status, error.code, str(error), detail=error.detail) from error
@@ -998,13 +1039,14 @@ async def _seed_workflow_case_from_run(
             source="run",
             source_run_id=run_id,
         )
-        draft = await _flow_draft(conn, suite.flow_id)
     assert row is not None
     return SeededEvalCaseOut(
         **_case_out(row, draft).model_dump(),
         suggested_checks=suggested,
         output_step=output_step,
         checked_step=reads,
+        config_differences=kept.differences,
+        config_not_kept=kept.not_kept,
     )
 
 
@@ -1087,6 +1129,9 @@ class SuiteImportOut(BaseModel):
     updated: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     dry_run: bool = False
+    #: K3: by case name, the ways a case doesn't fit the workflow. Such a case
+    #: still imports, so it can be fixed in the editor, but won't run until it is.
+    issues: dict[str, list[CaseIssue]] = Field(default_factory=dict)
 
 
 @evals_router.post("/{suite_id}/import")
@@ -1105,7 +1150,7 @@ async def import_suite_cases(
             if suite.flow_id
             else None
         )
-        draft = await _flow_draft(conn, suite.flow_id)
+        draft = await _flow_draft(conn, suite.flow_id, _manifests(deps))
         try:
             parsed = parse_suite_file(
                 body.content,
@@ -1126,6 +1171,19 @@ async def import_suite_cases(
         out = SuiteImportOut(warnings=parsed.warnings, dry_run=body.dry_run)
         for case in parsed.cases:
             (out.updated if case.name in existing else out.created).append(case.name)
+            if case.fixture is not None and draft is not None:
+                found = (
+                    case_issues(case.fixture, draft.definition, draft.manifests)
+                    if draft.definition is not None
+                    else stale_issues(case.fixture, draft.node_ids, draft.variables)
+                )
+                if found:
+                    out.issues[case.name] = found
+        if out.issues:
+            out.warnings.append(
+                "Some cases don't fit the workflow and won't run until they're fixed: "
+                + ", ".join(out.issues)
+            )
         if body.dry_run:
             return out
         for case in parsed.cases:
@@ -1377,7 +1435,7 @@ async def list_flow_suites(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Fl
     gate its publish (run-only here, O5)."""
     async with _tx(deps, ctx.workspace_id) as conn:
         await _require_flow(conn, flow_id)
-        draft = await _flow_draft(conn, flow_id)
+        draft = await _flow_draft(conn, flow_id, _manifests(deps))
         own_id = (
             await conn.execute(
                 text("SELECT id FROM eval_suites WHERE flow_id = :id AND kind = 'flow_tests'"),
@@ -1439,7 +1497,7 @@ async def flow_case_template(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> 
     comments, stamped with the draft it was written from."""
     async with _tx(deps, ctx.workspace_id) as conn:
         flow = await _require_flow(conn, flow_id)
-        draft = await _flow_draft(conn, flow_id)
+        draft = await _flow_draft(conn, flow_id, _manifests(deps))
     if draft is None or draft.definition is None:
         raise ApiError(
             409, "conflict", "the flow's draft doesn't validate, so no template can be made"
@@ -1556,6 +1614,6 @@ async def default_case_from_pins(
                     },
                 )
             ).first()
-        draft = await _flow_draft(conn, flow_id)
+        draft = await _flow_draft(conn, flow_id, _manifests(deps))
     assert row is not None
     return _case_out(row, draft)

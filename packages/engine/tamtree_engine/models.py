@@ -23,6 +23,7 @@ __all__ = [
     "AsyncGuardrailInput",
     "AttachmentRef",
     "CallbackEvent",
+    "CaseRunRefused",
     "CodePackageResolveFail",
     "CodePackageResolveInput",
     "CodePackageResolveResult",
@@ -1779,6 +1780,15 @@ class EvalCaseRunInput(BaseModel):
     flow_type: str
     task_queue: str
     judge_profile_name: str | None = None
+
+
+class CaseRunRefused(BaseModel):
+    """`EvalGateway.create_case_run`'s answer when a case can't run at all —
+    its test case no longer fits the flow it runs against
+    (test-case-configuration K4). The case fails closed with `detail`, the
+    same as a refused or failed child run."""
+
+    detail: str
 
 
 class EvalCaseOutcome(BaseModel):

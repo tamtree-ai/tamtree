@@ -30,6 +30,7 @@ __all__ = [
     "StepSource",
     "ValidationIssue",
     "blocked_step_message",
+    "check_step_params",
     "check_step_timeouts",
     "coerce_variable",
     "coerce_variable_updates",
@@ -206,7 +207,11 @@ def _check_connection(
     return issues
 
 
-def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIssue]:
+def check_step_params(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIssue]:
+    """The rules a step's stored settings must meet on their own: each param
+    declared by the manifest, within its `max_value`, in no refused
+    combination. Also how a test case's kept settings are checked against the
+    workflow they will run in (test-case-configuration K3)."""
     issues: list[ValidationIssue] = []
     declared_params = {param.name for param in manifest.params}
     for key in node.params:
@@ -223,6 +228,11 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
         if issue is not None:
             issues.append(issue)
     issues.extend(_violated_constraints(node, manifest))
+    return issues
+
+
+def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIssue]:
+    issues = check_step_params(node, manifest)
     declared_credentials = {req.type for req in manifest.credentials}
     for credential_type in node.credentials:
         if credential_type not in declared_credentials:

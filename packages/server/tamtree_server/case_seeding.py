@@ -11,7 +11,12 @@
   default (`mock: "side_effecting"`), or a named list, or none;
 - **variables** come from the snapshot of the last step before the scope;
 - **basis** is the run's flow version and `definition_hash` (E1), what the
-  case reads "changed since" against.
+  case reads "changed since" against, and the kind of each step it names (K2);
+- **overrides** keep the step settings the run ran with
+  (test-case-configuration K1): every setting (`keep_config="all"`, the
+  default), only those that differ from the workflow's now (`"differences"`),
+  none (`"none"`), or a per-step choice. A setting the case doesn't keep is
+  the workflow's, whatever it is when the case runs.
 
 Step inputs are not stored (`run_steps` keeps outputs), so a step's input is
 rebuilt from its upstream outputs: that is exactly what the mocks are.
@@ -24,6 +29,7 @@ E2): a check on a stub only compares the stub with itself.
 import hashlib
 import json
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlalchemy import text
@@ -35,17 +41,36 @@ from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
 __all__ = [
+    "KeepConfig",
+    "KeptConfig",
     "MockChoice",
     "SeedError",
     "checked_step",
     "definition_hash",
     "emitted_port",
     "fixture_from_run",
+    "kept_config",
     "merge_assertions",
     "suggest_flow_checks",
 ]
 
 MockChoice = Literal["side_effecting", "none"] | list[str]
+#: Which of the run's step settings a saved case keeps: all, those that differ
+#: from the workflow's, none, or per step (`{step: "all" | [setting, ...]}`).
+KeepConfig = Literal["all", "differences", "none"] | dict[str, Literal["all"] | list[str]]
+
+
+@dataclass(frozen=True)
+class KeptConfig:
+    """What `kept_config` kept, and what the save dialog shows beside it."""
+
+    #: `FlowFixture.overrides`: `{step: {setting: the run's value}}`.
+    overrides: dict[str, dict[str, Any]]
+    #: Every setting where the run differs from the workflow, kept or not.
+    differences: dict[str, list[str]]
+    #: Steps the run had that the workflow no longer has, or that are another
+    #: kind of step now: nothing kept.
+    not_kept: list[str]
 
 
 class SeedError(Exception):
@@ -147,6 +172,66 @@ async def load_run_definition(
     return run, FlowDefinition.model_validate(row.definition)
 
 
+def _effective_params(node: Any, manifest: NodeManifest | None) -> dict[str, Any]:
+    """A step's settings as it runs: its stored params over the manifest's
+    non-null defaults (a setting left unset is its default)."""
+    defaults = (
+        {p.name: p.default for p in manifest.params if p.default is not None}
+        if manifest is not None
+        else {}
+    )
+    return {**defaults, **dict(node.params)}
+
+
+def kept_config(
+    ran: FlowDefinition,
+    current: FlowDefinition | None,
+    manifests: Mapping[str, NodeManifest],
+    keep: KeepConfig,
+) -> KeptConfig:
+    """The step settings a case saved from a run keeps (K1). `ran` is the
+    definition the run executed, `current` the workflow the case will run
+    against (the draft; None while it doesn't validate, when nothing reads as
+    different and only `all` or a per-step choice keeps anything)."""
+    # Every setting is compared as it runs, so "unset" and "set to its
+    # default" are the same setting.
+    now = {node.id: node for node in current.nodes} if current is not None else None
+    overrides: dict[str, dict[str, Any]] = {}
+    differences: dict[str, list[str]] = {}
+    not_kept: list[str] = []
+    for node in ran.nodes:
+        if now is not None and (node.id not in now or now[node.id].type != node.type):
+            # Gone, or the id is another kind of step now: its settings
+            # wouldn't fit, so none are kept.
+            not_kept.append(node.id)
+            continue
+        manifest = manifests.get(node.type)
+        then = _effective_params(node, manifest)
+        changed: list[str] = []
+        if now is not None:
+            present = _effective_params(now[node.id], manifest)
+            changed = sorted(
+                name for name in set(then) | set(present) if then.get(name) != present.get(name)
+            )
+        if changed:
+            differences[node.id] = changed
+        if keep == "all":
+            chosen: Collection[str] = then
+        elif keep == "differences":
+            chosen = changed
+        elif keep == "none":
+            chosen = ()
+        else:
+            choice = keep.get(node.id, [])
+            chosen = then if choice == "all" else choice
+        # A setting the run left unset and has no default can't be kept as
+        # "unset" (an override replaces); the workflow's value applies.
+        kept = {name: then[name] for name in chosen if name in then}
+        if kept:
+            overrides[node.id] = kept
+    return KeptConfig(overrides=overrides, differences=differences, not_kept=sorted(not_kept))
+
+
 def _in_scope(
     definition: FlowDefinition, manifests: Mapping[str, NodeManifest], scope: FixtureScope
 ) -> set[str]:
@@ -168,6 +253,7 @@ async def fixture_from_run(
     manifests: Mapping[str, NodeManifest],
     scope: FixtureScope,
     mock: MockChoice,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> FlowFixture:
     scoped = _in_scope(definition, manifests, scope)
     nodes = {node.id: node for node in definition.nodes}
@@ -230,8 +316,16 @@ async def fixture_from_run(
         await conn.execute(text("SELECT flow_version FROM runs WHERE id = :id"), {"id": run_id})
     ).first()
     version = int(run.flow_version) if run is not None else 0
-    basis = FixtureBasis(flow_version=version or None, definition_hash=definition_hash(definition))
-    return FlowFixture(scope=scope, trigger=trigger, mocks=mocks, variables=variables, basis=basis)
+    kept = {step: dict(params) for step, params in (overrides or {}).items()}
+    named = set(mocks) | set(kept)
+    basis = FixtureBasis(
+        flow_version=version or None,
+        definition_hash=definition_hash(definition),
+        steps={node_id: nodes[node_id].type for node_id in sorted(named) if node_id in nodes},
+    )
+    return FlowFixture(
+        scope=scope, trigger=trigger, mocks=mocks, variables=variables, overrides=kept, basis=basis
+    )
 
 
 #: The most fields of the final output a suggestion checks one by one.

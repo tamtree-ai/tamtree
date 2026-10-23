@@ -76,6 +76,11 @@ class FixtureBasis(BaseModel):
     flow_version: int | None = None
     #: `definition_hash` of that definition.
     definition_hash: str
+    #: The kind of step (node type) each step the case names was, so a case
+    #: tells "the same step, its settings changed" from "this id is now another
+    #: kind of step" (test-case-configuration K2). Optional: a hand-written
+    #: case or an older one has none, and is then checked by its settings alone.
+    steps: dict[str, str] = Field(default_factory=dict)
 
 
 class FlowFixture(BaseModel):

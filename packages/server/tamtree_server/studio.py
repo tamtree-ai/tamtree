@@ -1959,9 +1959,17 @@ async def _refuse_unpublished_children(
         raise ApiError(409, "conflict", message, detail=detail)
 
 
-async def _case_fixture(deps: V1Deps, ctx: WorkspaceContext, flow_id: str, case_id: str) -> Any:
+async def _case_fixture(
+    deps: V1Deps,
+    ctx: WorkspaceContext,
+    flow_id: str,
+    case_id: str,
+    definition: FlowDefinition,
+) -> Any:
     """A test case of this flow as a run's data source (4.1/4.2): its
-    `FlowFixture` — mocks, trigger items, variables and live list."""
+    `FlowFixture` — mocks, trigger items, variables and live list. Refused
+    (409 `case_incompatible`) when it no longer fits `definition`, the flow
+    it would run (test-case-configuration K4): the run would fail partway."""
     async with _tx(deps, ctx.workspace_id) as conn:
         raw_fixture = (
             await conn.execute(
@@ -1976,7 +1984,19 @@ async def _case_fixture(deps: V1Deps, ctx: WorkspaceContext, flow_id: str, case_
         raise ApiError(404, "not_found", "that test case is not one of this flow's")
     from tamtree_evals import FlowFixture  # the evals pack may be absent on a kernel boot
 
-    return FlowFixture.model_validate(raw_fixture)
+    from tamtree_server.case_issues import case_issues, incompatible_message
+
+    fixture = FlowFixture.model_validate(raw_fixture)
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    issues = case_issues(fixture, definition, manifests)
+    if issues:
+        raise ApiError(
+            409,
+            "case_incompatible",
+            incompatible_message(issues),
+            detail=[issue.message for issue in issues],
+        )
+    return fixture
 
 
 def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMock]:
@@ -2022,7 +2042,7 @@ async def _plan_test_run(
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     start_node_id = body.start_node_id if body is not None else None
     fixture = (
-        await _case_fixture(deps, ctx, flow_id, body.case_id)
+        await _case_fixture(deps, ctx, flow_id, body.case_id, definition)
         if body is not None and body.case_id is not None
         else None
     )
@@ -2130,7 +2150,7 @@ async def test_run(
             trigger_input_key(ctx.workspace_id, run_id), {"main": [{"json": body.input}]}
         )
     elif body is not None and body.case_id is not None:
-        fixture = await _case_fixture(deps, ctx, flow_id, body.case_id)
+        fixture = await _case_fixture(deps, ctx, flow_id, body.case_id, definition)
         if fixture.trigger is not None:
             await deps.object_store.put_json(
                 trigger_input_key(ctx.workspace_id, run_id), {"main": fixture.trigger.items}
@@ -2318,7 +2338,7 @@ async def test_step(
     # their steps, its trigger items are the run's input, its variables and
     # live list apply.
     case_fixture = (
-        await _case_fixture(deps, ctx, flow_id, body.source.case_id)
+        await _case_fixture(deps, ctx, flow_id, body.source.case_id, definition)
         if body.source is not None and body.source.case_id is not None
         else None
     )

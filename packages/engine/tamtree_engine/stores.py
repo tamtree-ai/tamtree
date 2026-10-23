@@ -44,6 +44,7 @@ if TYPE_CHECKING:
         AppBuildResult,
         AppBuildTarget,
         AppDeploymentReconcileResult,
+        CaseRunRefused,
         CodePackageResolveResult,
         DigestAdded,
         DigestEntry,
@@ -865,13 +866,15 @@ class EvalGateway(Protocol):
 
     async def create_case_run(
         self, workspace_id: str, *, eval_run_id: str, case_id: str, flow_id: str, flow_version: int
-    ) -> str | None:
+    ) -> "str | CaseRunRefused | None":
         """Create one queued child run (trigger_type `eval`) with the case's
         input staged as its trigger doc, and return its run id. Idempotent
         per (eval_run_id, case_id) — an activity retry returns the original
         run instead of starting a second one. None when the workspace's
         concurrent-run quota refuses the admit (P9.7) — the case then fails
-        closed, like any other child-run failure."""
+        closed, like any other child-run failure. `CaseRunRefused` when the
+        case no longer fits the flow (test-case-configuration K4): it fails
+        closed with that detail, and no run is created."""
         ...
 
     async def evaluate_case_run(

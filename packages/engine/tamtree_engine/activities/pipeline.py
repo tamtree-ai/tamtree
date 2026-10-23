@@ -3807,6 +3807,7 @@ class PipelineActivities:
         )
 
     @activity.defn
+    @run_error_boundary
     async def release_record_claims(self, inp: FinalizeRunInput) -> int:
         """sheet-records: give back the records a failed or cancelled run took.
 

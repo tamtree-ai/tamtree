@@ -4654,6 +4654,63 @@ export interface components {
             top_flows: components["schemas"]["TopFlow"][];
             totals: components["schemas"]["Totals"];
         };
+        /** InspectIn */
+        InspectIn: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Filters */
+            filters?: {
+                [key: string]: unknown;
+            }[];
+            /** Key Column */
+            key_column?: string | null;
+            /**
+             * Limit
+             * @default 3
+             */
+            limit: number;
+            /** Location */
+            location?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Match
+             * @default all
+             * @enum {string}
+             */
+            match: "all" | "any";
+            /** Sort */
+            sort?: ({
+                [key: string]: unknown;
+            } | string)[];
+            /**
+             * Source
+             * @default google_sheets
+             */
+            source: string;
+        };
+        /** InspectOut */
+        InspectOut: {
+            /** Columns */
+            columns?: components["schemas"]["RecordColumn"][];
+            /** Error */
+            error?: string | null;
+            /** Fingerprint */
+            fingerprint?: string | null;
+            /** Lists */
+            lists?: string[];
+            /** Matched */
+            matched?: number | null;
+            /** Preview */
+            preview?: components["schemas"]["PreviewRecord"][];
+            /** Selected */
+            selected?: string | null;
+            /**
+             * Skipped Filters
+             * @default 0
+             */
+            skipped_filters: number;
+        };
         /** InspectRequest */
         InspectRequest: {
             /** Data Base64 */
@@ -6521,6 +6578,20 @@ export interface components {
              */
             items: number;
         };
+        /** PreviewRecord */
+        PreviewRecord: {
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /**
+             * Held
+             * @default false
+             */
+            held: boolean;
+            /** Row */
+            row?: number | null;
+        };
         /** PrivacyEraseRequest */
         PrivacyEraseRequest: {
             /** Kb Document Ids */
@@ -6813,6 +6884,24 @@ export interface components {
             name: string;
             /** Sample Count */
             sample_count: number;
+        };
+        /**
+         * RecordColumn
+         * @description One column, as the source can tell it. `choices` are the values a
+         *     column allows when the source knows them (a sheet's dropdown validation),
+         *     which is what lets the editor offer `TODO / DONE` instead of a text box.
+         */
+        RecordColumn: {
+            /** Choices */
+            choices?: string[] | null;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type: "text" | "number" | "date" | "boolean" | "choice";
         };
         /** RegisterBody */
         RegisterBody: {

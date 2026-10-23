@@ -50,6 +50,7 @@ runtime and works on Cloud.
 | `tamtree.tools` | `ToolRuntime` | `execute` | code only | the entry-point name | `ToolRuntimeContract` |
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
+| `tamtree.record_sources` | `RecordSource` | `append`, `credential_types`, `find`, `name`, `schema`, `update` | code only | `name` (a Protocol member) | `RecordSourceContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
 | `tamtree.credential_setup` | `CredentialSetupProvider` | `credential_types`, `name`, `render` | code only | `name` (a Protocol member) | `CredentialSetupProviderContract` |
@@ -172,6 +173,23 @@ async def invoke(
     self, conn: FunctionConnection, ref: FunctionRef, call: Invocation
 ) -> FunctionReply | Accepted | PollHandle: ...  # a function error is a reply, not a raise
 async def poll(self, conn: FunctionConnection, handle: PollHandle) -> PollStatus: ...
+
+# tamtree.record_sources — RecordSource
+name: ClassVar[str]                          # what a Records step's `source` names
+credential_types: ClassVar[tuple[str, ...]]  # the connection types it accepts
+async def schema(self, ctx: ExecutionContext, location: Mapping[str, Any]) -> RecordSchema: ...
+async def find(
+    self, ctx: ExecutionContext, location: Mapping[str, Any], query: RecordQuery,
+    *, key_column: str | None = None,
+) -> list[Record]: ...  # apply_query(records, query) if you cannot filter server-side
+async def update(
+    self, ctx: ExecutionContext, ref: RecordRef, fields: Mapping[str, Any],
+    *, expect: Mapping[str, Any] | None = None, marker: RecordMarker | None = None,
+) -> Record: ...  # expect -> RecordConflict when a value changed; keep marker out of fields
+async def append(
+    self, ctx: ExecutionContext, location: Mapping[str, Any], fields: Mapping[str, Any],
+    *, key_column: str | None = None,
+) -> Record: ...
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])

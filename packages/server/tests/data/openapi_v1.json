@@ -9847,6 +9847,159 @@
         "title": "InsightsSummary",
         "type": "object"
       },
+      "InspectIn": {
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "filters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "key_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Column"
+          },
+          "limit": {
+            "default": 3,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "location": {
+            "additionalProperties": true,
+            "title": "Location",
+            "type": "object"
+          },
+          "match": {
+            "default": "all",
+            "enum": [
+              "all",
+              "any"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "sort": {
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Sort",
+            "type": "array"
+          },
+          "source": {
+            "default": "google_sheets",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "title": "InspectIn",
+        "type": "object"
+      },
+      "InspectOut": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/RecordColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "lists": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lists",
+            "type": "array"
+          },
+          "matched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched"
+          },
+          "preview": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewRecord"
+            },
+            "title": "Preview",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "skipped_filters": {
+            "default": 0,
+            "title": "Skipped Filters",
+            "type": "integer"
+          }
+        },
+        "title": "InspectOut",
+        "type": "object"
+      },
       "InspectRequest": {
         "properties": {
           "data_base64": {
@@ -14682,6 +14835,36 @@
         "title": "PreviewOut",
         "type": "object"
       },
+      "PreviewRecord": {
+        "properties": {
+          "fields": {
+            "additionalProperties": true,
+            "title": "Fields",
+            "type": "object"
+          },
+          "held": {
+            "default": false,
+            "title": "Held",
+            "type": "boolean"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "title": "PreviewRecord",
+        "type": "object"
+      },
       "PrivacyEraseRequest": {
         "properties": {
           "kb_document_ids": {
@@ -15349,6 +15532,47 @@
           "drift_alert"
         ],
         "title": "QualityRow",
+        "type": "object"
+      },
+      "RecordColumn": {
+        "additionalProperties": false,
+        "description": "One column, as the source can tell it. `choices` are the values a\ncolumn allows when the source knows them (a sheet's dropdown validation),\nwhich is what lets the editor offer `TODO / DONE` instead of a text box.",
+        "properties": {
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "default": "text",
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "boolean",
+              "choice"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RecordColumn",
         "type": "object"
       },
       "RegisterBody": {

@@ -719,7 +719,8 @@ from typing import Final
 # family) plus `apply_query`, the one filter every source applies.
 # `ExecutionContext` gains `record_source(name)` (the 1.15.0/2.5.0 precedent: a
 # context double adds it to stay `isinstance`-true; `FakeExecutionContext` and
-# `NodeTestKit` have it). `testing` gains `InMemoryRecordSource` and
+# `NodeTestKit` have it), and `run_url()`, the run's page in the app (or
+# `None`). `testing` gains `InMemoryRecordSource` and
 # `RecordSourceContract`. No existing member changed, so `^2.0` pins load
 # unchanged.
 CONTRACTS_VERSION: Final = "2.10.0"

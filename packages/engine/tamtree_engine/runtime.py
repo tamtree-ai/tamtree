@@ -87,6 +87,9 @@ class EngineSettings(BaseModel):
     # poll to finish (`TAMTREE_MAX_SUSPEND_S`). Enforced at save and again at
     # `prepare_resume`, which caps a longer ask rather than trusting the node.
     max_suspend_s: float = 7 * 24 * 3600
+    # sheet-records: where the app is served (`TAMTREE_PUBLIC_URL`), so a node
+    # can leave a link to its run (`ctx.run_url()`). Empty ⇒ no link.
+    public_url: str = ""
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,7 @@ from tamtree_nodes.rag import KnowledgeChunkNode, KnowledgeSearchNode, Knowledge
 from tamtree_nodes.records import (
     AddRecordNode,
     FindRecordsNode,
+    RecordTriggerNode,
     TakeNextRecordNode,
     UpdateRecordNode,
 )
@@ -159,6 +160,7 @@ UTILITY_NODES: list[Any] = [
     TakeNextRecordNode(),
     UpdateRecordNode(),
     AddRecordNode(),
+    RecordTriggerNode(),
     *CONNECTOR_NODES,
 ]
 
@@ -199,6 +201,7 @@ __all__ = [
     "MergeNode",
     "NoOpNode",
     "PollTriggerNode",
+    "RecordTriggerNode",
     "RespondToWebhookNode",
     "RetrieveNode",
     "ReturnNode",

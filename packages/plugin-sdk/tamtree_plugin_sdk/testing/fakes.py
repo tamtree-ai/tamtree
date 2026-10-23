@@ -423,6 +423,7 @@ class FakeExecutionContext:
         detectors: dict[str, dict[str, Any]] | None = None,
         function_providers: dict[str, FunctionProvider] | None = None,
         record_sources: dict[str, RecordSource] | None = None,
+        run_url: str | None = None,
         run_mode: Literal["live", "test"] = "live",
         state: dict[str, Any] | None = None,
         dry_run: bool = False,
@@ -469,6 +470,7 @@ class FakeExecutionContext:
         self._detectors = detectors or {}
         self._function_providers = function_providers or {}
         self._record_sources = record_sources or {}
+        self._run_url = run_url
         self._run_mode: Literal["live", "test"] = run_mode
         # §17.13: what `state()` answers — the dict a node suspended with, set
         # by a test that drives `resume`/`poll` directly — and every handle
@@ -602,6 +604,9 @@ class FakeExecutionContext:
 
     def record_source(self, name: str) -> RecordSource | None:
         return self._record_sources.get(name)
+
+    def run_url(self) -> str | None:
+        return self._run_url
 
     def run_mode(self) -> Literal["live", "test"]:
         return self._run_mode

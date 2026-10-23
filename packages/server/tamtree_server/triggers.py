@@ -71,6 +71,9 @@ TRIGGER_NODE_KINDS: dict[str, str] = {
     "tamtree.webhook_trigger": "webhook",
     "tamtree.schedule_trigger": "schedule",
     "tamtree.poll_trigger": "polling",
+    # sheet-records SR4.1: a poll whose check reads a list of records — the
+    # worker branches on the row's `records_trigger` mark.
+    "tamtree.records_trigger": "polling",
     # Digest (D1/D8): no Schedule and no path — a release starts the run. The
     # row is how `add_to_digest` finds the active settings for a digest name.
     "tamtree.digest_trigger": "digest",
@@ -163,6 +166,8 @@ async def register_flow_triggers(
             config_payload["digest_name"] = str(node.params["digest_name"]).strip()
         if node.credentials:
             config_payload["credentials"] = node.credentials
+        if node.type == "tamtree.records_trigger":
+            config_payload["records_trigger"] = True
         if spec is not None:
             # The worker resolves the spec by type at fire time (so an edited
             # spec takes effect), but the *dedupe key* is snapshotted here with
@@ -391,7 +396,23 @@ async def _require_poll(
     `_poll_interval_minutes`. The workspace cap applies identically to both:
     it is about this deployment's capacity, and a spec cannot buy more of it.
     """
-    if spec is None:
+    if spec is None and node.type == "tamtree.records_trigger":
+        # Its check reads a list, not an address: the list is what must be set.
+        if not node.params.get("location"):
+            raise ApiError(
+                422,
+                "validation_error",
+                f"record trigger {node.id!r} has no list — choose the sheet to check "
+                "before activating",
+            )
+        if _poll_interval_minutes(node) < settings.min_poll_interval_minutes:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"record trigger {node.id!r} checks too often — the minimum is every "
+                f"{settings.min_poll_interval_minutes} minute(s)",
+            )
+    elif spec is None:
         url = node.params.get("url")
         if not isinstance(url, str) or not url.strip():
             raise ApiError(

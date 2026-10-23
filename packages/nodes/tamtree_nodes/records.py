@@ -10,6 +10,8 @@ Four nodes over one `RecordSource` family (`tamtree.record_sources`):
 - **Update record** writes back. By default to "the record this run took", so
   nothing has to be mapped across from the step that read it.
 - **Add record** appends one.
+- **When a record matches** (a trigger) starts a run for each record that
+  starts matching, and takes it for that run.
 
 The provider (a spreadsheet, a table) is a param, the way the Check node's
 detector is: everything that is the same for every source lives here, once, and
@@ -20,8 +22,10 @@ a source only reads and writes rows. Every record a node emits carries its
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import Any, ClassVar, Final
 
 from tamtree_plugin_sdk import (
@@ -46,8 +50,13 @@ __all__ = [
     "RECORD_KEY",
     "AddRecordNode",
     "FindRecordsNode",
+    "RecordCheck",
+    "RecordTriggerNode",
     "TakeNextRecordNode",
     "UpdateRecordNode",
+    "claim_record",
+    "record_key",
+    "release_held",
 ]
 
 #: Where an emitted item carries its record's ref.
@@ -57,6 +66,9 @@ _DEFAULT_SOURCE: Final = "google_sheets"
 _DEFAULT_LEASE_MINUTES: Final = 360
 _DEFAULT_CLAIM_VALUE: Final = "In progress"
 _DEFAULT_FAILED_VALUE: Final = "Failed"
+#: The engine's per-fire run cap (`PER_ITEM_RUN_CAP`), restated: nodes do not
+#: import the engine.
+_MAX_PER_CHECK: Final = 25
 
 
 # -- shared params ---------------------------------------------------------------
@@ -124,6 +136,84 @@ _QUERY_PARAMS: Final[list[dict[str, Any]]] = [
         "description": (
             'e.g. [{"column": "Publish date", "direction": "asc"}]. Without an order, '
             "records come top to bottom."
+        ),
+    },
+]
+
+
+# What Take next record and the record trigger share: how a record is marked as
+# taken, and what happens to it when the run that took it fails.
+_CLAIM_PARAMS: Final[list[dict[str, Any]]] = [
+    {
+        "name": "claim_column",
+        "label": "Mark it as taken in column",
+        "type": "string",
+        "default": "",
+        "description": (
+            "Optional. A column to write while the record is being worked on, so "
+            "people looking at the sheet can see it, e.g. Status. Tamtree tracks "
+            "the claim either way."
+        ),
+    },
+    {
+        "name": "claim_value",
+        "label": "With the value",
+        "type": "string",
+        "default": _DEFAULT_CLAIM_VALUE,
+    },
+    {
+        "name": "lease_minutes",
+        "label": "Give up a claim after (minutes)",
+        "type": "number",
+        "default": _DEFAULT_LEASE_MINUTES,
+        "description": (
+            "If a run stops without finishing, its record becomes available again after this long."
+        ),
+    },
+    {
+        "name": "if_run_fails",
+        "label": "If the run fails",
+        "type": "options",
+        "default": "release",
+        "options": [
+            {"value": "release", "label": "Put the record back"},
+            {"value": "mark", "label": "Mark the record as failed"},
+            {"value": "keep", "label": "Leave it taken until the claim runs out"},
+        ],
+        "description": (
+            "Put back: the next run can take it again. Mark as failed: it is "
+            "set aside for a person to look at."
+        ),
+    },
+    {
+        "name": "failed_value",
+        "label": "Failed value",
+        "type": "string",
+        "default": _DEFAULT_FAILED_VALUE,
+        "description": "Written to the claim column, e.g. Status = Failed.",
+        "display_options": {"show": {"if_run_fails": ["mark"]}},
+    },
+    {
+        "name": "error_column",
+        "label": "Write the error to column",
+        "type": "string",
+        "default": "",
+        "description": (
+            "Optional. Where to say why the run failed, e.g. Error. Written whether "
+            "the record is put back or marked failed, so the sheet shows what went wrong."
+        ),
+        "display_options": {"show": {"if_run_fails": ["release", "mark"]}},
+    },
+    {
+        # One of the columns written for the person who owns the sheet (SR4.2):
+        # every row a run touched points at that run.
+        "name": "run_link_column",
+        "label": "Write a link to the run in column",
+        "type": "string",
+        "default": "",
+        "description": (
+            "Optional, e.g. Last run. Each record gets a link to the run that took it, "
+            "so whoever looks at the sheet can open what happened."
         ),
     },
 ]
@@ -228,6 +318,14 @@ def _fields(ctx: ExecutionContext, item: Item | None) -> dict[str, Any]:
     return fields
 
 
+def _stamped(ctx: ExecutionContext, item: Item | None, fields: dict[str, Any]) -> dict[str, Any]:
+    """`fields`, plus the time in "Write the time to column" when one is named."""
+    column = str(ctx.param("processed_at_column", item=item) or "").strip()
+    if not column:
+        return fields
+    return {**fields, column: _now().strftime("%Y-%m-%d %H:%M:%S")}
+
+
 def _item(record: Record, source: Item | None = None) -> Item:
     return Item.model_validate(
         {
@@ -309,6 +407,98 @@ def _held_elsewhere(record: Record, run_id: str, lease: datetime.timedelta) -> b
     return claimed_at is None or _now() - claimed_at < lease
 
 
+def _lease(ctx: ExecutionContext, item: Item) -> datetime.timedelta:
+    return datetime.timedelta(
+        minutes=_limit(ctx, "lease_minutes", item, _DEFAULT_LEASE_MINUTES) or 1
+    )
+
+
+def _claim_column(ctx: ExecutionContext, item: Item) -> tuple[str | None, Any]:
+    column = str(ctx.param("claim_column", item=item) or "").strip() or None
+    value = ctx.param("claim_value", item=item)
+    return column, _DEFAULT_CLAIM_VALUE if value in (None, "") else value
+
+
+async def release_held(
+    ctx: ExecutionContext,
+    *,
+    outcome: str,
+    error: str | None = None,
+    policy: str | None = None,
+) -> int:
+    """Let go of every record `ctx.run_id` holds, as "If the run fails" says.
+
+    `policy` overrides the step's setting: the record trigger passes "release"
+    to hand back a claim whose run was never admitted, which is not a failure
+    anybody should see marked in the sheet.
+    """
+    item = Item()
+    policy = policy or str(ctx.param("if_run_fails", item=item) or "release")
+    if policy == "keep":
+        return 0
+    source = _source(ctx, item)
+    held = await source.find(
+        ctx,
+        _location(ctx, item),
+        RecordQuery(claimed_by=ctx.run_id),
+        key_column=_key_column(ctx, item),
+    )
+    claim_column, _ = _claim_column(ctx, item)
+    error_column = str(ctx.param("error_column", item=item) or "").strip() or None
+    failed_value = ctx.param("failed_value", item=item) or _DEFAULT_FAILED_VALUE
+    reason = error or ("The run was cancelled." if outcome == "cancelled" else "The run failed.")
+    for record in held:
+        if policy == "mark":
+            fields: dict[str, Any] = {claim_column: failed_value} if claim_column else {}
+            if error_column:
+                fields[error_column] = reason
+        else:
+            fields = dict(record.marker.previous or {})
+            if error_column and outcome != "not_started":
+                fields[error_column] = reason
+        await source.update(ctx, record.ref, fields, marker=RecordMarker(id=record.marker.id))
+    return len(held)
+
+
+async def claim_record(
+    ctx: ExecutionContext,
+    source: RecordSource,
+    record: Record,
+    claim_column: str | None,
+    claim_value: Any,
+    also: Mapping[str, Any] | None = None,
+) -> bool:
+    """Mark `record` as held by `ctx.run_id`, unless someone got there first.
+
+    `also` is written alongside (the run link), and is not put back on release:
+    it says which run last touched the record, which stays true.
+    """
+    # A record taken over from a run that died keeps what *that* claim
+    # overwrote: its "In progress" is not what to put back.
+    previous = record.marker.previous or (
+        {claim_column: record.fields.get(claim_column)} if claim_column else None
+    )
+    marker = RecordMarker(
+        id=record.marker.id, claimed_by=ctx.run_id, claimed_at=_now(), previous=previous
+    )
+    try:
+        await source.update(
+            ctx,
+            record.ref,
+            {**({claim_column: claim_value} if claim_column else {}), **(also or {})},
+            expect={claim_column: record.fields.get(claim_column)} if claim_column else None,
+            marker=marker,
+        )
+    except (RecordConflict, RecordNotFound):
+        return False  # someone changed or removed it first: it is not ours
+    return True
+
+
+def _run_link(ctx: ExecutionContext, item: Item) -> dict[str, Any]:
+    column = str(ctx.param("run_link_column", item=item) or "").strip()
+    return {column: ctx.run_url() or ctx.run_id} if column else {}
+
+
 class TakeNextRecordNode:
     """Registered as `tamtree.records_claim`.
 
@@ -350,87 +540,38 @@ class TakeNextRecordNode:
                 "type": "number",
                 "default": 1,
             },
-            {
-                "name": "claim_column",
-                "label": "Mark it as taken in column",
-                "type": "string",
-                "default": "",
-                "description": (
-                    "Optional. A column to write while the record is being worked on, so "
-                    "people looking at the sheet can see it, e.g. Status. Tamtree tracks "
-                    "the claim either way."
-                ),
-            },
-            {
-                "name": "claim_value",
-                "label": "With the value",
-                "type": "string",
-                "default": _DEFAULT_CLAIM_VALUE,
-            },
-            {
-                "name": "lease_minutes",
-                "label": "Give up a claim after (minutes)",
-                "type": "number",
-                "default": _DEFAULT_LEASE_MINUTES,
-                "description": (
-                    "If a run stops without finishing, its record becomes available "
-                    "again after this long."
-                ),
-            },
-            {
-                "name": "if_run_fails",
-                "label": "If the run fails",
-                "type": "options",
-                "default": "release",
-                "options": [
-                    {"value": "release", "label": "Put the record back"},
-                    {"value": "mark", "label": "Mark the record as failed"},
-                    {"value": "keep", "label": "Leave it taken until the claim runs out"},
-                ],
-                "description": (
-                    "Put back: the next run can take it again. Mark as failed: it is "
-                    "set aside for a person to look at."
-                ),
-            },
-            {
-                "name": "failed_value",
-                "label": "Failed value",
-                "type": "string",
-                "default": _DEFAULT_FAILED_VALUE,
-                "description": "Written to the claim column, e.g. Status = Failed.",
-                "display_options": {"show": {"if_run_fails": ["mark"]}},
-            },
-            {
-                "name": "error_column",
-                "label": "Write the error to column",
-                "type": "string",
-                "default": "",
-                "description": "Optional. Where to say why the run failed, e.g. Notes.",
-                "display_options": {"show": {"if_run_fails": ["mark"]}},
-            },
+            *_CLAIM_PARAMS,
         ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         inputs = ctx.input_items()
         item = inputs[0] if inputs else Item()
+        count = _limit(ctx, "count", item, 1) or 1
+        taken = await self.take(ctx, item, count)
+        if not taken:
+            # Nothing to do is a normal night, not a failure: said once, plainly,
+            # in the run view.
+            ctx.report_findings(
+                [{"level": "info", "message": "Nothing to take: no record matches right now."}]
+            )
+            return {"main": [], "none": [item]}
+        return {"main": [_item(r, item) for r in taken[:count]], "none": []}
+
+    async def take(self, ctx: ExecutionContext, item: Item, count: int) -> list[Record]:
+        """Claim up to `count` records for this run (the steps in the class doc)."""
         source = _source(ctx, item)
         location = _location(ctx, item)
         key_column = _key_column(ctx, item)
-        count = _limit(ctx, "count", item, 1) or 1
-        lease = datetime.timedelta(
-            minutes=_limit(ctx, "lease_minutes", item, _DEFAULT_LEASE_MINUTES) or 1
-        )
-        claim_column = str(ctx.param("claim_column", item=item) or "").strip() or None
-        claim_value = ctx.param("claim_value", item=item)
-        if claim_value in (None, ""):
-            claim_value = _DEFAULT_CLAIM_VALUE
+        lease = _lease(ctx, item)
+        claim_column, claim_value = _claim_column(ctx, item)
+        also = _run_link(ctx, item)
         try:
             held = await source.find(
                 ctx, location, RecordQuery(claimed_by=ctx.run_id), key_column=key_column
             )
             if len(held) >= count:
-                return {"main": [_item(r, item) for r in held[:count]], "none": []}
+                return held[:count]
             candidates = await self._candidates(
                 ctx,
                 source,
@@ -450,29 +591,23 @@ class TakeNextRecordNode:
                         "source": source.name,
                         "location": location,
                         "records": [r.ref.model_dump(mode="json") for r in chosen],
-                        "write": {claim_column: claim_value} if claim_column else {},
+                        "write": {
+                            **({claim_column: claim_value} if claim_column else {}),
+                            **also,
+                        },
                     }
                 )
-                taken = held + chosen
-            else:
-                for record in candidates:
-                    if wanted <= 0:
-                        break
-                    if await self._claim(ctx, source, record, claim_column, claim_value):
-                        wanted -= 1
-                taken = await source.find(
-                    ctx, location, RecordQuery(claimed_by=ctx.run_id), key_column=key_column
-                )
+                return held + chosen
+            for record in candidates:
+                if wanted <= 0:
+                    break
+                if await claim_record(ctx, source, record, claim_column, claim_value, also):
+                    wanted -= 1
+            return await source.find(
+                ctx, location, RecordQuery(claimed_by=ctx.run_id), key_column=key_column
+            )
         except RecordSourceError as error:
             raise _failed(error) from error
-        if not taken:
-            # Nothing to do is a normal night, not a failure: said once, plainly,
-            # in the run view.
-            ctx.report_findings(
-                [{"level": "info", "message": "Nothing to take: no record matches right now."}]
-            )
-            return {"main": [], "none": [item]}
-        return {"main": [_item(r, item) for r in taken[:count]], "none": []}
 
     async def release_claims(
         self, ctx: ExecutionContext, *, outcome: str, error: str | None = None
@@ -484,30 +619,7 @@ class TakeNextRecordNode:
         A step that never ran holds nothing, so this costs it one read. Returns
         how many records it let go of.
         """
-        item = Item()
-        policy = str(ctx.param("if_run_fails", item=item) or "release")
-        if policy == "keep":
-            return 0
-        source = _source(ctx, item)
-        location = _location(ctx, item)
-        held = await source.find(
-            ctx, location, RecordQuery(claimed_by=ctx.run_id), key_column=_key_column(ctx, item)
-        )
-        claim_column = str(ctx.param("claim_column", item=item) or "").strip() or None
-        error_column = str(ctx.param("error_column", item=item) or "").strip() or None
-        failed_value = ctx.param("failed_value", item=item) or _DEFAULT_FAILED_VALUE
-        reason = error or (
-            "The run was cancelled." if outcome == "cancelled" else "The run failed."
-        )
-        for record in held:
-            if policy == "mark":
-                fields: dict[str, Any] = {claim_column: failed_value} if claim_column else {}
-                if error_column:
-                    fields[error_column] = reason
-            else:
-                fields = dict(record.marker.previous or {})
-            await source.update(ctx, record.ref, fields, marker=RecordMarker(id=record.marker.id))
-        return len(held)
+        return await release_held(ctx, outcome=outcome, error=error)
 
     @staticmethod
     async def _candidates(
@@ -546,33 +658,191 @@ class TakeNextRecordNode:
             ordered.append(record)
         return ordered
 
-    @staticmethod
-    async def _claim(
-        ctx: ExecutionContext,
-        source: RecordSource,
-        record: Record,
-        claim_column: str | None,
-        claim_value: Any,
-    ) -> bool:
-        # A record taken over from a run that died keeps what *that* claim
-        # overwrote: its "In progress" is not what to put back.
-        previous = record.marker.previous or (
-            {claim_column: record.fields.get(claim_column)} if claim_column else None
-        )
-        marker = RecordMarker(
-            id=record.marker.id, claimed_by=ctx.run_id, claimed_at=_now(), previous=previous
-        )
-        try:
-            await source.update(
-                ctx,
-                record.ref,
-                {claim_column: claim_value} if claim_column else {},
-                expect={claim_column: record.fields.get(claim_column)} if claim_column else None,
-                marker=marker,
+
+# -- Record trigger ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RecordCheck:
+    """What one check of a record trigger found (`RecordTriggerNode.check`)."""
+
+    #: Records to start runs for, in order: matching, new since the last check,
+    #: and not held by another run.
+    new: list[Record]
+    #: The keys to remember as already started for, whatever happens to `new`.
+    #: A record that is not in here and still matches is offered next time.
+    seen: list[str]
+
+
+def record_key(record: Record) -> str:
+    """How a record trigger remembers a record between checks.
+
+    Its stable id when it has one (a key column, or Tamtree's id once it has
+    been taken), else a hash of its values — enough to tell "already there"
+    from "new" for a row nothing has written to yet.
+    """
+    if record.ref.id:
+        return f"id:{record.ref.id}"
+    canonical = json.dumps(record.fields, sort_keys=True, default=str)
+    return "sha:" + hashlib.sha256(canonical.encode()).hexdigest()[:32]
+
+
+class RecordTriggerNode:
+    """Registered as `tamtree.records_trigger` (SR4.1).
+
+    A polling trigger, registered and scheduled like `poll_trigger`, whose
+    check is a read of the list instead of a fetch. It starts a run for each
+    record that *starts* matching the conditions, and takes the record for that
+    run before the run starts, exactly as Take next record would. So the run's
+    Update record finds it with no mapping, and a failed run puts it back.
+
+    "Starts matching" is what keeps it from looping: a record is started for
+    once, and only again after it has stopped matching and matched afresh — a
+    row moved back to TODO, or put back by a failed run that changed its
+    status column. A record held by another run is left for later.
+
+    Run from the editor (no fired items), it takes the next record, so a test
+    run sees what a real one would.
+    """
+
+    name: ClassVar[str] = "tamtree.records_trigger"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.records_trigger",
+        display_name="When a record matches",
+        description=(
+            "Checks a sheet or table on a schedule and starts the flow for each record "
+            "that matches your conditions, taking it so no other run works on it."
+        ),
+        category="Triggers",
+        kind="trigger",
+        inputs=[],
+        side_effecting=True,
+        supports_dry_run=True,
+        params=[
+            *_SOURCE_PARAMS,
+            *_QUERY_PARAMS,
+            {
+                "name": "interval_minutes",
+                "label": "How often to check (minutes)",
+                "type": "number",
+                "default": 5,
+            },
+            {
+                "name": "existing",
+                "label": "Records that already match",
+                "type": "options",
+                "default": "include",
+                "options": [
+                    {"value": "include", "label": "Start for them too"},
+                    {"value": "skip", "label": "Only records that match from now on"},
+                ],
+                "description": ("What to do with records that match when the flow is turned on."),
+            },
+            {
+                "name": "fire_mode",
+                "label": "Start a run",
+                "type": "options",
+                "default": "per_item",
+                "options": [
+                    {"value": "per_item", "label": "Once per record"},
+                    {"value": "batch", "label": "Once for all of them"},
+                ],
+            },
+            {
+                "name": "max_per_check",
+                "label": "At most, per check",
+                "type": "number",
+                "default": 10,
+                "description": ("The rest wait for the next check. At most 25 runs start at once."),
+            },
+            *_CLAIM_PARAMS,
+            {
+                "name": "jitter_seconds",
+                "label": "Spread the check time (seconds)",
+                "type": "number",
+                "default": 0,
+            },
+        ],
+    )
+
+    #: How the engine names a record in the trigger's dedupe state.
+    record_key = staticmethod(record_key)
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        fired = ctx.input_items()
+        if fired:
+            return {"main": fired}
+        # Started by hand or from the editor: take one, so the steps after this
+        # one have a record to work on, as they will when the trigger fires.
+        taken = await TakeNextRecordNode().take(ctx, Item(), 1)
+        if not taken:
+            ctx.report_findings(
+                [{"level": "info", "message": "Nothing to take: no record matches right now."}]
             )
-        except (RecordConflict, RecordNotFound):
-            return False  # someone changed or removed it first: it is not ours
-        return True
+            return {"main": []}
+        return {"main": [_item(record) for record in taken]}
+
+    async def check(
+        self, ctx: ExecutionContext, *, seen: Collection[str], baselined: bool
+    ) -> RecordCheck:
+        """Read the list once and say which records are new (no writes).
+
+        On the first check (`baselined` false) with "Only records that match
+        from now on", everything matching is remembered and nothing is new.
+        """
+        item = Item()
+        source = _source(ctx, item)
+        lease = _lease(ctx, item)
+        try:
+            matching = await source.find(
+                ctx, _location(ctx, item), _query(ctx, item), key_column=_key_column(ctx, item)
+            )
+        except RecordSourceError as error:
+            raise _failed(error) from error
+        if not baselined and ctx.param("existing", item=item) == "skip":
+            return RecordCheck(new=[], seen=[record_key(r) for r in matching])
+        cap = min(_limit(ctx, "max_per_check", item, 10) or 10, _MAX_PER_CHECK)
+        remembered = set(seen)
+        new: list[Record] = []
+        keep: list[str] = []
+        for record in matching:
+            key = record_key(record)
+            if key in remembered:
+                keep.append(key)  # still matching, already started for
+            elif len(new) < cap and not _held_elsewhere(record, ctx.run_id, lease):
+                new.append(record)
+        return RecordCheck(new=new, seen=keep)
+
+    async def claim(self, ctx: ExecutionContext, records: list[Record]) -> list[Record]:
+        """Take `records` for the run `ctx.run_id` names, before it starts.
+
+        Returns the records it now holds; one another run got to first is
+        left out, and a run with none of its records is not started.
+        """
+        item = Item()
+        source = _source(ctx, item)
+        claim_column, claim_value = _claim_column(ctx, item)
+        also = _run_link(ctx, item)
+        try:
+            for record in records:
+                await claim_record(ctx, source, record, claim_column, claim_value, also)
+            return await source.find(
+                ctx,
+                _location(ctx, item),
+                RecordQuery(claimed_by=ctx.run_id),
+                key_column=_key_column(ctx, item),
+            )
+        except RecordSourceError as error:
+            raise _failed(error) from error
+
+    async def release_claims(
+        self, ctx: ExecutionContext, *, outcome: str, error: str | None = None
+    ) -> int:
+        """The engine's finalize hook, as for Take next record. `outcome`
+        "not_started" is the trigger's own: the run was refused admission, so
+        the record goes back untouched whatever "If the run fails" says."""
+        policy = "release" if outcome == "not_started" else None
+        return await release_held(ctx, outcome=outcome, error=error, policy=policy)
 
 
 # -- Update record --------------------------------------------------------------------
@@ -647,6 +917,17 @@ class UpdateRecordNode:
                 ),
             },
             {
+                # SR4.2: written for the person who owns the sheet.
+                "name": "processed_at_column",
+                "label": "Write the time to column",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "Optional, e.g. Processed at. The date and time this step wrote the "
+                    "record, in UTC."
+                ),
+            },
+            {
                 "name": "release",
                 "label": "This finishes the record",
                 "type": "boolean",
@@ -686,7 +967,7 @@ class UpdateRecordNode:
                 "Take next record step before this one, or choose another 'Which record'.",
                 retryable=False,
             )
-        fields = _fields(ctx, item)
+        fields = _stamped(ctx, item, _fields(ctx, item))
         # Releasing clears the claim and keeps Tamtree's id for the record.
         release = ctx.param("release", item=item) is not False
         if ctx.dry_run():
@@ -701,7 +982,7 @@ class UpdateRecordNode:
         source = _source(ctx, item)
         location = _location(ctx, item)
         key_column = _key_column(ctx, item)
-        fields = _fields(ctx, item)
+        fields = _stamped(ctx, item, _fields(ctx, item))
         if target == "item":
             ref = self._ref_of(ctx, item)
             if ctx.dry_run():

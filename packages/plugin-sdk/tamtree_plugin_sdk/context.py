@@ -283,6 +283,12 @@ class ExecutionContext(Protocol):
     # name. Handed over the way `function_provider` is: the host passes the
     # family map in, and the Records nodes never touch the registry.
 
+    def run_url(self) -> str | None: ...
+
+    # 2.10.0 (sheet-records): the address of this run's page in the Tamtree app,
+    # for a node that leaves a link where a person will see it (a sheet's "Last
+    # run" column). `None` when the host does not know its public address.
+
     def run_mode(self) -> Literal["live", "test"]: ...
 
     # §17.13 whether this step is running for real or being tried out: `"test"`

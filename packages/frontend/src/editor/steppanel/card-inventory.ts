@@ -28,6 +28,7 @@
 
 import {
   Braces,
+  Clock,
   Cloud,
   Eye,
   FileSpreadsheet,
@@ -47,16 +48,16 @@ import {
   SlidersHorizontal,
   Timer,
   type LucideIcon,
-} from 'lucide-react';
+} from "lucide-react";
 
-import { rowsFromSchema } from '../schema-rows';
-import type { ParamField } from '../types';
+import { rowsFromSchema } from "../schema-rows";
+import type { ParamField } from "../types";
 
 /** A data card the panel renders itself, rather than a group of fields. Named
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview';
+export type CardExtra = "branches" | "merge-inputs" | "records-preview";
 
 export interface CardSpec {
   title: string;
@@ -95,27 +96,70 @@ export interface CardSpec {
 function packageNames(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
-    .map((entry) => (typeof entry === 'string' ? entry : (entry as { name?: unknown })?.name))
-    .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
+    .map((entry) =>
+      typeof entry === "string" ? entry : (entry as { name?: unknown })?.name,
+    )
+    .filter(
+      (name): name is string => typeof name === "string" && name.trim() !== "",
+    );
 }
 
 /** "Videos tab" once a sheet is chosen; what to do first until then. */
 function listSummary(values: Record<string, unknown>): string {
   const location =
-    values.location && typeof values.location === 'object' && !Array.isArray(values.location)
+    values.location &&
+    typeof values.location === "object" &&
+    !Array.isArray(values.location)
       ? (values.location as Record<string, unknown>)
       : {};
-  if (!location.spreadsheet) return 'No spreadsheet chosen';
-  return typeof location.sheet === 'string' && location.sheet ? `${location.sheet} tab` : 'First tab';
+  if (!location.spreadsheet) return "No spreadsheet chosen";
+  return typeof location.sheet === "string" && location.sheet
+    ? `${location.sheet} tab`
+    : "First tab";
 }
 
 /** "2 conditions · oldest first" — what the step will pick, in a line. */
 function conditionsSummary(values: Record<string, unknown>): string {
   const count = Array.isArray(values.filters) ? values.filters.length : 0;
-  const which = count ? `${count} condition${count === 1 ? '' : 's'}` : 'Every record';
-  const sort = Array.isArray(values.sort) && values.sort.length ? ' · in your order' : '';
+  const which = count
+    ? `${count} condition${count === 1 ? "" : "s"}`
+    : "Every record";
+  const sort =
+    Array.isArray(values.sort) && values.sort.length ? " · in your order" : "";
   return `${which}${sort}`;
 }
+
+/** sheet-records: how a record is taken and given back — the same card on Take
+ *  next record and on the record trigger, which takes the same way. */
+const TAKING_CARD: CardSpec = {
+  title: "Taking and giving back",
+  icon: Lock,
+  fields: [
+    "claim_column",
+    "claim_value",
+    "if_run_fails",
+    "failed_value",
+    "error_column",
+    "run_link_column",
+    "lease_minutes",
+    "key_column",
+  ],
+  collapsible: true,
+  summary: (values) => {
+    const column =
+      typeof values.claim_column === "string" ? values.claim_column.trim() : "";
+    const marks = column
+      ? `${column} → ${String(values.claim_value || "In progress")}`
+      : "Tracked by Tamtree";
+    const fails =
+      values.if_run_fails === "mark"
+        ? "marked failed if the run fails"
+        : values.if_run_fails === "keep"
+          ? "kept if the run fails"
+          : "put back if the run fails";
+    return `${marks} · ${fails}`;
+  },
+};
 
 /**
  * The inventory. Order here is the order on screen.
@@ -123,43 +167,53 @@ function conditionsSummary(values: Record<string, unknown>): string {
  * Every entry answers "what is this step *for*", in that step's own words —
  * an If step is a condition and two branches, not "one string param".
  */
+
 export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   /* D16/D-RT8. The pin comes first because it is what the step *is* — a Code
      step is its code, an App step is which App, which version, which
      entrypoint. `Limits & access` is the Code node's card, with the same
      summary, because it is the same boundary. */
-  'tamtree.app': [
+  "tamtree.app": [
     {
-      title: 'App',
+      title: "App",
       icon: Package,
-      fields: ['app_id', 'app_version', 'entrypoint'],
+      fields: ["app_id", "app_version", "entrypoint"],
       summary: (values) => {
         const version = values.app_version;
         const entrypoint = values.entrypoint;
-        if (!values.app_id) return 'No App chosen yet';
-        if (version == null || version === '') return 'No version pinned yet';
-        const named = typeof entrypoint === 'string' && entrypoint ? ` · ${entrypoint}` : '';
+        if (!values.app_id) return "No App chosen yet";
+        if (version == null || version === "") return "No version pinned yet";
+        const named =
+          typeof entrypoint === "string" && entrypoint
+            ? ` · ${entrypoint}`
+            : "";
         return `v${version}${named}`;
       },
     },
     {
-      title: 'Inputs',
+      title: "Inputs",
       icon: Braces,
-      description: 'Named values this step works out before the App runs.',
-      fields: ['input_data'],
+      description: "Named values this step works out before the App runs.",
+      fields: ["input_data"],
     },
     {
-      title: 'Limits & access',
+      title: "Limits & access",
       icon: ShieldCheck,
-      description: 'How long it may run, and what it may reach.',
-      fields: ['timeout_s', 'network', 'network_hosts'],
+      description: "How long it may run, and what it may reach.",
+      fields: ["timeout_s", "network", "network_hosts"],
       collapsible: true,
       summary: (values) => {
         const timeout = values.timeout_s;
-        const timeoutPart = timeout == null || timeout === '' ? 'no limit' : `${timeout}s`;
-        const network = typeof values.network === 'string' ? values.network : 'off';
+        const timeoutPart =
+          timeout == null || timeout === "" ? "no limit" : `${timeout}s`;
+        const network =
+          typeof values.network === "string" ? values.network : "off";
         const networkPart =
-          network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
+          network === "off"
+            ? "no network"
+            : network === "full"
+              ? "full network"
+              : "allowlist";
         return `${timeoutPart} · ${networkPart}`;
       },
     },
@@ -167,139 +221,202 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   // sheet-records: which list, which records, and — before anything runs —
   // what the step would read or take right now. Claiming and identity are
   // set once and rarely why the step is opened again, so they fold away.
-  'tamtree.records_claim': [
-    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+  "tamtree.records_claim": [
     {
-      title: 'Which record',
+      title: "List",
+      icon: FileSpreadsheet,
+      fields: ["source", "location"],
+      summary: listSummary,
+    },
+    {
+      title: "Which record",
       icon: Filter,
-      fields: ['filters', 'match', 'sort', 'count'],
+      fields: ["filters", "match", "sort", "count"],
       summary: conditionsSummary,
     },
-    { title: 'What it would take', icon: Eye, extra: 'records-preview' },
+    { title: "What it would take", icon: Eye, extra: "records-preview" },
+    TAKING_CARD,
+  ],
+  "tamtree.records_trigger": [
     {
-      title: 'Taking and giving back',
-      icon: Lock,
+      title: "List",
+      icon: FileSpreadsheet,
+      fields: ["source", "location"],
+      summary: listSummary,
+    },
+    {
+      title: "Which records",
+      icon: Filter,
+      fields: ["filters", "match", "sort"],
+      summary: conditionsSummary,
+    },
+    { title: "What it would take", icon: Eye, extra: "records-preview" },
+    {
+      title: "When it checks",
+      icon: Clock,
       fields: [
-        'claim_column',
-        'claim_value',
-        'if_run_fails',
-        'failed_value',
-        'error_column',
-        'lease_minutes',
-        'key_column',
+        "interval_minutes",
+        "existing",
+        "fire_mode",
+        "max_per_check",
+        "jitter_seconds",
       ],
-      collapsible: true,
       summary: (values) => {
-        const column = typeof values.claim_column === 'string' ? values.claim_column.trim() : '';
-        const marks = column ? `${column} → ${String(values.claim_value || 'In progress')}` : 'Tracked by Tamtree';
-        const fails =
-          values.if_run_fails === 'mark'
-            ? 'marked failed if the run fails'
-            : values.if_run_fails === 'keep'
-              ? 'kept if the run fails'
-              : 'put back if the run fails';
-        return `${marks} · ${fails}`;
+        const every = Number(values.interval_minutes) || 5;
+        const runs =
+          values.fire_mode === "batch" ? "one run for all" : "a run per record";
+        return `Every ${every} min · ${runs}`;
       },
     },
+    TAKING_CARD,
   ],
-  'tamtree.records_find': [
-    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+  "tamtree.records_find": [
     {
-      title: 'Which records',
+      title: "List",
+      icon: FileSpreadsheet,
+      fields: ["source", "location"],
+      summary: listSummary,
+    },
+    {
+      title: "Which records",
       icon: Filter,
-      fields: ['filters', 'match', 'sort', 'limit'],
+      fields: ["filters", "match", "sort", "limit"],
       summary: conditionsSummary,
     },
-    { title: 'What it would read', icon: Eye, extra: 'records-preview' },
-    { title: 'Identity', icon: KeyRound, fields: ['key_column'], collapsible: true, openWhenFilled: true },
-  ],
-  'tamtree.records_update': [
-    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
+    { title: "What it would read", icon: Eye, extra: "records-preview" },
     {
-      title: 'Which record',
-      icon: Filter,
-      fields: ['target', 'record', 'match_column', 'match_value', 'add_if_missing', 'key_column'],
-      summary: (values) =>
-        values.target === 'item'
-          ? 'The record each item came from'
-          : values.target === 'match'
-            ? `Where ${String(values.match_column || '…')} is ${String(values.match_value || '…')}`
-            : 'The record this run took',
+      title: "Identity",
+      icon: KeyRound,
+      fields: ["key_column"],
+      collapsible: true,
+      openWhenFilled: true,
     },
-    { title: 'What it writes', icon: PencilLine, fields: ['fields', 'release'] },
   ],
-  'tamtree.records_add': [
-    { title: 'List', icon: FileSpreadsheet, fields: ['source', 'location'], summary: listSummary },
-    { title: 'What it writes', icon: PencilLine, fields: ['fields'] },
-    { title: 'Identity', icon: KeyRound, fields: ['key_column'], collapsible: true, openWhenFilled: true },
+  "tamtree.records_update": [
+    {
+      title: "List",
+      icon: FileSpreadsheet,
+      fields: ["source", "location"],
+      summary: listSummary,
+    },
+    {
+      title: "Which record",
+      icon: Filter,
+      fields: [
+        "target",
+        "record",
+        "match_column",
+        "match_value",
+        "add_if_missing",
+        "key_column",
+      ],
+      summary: (values) =>
+        values.target === "item"
+          ? "The record each item came from"
+          : values.target === "match"
+            ? `Where ${String(values.match_column || "…")} is ${String(values.match_value || "…")}`
+            : "The record this run took",
+    },
+    {
+      title: "What it writes",
+      icon: PencilLine,
+      fields: ["fields", "processed_at_column", "release"],
+    },
+  ],
+  "tamtree.records_add": [
+    {
+      title: "List",
+      icon: FileSpreadsheet,
+      fields: ["source", "location"],
+      summary: listSummary,
+    },
+    { title: "What it writes", icon: PencilLine, fields: ["fields"] },
+    {
+      title: "Identity",
+      icon: KeyRound,
+      fields: ["key_column"],
+      collapsible: true,
+      openWhenFilled: true,
+    },
   ],
   // §17.13: where the function runs (its Function field lists what the
   // connection can see), what is sent, and the waits and limits that land on
   // the user's bill. The panel draws the Connection list inside this card,
   // right under `provider`, because the provider decides what it lists.
-  'tamtree.cloud_function': [
+  "tamtree.cloud_function": [
     {
-      title: 'Function',
+      title: "Function",
       icon: Cloud,
-      fields: ['provider', 'region', 'function'],
+      fields: ["provider", "region", "function"],
       summary: (values) => {
-        const where = values.provider === 'aws_lambda' ? 'AWS Lambda' : 'HTTPS endpoint';
-        const name = typeof values.function === 'string' ? values.function.trim() : '';
-        if (values.provider === 'aws_lambda' && !name) return `${where} · no function chosen`;
+        const where =
+          values.provider === "aws_lambda" ? "AWS Lambda" : "HTTPS endpoint";
+        const name =
+          typeof values.function === "string" ? values.function.trim() : "";
+        if (values.provider === "aws_lambda" && !name)
+          return `${where} · no function chosen`;
         return name ? `${where} · ${name}` : where;
       },
     },
     {
-      title: 'What it sends',
+      title: "What it sends",
       icon: Braces,
-      fields: ['mode', 'input_data', 'body', 'check_first'],
+      fields: ["mode", "input_data", "body", "check_first"],
       summary: (values) => {
-        if (values.mode === 'raw') return 'A body you build';
+        if (values.mode === "raw") return "A body you build";
         const check =
-          values.check_first === 'before'
-            ? ' · checked first'
-            : values.check_first === 'only'
-              ? ' · check only'
-              : '';
+          values.check_first === "before"
+            ? " · checked first"
+            : values.check_first === "only"
+              ? " · check only"
+              : "";
         return `Items, inputs and variables${check}`;
       },
     },
     {
       /* C3: what the function takes and returns — filled from its describe
          answer, or typed. The returned shape is what later steps offer. */
-      title: 'Shapes',
+      title: "Shapes",
       icon: Shapes,
-      description: 'What the function takes and returns, so later steps can offer its fields.',
-      fields: ['input_schema', 'output_schema'],
+      description:
+        "What the function takes and returns, so later steps can offer its fields.",
+      fields: ["input_schema", "output_schema"],
       collapsible: true,
       summary: (values) => {
         const takes = rowsFromSchema(values.input_schema).length;
         const returns = rowsFromSchema(values.output_schema).length;
-        if (!takes && !returns) return 'Not described yet';
-        return `takes ${takes} · returns ${returns} field${returns === 1 ? '' : 's'}`;
+        if (!takes && !returns) return "Not described yet";
+        return `takes ${takes} · returns ${returns} field${returns === 1 ? "" : "s"}`;
       },
     },
     {
-      title: 'Waiting & limits',
+      title: "Waiting & limits",
       icon: Timer,
-      description: 'Retries and fan-out land on your cloud bill.',
-      fields: ['wait_for', 'timeout_s', 'batch', 'max_concurrency', 'max_invocations'],
+      description: "Retries and fan-out land on your cloud bill.",
+      fields: [
+        "wait_for",
+        "timeout_s",
+        "batch",
+        "max_concurrency",
+        "max_invocations",
+      ],
       collapsible: true,
       summary: (values) => {
         const waits =
-          values.wait_for === 'nothing'
-            ? 'start and move on'
-            : `waits ${values.timeout_s == null || values.timeout_s === '' ? 60 : values.timeout_s}s`;
-        const calls = values.batch === 'per_item' ? 'one call per item' : 'one call';
+          values.wait_for === "nothing"
+            ? "start and move on"
+            : `waits ${values.timeout_s == null || values.timeout_s === "" ? 60 : values.timeout_s}s`;
+        const calls =
+          values.batch === "per_item" ? "one call per item" : "one call";
         return `${waits} · ${calls}`;
       },
     },
   ],
-  'tamtree.code': [
+  "tamtree.code": [
     /* `input_data` lives on this card, not a sibling Inputs surface. Empty it
        is added from Insert; when it holds a row the panel renders the editor
        under the code, like a function signature, rather than a second card. */
-    { title: 'Code', icon: Code2, fields: ['language', 'code', 'input_data'] },
+    { title: "Code", icon: Code2, fields: ["language", "code", "input_data"] },
     /* B5 Phase 6 — re-homed out of the Code card's own `InlineDisclosure`
        (`ParamPanel.tsx`'s B5 Phase 5a) into its own row, matching the mock.
        The field itself is untouched — `SCHEMA_PARAMS` already routes
@@ -307,74 +424,89 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
        so this is a placement change, not a rendering one. `onAdoptShape`
        (`CodeRunSection`) writes the same param either way. */
     {
-      title: 'Output shape',
+      title: "Output shape",
       icon: Shapes,
-      description: 'What later steps can offer from this one, before it has run.',
-      fields: ['output_schema'],
+      description:
+        "What later steps can offer from this one, before it has run.",
+      fields: ["output_schema"],
       collapsible: true,
       summary: (values) => {
         const count = rowsFromSchema(values.output_schema).length;
-        return count === 0 ? 'Not defined yet' : `${count} field${count === 1 ? '' : 's'}`;
+        return count === 0
+          ? "Not defined yet"
+          : `${count} field${count === 1 ? "" : "s"}`;
       },
     },
     {
-      title: 'Packages',
+      title: "Packages",
       icon: Package,
-      fields: ['packages'],
+      fields: ["packages"],
       collapsible: true,
       summary: (values) => {
         const names = packageNames(values.packages);
-        return names.length === 0 ? 'Standard library only' : names.join(', ');
+        return names.length === 0 ? "Standard library only" : names.join(", ");
       },
     },
     {
-      title: 'Limits & access',
+      title: "Limits & access",
       icon: ShieldCheck,
-      description: 'How long it may run, and what it may reach.',
-      fields: ['timeout_s', 'network', 'network_hosts', 'materialize_binaries'],
+      description: "How long it may run, and what it may reach.",
+      fields: ["timeout_s", "network", "network_hosts", "materialize_binaries"],
       collapsible: true,
       summary: (values) => {
         const timeout = values.timeout_s;
-        const timeoutPart = timeout == null || timeout === '' ? 'no limit' : `${timeout}s`;
-        const network = typeof values.network === 'string' ? values.network : 'off';
+        const timeoutPart =
+          timeout == null || timeout === "" ? "no limit" : `${timeout}s`;
+        const network =
+          typeof values.network === "string" ? values.network : "off";
         const networkPart =
-          network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
+          network === "off"
+            ? "no network"
+            : network === "full"
+              ? "full network"
+              : "allowlist";
         return `${timeoutPart} · ${networkPart}`;
       },
     },
   ],
-  'tamtree.if': [
+  "tamtree.if": [
     {
-      title: 'Condition',
+      title: "Condition",
       icon: GitBranch,
-      description: 'True sends the item down the true branch, false down the other.',
-      fields: ['condition'],
+      description:
+        "True sends the item down the true branch, false down the other.",
+      fields: ["condition"],
     },
-    { title: 'Branches', icon: Shuffle, extra: 'branches' },
+    { title: "Branches", icon: Shuffle, extra: "branches" },
   ],
-  'tamtree.switch': [
-    { title: 'Condition', icon: GitBranch, fields: ['value', 'cases'] },
-    { title: 'Branches', icon: Shuffle, extra: 'branches' },
+  "tamtree.switch": [
+    { title: "Condition", icon: GitBranch, fields: ["value", "cases"] },
+    { title: "Branches", icon: Shuffle, extra: "branches" },
   ],
-  'tamtree.filter': [
+  "tamtree.filter": [
     {
-      title: 'Condition',
+      title: "Condition",
       icon: GitBranch,
-      description: 'Items whose condition is true are kept; the rest stop here.',
-      fields: ['condition'],
+      description:
+        "Items whose condition is true are kept; the rest stop here.",
+      fields: ["condition"],
     },
   ],
-  'tamtree.set': [
-    { title: 'Fields to set', icon: Braces, fields: ['fields'] },
-    { title: 'Everything else', icon: SlidersHorizontal, fields: ['keep_only_set'] },
+  "tamtree.set": [
+    { title: "Fields to set", icon: Braces, fields: ["fields"] },
+    {
+      title: "Everything else",
+      icon: SlidersHorizontal,
+      fields: ["keep_only_set"],
+    },
   ],
-  'tamtree.merge': [
-    { title: 'How to merge', icon: Shuffle, fields: ['mode'] },
-    { title: 'Inputs', icon: Inbox, extra: 'merge-inputs' },
+  "tamtree.merge": [
+    { title: "How to merge", icon: Shuffle, fields: ["mode"] },
+    { title: "Inputs", icon: Inbox, extra: "merge-inputs" },
   ],
-  'tamtree.gmail_send': [
-    { title: 'Config', icon: Mail, fields: ['to', 'subject'] },
-    { title: 'Body', icon: FileText, fields: ['body'] },
+  "tamtree.gmail_send": [
+    { title: "Config", icon: Mail, fields: ["to", "subject"] },
+    { title: "Body", icon: FileText, fields: ["body"] },
   ],
 };
 
@@ -403,7 +535,10 @@ export interface CardPlan {
  *   a heading over nothing, which reads as a section that failed to load.
  * - A field no card names is `rest`, never dropped.
  */
-export function planCards(manifestName: string, fields: ParamField[]): CardPlan {
+export function planCards(
+  manifestName: string,
+  fields: ParamField[],
+): CardPlan {
   const specs = CARD_INVENTORY[manifestName];
   if (!specs) return { cards: [], rest: fields };
 
@@ -483,9 +618,10 @@ export interface CardSummary {
  *  a timeout of 0 and a switch turned off are both decisions, and marking them
  *  as gaps would put an attention dot on a step nobody has to touch. */
 function isBlank(value: unknown): boolean {
-  if (value == null || value === '') return true;
+  if (value == null || value === "") return true;
   if (Array.isArray(value)) return value.length === 0;
-  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  if (typeof value === "object")
+    return Object.keys(value as object).length === 0;
   return false;
 }
 
@@ -498,7 +634,7 @@ export function summarizeCard(
   for (const field of fields) {
     const value = values[field.name] ?? field.default ?? null;
     if (Array.isArray(value)) count = (count ?? 0) + value.length;
-    else if (field.type === 'collection' || field.type === 'json') count ??= 0;
+    else if (field.type === "collection" || field.type === "json") count ??= 0;
     if (field.required && isBlank(value)) needsAttention = true;
   }
   return { count, needsAttention };

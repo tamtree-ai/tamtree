@@ -36,7 +36,7 @@
  * types that are covered, so the gap is at least visible.
  */
 
-import { type ReactElement, useState } from 'react';
+import { type ReactElement, useState } from "react";
 
 import {
   ArrowDownUp,
@@ -85,11 +85,11 @@ import {
   Variable,
   Workflow,
   Zap,
-} from 'lucide-react';
+} from "lucide-react";
 
-import { BRAND_ICON, type BrandSlug } from './brand-marks';
-import { tileFor } from './tiles';
-import type { NodeManifest } from './types';
+import { BRAND_ICON, type BrandSlug } from "./brand-marks";
+import { tileFor } from "./tiles";
+import type { NodeManifest } from "./types";
 
 /** Registered node type → lucide icon. Keyed on the manifest `name`. Slack,
  *  GitHub and Notion have no entry here — `BRAND_ICON_TYPE` resolves them
@@ -97,89 +97,90 @@ import type { NodeManifest } from './types';
 const TYPE_ICON: Record<string, LucideIcon> = {
   // Triggers — per-type icons rather than one shared play metaphor, per the
   // mock: the trigger that fired *is* the information, not just "a trigger".
-  'tamtree.manual_trigger': CirclePlay,
-  'tamtree.webhook_trigger': Zap,
-  'tamtree.schedule_trigger': Clock,
-  'tamtree.poll_trigger': RefreshCw,
-  'tamtree.digest_trigger': Inbox,
-  'tamtree.subworkflow_trigger': Workflow,
-  'tamtree.error_trigger': TriangleAlert,
+  "tamtree.manual_trigger": CirclePlay,
+  "tamtree.webhook_trigger": Zap,
+  "tamtree.schedule_trigger": Clock,
+  "tamtree.poll_trigger": RefreshCw,
+  "tamtree.records_trigger": ListChecks,
+  "tamtree.digest_trigger": Inbox,
+  "tamtree.subworkflow_trigger": Workflow,
+  "tamtree.error_trigger": TriangleAlert,
   // AI. `agent` is the crew *lead* (a group), `agent_step` is one agent
   // called once (the spark) — the icons are the other way round from the
   // names on purpose, because what you see should be what the step does.
-  'tamtree.agent': Users,
-  'tamtree.agent_step': Sparkles,
-  'tamtree.llm_chat': MessageSquare,
-  'tamtree.classify': Tags,
-  'tamtree.extract': ScanText,
-  'tamtree.embed': Binary,
+  "tamtree.agent": Users,
+  "tamtree.agent_step": Sparkles,
+  "tamtree.llm_chat": MessageSquare,
+  "tamtree.classify": Tags,
+  "tamtree.extract": ScanText,
+  "tamtree.embed": Binary,
   // Knowledge
-  'tamtree.retrieve': BookOpen,
-  'tamtree.knowledge_search': BookOpen,
-  'tamtree.knowledge_upsert': DatabaseZap,
-  'tamtree.knowledge_chunk': Layers,
+  "tamtree.retrieve": BookOpen,
+  "tamtree.knowledge_search": BookOpen,
+  "tamtree.knowledge_upsert": DatabaseZap,
+  "tamtree.knowledge_chunk": Layers,
   // Logic
-  'tamtree.if': GitBranch,
-  'tamtree.switch': Split,
-  'tamtree.merge': GitMerge, // fixes the broken hand-drawn glyph
-  'tamtree.filter': Filter,
-  'tamtree.wait': Hourglass,
-  'tamtree.noop': CircleMinus,
+  "tamtree.if": GitBranch,
+  "tamtree.switch": Split,
+  "tamtree.merge": GitMerge, // fixes the broken hand-drawn glyph
+  "tamtree.filter": Filter,
+  "tamtree.wait": Hourglass,
+  "tamtree.noop": CircleMinus,
   // Data
-  'tamtree.set': ListChecks,
-  'tamtree.set_variable': Variable,
-  'tamtree.split_out': SplitSquareHorizontal,
-  'tamtree.aggregate': Combine,
-  'tamtree.sort': ArrowDownUp,
-  'tamtree.digest_add': ListPlus,
+  "tamtree.set": ListChecks,
+  "tamtree.set_variable": Variable,
+  "tamtree.split_out": SplitSquareHorizontal,
+  "tamtree.aggregate": Combine,
+  "tamtree.sort": ArrowDownUp,
+  "tamtree.digest_add": ListPlus,
   // Human
-  'tamtree.approval': UserCheck,
-  'tamtree.check': ShieldCheck,
+  "tamtree.approval": UserCheck,
+  "tamtree.check": ShieldCheck,
   // Connectors — the four with a brand mark also keep this as the lucide
   // fallback `BRAND_ICON_TYPE` prefers over; Slack/GitHub/Notion have none
   // (see the module header).
-  'tamtree.gmail_send': Mail,
-  'tamtree.telegram_send_message': Send,
-  'tamtree.google_sheets_append': Table2,
-  'tamtree.postgres_query': Database,
-  'tamtree.s3_put_object': HardDrive,
-  'tamtree.s3_get_object': HardDrive,
-  'tamtree.s3_list_objects': HardDrive,
-  'tamtree.s3_create_signed_url': HardDrive,
+  "tamtree.gmail_send": Mail,
+  "tamtree.telegram_send_message": Send,
+  "tamtree.google_sheets_append": Table2,
+  "tamtree.postgres_query": Database,
+  "tamtree.s3_put_object": HardDrive,
+  "tamtree.s3_get_object": HardDrive,
+  "tamtree.s3_list_objects": HardDrive,
+  "tamtree.s3_create_signed_url": HardDrive,
   // Files & media
-  'tamtree.media': Film,
-  'tamtree.save_asset': Save,
-  'tamtree.load_asset': Download,
-  'tamtree.list_assets': Files,
+  "tamtree.media": Film,
+  "tamtree.save_asset": Save,
+  "tamtree.load_asset": Download,
+  "tamtree.list_assets": Files,
   // Flow
-  'tamtree.crew': Users,
-  'tamtree.loop': Repeat2, // same icon FlowCanvas already uses for "Collapse/Expand sub-workflow"
-  'tamtree.subworkflow': Workflow,
-  'tamtree.code': Code,
+  "tamtree.crew": Users,
+  "tamtree.loop": Repeat2, // same icon FlowCanvas already uses for "Collapse/Expand sub-workflow"
+  "tamtree.subworkflow": Workflow,
+  "tamtree.code": Code,
   // The App node's own drawing (D-RT8): a reviewer scanning a canvas can
   // tell a ten-line snippet from a call into the workspace's deployed App
   // without opening a panel, which is the entire reason it is a second node
   // type rather than a checkbox on the first.
-  'tamtree.app': Package,
-  'tamtree.http_request': Globe,
-  'tamtree.respond_to_webhook': Reply,
+  "tamtree.app": Package,
+  "tamtree.http_request": Globe,
+  "tamtree.respond_to_webhook": Reply,
 };
 
 /** Node type → brand slug, checked *before* `TYPE_ICON` (see `iconFor`). Only
  *  the eight connector types with a real vendored mark (`./brand-marks`) are
  *  here — everything else resolves through `TYPE_ICON`/`CATEGORY_ICON`. */
 const BRAND_ICON_TYPE: Record<string, BrandSlug> = {
-  'tamtree.slack_post_message': 'slack',
-  'tamtree.gmail_send': 'gmail',
-  'tamtree.github_create_issue': 'github',
-  'tamtree.telegram_send_message': 'telegram',
-  'tamtree.notion_create_page': 'notion',
-  'tamtree.google_sheets_append': 'google-sheets',
-  'tamtree.postgres_query': 'postgresql',
-  'tamtree.s3_put_object': 'aws',
-  'tamtree.s3_get_object': 'aws',
-  'tamtree.s3_list_objects': 'aws',
-  'tamtree.s3_create_signed_url': 'aws',
+  "tamtree.slack_post_message": "slack",
+  "tamtree.gmail_send": "gmail",
+  "tamtree.github_create_issue": "github",
+  "tamtree.telegram_send_message": "telegram",
+  "tamtree.notion_create_page": "notion",
+  "tamtree.google_sheets_append": "google-sheets",
+  "tamtree.postgres_query": "postgresql",
+  "tamtree.s3_put_object": "aws",
+  "tamtree.s3_get_object": "aws",
+  "tamtree.s3_list_objects": "aws",
+  "tamtree.s3_create_signed_url": "aws",
 };
 
 /** Category → lucide icon, for a node type this module has never heard of.
@@ -195,7 +196,7 @@ const CATEGORY_ICON: Record<string, LucideIcon> = {
   Data: ListChecks,
   Human: UserCheck,
   Connectors: Globe,
-  'Files & media': Film,
+  "Files & media": Film,
   Flow: Repeat2,
 };
 
@@ -219,7 +220,8 @@ export interface NodeIconProps extends IconProps {
   /** The instance's `type` — the manifest may be missing, the type never is. */
   type: string;
   /** The manifest, when it resolved. Supplies the category/kind fallbacks. */
-  manifest?: Pick<NodeManifest, 'category' | 'kind'> & Partial<Pick<NodeManifest, 'icon'>>;
+  manifest?: Pick<NodeManifest, "category" | "kind"> &
+    Partial<Pick<NodeManifest, "icon">>;
 }
 
 /** Where the server serves a plugin's bundled brand icon (§17.2). Always the
@@ -273,7 +275,14 @@ function PluginIcon({
  * type that cannot be added to a flow in the table of types that can.
  */
 export function MemberIcon({ size = 24, className, strokeWidth }: IconProps) {
-  return <Bot size={size} className={className} strokeWidth={strokeWidth} aria-hidden />;
+  return (
+    <Bot
+      size={size}
+      className={className}
+      strokeWidth={strokeWidth}
+      aria-hidden
+    />
+  );
 }
 
 /** The icon for a node: its own brand mark, else its own lucide icon, else
@@ -281,7 +290,13 @@ export function MemberIcon({ size = 24, className, strokeWidth }: IconProps) {
  *  inherited (`currentColor`) for everything except the AWS mark, which is
  *  CC BY-ND and must render exactly as vendored — see `./brand-marks`'s
  *  header. */
-export function NodeIcon({ type, manifest, size = 24, className, strokeWidth }: NodeIconProps) {
+export function NodeIcon({
+  type,
+  manifest,
+  size = 24,
+  className,
+  strokeWidth,
+}: NodeIconProps) {
   // A plugin that bundled its own mark wins: it is the only party that knows
   // what its product looks like, and a first-party guess would be wrong.
   if (manifest?.icon) {
@@ -306,12 +321,23 @@ export function NodeIcon({ type, manifest, size = 24, className, strokeWidth }: 
   const brandSlug = BRAND_ICON_TYPE[type];
   if (brandSlug) {
     const Brand = BRAND_ICON[brandSlug];
-    return <Brand width={size} height={size} className={className} aria-hidden />;
+    return (
+      <Brand width={size} height={size} className={className} aria-hidden />
+    );
   }
 
-  const Icon = TYPE_ICON[type] ?? (manifest?.category ? CATEGORY_ICON[manifest.category] : undefined);
+  const Icon =
+    TYPE_ICON[type] ??
+    (manifest?.category ? CATEGORY_ICON[manifest.category] : undefined);
   if (Icon) {
-    return <Icon size={size} className={className} strokeWidth={strokeWidth} aria-hidden />;
+    return (
+      <Icon
+        size={size}
+        className={className}
+        strokeWidth={strokeWidth}
+        aria-hidden
+      />
+    );
   }
 
   return (
@@ -319,9 +345,14 @@ export function NodeIcon({ type, manifest, size = 24, className, strokeWidth }: 
       aria-hidden
       className={className}
       // Matched to the icon's own box so an icon-less node keeps the tile's geometry.
-      style={{ fontSize: size * 0.62, lineHeight: 1, width: size, textAlign: 'center' }}
+      style={{
+        fontSize: size * 0.62,
+        lineHeight: 1,
+        width: size,
+        textAlign: "center",
+      }}
     >
-      {manifest ? tileFor(manifest).glyph : '◇'}
+      {manifest ? tileFor(manifest).glyph : "◇"}
     </span>
   );
 }

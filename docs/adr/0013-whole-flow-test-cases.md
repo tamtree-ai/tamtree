@@ -1,6 +1,6 @@
 # ADR 0013 — A test case tests the whole flow, and is a file a person can write
 
-**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `7a1bb29f`)
+**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `7a1bb29f`) · **Narrowed by** [0015](0015-test-case-keeps-its-settings.md) (how a case saved from a run holds configuration)
 
 *Planned in the `2026-10-23-flow-test-management` planning subproject. Citations in Context describe the
 code this changed and are pinned to `10c1434b`. The code that implements the decision is pinned to

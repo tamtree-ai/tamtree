@@ -1697,6 +1697,51 @@ async def test_test_step_tests_with_a_case(api: httpx.AsyncClient) -> None:
     assert upstream["start"]["main"][0]["json"]["topic"] == "from the case"
 
 
+async def test_test_step_with_a_case_runs_a_step_only_referenced_past_a_mock(
+    api: httpx.AsyncClient,
+) -> None:
+    """The case mocks `greet`, so the wired walk back from `again` stops there.
+    Its override reads `$node("start")`, which is not wired to it: the plan
+    still runs `start`, rather than skipping it and failing the test with
+    `unknown node 'start'` (hosted bug, 2026-10-23)."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "referenced", "definition": _three_step_definition()},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    flow_id = created.json()["id"]
+    saved = await api.post(
+        f"/api/flows/{flow_id}/test-cases",
+        json={
+            "name": "greet mocked",
+            "fixture": {
+                "v": 1,
+                "scope": {"kind": "flow"},
+                "trigger": {"items": [{"json": {"topic": "from the case"}}]},
+                "mocks": {"greet": {"port": "main", "items": [{"json": {"greeting": "hi"}}]}},
+                "overrides": {"again": {"fields": {"topic": "{{ $node('start').json['topic'] }}"}}},
+            },
+        },
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    tested = await api.post(
+        f"/api/flows/{flow_id}/nodes/again/test-step",
+        json={"source": {"case_id": saved.json()["id"]}},
+        headers=CSRF,
+    )
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    assert body["status"] == "succeeded", body
+    assert {step["node_id"]: step["how"] for step in body["plan"]} == {
+        "start": "run",
+        "greet": "mocked",
+        "again": "run",
+    }
+    assert body["ports"]["main"][0]["json"]["topic"] == "from the case"
+
+
 async def test_test_step_with_pinned_mode_returns_the_pin(api: httpx.AsyncClient) -> None:
     flow = await _create_pinned_flow(api)
     tested = await api.post(

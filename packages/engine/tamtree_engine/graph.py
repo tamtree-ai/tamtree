@@ -36,6 +36,7 @@ __all__ = [
     "coerce_variable_updates",
     "compute_execution_order",
     "data_edges",
+    "node_refs",
     "partial_run_nodes",
     "pin_output_doc",
     "scoped_plan",
@@ -45,6 +46,8 @@ __all__ = [
 ]
 
 _DATA_PORT_TYPES = frozenset({"main", "error"})
+# `$node("settings")` / `$node('if_1', 'true')`: the step name a param reads.
+_NODE_REF_RE = re.compile(r"""\$node\(\s*(["'])(.+?)\1""")
 _ON_ERROR_PORT = "error"
 
 # WS5 crew topology (§17.10): a crew runs its single lead Agent through the
@@ -364,9 +367,13 @@ def upstream_to_run(
     `covered` (Step Workbench 1.2/1.3) widens "pinned" to every step whose
     output is already known: pins, a test case's mocks, a past run's recorded
     outputs. `scope="step"` walks back from X's own sources rather than from
-    the boundary of X and its downstream, since nothing downstream runs."""
+    the boundary of X and its downstream, since nothing downstream runs.
+
+    A `$node("Y")` reference in a step's params counts as an edge from Y
+    (`node_refs`), so a referenced step is covered or run like a wired one."""
     stops = set(covered) if covered is not None else set(definition.pinned_data)
     stops = {node_id for node_id in stops if node_id != start_node_id}
+    downstream, wired_boundary = partial_run_nodes(definition, manifests, start_node_id)
     if scope == "step":
         included = {start_node_id}
         boundary = {
@@ -375,10 +382,23 @@ def upstream_to_run(
             if edge.to_node == start_node_id and edge.from_node != start_node_id
         }
     else:
-        included, boundary = partial_run_nodes(definition, manifests, start_node_id)
+        included, boundary = downstream, set(wired_boundary)
+    # A step reads what it is wired to *and* every step its params name with
+    # `$node("…")`. The second kind used to be invisible here: a mock or a pin
+    # cut the walk, a step only referenced beyond the cut was skipped, and the
+    # run failed with `unknown node 'settings'` on a reference that resolves
+    # fine in a whole-flow run. A reference into the start step's own
+    # downstream is never a source (it cannot have run before the start).
     incoming: dict[str, list[str]] = {}
     for edge in data_edges(definition, manifests):
         incoming.setdefault(edge.to_node, []).append(edge.from_node)
+    known = {node.id for node in definition.nodes}
+    for node in definition.nodes:
+        for ref in sorted(node_refs(node.params) & known):
+            if ref != node.id and ref not in downstream:
+                incoming.setdefault(node.id, []).append(ref)
+    for node_id in included:
+        boundary |= {ref for ref in incoming.get(node_id, []) if ref not in included}
     upstream: set[str] = set()
     frontier = [node_id for node_id in boundary if node_id not in stops]
     while frontier:
@@ -388,6 +408,20 @@ def upstream_to_run(
         upstream.add(node_id)
         frontier.extend(source for source in incoming.get(node_id, []) if source not in stops)
     return upstream
+
+
+def node_refs(value: object) -> set[str]:
+    """The step names `value` reads with `$node("…")`, walked through nested
+    params. A textual scan, so a reference inside a string that is never
+    evaluated still counts: running one step too many beats skipping one a
+    step needs."""
+    if isinstance(value, str):
+        return {match.group(2) for match in _NODE_REF_RE.finditer(value)}
+    if isinstance(value, Mapping):
+        return set().union(*(node_refs(item) for item in value.values()))
+    if isinstance(value, list | tuple):
+        return set().union(*(node_refs(item) for item in value))
+    return set()
 
 
 StepSource = Literal["run", "pinned", "mocked", "recorded", "skipped"]

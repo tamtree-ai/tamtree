@@ -48,7 +48,7 @@ export interface RecordsInspection {
 /** Which connection types each source accepts, in the order the step prefers
  *  them. Mirrors each source's `credential_types`. */
 export const RECORD_SOURCE_CONNECTIONS: Record<string, string[]> = {
-  google_sheets: ['google_service_account', 'google_api'],
+  google_sheets: ['google_service_account', 'google_workspace_bot', 'google_api'],
 };
 
 export function inspectRecords(request: RecordsInspectRequest): Promise<RecordsInspection> {

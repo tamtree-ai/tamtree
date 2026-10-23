@@ -169,6 +169,11 @@ class Settings(BaseSettings):
     # decryptable until they are re-wrapped.
     root_key_previous: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY_PREVIOUS")
     public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
+    # sheet-records 3b: the Google Cloud project where Tamtree makes one bot
+    # (service account) per workspace. Empty ⇒ no "Google (Tamtree bot)"
+    # connections; the key of the identity that makes and acts as them is the
+    # standard GOOGLE_APPLICATION_CREDENTIALS, read where it is used.
+    google_bot_project: str = Field(default="", validation_alias="TAMTREE_GOOGLE_BOT_PROJECT")
     # Wave C (catalog federation): the instance default for the public catalog
     # index. This is only a *default* — the feature is gated by the workspace
     # setting `community_catalog_enabled`, never by the presence of this URL,

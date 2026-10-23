@@ -26,7 +26,6 @@ import asyncio
 import hashlib
 import json
 import re
-import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -34,7 +33,6 @@ from typing import Any, ClassVar, Final
 from urllib.parse import quote
 
 import httpx
-import jwt
 from tamtree_plugin_sdk import (
     ExecutionContext,
     Record,
@@ -49,6 +47,13 @@ from tamtree_plugin_sdk import (
     RecordSourceError,
     apply_query,
     matches,
+)
+
+from tamtree_nodes.google_identity import (
+    GoogleIdentityUnavailable,
+    bot_token,
+    clear_cache,
+    key_token,
 )
 
 __all__ = [
@@ -68,13 +73,10 @@ _BARE_ID = re.compile(r"^[A-Za-z0-9_-]{20,}$")
 _ROW_IN_RANGE = re.compile(r"![A-Z]+(\d+)")
 _RETRIES: Final = 3
 
-# Service-account tokens, by client email, until a minute before they expire.
-# Worker memory only, like the AWS role cache: one exchange per hour per key.
-_tokens: dict[str, tuple[float, str]] = {}
-
 
 def clear_token_cache() -> None:
-    _tokens.clear()
+    """Forget every cached Google token (`google_identity` keeps them)."""
+    clear_cache()
 
 
 def spreadsheet_id(value: Any) -> str:
@@ -165,8 +167,13 @@ class GoogleSheetsRecordSource:
 
     name: ClassVar[str] = "google_sheets"
     # A service account first: it is the connection made for exactly this
-    # (share the sheet with its email). A Google account over OAuth works too.
-    credential_types: ClassVar[tuple[str, ...]] = ("google_service_account", "google_api")
+    # (share the sheet with its email), whether its key was pasted or it is the
+    # workspace's own bot. A Google account over OAuth works too.
+    credential_types: ClassVar[tuple[str, ...]] = (
+        "google_service_account",
+        "google_workspace_bot",
+        "google_api",
+    )
 
     #: Waits between retries of a rate-limited call; replaced in tests.
     sleep = staticmethod(asyncio.sleep)
@@ -193,42 +200,17 @@ class GoogleSheetsRecordSource:
             if not token:
                 raise RecordSourceError("the Google account connection is not authorized yet")
             return str(token)
-        key = _service_account_key(fields)
-        email = str(key["client_email"])
-        cached = _tokens.get(email)
-        if cached is not None and cached[0] > time.time():
-            return cached[1]
-        now = int(time.time())
-        assertion = jwt.encode(
-            {
-                "iss": email,
-                "scope": SCOPE,
-                "aud": key.get("token_uri") or TOKEN_URL,
-                "iat": now,
-                "exp": now + 3600,
-            },
-            str(key["private_key"]),
-            algorithm="RS256",
-            headers={"kid": str(key.get("private_key_id", ""))},
-        )
-        response = await ctx.http().post(
-            str(key.get("token_uri") or TOKEN_URL),
-            data={
-                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                "assertion": assertion,
-            },
-        )
-        if response.status_code != 200:
-            raise RecordSourceError(
-                f"Google refused the service account key for {email} — it may have been "
-                "deleted or disabled. Create a new key and update the connection."
-            )
-        body = response.json()
-        _tokens[email] = (
-            time.time() + int(body.get("expires_in", 3600)) - 60,
-            body["access_token"],
-        )
-        return str(body["access_token"])
+        try:
+            if credential_type == "google_workspace_bot":
+                return await bot_token(
+                    ctx.http(),
+                    email=fields.get("client_email", ""),
+                    workspace_id=ctx.workspace_id,
+                    scopes=[SCOPE],
+                )
+            return await key_token(ctx.http(), _service_account_key(fields), [SCOPE])
+        except GoogleIdentityUnavailable as error:
+            raise RecordSourceError(str(error)) from error
 
     async def _request(
         self,
@@ -513,8 +495,12 @@ def _refusal(
     except ValueError:
         message = response.text[:200]
     if response.status_code in (401, 403):
-        if credential_type == "google_service_account":
-            email = _service_account_key(fields)["client_email"]
+        if credential_type in ("google_service_account", "google_workspace_bot"):
+            email = (
+                fields.get("client_email", "")
+                if credential_type == "google_workspace_bot"
+                else _service_account_key(fields)["client_email"]
+            )
             return RecordSourceError(
                 f"Tamtree can't open this spreadsheet. Share it with {email} as an Editor."
             )

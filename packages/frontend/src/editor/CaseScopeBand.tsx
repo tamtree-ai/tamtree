@@ -4,9 +4,10 @@
  * keeps its own) or the workflow's — with the way across.
  */
 
-import { FlaskConical } from 'lucide-react';
+import { FlaskConical, TriangleAlert } from 'lucide-react';
 
-import { Button } from '../components/ui';
+import { Button, noticeBox, noticeInk } from '../components/ui';
+import { cn } from '../lib/utils';
 
 export interface CaseScopeBandProps {
   caseName: string;
@@ -19,16 +20,21 @@ export interface CaseScopeBandProps {
 }
 
 export function CaseScopeBand({ caseName, kept, onKeep, onRelease, saving, error }: CaseScopeBandProps) {
+  const tone = kept ? 'info' : 'warn';
   return (
+    /* Toned by what an edit here does (the `Notice` scale): with the case's
+       own settings an edit stays inside the test — info; with the workflow's,
+       an edit reaches every run of the workflow — a warning, because that is
+       the surprise this band exists to prevent. */
     <div
-      className={`flex flex-col gap-1.5 rounded border px-3 py-2 text-sm ${
-        kept ? 'border-brand bg-brand-soft' : 'border-line-2 bg-surface-2'
-      }`}
+      className={cn('flex flex-col gap-1.5 rounded border px-3 py-2 text-sm', noticeBox(tone))}
+      role={kept ? 'status' : 'alert'}
       data-testid="case-scope-band"
       data-kept={kept ? 'true' : 'false'}
+      data-tone={tone}
     >
-      <p className="flex items-center gap-2 font-semibold text-ink">
-        <FlaskConical size={14} aria-hidden />
+      <p className={cn('flex items-center gap-2 font-semibold', noticeInk(tone))}>
+        {kept ? <FlaskConical size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />}
         Test case “{caseName}”
       </p>
       <p className="text-xs text-ink-2">

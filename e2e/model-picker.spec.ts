@@ -9,6 +9,8 @@
 
 import { expect, test } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -45,7 +47,7 @@ test('model picker selection persists across save and reload', async ({ page }) 
   await page.getByRole('option', { name: /^Fast/ }).click();
   await expect(picker).toContainText('Fast');
 
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.reload();
 
   // the stored pair renders back: tier still selected on the same node

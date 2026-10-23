@@ -57,7 +57,9 @@ describe('FlowsPage starters', () => {
   });
 });
 
-function stubFlowsApi() {
+/** `taken`: names the workspace already has — a POST of one is refused 409,
+ *  as the server's unique-name constraint does. */
+function stubFlowsApi(taken: string[] = []) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/node-types')) {
@@ -70,9 +72,23 @@ function stubFlowsApi() {
     }
     if (url.endsWith('/api/flows') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as {
+        name: string;
         flow_type: string;
         definition: { flow_type: string };
       };
+      if (taken.includes(body.name)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'conflict',
+                message: `a workflow named '${body.name}' already exists in this workspace`,
+              },
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
       return Promise.resolve(
         new Response(
           JSON.stringify({
@@ -377,6 +393,46 @@ describe('FlowsPage create dialog', () => {
       const body = JSON.parse(String(post![1]?.body)) as { name: string };
       expect(body.name).toBe('Support triage');
     });
+  });
+});
+
+describe('FlowsPage default name already taken', () => {
+  async function renderPage() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { FlowsPage } = await import('./FlowsPage');
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows']}>
+          <HeaderHarness>
+            <FlowsPage />
+          </HeaderHarness>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New workflow' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  }
+  const postedNames = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls
+      .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+      .map(([, init]) => (JSON.parse(String((init as RequestInit).body)) as { name: string }).name);
+
+  it('numbers the untouched default rather than refusing it', async () => {
+    const fetchMock = stubFlowsApi(['New pipeline', 'New pipeline 2']);
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    await vi.waitFor(() =>
+      expect(postedNames(fetchMock)).toEqual(['New pipeline', 'New pipeline 2', 'New pipeline 3']),
+    );
+  });
+
+  it('still refuses a taken name the author typed', async () => {
+    const fetchMock = stubFlowsApi(['Support triage']);
+    await renderPage();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
+    expect(await screen.findByText(/already exists in this workspace/)).toBeInTheDocument();
+    expect(postedNames(fetchMock)).toEqual(['Support triage']);
   });
 });
 

@@ -13,6 +13,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
 import { parseSegments, type Segment } from './expression-pills';
+import { useReadOnly } from './steppanel/read-only';
 import { mentionRange, mentionStillAt, replaceMention, type MentionRange } from './mention';
 import { segmentFor, stepSource, type RefLookup, type RefSource } from './pill-types';
 import { KIND_TILE, tileFor, type Tile } from './tiles';
@@ -498,6 +499,7 @@ export function PillInput({
   ref,
 }: PillInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
+  const readOnly = useReadOnly();
   const lastEmittedRef = useRef<string | null>(null);
   const composingRef = useRef(false);
   const mentionRef = useRef<MentionRange | null>(null);
@@ -816,7 +818,8 @@ export function PillInput({
   return (
     <div
       ref={editorRef}
-      contentEditable
+      contentEditable={!readOnly}
+      aria-readonly={readOnly || undefined}
       suppressContentEditableWarning
       role="textbox"
       aria-multiline={multiline}

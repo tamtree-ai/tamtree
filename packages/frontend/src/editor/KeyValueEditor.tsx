@@ -40,6 +40,7 @@ import type { UpstreamRef } from './upstream-ref';
 import { AccessorChip } from './steppanel/AccessorChip';
 import type { DirectRead } from './steppanel/direct-read';
 import { sampleText } from './steppanel/InputCard';
+import { READ_ONLY_OK } from './steppanel/read-only';
 import {
   duplicateKvNames,
   emptyKvRow,
@@ -860,6 +861,7 @@ function ModeTab({
       type="button"
       aria-pressed={active}
       onClick={onClick}
+      {...READ_ONLY_OK}
       className={cn(
         // The workbench panes' segmented control, exactly: a view switch is
         // not an action, so the active side is ink on white, not brand.

@@ -15,6 +15,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -95,7 +97,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   await condition.blur();
 
   // -- run once so Set Fields' output is available to Insert data -------------
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
@@ -113,7 +115,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   await expect(condition.getByText('Set Fields · greeting')).toBeVisible();
 
   // -- persist: save, reload, the pill parses back from the stored string ------
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.reload();
   await page.locator('.react-flow__node', { hasText: 'If' }).click();
   await expect(
@@ -140,7 +142,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   await expect(conditionAfter.getByText('ƒx $json["x"]')).toBeVisible();
 
   // and the serialized string is byte-identical to what was entered
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await expect.poll(conditionOf).toBe(typed);
 
   // -- P10.20 ƒx toggle: flip the field to a raw expression editor and back ----
@@ -154,7 +156,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   ).toBeVisible();
 
   // -- and the ƒx-authored expression still executes end-to-end ----------------
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 });

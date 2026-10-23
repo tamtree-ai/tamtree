@@ -240,6 +240,13 @@ function stubApi(
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 }
 
+/** ⌘S, once the editor is up — the save the bar no longer has a button for
+ *  on a flow that autosaves. */
+async function pressSave() {
+  await screen.findByTestId('save-status');
+  fireEvent.keyDown(document, { key: 's', metaKey: true });
+}
+
 function renderEditor() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -282,7 +289,7 @@ describe('FlowEditorPage focus mode', () => {
     renderEditor();
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Run$/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByTestId('save-status')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Workflows/ })).toBeInTheDocument();
   });
 
@@ -556,7 +563,8 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
   it('honours a run handed in by a link, and never replaces it with another', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-from-a-link');
-    await screen.findByRole('button', { name: /^Run$/ });
+    // A run from a link is viewed as it ran — the canvas says so.
+    expect(await screen.findByTestId('canvas-mode-strip')).toHaveAttribute('data-mode', 'run-view');
     // The flow's latest run is fetched (the tiles' W1 telemetry still reads
     // it) but it does not get to decide what the editor is showing.
     await waitFor(() =>
@@ -616,6 +624,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     renderAt('/flows/flow-1/edit?run=run-1');
     expect(await screen.findByText('Read-only')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByTestId('save-status')).toBeNull();
     expect(screen.queryByText('Test with')).toBeNull();
     expect(screen.queryByTestId('editing-with-run')).toBeNull();
   });
@@ -628,7 +637,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     openRunMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(await screen.findByTestId('save-status')).toBeInTheDocument();
     expect(screen.queryByText('Read-only')).toBeNull();
     // W2: the run is named once, as the data — no separate "using data from" label.
     expect(screen.queryByText(/using data from run/)).toBeNull();
@@ -659,15 +668,15 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-older&mode=edit');
     // Before the fix this mount hit "Maximum update depth exceeded" and blanked.
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(await screen.findByTestId('save-status')).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByTestId('save-status')).toBeInTheDocument();
   });
 
   it('opens straight into editing when the link says so', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(await screen.findByTestId('save-status')).toBeInTheDocument();
     expect(screen.queryByText('Read-only')).toBeNull();
   });
 
@@ -736,7 +745,7 @@ describe('FlowEditorPage stopping a pinned run', () => {
   it('offers no Stop for a run that has already finished', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: 'More actions' });
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
@@ -801,7 +810,7 @@ describe('FlowEditorPage run failure banner', () => {
     // cancel's reason is not a classified fault. Neither earns a banner.
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: 'More actions' });
     expect(screen.queryByTestId('run-failure-banner')).toBeNull();
   });
 });
@@ -1100,10 +1109,24 @@ describe('FlowEditorPage code-managed guard (DP-B/B4)', () => {
         String(input).endsWith('/api/flows/flow-1') && (init as RequestInit | undefined)?.method === 'PUT',
     );
 
+  it('an autosaving flow has one save slot — the receipt, no Save button', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    expect(await screen.findByTestId('save-status')).toHaveTextContent('Saved');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('a code-managed flow never autosaves, so its slot is the Save button alone', async () => {
+    stubApi(codeManaged('pipeline'));
+    renderEditor();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByTestId('save-status')).toBeNull();
+  });
+
   it('a studio-managed flow shows no banner', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: 'Save' });
+    await screen.findByTestId('save-status');
     expect(screen.queryByText(/managed by code/i)).not.toBeInTheDocument();
   });
 
@@ -1180,7 +1203,7 @@ describe('FlowEditorPage refused save/publish (T4.3)', () => {
     // left looking at a button that had apparently done nothing at all.
     stubApi(flow('pipeline'), REFUSED);
     renderEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await pressSave();
 
     const banner = await screen.findByTestId('flow-issues-banner');
     expect(banner).toHaveTextContent(/not available/i);
@@ -1192,7 +1215,7 @@ describe('FlowEditorPage refused save/publish (T4.3)', () => {
   it('an issue row is the link to its node', async () => {
     stubApi(flow('pipeline'), REFUSED);
     renderEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await pressSave();
     await screen.findByTestId('flow-issues-banner');
     // The node the server named is clickable — the same gesture the run
     // banner's "Open the step that failed" makes, one implementation.
@@ -1204,7 +1227,7 @@ describe('FlowEditorPage refused save/publish (T4.3)', () => {
   it('dismissing clears it', async () => {
     stubApi(flow('pipeline'), REFUSED);
     renderEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await pressSave();
     await screen.findByTestId('flow-issues-banner');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() =>
@@ -1220,16 +1243,31 @@ describe('FlowEditorPage refused save/publish (T4.3)', () => {
       body: { error: { code: 'forbidden', message: 'You cannot edit this workflow.' } },
     });
     renderEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await pressSave();
     const banner = await screen.findByTestId('flow-issues-banner');
     expect(banner).toHaveTextContent('You cannot edit this workflow.');
     expect(screen.queryByTestId('flow-issue')).not.toBeInTheDocument();
   });
 
+  it('a refused save offers Retry in the save slot, and Retry saves again', async () => {
+    stubApi(flow('pipeline'), REFUSED);
+    renderEditor();
+    await pressSave();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByTestId('save-status')).toHaveTextContent('Not saved');
+    const puts = () =>
+      (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'PUT',
+      ).length;
+    const before = puts();
+    fireEvent.click(retry);
+    await waitFor(() => expect(puts()).toBe(before + 1));
+  });
+
   it('a successful save shows nothing', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await pressSave();
     await waitFor(() =>
       expect(screen.queryByTestId('flow-issues-banner')).not.toBeInTheDocument(),
     );

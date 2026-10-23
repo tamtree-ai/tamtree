@@ -27,11 +27,12 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Play,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, noticeBox } from '../../components/ui';
+import { Button, noticeBox, noticeInk } from '../../components/ui';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import {
@@ -1284,10 +1285,20 @@ function OutputPane({
         className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
         data-testid={withheld ? 'output-withheld' : 'output-empty'}
       >
-        <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
-          <Play className="size-5" aria-hidden />
-        </span>
-        <p className="text-sm font-[650] text-ink">{withheld?.title ?? 'See what this step produces'}</p>
+        {/* Withheld is a warning, not an invitation: there is an output, and
+            it is out of date. The plain empty state keeps the brand's play. */}
+        {withheld ? (
+          <span className={cn('flex size-10 items-center justify-center rounded-full border', noticeBox('warn'), noticeInk('warn'))}>
+            <TriangleAlert className="size-5" aria-hidden />
+          </span>
+        ) : (
+          <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
+            <Play className="size-5" aria-hidden />
+          </span>
+        )}
+        <p className={cn('text-sm font-[650]', withheld ? noticeInk('warn') : 'text-ink')}>
+          {withheld?.title ?? 'See what this step produces'}
+        </p>
         <p className="max-w-[34ch] text-xs text-ink-3">
           {withheld
             ? withheld.detail

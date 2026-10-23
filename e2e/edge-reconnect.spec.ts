@@ -20,6 +20,8 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT_DIR = process.env.SHOT_DIR;
@@ -109,7 +111,7 @@ test('the head of an edge can be dragged onto another step, and it is what saves
 
   // The id is the pair of endpoints, so an edge that moved and kept its id would
   // draw one connection and save another. This is that assertion.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await expect
     .poll(async () => {
       const res = await page.request.get(`/api/flows/${flowId}`);

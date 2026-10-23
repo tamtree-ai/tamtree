@@ -5,6 +5,8 @@
  */
 import { expect, test } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const SHOT = process.env.SHOT_DIR ?? '/tmp/set-fields-shots';
@@ -108,7 +110,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
 
   // Save first: the contract route reads the saved draft, and a step that is
   // only in the in-memory draft answers 404.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.waitForTimeout(2500);
 
   await page.getByRole('button', { name: /Add field/i }).first().click();

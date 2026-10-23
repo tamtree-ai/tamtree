@@ -14,6 +14,8 @@
 
 import { expect, test } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
@@ -61,7 +63,7 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   await fields.blur();
 
   // -- run: save the draft, test-run it, watch the SSE-driven chip ------------
-  await page.getByRole('button', { name: 'Save' }).click();
+  await saveFlow(page);
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 

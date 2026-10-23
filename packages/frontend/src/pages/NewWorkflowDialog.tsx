@@ -45,7 +45,9 @@ export function NewWorkflowDialog({
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
-  onCreate: (name: string) => void;
+  /** `isDefault`: the name is the type's default, untouched — the caller may
+   *  number it ("New pipeline 2") when that name is taken. */
+  onCreate: (name: string, isDefault: boolean) => void;
   onClose: () => void;
   creating: boolean;
   error?: string | null;
@@ -72,7 +74,7 @@ export function NewWorkflowDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (!trimmedName || creating) return;
-          onCreate(trimmedName);
+          onCreate(trimmedName, !nameTouched.current);
         }}
       >
         <div className="flex items-start justify-between border-b border-line px-5 py-4">

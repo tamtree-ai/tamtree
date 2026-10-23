@@ -16,6 +16,8 @@
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { saveFlow } from './editor-save';
+
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 const API = process.env.TAMTREE_API_URL ?? 'http://localhost:8000';
@@ -176,7 +178,7 @@ test('a sub-workflow step expands in place, and saving keeps it out (T2.7–T2.9
 
     /* IC1, checked against the server rather than the store: no projected node
        may ever reach the saved definition. */
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await saveFlow(page);
     await page.waitForTimeout(1200);
     const headers = await authHeaders(page);
     const saved = await (await request.get(`${API}/api/flows/${parent.id}`, { headers })).json();

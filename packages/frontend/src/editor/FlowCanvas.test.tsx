@@ -725,17 +725,18 @@ describe('EditorSidePanel', () => {
 
   it('holds param edits while a composer turn is in flight', () => {
     stubChatApi();
-    const { container } = renderPanel({
+    renderPanel({
       showCrewChat: false,
       selected: agentNode(),
       selectedId: 'agent_1',
       composerBusy: true,
     });
     expect(screen.getByText(/your changes are paused/i)).toBeInTheDocument();
-    // `inert` on the body is what actually blocks pointer *and* keyboard reach,
-    // including the CodeMirror/contentEditable surfaces `disabled` would miss.
-    expect(container.querySelector('[inert]')).not.toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Agent' }).closest('[inert]')).not.toBeNull();
+    // Read-only, not `inert`: the settings stay readable (groups open, views
+    // switch) while `useReadOnlyGuard` refuses the edits (steppanel/read-only).
+    const agent = screen.getByRole('combobox', { name: 'Agent' });
+    expect(agent.closest('[data-read-only]')).not.toBeNull();
+    expect(agent.closest('[inert]')).toBeNull();
   });
 
   it('holds param edits on a viewed run, and says it is a past run rather than the Composer', () => {
@@ -749,8 +750,9 @@ describe('EditorSidePanel', () => {
       readOnlyNote: 'A past run, shown as it ran.',
     });
     expect(screen.getByText('A past run, shown as it ran.')).toBeInTheDocument();
+    expect(screen.getByTestId('read-only-band')).toHaveTextContent('Read-only view');
     expect(screen.queryByText(/your changes are paused/i)).toBeNull();
-    expect(container.querySelector('[inert]')).not.toBeNull();
+    expect(container.querySelector('[data-read-only]')).not.toBeNull();
   });
 
   it('holds crew member edits while a Build turn is in flight (P5.1)', () => {

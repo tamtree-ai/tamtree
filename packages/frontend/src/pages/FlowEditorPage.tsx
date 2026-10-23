@@ -22,7 +22,6 @@ import {
   Moon,
   MoreHorizontal,
   Play,
-  Save,
   Settings,
   Share2,
   Sun,
@@ -84,9 +83,11 @@ import {
   DEFAULT_CASE_NAME,
   type FlowSuites,
   flowSuitesKey,
+  getFlowSuites,
   pinsToDefaultCase,
 } from '../lib/evals';
-import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
+import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
+import { CanvasModeFrame, CanvasModeStrip, type CanvasMode } from '../editor/CanvasModeStrip';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -670,6 +671,20 @@ export function FlowEditorPage() {
     else save.mutate(false);
   }, [isManagedByCode, save]);
 
+  /* ⌘S: save now, from anywhere in the editor — a text field included, since
+     the habit does not check where the caret is. The browser's own "save page"
+     is never what is meant here. A viewed run has nothing to save. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (!viewing && !save.isPending) onSave();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onSave, viewing, save.isPending]);
+
   const onSaveSettings = useCallback(
     (settings: FlowSettings, variables: VariableSpec[]) => {
       const base = draft.current ?? flowQuery.data?.definition;
@@ -886,7 +901,14 @@ export function FlowEditorPage() {
     triggerFixture(editorDefinition, manifests)?.nodeId,
   );
   // Read at run time, from the router rather than `window.location`.
-  const { selection: testWith } = useTestWith();
+  const { selection: testWith, clear: clearTestWith } = useTestWith();
+  /* The canvas mode strip names a chosen case. The same query Test with makes,
+     so it is one request between them. */
+  const flowSuites = useQuery({
+    queryKey: flowSuitesKey(id),
+    queryFn: () => getFlowSuites(id),
+    enabled: testWith.kind === 'case',
+  });
   const testWithRef = useRef(testWith);
   testWithRef.current = testWith;
 
@@ -1114,6 +1136,20 @@ export function FlowEditorPage() {
       ? `v${viewedDefinition.data.flow_version}`
       : 'draft'
     : '';
+  /* Which canvas this is, said on the canvas (`CanvasModeStrip`). */
+  const canvasMode: CanvasMode = viewing
+    ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
+    : editorRun.mode === 'edit' && editorRun.runId
+      ? { kind: 'run-data', runLabel: `Run #${shortRunId(editorRun.runId)}` }
+      : testWith.kind === 'case'
+        ? {
+            kind: 'case',
+            caseName:
+              flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name ||
+              'Test case',
+          }
+        : { kind: 'draft' };
+
   /* What a mounting canvas starts from. Viewing: the run's own definition. Not
      viewing: the draft as edited when there is one for *this* flow — leaving a
      viewed run remounts the canvas, and seeding it from the server would throw
@@ -1145,7 +1181,6 @@ export function FlowEditorPage() {
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
-          readOnlyVersion={viewing ? viewedVersionLabel : undefined}
           onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
           /* W2: the draft with this run's data names the run once — in Test
              with, as its data — and the way back to the run lives here. */
@@ -1183,12 +1218,18 @@ export function FlowEditorPage() {
     <>
       {/* T4.6: autosave's own receipt — "Saving…" / "Saved · Ns ago" — see
           SaveStatus. */}
-      <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
-        {/* T4.2: Save sits *in* the publish cluster rather than beside the run
-            control. Both are "commit what I typed"; the run control is "show me
-            what it does". Kept as an explicit flush even with autosave on — the
-            moment before Publish or Run, and the code-managed flow's only path
-            in, since that flow never autosaves (see SaveStatus). */}
+      {/* Viewing a run, the bar keeps only what acts on the run: Save as test
+          case. Saved, Publish and Run all act on the draft, which is not what
+          is on screen; the canvas mode strip's Exit is the way back to it. */}
+      {!viewing && (
+        <SaveStatus
+          state={saveState}
+          savedAt={savedAt}
+          pendingChildren={childDraftCount}
+          onSave={onSave}
+          needsPress={isManagedByCode || childDraftCount > 0}
+        />
+      )}
         {/* W1: viewing a finished run, this slot keeps the one thing a run can
             be saved as. A run is immutable and has no draft to save. */}
         {viewing && canSaveViewedRunAsCase && (
@@ -1201,19 +1242,7 @@ export function FlowEditorPage() {
             Save as test case
           </Button>
         )}
-        {/* V2: hidden while viewing a run. It would save the draft, which is
-            not what is on screen, beside a run that cannot be saved at all. */}
         {!viewing && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onSave}
-            disabled={save.isPending}
-            icon={<Save className="h-4 w-4" aria-hidden />}
-          >
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        )}
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -1231,11 +1260,13 @@ export function FlowEditorPage() {
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
         />
+        )}
         {/* T4.2: the run control is a split button, and the test payload is its
             menu. "Test input" was a top-level slot for something that only ever
             modifies the run beside it — a setting on an action, which is what a
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
+        {!viewing && (
         <div className="flex shrink-0 items-center">
           <Button
             size="sm"
@@ -1297,7 +1328,10 @@ export function FlowEditorPage() {
               answerable without opening anything — which is what the 6px dot
               was reaching for and could not say. Pressing it goes to the one
               place the payload lives. */}
-          {affordance.kind === 'test_run' && hasTestData && fixture && (
+          {/* Only when the data is the trigger's own: with a case or a run
+              chosen, Test with and the canvas mode strip already name it,
+              and a third label for it is what overflowed the bar. */}
+          {affordance.kind === 'test_run' && hasTestData && fixture && testWith.kind === 'none' && (
             <button
               type="button"
               onClick={() => setIssueFocusNodeId(fixture.nodeId)}
@@ -1309,6 +1343,7 @@ export function FlowEditorPage() {
             </button>
           )}
         </div>
+        )}
         {/* T4.2: History, Settings and the app header's theme/Help all land
             here. Every one of them opens a dialog or a new tab, none is reached
             more than a few times a session, and between them they were four
@@ -1477,7 +1512,14 @@ export function FlowEditorPage() {
           {actionCluster}
         </div>
       )}
+      <CanvasModeStrip
+        mode={canvasMode}
+        onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
+        onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
+        onDraft={clearTestWith}
+      />
       <div className="relative min-h-0 flex-1">
+        <CanvasModeFrame mode={canvasMode} />
         {/* V2: a viewed run whose definition is gone (or still loading) has no
             canvas to draw — its results are shown without one, never refused. */}
         {canvasDefinition === null ? (

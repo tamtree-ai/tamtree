@@ -65,7 +65,7 @@ describe('NewWorkflowDialog', () => {
       const { props } = setup({ kind: 'crew' });
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support triage' } });
       fireEvent.click(screen.getByRole('button', { name: 'Create & open canvas' }));
-      expect(props.onCreate).toHaveBeenCalledWith('Support triage');
+      expect(props.onCreate).toHaveBeenCalledWith('Support triage', false);
     });
 
     it('selects the name on focus, so typing replaces it in one gesture', () => {
@@ -79,7 +79,7 @@ describe('NewWorkflowDialog', () => {
     it('submits on Enter without a separate click', () => {
       const { props, container } = setup();
       fireEvent.submit(container.querySelector('form')!);
-      expect(props.onCreate).toHaveBeenCalledWith('New pipeline');
+      expect(props.onCreate).toHaveBeenCalledWith('New pipeline', true);
     });
 
     it('does not create with a blank name', () => {

@@ -43,6 +43,7 @@ import { importSnippet, listFlowPackages, type PackageSet } from '../lib/package
 import { getAppRuntime } from '../lib/appRuntime';
 import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
+import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
@@ -149,6 +150,9 @@ export { isFieldVisible, parseJsonParam };
  *  JSON box rather than a broken form. */
 /** A stable empty params object, so the preview hook does not re-fire. */
 const EMPTY_PARAMS: Record<string, unknown> = {};
+
+/** Talks to the Sheets API itself, but with the Records nodes' Google connections. */
+const GOOGLE_SHEETS_APPEND_TYPE = 'tamtree.google_sheets_append';
 
 function schemaParam(value: unknown): Record<string, unknown> | undefined {
   const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
@@ -2223,6 +2227,17 @@ export function ParamPanel({
   // sender" checks one; a bound secret stays listed so it can be removed.
   const webhookUnverified =
     WEBHOOK_TRIGGER_TYPES.has(manifest.name) && (values.verify ?? 'none') === 'none';
+  // sheet-records: a Google step takes a service account, the workspace's bot or
+  // a Google account — the same one-Connection list as a Cloud Function, since
+  // three stacked slots read as three things to fill in.
+  const googleTypes = isRecordsStep
+    ? (RECORD_SOURCE_CONNECTIONS[recordsSource] ?? [])
+    : manifest.name === GOOGLE_SHEETS_APPEND_TYPE
+      ? (RECORD_SOURCE_CONNECTIONS.google_sheets ?? [])
+      : [];
+  const googleSlotTypes = googleTypes.filter((type) =>
+    (manifest.credentials ?? []).some((requirement) => requirement.type === type),
+  );
   const slots = (manifest.credentials ?? []).filter(
     (requirement) =>
       (!isCloudFunction || cloudSlotTypes.includes(requirement.type)) &&
@@ -2714,6 +2729,14 @@ export function ParamPanel({
 
           {isCloudFunction ? (
             !cloudConnectionInCard && cloudConnectionRow
+          ) : googleSlotTypes.length > 0 ? (
+            <CloudConnectionRow
+              key={`${instance.id}:credential:google`}
+              types={googleSlotTypes}
+              menuOrder={googleSlotTypes}
+              bound={instance.credentials}
+              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
+            />
           ) : (
             slots.map((requirement) => (
               <CredentialSlotRow

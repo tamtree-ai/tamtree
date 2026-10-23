@@ -57,9 +57,11 @@ from tamtree_nodes.google_identity import (
 )
 
 __all__ = [
+    "GOOGLE_CONNECTIONS",
     "MARKER_COLUMN",
     "GoogleSheetsRecordSource",
     "clear_token_cache",
+    "sheets_token",
     "spreadsheet_id",
 ]
 
@@ -72,6 +74,16 @@ _ID_IN_URL = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
 _BARE_ID = re.compile(r"^[A-Za-z0-9_-]{20,}$")
 _ROW_IN_RANGE = re.compile(r"![A-Z]+(\d+)")
 _RETRIES: Final = 3
+
+#: The Google connection types a Sheets step accepts, in the order it prefers
+#: them: a service account first (share the sheet with its email), whether its
+#: key was pasted or it is the workspace's own bot; a Google account over OAuth
+#: works too. The Records nodes and the Append row connector both declare these.
+GOOGLE_CONNECTIONS: Final[tuple[str, ...]] = (
+    "google_service_account",
+    "google_workspace_bot",
+    "google_api",
+)
 
 
 def clear_token_cache() -> None:
@@ -166,14 +178,7 @@ class GoogleSheetsRecordSource:
     """Registered under `tamtree.record_sources` as `google_sheets`."""
 
     name: ClassVar[str] = "google_sheets"
-    # A service account first: it is the connection made for exactly this
-    # (share the sheet with its email), whether its key was pasted or it is the
-    # workspace's own bot. A Google account over OAuth works too.
-    credential_types: ClassVar[tuple[str, ...]] = (
-        "google_service_account",
-        "google_workspace_bot",
-        "google_api",
-    )
+    credential_types: ClassVar[tuple[str, ...]] = GOOGLE_CONNECTIONS
 
     #: Waits between retries of a rate-limited call; replaced in tests.
     sleep = staticmethod(asyncio.sleep)
@@ -450,6 +455,17 @@ class GoogleSheetsRecordSource:
 
 
 # -- helpers -------------------------------------------------------------------------
+
+
+async def sheets_token(ctx: ExecutionContext) -> str:
+    """A Sheets API bearer token from whichever Google connection the step has.
+
+    For a step that talks to the Sheets API itself (Google Sheets — Append row)
+    rather than through the record source, so a service account or the bot works
+    there exactly as it does on the Records nodes.
+    """
+    _, token, _ = await GoogleSheetsRecordSource()._connection(ctx)
+    return token
 
 
 def _new_id() -> str:

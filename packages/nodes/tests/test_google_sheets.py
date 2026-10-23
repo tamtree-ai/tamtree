@@ -16,6 +16,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from tamtree_nodes.connectors.launch import GoogleSheetsAppendNode
 from tamtree_nodes.google_sheets import (
     MARKER_COLUMN,
     TOKEN_URL,
@@ -32,7 +33,7 @@ from tamtree_plugin_sdk import (
     RecordSource,
     RecordSourceError,
 )
-from tamtree_plugin_sdk.testing import FakeExecutionContext, RecordSourceContract
+from tamtree_plugin_sdk.testing import FakeExecutionContext, NodeTestKit, RecordSourceContract
 
 SHEET_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 LINK = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/edit#gid=0"
@@ -359,3 +360,32 @@ async def test_no_connection_says_how_to_connect() -> None:
     ctx = SheetsContext(_videos(), credentials={"other": {}})
     with pytest.raises(RecordSourceError, match="share the sheet with its email"):
         await GoogleSheetsRecordSource().find(ctx, LOCATION, RecordQuery())
+
+
+# -- Google Sheets — Append row ----------------------------------------------------
+
+
+async def test_append_row_takes_a_service_account() -> None:
+    """The connector takes the same Google connections as the Records nodes: a
+    pasted service account mints its own token rather than needing OAuth."""
+    kit = (
+        NodeTestKit(GoogleSheetsAppendNode())
+        .params(spreadsheet_id=SHEET_ID, range="Sheet1!A1", values=["a", "b"])
+        .credentials({"google_service_account": {"service_account_json": json.dumps(KEY)}})
+        .responses(
+            [
+                httpx.Response(200, json={"access_token": "sa-token", "expires_in": 3600}),
+                httpx.Response(200, json={"updates": {"updatedRows": 1}}),
+            ]
+        )
+    )
+    outputs = await kit.run()
+    assert outputs["main"][0].json_["body"]["updates"]["updatedRows"] == 1
+    request = kit.assert_request(1, method="POST")
+    assert request.headers["Authorization"] == "Bearer sa-token"
+
+
+async def test_append_row_without_a_google_connection_says_what_to_connect() -> None:
+    kit = NodeTestKit(GoogleSheetsAppendNode()).params(spreadsheet_id=SHEET_ID, values=["a"])
+    with pytest.raises(Exception, match="connect Google to this step"):
+        await kit.run()

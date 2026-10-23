@@ -195,7 +195,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 **Google Sheets — Append row** — Append a row of values to a spreadsheet.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_api`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|

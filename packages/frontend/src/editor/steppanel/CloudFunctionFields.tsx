@@ -65,6 +65,12 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
   const usedType = boundTypes[0] ?? null;
   const selectedId = usedType ? (bound[usedType] ?? '') : '';
   const unused = boundTypes.slice(1);
+  // A type the server does not list (the Google bot, until an operator sets it
+  // up) cannot be created, so it is not offered.
+  const known = kinds.data?.items;
+  const creatable = known
+    ? menuOrder.filter((type) => known.some((entry) => entry.type === type))
+    : menuOrder;
 
   const choose = (id: string) => {
     const entry = items.find((item) => item.id === id);
@@ -98,7 +104,7 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
       <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing saved for this yet. '}
         Create new:{' '}
-        {menuOrder.map((type, index) => (
+        {creatable.map((type, index) => (
           <span key={type}>
             {index > 0 && ' · '}
             <Link

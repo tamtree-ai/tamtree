@@ -11,9 +11,9 @@
  * `ExpressionModeField` (the step-panel rule: one owner per value). Column
  * names and operators are not — they are chosen from the sheet, not mapped.
  */
-import { useQuery } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useQuery } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 
 import {
   Button,
@@ -24,7 +24,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../components/ui";
+} from '../../components/ui';
 import {
   inspectRecords,
   RECORD_SOURCE_CONNECTIONS,
@@ -33,69 +33,66 @@ import {
   type RecordSort,
   type RecordsInspectRequest,
   type RecordsInspection,
-} from "../../lib/records";
-import { ExpressionModeField } from "../ExpressionModeField";
-import { PanelField } from "../PanelField";
+} from '../../lib/records';
+import { ExpressionModeField } from '../ExpressionModeField';
+import { PanelField } from '../PanelField';
 
 export const RECORDS_NODE_TYPES = new Set([
-  "tamtree.records_find",
-  "tamtree.records_claim",
-  "tamtree.records_update",
-  "tamtree.records_add",
-  "tamtree.records_trigger",
+  'tamtree.records_find',
+  'tamtree.records_claim',
+  'tamtree.records_update',
+  'tamtree.records_add',
+  'tamtree.records_trigger',
 ]);
 
 /** The steps that take records, so their preview says which one is next. */
-const TAKING_NODE_TYPES = new Set([
-  "tamtree.records_claim",
-  "tamtree.records_trigger",
-]);
+const TAKING_NODE_TYPES = new Set(['tamtree.records_claim', 'tamtree.records_trigger']);
 
 /** The params that name a column, offered as a list of the sheet's columns. */
 export const RECORD_COLUMN_PARAMS = new Set([
-  "key_column",
-  "claim_column",
-  "match_column",
-  "error_column",
-  "run_link_column",
-  "processed_at_column",
+  'key_column',
+  'claim_column',
+  'match_column',
+  'error_column',
+  'run_link_column',
+  'processed_at_column',
 ]);
 
 /** What `ExpressionModeField` needs from the panel around it — everything but
  *  the value itself and how the row draws it. */
 export type ExpressionContext = Omit<
   ComponentProps<typeof ExpressionModeField>,
-  | "ariaLabel"
-  | "value"
-  | "onChange"
-  | "fxMode"
-  | "onToggleFx"
-  | "paramType"
-  | "compact"
-  | "toolbarPlacement"
-  | "toolbarReveal"
-  | "frame"
-  | "placeholder"
+  | 'ariaLabel'
+  | 'value'
+  | 'onChange'
+  | 'fxMode'
+  | 'onToggleFx'
+  | 'paramType'
+  | 'compact'
+  | 'toolbarPlacement'
+  | 'toolbarReveal'
+  | 'frame'
+  | 'placeholder'
 >;
 
 const OPERATORS: { value: string; label: string; needsValue: boolean }[] = [
-  { value: "eq", label: "is", needsValue: true },
-  { value: "ne", label: "is not", needsValue: true },
-  { value: "contains", label: "contains", needsValue: true },
-  { value: "not_contains", label: "does not contain", needsValue: true },
-  { value: "starts_with", label: "starts with", needsValue: true },
-  { value: "is_empty", label: "is empty", needsValue: false },
-  { value: "not_empty", label: "is not empty", needsValue: false },
-  { value: "gt", label: "is more than", needsValue: true },
-  { value: "gte", label: "is at least", needsValue: true },
-  { value: "lt", label: "is less than", needsValue: true },
-  { value: "lte", label: "is at most", needsValue: true },
-  { value: "in", label: "is one of", needsValue: true },
-  { value: "not_in", label: "is none of", needsValue: true },
+  { value: 'eq', label: 'is', needsValue: true },
+  { value: 'ne', label: 'is not', needsValue: true },
+  { value: 'contains', label: 'contains', needsValue: true },
+  { value: 'not_contains', label: 'does not contain', needsValue: true },
+  { value: 'starts_with', label: 'starts with', needsValue: true },
+  { value: 'is_empty', label: 'is empty', needsValue: false },
+  { value: 'not_empty', label: 'is not empty', needsValue: false },
+  { value: 'gt', label: 'is more than', needsValue: true },
+  { value: 'gte', label: 'is at least', needsValue: true },
+  { value: 'lt', label: 'is less than', needsValue: true },
+  { value: 'lte', label: 'is at most', needsValue: true },
+  { value: 'in', label: 'is one of', needsValue: true },
+  { value: 'not_in', label: 'is none of', needsValue: true },
 ];
 
 function asObject(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
@@ -103,13 +100,13 @@ function asObject(value: unknown): Record<string, unknown> {
 export function filtersOf(value: unknown): RecordFilter[] {
   if (!Array.isArray(value)) return [];
   return value
-    .filter((entry) => entry !== null && typeof entry === "object")
+    .filter((entry) => entry !== null && typeof entry === 'object')
     .map((entry) => {
       const raw = entry as Record<string, unknown>;
       return {
-        column: typeof raw.column === "string" ? raw.column : "",
-        op: typeof raw.op === "string" ? raw.op : "eq",
-        value: raw.value ?? "",
+        column: typeof raw.column === 'string' ? raw.column : '',
+        op: typeof raw.op === 'string' ? raw.op : 'eq',
+        value: raw.value ?? '',
       };
     });
 }
@@ -117,14 +114,11 @@ export function filtersOf(value: unknown): RecordFilter[] {
 export function sortOf(value: unknown): RecordSort[] {
   if (!Array.isArray(value)) return [];
   return value.map((entry) =>
-    typeof entry === "string"
-      ? { column: entry, direction: "asc" as const }
+    typeof entry === 'string'
+      ? { column: entry, direction: 'asc' as const }
       : {
-          column: String((entry as Record<string, unknown>)?.column ?? ""),
-          direction:
-            (entry as Record<string, unknown>)?.direction === "desc"
-              ? "desc"
-              : "asc",
+          column: String((entry as Record<string, unknown>)?.column ?? ''),
+          direction: (entry as Record<string, unknown>)?.direction === 'desc' ? 'desc' : 'asc',
         },
   );
 }
@@ -135,10 +129,7 @@ export function recordsCredentialId(
   bound: Record<string, string | null | undefined>,
 ): string | null {
   const types = RECORD_SOURCE_CONNECTIONS[source] ?? [];
-  return (
-    types.map((type) => bound[type]).find((id): id is string => Boolean(id)) ??
-    null
-  );
+  return types.map((type) => bound[type]).find((id): id is string => Boolean(id)) ?? null;
 }
 
 /** Waits for the author to stop typing before asking the sheet again. */
@@ -155,15 +146,8 @@ function useSettled<T>(value: T, ms = 400): T {
 export function useRecordsInspection(
   values: Record<string, unknown>,
   credentialId: string | null,
-): {
-  data: RecordsInspection | undefined;
-  isFetching: boolean;
-  enabled: boolean;
-} {
-  const source =
-    typeof values.source === "string" && values.source
-      ? values.source
-      : "google_sheets";
+): { data: RecordsInspection | undefined; isFetching: boolean; enabled: boolean } {
+  const source = typeof values.source === 'string' && values.source ? values.source : 'google_sheets';
   // Keyed by content and settled as text, so a new object with the same
   // answer asks nothing, and typing a link asks once when the typing stops.
   const asked = JSON.stringify({
@@ -171,23 +155,18 @@ export function useRecordsInspection(
     credentialId,
     location: asObject(values.location),
     filters: filtersOf(values.filters),
-    match: values.match === "any" ? "any" : "all",
+    match: values.match === 'any' ? 'any' : 'all',
     sort: sortOf(values.sort).filter((entry) => entry.column),
-    keyColumn: typeof values.key_column === "string" ? values.key_column : null,
+    keyColumn: typeof values.key_column === 'string' ? values.key_column : null,
   });
   const settled = useSettled(asked);
-  const request = useMemo(
-    () => JSON.parse(settled) as RecordsInspectRequest,
-    [settled],
-  );
+  const request = useMemo(() => JSON.parse(settled) as RecordsInspectRequest, [settled]);
   const where = asObject(request.location);
   const enabled =
     Boolean(credentialId) &&
-    Object.values(where).some(
-      (part) => typeof part === "string" && part.trim() && !part.includes("{{"),
-    );
+    Object.values(where).some((part) => typeof part === 'string' && part.trim() && !part.includes('{{'));
   const query = useQuery({
-    queryKey: ["records-inspect", request],
+    queryKey: ['records-inspect', request],
     queryFn: () => inspectRecords(request),
     enabled,
     staleTime: 10_000,
@@ -212,17 +191,16 @@ export function RecordsListRow({
   onChange: (next: Record<string, unknown>) => void;
 }) {
   const location = asObject(value);
-  const spreadsheet =
-    typeof location.spreadsheet === "string" ? location.spreadsheet : "";
-  const sheet = typeof location.sheet === "string" ? location.sheet : "";
+  const spreadsheet = typeof location.spreadsheet === 'string' ? location.spreadsheet : '';
+  const sheet = typeof location.sheet === 'string' ? location.sheet : '';
   const tabs = inspection?.lists ?? [];
 
   let note: string | null = null;
   let warn = false;
   if (!credentialId) {
-    note = "Choose a connection above, then paste the spreadsheet’s link.";
+    note = 'Choose a connection above, then paste the spreadsheet’s link.';
   } else if (!spreadsheet) {
-    note = "Paste the link from your browser’s address bar.";
+    note = 'Paste the link from your browser’s address bar.';
   } else if (inspection?.error) {
     note = inspection.error;
     warn = true;
@@ -234,9 +212,7 @@ export function RecordsListRow({
         aria-label="Spreadsheet link"
         placeholder="https://docs.google.com/spreadsheets/d/…"
         value={spreadsheet}
-        onChange={(event) =>
-          onChange({ ...location, spreadsheet: event.target.value })
-        }
+        onChange={(event) => onChange({ ...location, spreadsheet: event.target.value })}
       />
       {tabs.length > 0 && (
         <Select
@@ -256,13 +232,7 @@ export function RecordsListRow({
         </Select>
       )}
       {note && (
-        <p
-          className={
-            warn
-              ? "text-xs leading-snug text-warn-ink"
-              : "text-xs leading-snug text-ink-3"
-          }
-        >
+        <p className={warn ? 'text-xs leading-snug text-warn-ink' : 'text-xs leading-snug text-ink-3'}>
           {note}
         </p>
       )}
@@ -291,13 +261,10 @@ export function RecordColumnRow({
     <PanelField label={label} required={required} hint={description}>
       <Combobox
         aria-label={label}
-        value={typeof value === "string" ? value : ""}
+        value={typeof value === 'string' ? value : ''}
         onChange={onChange}
-        options={columns.map((column) => ({
-          value: column.name,
-          label: column.name,
-        }))}
-        placeholder={columns.length ? "Choose a column" : "Type a column name"}
+        options={columns.map((column) => ({ value: column.name, label: column.name }))}
+        placeholder={columns.length ? 'Choose a column' : 'Type a column name'}
       />
     </PanelField>
   );
@@ -332,38 +299,24 @@ export function RecordConditionsRow({
       )}
       <ul className="flex flex-col gap-2">
         {rows.map((row, index) => {
-          const operator =
-            OPERATORS.find((op) => op.value === row.op) ?? OPERATORS[0];
+          const operator = OPERATORS.find((op) => op.value === row.op) ?? OPERATORS[0];
           const column = columns.find((entry) => entry.name === row.column);
           const choices = column?.choices ?? [];
-          const literal =
-            typeof row.value === "string" ? row.value : String(row.value ?? "");
+          const literal = typeof row.value === 'string' ? row.value : String(row.value ?? '');
           return (
-            <li
-              key={index}
-              className="flex flex-col gap-1.5 rounded-btn border border-line p-2"
-            >
+            <li key={index} className="flex flex-col gap-1.5 rounded-btn border border-line p-2">
               <div className="flex items-center gap-1.5">
                 <div className="min-w-0 flex-1">
                   <Combobox
                     aria-label={`Condition ${index + 1} column`}
                     value={row.column}
                     onChange={(next) => patch(index, { column: next })}
-                    options={columns.map((entry) => ({
-                      value: entry.name,
-                      label: entry.name,
-                    }))}
+                    options={columns.map((entry) => ({ value: entry.name, label: entry.name }))}
                     placeholder="Column"
                   />
                 </div>
-                <Select
-                  value={operator.value}
-                  onValueChange={(next) => patch(index, { op: next })}
-                >
-                  <SelectTrigger
-                    aria-label={`Condition ${index + 1} operator`}
-                    className="w-auto"
-                  >
+                <Select value={operator.value} onValueChange={(next) => patch(index, { op: next })}>
+                  <SelectTrigger aria-label={`Condition ${index + 1} operator`} className="w-auto">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -384,11 +337,8 @@ export function RecordConditionsRow({
                 </Button>
               </div>
               {operator.needsValue &&
-                (choices.length > 0 && !literal.includes("{{") && !fx[index] ? (
-                  <Select
-                    value={literal || undefined}
-                    onValueChange={(next) => patch(index, { value: next })}
-                  >
+                (choices.length > 0 && !literal.includes('{{') && !fx[index] ? (
+                  <Select value={literal || undefined} onValueChange={(next) => patch(index, { value: next })}>
                     <SelectTrigger aria-label={`Condition ${index + 1} value`}>
                       <SelectValue placeholder="Choose a value" />
                     </SelectTrigger>
@@ -411,12 +361,7 @@ export function RecordConditionsRow({
                     value={literal}
                     onChange={(next) => patch(index, { value: next })}
                     fxMode={Boolean(fx[index])}
-                    onToggleFx={() =>
-                      setFx((current) => ({
-                        ...current,
-                        [index]: !current[index],
-                      }))
-                    }
+                    onToggleFx={() => setFx((current) => ({ ...current, [index]: !current[index] }))}
                   />
                 ))}
             </li>
@@ -427,12 +372,7 @@ export function RecordConditionsRow({
         variant="ghost"
         size="sm"
         className="self-start"
-        onClick={() =>
-          onChange([
-            ...rows,
-            { column: columns[0]?.name ?? "", op: "eq", value: "" },
-          ])
-        }
+        onClick={() => onChange([...rows, { column: columns[0]?.name ?? '', op: 'eq', value: '' }])}
       >
         <Plus size={14} aria-hidden /> Add a condition
       </Button>
@@ -457,10 +397,7 @@ export function RecordOrderRow({
   const patch = (index: number, next: Partial<RecordSort>) =>
     onChange(rows.map((row, at) => (at === index ? { ...row, ...next } : row)));
   return (
-    <PanelField
-      label={label}
-      hint={rows.length ? null : "Top to bottom, as the sheet has them."}
-    >
+    <PanelField label={label} hint={rows.length ? null : 'Top to bottom, as the sheet has them.'}>
       <ul className="flex flex-col gap-2">
         {rows.map((row, index) => (
           <li key={index} className="flex items-center gap-1.5">
@@ -469,23 +406,15 @@ export function RecordOrderRow({
                 aria-label={`Order ${index + 1} column`}
                 value={row.column}
                 onChange={(next) => patch(index, { column: next })}
-                options={columns.map((entry) => ({
-                  value: entry.name,
-                  label: entry.name,
-                }))}
+                options={columns.map((entry) => ({ value: entry.name, label: entry.name }))}
                 placeholder="Column"
               />
             </div>
             <Select
-              value={row.direction ?? "asc"}
-              onValueChange={(next) =>
-                patch(index, { direction: next === "desc" ? "desc" : "asc" })
-              }
+              value={row.direction ?? 'asc'}
+              onValueChange={(next) => patch(index, { direction: next === 'desc' ? 'desc' : 'asc' })}
             >
-              <SelectTrigger
-                aria-label={`Order ${index + 1} direction`}
-                className="w-auto"
-              >
+              <SelectTrigger aria-label={`Order ${index + 1} direction`} className="w-auto">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -508,12 +437,7 @@ export function RecordOrderRow({
         variant="ghost"
         size="sm"
         className="self-start"
-        onClick={() =>
-          onChange([
-            ...rows,
-            { column: columns[0]?.name ?? "", direction: "asc" },
-          ])
-        }
+        onClick={() => onChange([...rows, { column: columns[0]?.name ?? '', direction: 'asc' }])}
       >
         <Plus size={14} aria-hidden /> Add an order
       </Button>
@@ -528,19 +452,16 @@ export function recordsPreviewSummary(
   inspection: RecordsInspection | undefined,
   nodeType: string,
 ): string | null {
-  if (!inspection || inspection.error || inspection.matched === null)
-    return null;
+  if (!inspection || inspection.error || inspection.matched === null) return null;
   const count = inspection.matched;
-  const noun = `${count} record${count === 1 ? "" : "s"}`;
-  if (count === 0) return "Nothing matches right now";
+  const noun = `${count} record${count === 1 ? '' : 's'}`;
+  if (count === 0) return 'Nothing matches right now';
   if (!TAKING_NODE_TYPES.has(nodeType)) return `${noun} match`;
   const next = inspection.preview.find((record) => !record.held);
   if (!next) return `${noun} match, all taken by other runs`;
-  const first = Object.values(next.fields).find((cell) =>
-    String(cell ?? "").trim(),
-  );
-  const row = next.row ? `row ${next.row}` : "the first";
-  return `${noun} match · next is ${row}${first ? `, ${String(first)}` : ""}`;
+  const first = Object.values(next.fields).find((cell) => String(cell ?? '').trim());
+  const row = next.row ? `row ${next.row}` : 'the first';
+  return `${noun} match · next is ${row}${first ? `, ${String(first)}` : ''}`;
 }
 
 export function RecordsPreview({
@@ -557,17 +478,12 @@ export function RecordsPreview({
   if (!enabled) {
     return (
       <p className="text-sm text-ink-3">
-        Connect Google and paste the spreadsheet’s link to see what this step
-        would read.
+        Connect Google and paste the spreadsheet’s link to see what this step would read.
       </p>
     );
   }
   if (!inspection) {
-    return (
-      <p className="text-sm text-ink-3">
-        {isFetching ? "Reading the sheet…" : "Nothing read yet."}
-      </p>
-    );
+    return <p className="text-sm text-ink-3">{isFetching ? 'Reading the sheet…' : 'Nothing read yet.'}</p>;
   }
   if (inspection.error) {
     return <p className="text-sm text-warn-ink">{inspection.error}</p>;
@@ -585,28 +501,20 @@ export function RecordsPreview({
               className="flex items-center gap-2 rounded-btn border border-line px-2 py-1.5 text-sm"
             >
               <span className="shrink-0 font-mono text-xs text-ink-3">
-                {record.row ? `row ${record.row}` : "—"}
+                {record.row ? `row ${record.row}` : '—'}
               </span>
               <span className="min-w-0 flex-1 truncate text-ink-2">
-                {shown
-                  .map((name) => String(record.fields[name] ?? ""))
-                  .filter(Boolean)
-                  .join(" · ")}
+                {shown.map((name) => String(record.fields[name] ?? '')).filter(Boolean).join(' · ')}
               </span>
-              {record.held && (
-                <span className="shrink-0 text-xs text-warn-ink">taken</span>
-              )}
+              {record.held && <span className="shrink-0 text-xs text-warn-ink">taken</span>}
             </li>
           ))}
         </ul>
       )}
       {inspection.skipped_filters > 0 && (
         <p className="text-xs text-ink-3">
-          {inspection.skipped_filters === 1
-            ? "One condition uses"
-            : `${inspection.skipped_filters} conditions use`}{" "}
-          data from the run, so the preview leaves{" "}
-          {inspection.skipped_filters === 1 ? "it" : "them"} out.
+          {inspection.skipped_filters === 1 ? 'One condition uses' : `${inspection.skipped_filters} conditions use`}{' '}
+          data from the run, so the preview leaves {inspection.skipped_filters === 1 ? 'it' : 'them'} out.
         </p>
       )}
     </div>

@@ -1,7 +1,7 @@
 /**
  * Canvas mode strip + frame: the canvas says which mode it is in — the plain
- * draft (nothing), a run as it ran (slate, read-only), the draft on a run's
- * data or a test case's (brand) — and switches between them in one click.
+ * draft (nothing), a run as it ran (espresso, read-only), the draft on a run’s
+ * data (tangerine) or a test case’s (amber) — and switches between them in one click.
  * Drives a running dev stack. FLOW_ID / RUN_ID name a flow with a finished run
  * and at least one test case of its own.
  */

@@ -36,7 +36,7 @@ import { useListView } from '../lib/list-view';
 import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
-import { api } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import {
@@ -1037,12 +1037,32 @@ export function FlowsPage() {
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['flows'] });
 
   const create = useMutation({
-    mutationFn: ({ kind: workflowKind, name }: { kind: WorkflowKind; name: string }) => {
+    mutationFn: async ({
+      kind: workflowKind,
+      name,
+      isDefault,
+    }: {
+      kind: WorkflowKind;
+      name: string;
+      isDefault: boolean;
+    }) => {
       const manifests = new Map(
         (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
       );
       const definition = starterDefinitionFor(workflowKind, manifests);
-      return createFlow(name, definition, workflowKind);
+      /* Names are unique per workspace, so the untouched default ("New
+         pipeline") collides from the second workflow on — and an error under a
+         name nobody chose asks the author to solve a problem they did not make.
+         The default numbers itself instead; a name the author typed still
+         gets the error, since only they know what it should be instead. */
+      for (let n = 1; ; n += 1) {
+        try {
+          return await createFlow(n === 1 ? name : `${name} ${n}`, definition, workflowKind);
+        } catch (error) {
+          const taken = error instanceof ApiError && error.status === 409 && error.code === 'conflict';
+          if (!isDefault || !taken || n >= 50) throw error;
+        }
+      }
     },
     onSuccess: (flow) => {
       setDialogOpen(false);
@@ -1522,7 +1542,7 @@ export function FlowsPage() {
         <NewWorkflowDialog
           kind={kind}
           onKindChange={setKind}
-          onCreate={(name) => create.mutate({ kind, name })}
+          onCreate={(name, isDefault) => create.mutate({ kind, name, isDefault })}
           onClose={() => setDialogOpen(false)}
           creating={create.isPending}
           error={

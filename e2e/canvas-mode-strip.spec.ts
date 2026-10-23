@@ -68,3 +68,33 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
   await expect(page).not.toHaveURL(/case=/);
   await shot(page, '6-draft-again');
 });
+
+test('a past run’s step panel is read-only but readable', async ({ page }) => {
+  await signIn(page);
+  await page.goto(`/flows/${FLOW}/edit?run=${RUN}`);
+  await expect(strip(page)).toHaveAttribute('data-mode', 'run-view');
+  await page.locator('.react-flow__node', { hasText: 'seed' }).dblclick();
+
+  const band = page.getByTestId('read-only-band');
+  await expect(band).toContainText('Read-only view');
+  // Not `inert`: the body stays in reach, so groups open and views switch.
+  await expect(page.locator('[inert] [data-read-only]')).toHaveCount(0);
+  await expect(page.locator('[data-read-only]')).toBeVisible();
+
+  const errors = page.getByText('Error handling & retries');
+  await errors.click();
+  await expect(errors.locator('xpath=ancestor::details[1]')).toHaveAttribute('open', '');
+
+  // The card's own Fields | JSON switch — a view, so it still works.
+  const view = page.getByRole('group', { name: 'Fields view' });
+  await view.getByRole('button', { name: 'JSON' }).click();
+  await expect(view.getByRole('button', { name: 'JSON' })).toHaveAttribute('aria-pressed', 'true');
+  await view.getByRole('button', { name: 'Fields' }).click();
+
+  // ...but nothing changes: Add field is refused, so the count holds.
+  const count = page.getByText(/^\d+ fields?$/).first();
+  const before = await count.textContent();
+  await page.getByRole('button', { name: /Add field/ }).first().click();
+  await expect(count).toHaveText(before ?? '');
+  await shot(page, '7-run-step-panel');
+});

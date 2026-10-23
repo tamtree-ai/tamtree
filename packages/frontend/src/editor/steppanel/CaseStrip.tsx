@@ -78,7 +78,7 @@ export function CaseStrip({
     >
       {/* The suite's name is the flow's, already on screen; "Tests" is what
           this row is. */}
-      <span className="shrink-0 text-[13px] font-[750] text-ink" title={own.suite.name}>
+      <span className="shrink-0 text-sm font-[750] text-ink" title={own.suite.name}>
         Tests
       </span>
       <span className="h-4 w-px shrink-0 bg-line-2" aria-hidden />

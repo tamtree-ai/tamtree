@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '../../components/ui';
+import { Button, noticeBox } from '../../components/ui';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import {
@@ -521,7 +521,7 @@ export function StepWorkbench({
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
     {testError && (
-      <p className="pointer-events-auto mb-2 rounded-lg border border-danger/40 bg-danger-soft px-3 py-1.5 text-sm text-danger-ink">
+      <p className={`pointer-events-auto mb-2 rounded-lg border ${noticeBox('error')} px-3 py-1.5 text-sm text-danger-ink`}>
         {testError}
       </p>
     )}
@@ -539,7 +539,7 @@ export function StepWorkbench({
           {pane === 'input' ? (
             <>
             {inputStale && !carried && (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded-btn border border-warn/40 bg-warn-soft px-2 py-1.5 text-xs text-warn-ink" data-testid="input-stale">
+              <div className={`mb-2 flex items-center justify-between gap-2 rounded-btn border ${noticeBox('warn')} px-2 py-1.5 text-xs text-warn-ink`} data-testid="input-stale">
                 <span>⟳ A step before this one changed since this run.</span>
                 {onRefreshInput && input.source && (
                   <button
@@ -757,7 +757,7 @@ function Pane({
     >
       {side && (
         <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line-2 pl-3 pr-1.5">
-          <h3 className="flex min-w-0 items-center gap-2 text-[13px] font-[750] text-ink">
+          <h3 className="flex min-w-0 items-center gap-2 text-sm font-[750] text-ink">
             {PANE_LABEL[id]}
             {badge && (
               <span className="truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[600] text-ink-3" data-testid={`pane-badge-${id}`}>
@@ -804,7 +804,7 @@ function Tabs<T extends string>({
           aria-selected={tab === value}
           onClick={() => onChange(tab)}
           className={cn(
-            'h-6 flex-1 rounded-[5px] px-2 font-[650] transition-colors',
+            'h-6 flex-1 rounded-sm px-2 font-[650] transition-colors',
             tab === value ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
           )}
         >
@@ -1350,10 +1350,10 @@ function OutputPane({
         )}
       </div>
       {state.error && (
-        <p className="rounded-btn border border-danger/40 bg-danger-soft px-2 py-1.5 text-xs text-danger-ink">{state.error}</p>
+        <p className={`rounded-btn border ${noticeBox('error')} px-2 py-1.5 text-xs text-danger-ink`}>{state.error}</p>
       )}
       {changedSinceRun && (
-        <p className="rounded-btn border border-warn/40 bg-warn-soft px-2 py-1.5 text-xs text-warn-ink" data-testid="changed-since-run">
+        <p className={`rounded-btn border ${noticeBox('warn')} px-2 py-1.5 text-xs text-warn-ink`} data-testid="changed-since-run">
           ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
         </p>
       )}

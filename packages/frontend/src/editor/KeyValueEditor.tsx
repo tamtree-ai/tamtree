@@ -863,7 +863,7 @@ function ModeTab({
       className={cn(
         // The workbench panes' segmented control, exactly: a view switch is
         // not an action, so the active side is ink on white, not brand.
-        'touch-target h-6 rounded-[5px] px-2 text-xs font-[650] transition-colors',
+        'touch-target h-6 rounded-sm px-2 text-xs font-[650] transition-colors',
         active ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
       )}
     >

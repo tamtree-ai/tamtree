@@ -172,7 +172,7 @@ class SheetsContext(FakeExecutionContext):
         self, sheets: FakeSheets, *, credentials: dict[str, dict[str, str]] | None = None, **kw: Any
     ) -> None:
         super().__init__(
-            credentials=credentials or {"google_service_account": {"key_json": json.dumps(KEY)}},
+            credentials=credentials or {"google_service_account": {"service_account_json": json.dumps(KEY)}},
             record_sources={"google_sheets": GoogleSheetsRecordSource()},
             **kw,
         )

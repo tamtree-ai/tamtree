@@ -485,7 +485,7 @@ def _cell_value(value: Any) -> Any:
 
 
 def _service_account_key(fields: Mapping[str, str]) -> dict[str, Any]:
-    raw = fields.get("key_json") or ""
+    raw = fields.get("service_account_json") or ""
     try:
         key = json.loads(raw)
     except ValueError as error:

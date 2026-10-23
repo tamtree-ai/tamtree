@@ -243,21 +243,28 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             ),
         ],
     ),
+    # Moved into core from the shortvideo plugin (sheet-records), with its
+    # shape unchanged so every key already saved keeps working: one secret
+    # field holding the whole key file, because the credential form's inputs
+    # strip the PEM's newlines on paste and the JSON file keeps them escaped.
     "google_service_account": CredentialTypeSpec(
         type="google_service_account",
         display_name="Google service account",
         description=(
-            "A Google Cloud service account for Google Sheets. Share each spreadsheet "
-            "with the account's email (it ends in .iam.gserviceaccount.com) as an Editor; "
-            "nothing else in your Google account is reachable."
+            "The whole JSON key file downloaded from a Google Cloud service account. "
+            "Google Sheets steps read the sheets shared with its email (it ends in "
+            ".iam.gserviceaccount.com); other steps use it for Google Cloud APIs such "
+            "as Text-to-Speech. Grant it the narrowest role that works, in a project "
+            "used for nothing else."
         ),
         auth_kind="api_key",
         fields=[
             CredentialFieldSpec(
-                name="key_json",
-                label="Key file (JSON)",
+                name="service_account_json",
+                label="Service account key (JSON)",
                 secret=True,
-                placeholder='Paste the whole key file: {"type": "service_account", …}',
+                required=True,
+                placeholder='{"type": "service_account", "project_id": "…", …}',
             ),
         ],
     ),

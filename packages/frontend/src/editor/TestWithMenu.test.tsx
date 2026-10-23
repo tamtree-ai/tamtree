@@ -51,7 +51,7 @@ describe('TestWithMenu (4.1)', () => {
     await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('No test data yet'));
   });
 
-  it("lists the flow's cases with their last result, and past runs", async () => {
+  it("lists the flow's cases with their last result, and no past runs", async () => {
     getFlowSuites.mockResolvedValue({
       own: {
         suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
@@ -74,7 +74,10 @@ describe('TestWithMenu (4.1)', () => {
     expect(await screen.findByText('happy path')).toBeInTheDocument();
     expect(screen.getByLabelText('passed')).toBeInTheDocument();
     expect(screen.getByLabelText('failed')).toBeInTheDocument();
-    expect(screen.getByText('#000418')).toBeInTheDocument();
+    // Run view modes: a run's data reaches the draft through a test case or
+    // "Edit the draft with this data", not from here.
+    expect(screen.queryByText('#000418')).toBeNull();
+    expect(screen.queryByText('Past runs')).toBeNull();
   });
 
   it('generates a synthetic payload from the trigger schema', () => {

@@ -154,13 +154,14 @@ function stubApi(
           return json({ error: { code: 'not_found', message: 'gone' } }, 404);
         /* `run-older` ran a definition the draft has since changed: one step's
            params differ, which is what puts G10/W3 to work. */
-        if (ran[1] === 'run-older') {
-          const nodes = current.definition.nodes.map((node, index) =>
-            index === current.definition.nodes.length - 1
+        if (ran[1] === 'run-older' && current.definition) {
+          const drafted = current.definition;
+          const nodes = drafted.nodes.map((node, index) =>
+            index === drafted.nodes.length - 1
               ? { ...node, params: { ...node.params, changed_since: 'the run' } }
               : node,
           );
-          return json({ source: 'snapshot', flow_version: 0, definition: { ...current.definition, nodes } });
+          return json({ source: 'snapshot', flow_version: 0, definition: { ...drafted, nodes } });
         }
         return json({ source: 'snapshot', flow_version: 0, definition: current.definition });
       }

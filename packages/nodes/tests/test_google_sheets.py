@@ -21,6 +21,7 @@ from tamtree_nodes.google_sheets import (
     MARKER_COLUMN,
     TOKEN_URL,
     GoogleSheetsRecordSource,
+    _refusal,
     clear_token_cache,
     spreadsheet_id,
 )
@@ -389,3 +390,19 @@ async def test_append_row_without_a_google_connection_says_what_to_connect() -> 
     kit = NodeTestKit(GoogleSheetsAppendNode()).params(spreadsheet_id=SHEET_ID, values=["a"])
     with pytest.raises(Exception, match="connect Google to this step"):
         await kit.run()
+
+
+async def test_a_sheets_api_turned_off_is_not_reported_as_unshared() -> None:
+    disabled = httpx.Response(
+        403,
+        json={
+            "error": {
+                "message": "Google Sheets API has not been used in project 123 before",
+                "details": [{"reason": "SERVICE_DISABLED"}],
+            }
+        },
+    )
+    error = _refusal(
+        disabled, "google_service_account", {"service_account_json": json.dumps(KEY)}, None
+    )
+    assert "turned off" in str(error) and "Share it with" not in str(error)

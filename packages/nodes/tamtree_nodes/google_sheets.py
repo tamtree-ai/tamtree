@@ -507,9 +507,25 @@ def _refusal(
     response: httpx.Response, credential_type: str, fields: Mapping[str, str], sheet: str | None
 ) -> Exception:
     try:
-        message = str(response.json().get("error", {}).get("message", ""))
-    except ValueError:
-        message = response.text[:200]
+        error = response.json().get("error", {})
+        message = str(error.get("message", ""))
+        reasons = {
+            str(detail.get("reason", ""))
+            for detail in [*error.get("details", []), *error.get("errors", [])]
+            if isinstance(detail, dict)
+        }
+    except (ValueError, AttributeError):
+        message, reasons = response.text[:200], set()
+    # A 403 is not always "not shared": the Sheets API may be off in the
+    # service account's own Cloud project, and sharing the sheet cannot fix that.
+    if response.status_code == 403 and (
+        reasons & {"SERVICE_DISABLED", "accessNotConfigured"}
+        or "has not been used in project" in message
+    ):
+        return RecordSourceError(
+            "the Google Sheets API is turned off in this connection's Google Cloud project. "
+            f"Enable it there, wait a minute, and try again. Google said: {message}"
+        )
     if response.status_code in (401, 403):
         if credential_type in ("google_service_account", "google_workspace_bot"):
             email = (
@@ -517,8 +533,12 @@ def _refusal(
                 if credential_type == "google_workspace_bot"
                 else _service_account_key(fields)["client_email"]
             )
+            # The exact address matters: a sheet shared with a sibling account
+            # in the same project (`local@…` vs `tamtree-local@…`) looks right
+            # at a glance and still refuses.
             return RecordSourceError(
-                f"Tamtree can't open this spreadsheet. Share it with {email} as an Editor."
+                f"Tamtree can't open this spreadsheet. Share it with {email} as an Editor "
+                "(exactly this address: another account in the same project will not do)."
             )
         return RecordSourceError(
             "the connected Google account can't open this spreadsheet — check it has edit access"

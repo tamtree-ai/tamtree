@@ -127,23 +127,19 @@
      draft. Each mode owns a hue no other token claims, so the three never read
      as one another: espresso for a past run as it ran (read-only, the quiet
      one), tangerine for the draft on a run's data, amber for the draft on a
-     test case. -on is the text on the band (≥7:1 on all three), -muted the
-     band's secondary text, -accent the active segment's text on its white pill.
-     Dark keeps the two bright bands as they are and lifts espresso a step so it
+     test case. -on is the text on the band (≥7:1 on all three), -accent the
+     active segment's text on its white pill. Dark keeps the two bright bands as they are and lifts espresso a step so it
      still separates from the page. */
   --mode-run: #3b2a20;
   --mode-run-on: #ffffff;
-  --mode-run-muted: #e6d9cf;
   --mode-run-accent: #3b2a20;
   --mode-run-frame: #a89282;
   --mode-data: #fb923c;
   --mode-data-on: #3b1500;
-  --mode-data-muted: #4a1c00;
   --mode-data-accent: #9a3412;
   --mode-data-frame: #fb923c;
   --mode-case: #f59e0b;
   --mode-case-on: #3b1f00;
-  --mode-case-muted: #4a2800;
   --mode-case-accent: #8a3b0b;
   --mode-case-frame: #f59e0b;
 
@@ -409,17 +405,14 @@
 
     --mode-run: #4a3629;
     --mode-run-on: #ffffff;
-    --mode-run-muted: #e6d9cf;
     --mode-run-accent: #3b2a20;
     --mode-run-frame: #8c7362;
     --mode-data: #fb923c;
     --mode-data-on: #3b1500;
-    --mode-data-muted: #4a1c00;
     --mode-data-accent: #9a3412;
     --mode-data-frame: #fb923c;
     --mode-case: #f59e0b;
     --mode-case-on: #3b1f00;
-    --mode-case-muted: #4a2800;
     --mode-case-accent: #8a3b0b;
     --mode-case-frame: #f59e0b;
 
@@ -547,17 +540,14 @@
 
   --mode-run: #4a3629;
   --mode-run-on: #ffffff;
-  --mode-run-muted: #e6d9cf;
   --mode-run-accent: #3b2a20;
   --mode-run-frame: #8c7362;
   --mode-data: #fb923c;
   --mode-data-on: #3b1500;
-  --mode-data-muted: #4a1c00;
   --mode-data-accent: #9a3412;
   --mode-data-frame: #fb923c;
   --mode-case: #f59e0b;
   --mode-case-on: #3b1f00;
-  --mode-case-muted: #4a2800;
   --mode-case-accent: #8a3b0b;
   --mode-case-frame: #f59e0b;
 
@@ -673,17 +663,14 @@
   --color-compose-ring: var(--compose-ring);
   --color-mode-run: var(--mode-run);
   --color-mode-run-on: var(--mode-run-on);
-  --color-mode-run-muted: var(--mode-run-muted);
   --color-mode-run-accent: var(--mode-run-accent);
   --color-mode-run-frame: var(--mode-run-frame);
   --color-mode-data: var(--mode-data);
   --color-mode-data-on: var(--mode-data-on);
-  --color-mode-data-muted: var(--mode-data-muted);
   --color-mode-data-accent: var(--mode-data-accent);
   --color-mode-data-frame: var(--mode-data-frame);
   --color-mode-case: var(--mode-case);
   --color-mode-case-on: var(--mode-case-on);
-  --color-mode-case-muted: var(--mode-case-muted);
   --color-mode-case-accent: var(--mode-case-accent);
   --color-mode-case-frame: var(--mode-case-frame);
   --color-focus: var(--focus);

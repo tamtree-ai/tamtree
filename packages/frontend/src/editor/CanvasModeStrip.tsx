@@ -41,7 +41,6 @@ export interface CanvasModeActions {
 const TONE = {
   view: {
     strip: 'bg-mode-run text-mode-run-on',
-    muted: 'text-mode-run-muted',
     badge: 'bg-white/20 text-mode-run-on',
     group: 'border-black/10 bg-black/20',
     active: 'bg-white text-mode-run-accent shadow-sm',
@@ -51,7 +50,6 @@ const TONE = {
   },
   data: {
     strip: 'bg-mode-data text-mode-data-on',
-    muted: 'text-mode-data-muted',
     badge: 'bg-mode-data-on text-mode-data',
     group: 'border-black/10 bg-black/10',
     active: 'bg-white text-mode-data-accent shadow-sm',
@@ -61,7 +59,6 @@ const TONE = {
   },
   case: {
     strip: 'bg-mode-case text-mode-case-on',
-    muted: 'text-mode-case-muted',
     badge: 'bg-mode-case-on text-mode-case',
     group: 'border-black/10 bg-black/10',
     active: 'bg-white text-mode-case-accent shadow-sm',
@@ -77,26 +74,23 @@ const toneOf = (mode: CanvasMode) =>
 export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & CanvasModeActions) {
   if (mode.kind === 'draft') return null;
   const tone = toneOf(mode);
-  const { Icon, title, badges, detail } =
+  const { Icon, title, badges } =
     mode.kind === 'run-view'
       ? {
           Icon: History,
           title: `Viewing ${mode.runLabel}`,
           badges: [mode.version ? `${mode.version} as it ran` : 'as it ran', 'Read-only'],
-          detail: null,
         }
       : mode.kind === 'run-data'
         ? {
             Icon: Eye,
             title: `Testing with ${mode.runLabel}’s data`,
             badges: ['Live edits'],
-            detail: 'Edits change the workflow.',
           }
         : {
             Icon: FlaskConical,
             title: `Testing with “${mode.caseName}”`,
             badges: [],
-            detail: 'Edits change the workflow.',
           };
 
   /* A run has two faces, so it gets a switch; a test case has one, so it gets
@@ -128,7 +122,6 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
             {badge}
           </span>
         ))}
-        {detail && <span className={cn('hidden min-w-0 truncate text-xs font-medium xl:inline', tone.muted)}>{detail}</span>}
       </div>
       {views.length > 0 && (
         <div

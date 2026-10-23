@@ -88,7 +88,7 @@ async function newCase(page: Page, name: string, payload: object) {
 
 /** Saving opens "Saved …" with the suggested checks; keep them. */
 async function keepChecks(page: Page, name: string) {
-  const keep = page.getByRole('button', { name: 'Keep checked', exact: true });
+  const keep = page.getByRole('button', { name: 'Add these checks', exact: true });
   await keep.waitFor({ state: 'visible', timeout: 15_000 });
   await shot(page, name);
   await keep.click();

@@ -12,7 +12,7 @@ import { FlaskConical } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Field, Input, Modal } from '../components/ui';
+import { Button, Checkbox, Field, Input, Modal, Table, Td, Th, Tr } from '../components/ui';
 import { assertionClause } from '../lib/eval-card';
 import {
   type EvalAssertion,
@@ -120,7 +120,7 @@ export function SaveRunAsCaseDialog({
       title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
       description={
         saved
-          ? 'What the run produced, as checks. Keep the ones that must stay true; they are not saved until you confirm.'
+          ? 'The test case is saved. Choose what it checks when it reruns this run’s input; nothing is added until you confirm.'
           : 'The case reruns the whole workflow with this run’s input. Its configuration and stubs can be set on the test case afterwards.'
       }
       footer={
@@ -133,10 +133,10 @@ export function SaveRunAsCaseDialog({
               Open the workflow’s tests
             </Link>
             <Button variant="ghost" onClick={close}>
-              Keep no checks
+              Skip checks
             </Button>
             <Button onClick={() => keepChecks.mutate()} disabled={keepChecks.isPending}>
-              Keep checked
+              Add these checks
             </Button>
           </div>
         ) : (
@@ -162,19 +162,62 @@ export function SaveRunAsCaseDialog({
             The run’s output has no fields to check. Add checks on the test case.
           </p>
         ) : (
-          <ul className="flex flex-col gap-1 text-sm" data-testid="suggested-checks">
-            {saved.suggested_checks.map((check, index) => (
-              <li key={index}>
-                <Checkbox
-                  checked={keep[index] ?? false}
-                  onChange={(event) =>
-                    setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
-                  }
-                  label={<span>{assertionClause(check as EvalAssertion)}</span>}
-                />
-              </li>
-            ))}
-          </ul>
+          <div className="flex flex-col gap-2" data-testid="suggested-checks">
+            {/* What a check *is*, said once: a field of one step's output, which
+                must come out the same when the case reruns. Without it the list
+                was values with no step, no meaning and no consequence. */}
+            <p className="text-sm text-ink-2">
+              {saved.checked_step ? (
+                <>
+                  To pass, step <span className="font-mono font-semibold text-ink-1">{saved.checked_step}</span>
+                  {saved.checked_step === saved.output_step ? ', the workflow’s last step,' : ''} must still output
+                  these values:
+                </>
+              ) : (
+                'To pass, the workflow must still output these values:'
+              )}
+            </p>
+            <Table dense>
+              <thead>
+                <tr>
+                  <Th className="w-8">
+                    <span className="sr-only">Keep</span>
+                  </Th>
+                  <Th>Field</Th>
+                  <Th>Expected value</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {saved.suggested_checks.map((check, index) => {
+                  const assertion = check as EvalAssertion;
+                  const field = typeof assertion.path === 'string' && assertion.path ? assertion.path : null;
+                  return (
+                    <Tr key={index}>
+                      <Td>
+                        <Checkbox
+                          checked={keep[index] ?? false}
+                          onChange={(event) =>
+                            setKeep(keep.map((value, i) => (i === index ? event.target.checked : value)))
+                          }
+                          aria-label={`Check ${assertionClause(assertion)}`}
+                        />
+                      </Td>
+                      {assertion.type === 'equals' && field ? (
+                        <>
+                          <Td className="pr-3 font-mono text-ink-1">{field}</Td>
+                          <Td className="break-all font-mono text-ink-2">{JSON.stringify(assertion.value)}</Td>
+                        </>
+                      ) : (
+                        <Td colSpan={2} className="text-ink-1">
+                          {assertionClause(assertion)}
+                        </Td>
+                      )}
+                    </Tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </div>
         )
       ) : (
         <Field

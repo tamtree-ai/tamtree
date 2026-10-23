@@ -156,6 +156,8 @@ async def record_draft_revision(
     Call before the writer's `UPDATE flows SET draft_definition` on the same
     connection. Locks the flow row, so concurrent saves of one flow serialise
     their checkpoint decision."""
+    # Writers dump with and without `mode="json"`; compare what jsonb stores.
+    definition = json.loads(_json(definition))
     current = (
         await conn.execute(
             text("SELECT draft_definition FROM flows WHERE id = :id FOR UPDATE"),

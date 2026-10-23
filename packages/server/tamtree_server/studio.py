@@ -117,6 +117,7 @@ from tamtree_server.digests import (
     resume_digest_workflows,
     waiting_digest_keys,
 )
+from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
@@ -1170,6 +1171,14 @@ async def update_flow(
             )
         if body.definition is not None:
             flow_type, task_queue = _flow_routing(body.definition)
+            await record_draft_revision(
+                conn,
+                workspace_id=ctx.workspace_id,
+                flow_id=flow_id,
+                definition=body.definition.model_dump(mode="json", by_alias=True),
+                source="editor",
+                author_id=_session_user_id(ctx),
+            )
             await conn.execute(
                 text(
                     "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
@@ -1894,6 +1903,14 @@ async def rollback_flow_version(
                 f"version {version} never passed its gate; only published versions"
                 " can be rolled back to",
             )
+        await record_draft_revision(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            definition=target.definition,
+            source="rollback",
+            author_id=_session_user_id(ctx),
+        )
         await conn.execute(
             text(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"

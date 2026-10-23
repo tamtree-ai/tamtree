@@ -270,12 +270,12 @@ async def test_retention_keeps_30_days_then_one_a_day_to_90(
         await _save(engine_role_engine, ws, flow_id, _definition(a=str(n)), source="push")
     ids = [r.id for r in await _revisions(admin_engine, flow_id)]
     # Oldest first: two on day -100, two on day -45, one on day -10, then two today.
-    ages = ["100 days", "100 days", "45 days", "45 days", "10 days", "0 days", "0 days"]
+    ages = [100, 100, 45, 45, 10, 0, 0]
     async with admin_engine.begin() as conn:
         for revision_id, age in zip(ids, ages, strict=True):
             await conn.execute(
                 text(
-                    "UPDATE flow_draft_revisions SET created_at = now() - CAST(:age AS interval)"
+                    "UPDATE flow_draft_revisions SET created_at = now() - make_interval(days => :age)"
                     " WHERE id = :id"
                 ),
                 {"id": revision_id, "age": age},

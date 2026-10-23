@@ -25,6 +25,9 @@
 import { Lock } from 'lucide-react';
 import { createContext, useContext, useEffect, type ReactNode, type RefObject } from 'react';
 
+import { noticeBox, noticeInk } from '../../components/ui';
+import { cn } from '../../lib/utils';
+
 const ReadOnlyContext = createContext(false);
 
 export function ReadOnlyProvider({ readOnly, children }: { readOnly: boolean; children: ReactNode }) {
@@ -43,11 +46,12 @@ export function useReadOnly(): boolean {
 export function ReadOnlyBand({ note }: { note: ReactNode }) {
   return (
     <div
-      className="flex flex-col gap-1.5 rounded border border-line-2 bg-surface-2 px-3 py-2 text-sm"
+      // Info on the `Notice` scale: it explains, and there is nothing to act on.
+      className={cn('flex flex-col gap-1.5 rounded border px-3 py-2 text-sm', noticeBox('info'))}
       role="note"
       data-testid="read-only-band"
     >
-      <p className="flex items-center gap-2 font-semibold text-ink">
+      <p className={cn('flex items-center gap-2 font-semibold', noticeInk('info'))}>
         <Lock size={14} aria-hidden />
         Read-only view
       </p>

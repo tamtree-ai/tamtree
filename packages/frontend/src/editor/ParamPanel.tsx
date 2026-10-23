@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
-import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
@@ -662,7 +662,7 @@ function AppPinRows({
           </p>
         )}
         {selected && newest && newest.version > selected.version && (
-          <p className="flex flex-wrap items-center gap-1.5 text-sm text-ink-2">
+          <p className={cn('flex flex-wrap items-center gap-1.5 rounded-btn border px-2.5 py-1.5 text-sm text-ink-2', noticeBox('info'))}>
             v{newest.version} is available. This step stays on v{selected.version} until you move
             it.
             <button

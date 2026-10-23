@@ -164,7 +164,11 @@ async def test_a_refusal_is_a_sentence_not_a_4xx(client: httpx.AsyncClient) -> N
 async def test_the_lookup_reads_with_the_stored_connection(client: httpx.AsyncClient) -> None:
     created = await client.post(
         "/api/credentials",
-        json={"name": "bot", "type": "google_service_account", "data": {"service_account_json": "{}"}},
+        json={
+            "name": "bot",
+            "type": "google_service_account",
+            "data": {"service_account_json": "{}"},
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text

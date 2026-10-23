@@ -122,6 +122,7 @@ async def test_each_matching_record_gets_its_own_run_and_is_taken_for_it() -> No
     assert rows[0]["Last run"] == f"https://app.example/runs/{created[0].run_id}"
     # The items the run starts with carry the record, so Update record finds it.
     stored = await objects.get_json(created[0].input_ref)
+    assert stored is not None
     assert stored["main"][0]["json"]["Title"] == "Coffee"
     assert stored["main"][0]["json"]["_record"]["source"] == "memory"
     assert store.created[0]["cursor"]["baselined"] is True

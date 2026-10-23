@@ -98,7 +98,11 @@ async def test_at_most_per_check() -> None:
 async def test_a_run_not_started_gets_its_record_back_untouched() -> None:
     source = _videos()
     trigger = RecordTriggerNode()
-    params = {"claim_column": "Status", "if_run_fails": "mark", "error_column": "Error"}
+    params: dict[str, Any] = {
+        "claim_column": "Status",
+        "if_run_fails": "mark",
+        "error_column": "Error",
+    }
     check = await trigger.check(_ctx(source, **params), seen=[], baselined=True)
     await trigger.claim(_ctx(source, run_id="run_1", **params), check.new[:1])
     assert source.rows("videos")[0]["Status"] == "In progress"
@@ -168,7 +172,7 @@ async def test_update_record_can_stamp_the_time() -> None:
 
 async def test_a_put_back_record_says_why_in_the_error_column() -> None:
     source = _videos()
-    params = {"claim_column": "Status", "error_column": "Error"}
+    params: dict[str, Any] = {"claim_column": "Status", "error_column": "Error"}
     await TakeNextRecordNode().execute(_ctx(source, run_id="run_1", inputs=[Item()], **params))
     await TakeNextRecordNode().release_claims(
         _ctx(source, run_id="run_1", **params), outcome="failed", error="The video API timed out."

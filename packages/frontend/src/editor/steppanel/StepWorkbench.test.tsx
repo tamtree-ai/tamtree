@@ -114,9 +114,9 @@ describe('StepWorkbench (3.3-4.4)', () => {
     fireEvent.click(screen.getByTestId('test-step'));
     await waitFor(() => screen.getByTestId('attempt-nav'));
     fireEvent.click(screen.getByTestId('test-step'));
-    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('2 / 2'));
     fireEvent.click(screen.getByRole('button', { name: 'Older attempt' }));
-    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 2');
+    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('1 / 2');
   });
 
   it('asks once before sending for real, naming the step', async () => {
@@ -171,7 +171,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByTestId('test-step'));
-    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('2 / 2'));
     const output = screen.getByRole('region', { name: 'Output' });
     fireEvent.click(within(output).getByRole('tab', { name: 'Compare' }));
     expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');

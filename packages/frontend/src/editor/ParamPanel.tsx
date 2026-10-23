@@ -2626,7 +2626,7 @@ export function ParamPanel({
           <ReadOnlyBand note={readOnlyNote} />
         </div>
       )}
-      {caseBand && !readOnly && <div className="border-b border-line px-4 py-2">{caseBand}</div>}
+      {caseBand && !readOnly && <div className="px-4 pt-2">{caseBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The

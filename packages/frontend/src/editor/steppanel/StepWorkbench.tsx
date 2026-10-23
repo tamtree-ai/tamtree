@@ -15,18 +15,29 @@
  */
 import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
 import {
+  Braces,
+  Check,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   CircleCheck,
   CircleX,
+  Copy,
   FlaskConical,
+  GitCompare,
+  ListTree,
   Loader2,
+  type LucideIcon,
   MousePointerClick,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Play,
+  Rows3,
+  ScrollText,
+  Send,
+  Table2,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -70,6 +81,7 @@ import { effectiveSelection, useDefaultCase } from '../use-default-case';
 import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
+import { ItemTable } from './ItemTable';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
@@ -795,7 +807,7 @@ function Pane({
           </button>
         </header>
       )}
-      <div className={cn('min-h-0 flex-1', side && 'overflow-auto p-3')}>{children}</div>
+      <div className={cn('@container/pane min-h-0 flex-1', side && 'overflow-auto p-3')}>{children}</div>
     </section>
   );
 }
@@ -805,11 +817,14 @@ function Pane({
 function Tabs<T extends string>({
   tabs,
   labels,
+  icons,
   value,
   onChange,
 }: {
   tabs: readonly T[];
   labels: Record<T, string>;
+  /** WB-3: a mark per tab, so the strip reads before its words do. */
+  icons?: Record<T, LucideIcon>;
   value: T;
   onChange: (tab: T) => void;
 }) {
@@ -823,10 +838,14 @@ function Tabs<T extends string>({
           aria-selected={tab === value}
           onClick={() => onChange(tab)}
           className={cn(
-            'h-6 flex-1 rounded-sm px-2 font-[650] transition-colors',
+            'flex h-7 flex-1 items-center justify-center gap-1.5 rounded-sm px-2 font-[650] transition-colors',
             tab === value ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
           )}
         >
+          {icons && (() => {
+            const Icon: LucideIcon = icons[tab];
+            return <Icon className={cn('size-3.5 shrink-0', tab === value && 'text-brand-ink')} aria-hidden />;
+          })()}
           {labels[tab]}
         </button>
       ))}
@@ -836,6 +855,7 @@ function Tabs<T extends string>({
 
 const INPUT_TABS = ['fields', 'records', 'json'] as const;
 const INPUT_TAB_LABEL = { fields: 'Fields', records: 'Records', json: 'JSON' } as const;
+const INPUT_TAB_ICON = { fields: ListTree, records: Rows3, json: Braces } as const;
 
 function InputPane({
   items: mainItems,
@@ -895,8 +915,8 @@ function InputPane({
     return (
       <p className="text-sm text-ink-3" data-testid="input-none">
         {isTrigger
-          ? 'A trigger starts the flow, so nothing flows into it. What it hands the next step is its test data: set it in Settings, see it in Output.'
-          : 'Nothing is wired into this step yet, so it receives no data. Connect a step before it.'}
+          ? 'A trigger starts the flow — nothing comes in. Its test data is in Settings.'
+          : 'Nothing is connected to this step yet.'}
       </p>
     );
   }
@@ -905,7 +925,7 @@ function InputPane({
     <p className="text-sm text-ink-3">
       {loading
         ? 'Loading the input…'
-        : 'No items yet. Test the step before this one, pick a past run in Test with, or pin its output. Fields shows what each step is declared to send.'}
+        : 'No data yet. Test the step before this one, or pick a past run in Test with.'}
     </p>
   );
   return (
@@ -930,7 +950,7 @@ function InputPane({
           ))}
         </div>
       )}
-      <Tabs tabs={INPUT_TABS} labels={INPUT_TAB_LABEL} value={tab} onChange={setTab} />
+      <Tabs tabs={INPUT_TABS} labels={INPUT_TAB_LABEL} icons={INPUT_TAB_ICON} value={tab} onChange={setTab} />
       {loadingInput ? (
         <p className="flex items-center gap-2 rounded-btn border border-line-2 bg-surface px-2 py-1.5 text-xs text-ink-2" data-testid="input-loading">
           <Loader2 className="size-3.5 animate-spin" aria-hidden /> Running the earlier steps on your test data…
@@ -952,34 +972,22 @@ function InputPane({
         noItems
       ) : (
         <>
-          <div className="flex items-center justify-between text-xs text-ink-3">
-            <span>
-              {items.length} item{items.length === 1 ? '' : 's'}
-              {sourceName ? ` · from "${sourceName}"` : ''}
+          <div className="flex items-center justify-between gap-2 text-xs text-ink-3">
+            <span className="min-w-0 truncate">
+              {sourceName ? <>from <span className="font-[650] text-ink-2">{sourceName}</span></> : null}
               {pinned ? ' · pinned' : ''}
             </span>
             {items.length > 1 && (
-              <span className="flex items-center gap-1" data-testid="input-item-stepper">
-                <button
-                  type="button"
-                  aria-label="Previous item"
-                  disabled={index === 0}
-                  onClick={() => setIndex(index - 1)}
-                  className="rounded px-1 disabled:opacity-40"
-                >
-                  ◂
-                </button>
-                item {index + 1}/{items.length}
-                <button
-                  type="button"
-                  aria-label="Next item"
-                  disabled={index >= items.length - 1}
-                  onClick={() => setIndex(index + 1)}
-                  className="rounded px-1 disabled:opacity-40"
-                >
-                  ▸
-                </button>
-              </span>
+              <Stepper
+                testId="input-item-stepper"
+                label="item"
+                position={index + 1}
+                total={items.length}
+                onPrevious={index > 0 ? () => setIndex(index - 1) : undefined}
+                onNext={index < items.length - 1 ? () => setIndex(index + 1) : undefined}
+                previousLabel="Previous item"
+                nextLabel="Next item"
+              />
             )}
           </div>
           {tab === 'records' && (
@@ -1036,16 +1044,23 @@ function InputFields({
           <>
             <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 truncate">
-              Click a field to insert it into <span className="font-[750]">{target.label}</span>
+              Click to insert into <span className="font-[750]">{target.label}</span>
             </span>
           </>
         ) : copied ? (
-          <span className="min-w-0 truncate">
-            Copied <span className="font-mono text-ink-2">{copied}</span>. Click into a Settings field to insert
-            straight into it.
-          </span>
+          <>
+            <Check className="size-3.5 shrink-0 text-good-ink" aria-hidden />
+            <span className="min-w-0 truncate">
+              Copied <span className="font-mono text-ink-2">{copied}</span>
+            </span>
+          </>
         ) : (
-          'Click into a Settings field, then click a field here to insert it. Or drag it across.'
+          <>
+            <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate" title="Click into a Settings field first, then click a field here — or drag it across.">
+              Drag a field into Settings, or click to copy
+            </span>
+          </>
         )}
       </p>
       <div
@@ -1159,7 +1174,7 @@ function useInputCatalog({
 
 /** 3.4: an item's JSON, cut at `JSON_PREVIEW_LIMIT` characters so a large
  *  payload stays responsive; "Show all" renders the rest on request. */
-function JsonView({ value }: { value: unknown }) {
+function JsonView({ value, testId = 'input-json' }: { value: unknown; testId?: string }) {
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [value]);
   const preview = useMemo(
@@ -1168,12 +1183,15 @@ function JsonView({ value }: { value: unknown }) {
   );
   return (
     <>
-      <pre
-        className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 font-mono text-xs"
-        data-testid="input-json"
-      >
-        {preview.text}
-      </pre>
+      <div className="relative">
+        <CopyButton text={() => JSON.stringify(value, null, 2)} />
+        <pre
+          className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 pr-9 font-mono text-xs"
+          data-testid={testId}
+        >
+          {preview.text}
+        </pre>
+      </div>
       {preview.truncated && (
         <button
           type="button"
@@ -1184,6 +1202,66 @@ function JsonView({ value }: { value: unknown }) {
         </button>
       )}
     </>
+  );
+}
+
+/** WB-3: copy a block, with a tick for a moment so the click is seen. */
+function CopyButton({ text }: { text: () => string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return undefined;
+    const timer = setTimeout(() => setDone(false), 1200);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return (
+    <button
+      type="button"
+      aria-label={done ? 'Copied' : 'Copy'}
+      title="Copy"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text());
+        setDone(true);
+      }}
+      className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-btn bg-surface text-ink-3 shadow-sm hover:text-ink"
+    >
+      {done ? <Check className="size-3.5 text-good-ink" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+    </button>
+  );
+}
+
+/** WB-3: ‹ 2 / 5 › — one stepper for items and attempts. */
+function Stepper({
+  testId,
+  label,
+  position,
+  total,
+  onPrevious,
+  onNext,
+  previousLabel,
+  nextLabel,
+}: {
+  testId: string;
+  label: string;
+  position: number;
+  total: number;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  previousLabel: string;
+  nextLabel: string;
+}) {
+  const arrow = 'flex size-6 items-center justify-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent';
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-ink-2" data-testid={testId}>
+      <button type="button" aria-label={previousLabel} disabled={!onPrevious} onClick={onPrevious} className={arrow}>
+        <ChevronLeft className="size-4" aria-hidden />
+      </button>
+      <span className="tabular-nums" aria-label={`${label} ${position} of ${total}`}>
+        {position} / {total}
+      </span>
+      <button type="button" aria-label={nextLabel} disabled={!onNext} onClick={onNext} className={arrow}>
+        <ChevronRight className="size-4" aria-hidden />
+      </button>
+    </span>
   );
 }
 
@@ -1234,6 +1312,49 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
 
 const OUTPUT_TABS = ['output', 'sent', 'logs', 'compare'] as const;
 const OUTPUT_TAB_LABEL = { output: 'Items', sent: 'Sent', logs: 'Logs', compare: 'Compare' } as const;
+const OUTPUT_TAB_ICON = { output: Rows3, sent: Send, logs: ScrollText, compare: GitCompare } as const;
+
+/** WB-2: how the Items tab draws the items — the reader's pick, remembered. */
+type ItemsView = 'records' | 'table' | 'json';
+const ITEMS_VIEW_KEY = 'tamtree.workbench.items-view';
+const ITEMS_VIEWS: ReadonlyArray<{ value: ItemsView; label: string; Icon: LucideIcon }> = [
+  { value: 'records', label: 'Records', Icon: Rows3 },
+  { value: 'table', label: 'Table', Icon: Table2 },
+  { value: 'json', label: 'JSON', Icon: Braces },
+];
+
+function readItemsView(): ItemsView {
+  try {
+    const stored = localStorage.getItem(ITEMS_VIEW_KEY);
+    return stored === 'table' || stored === 'json' ? stored : 'records';
+  } catch {
+    return 'records';
+  }
+}
+
+function ItemsViewSwitch({ value, onChange }: { value: ItemsView; onChange: (view: ItemsView) => void }) {
+  return (
+    <div role="group" aria-label="Show items as" className="inline-flex shrink-0 gap-0.5 rounded-btn border border-line-2 p-0.5" data-testid="items-view">
+      {ITEMS_VIEWS.map(({ value: view, label, Icon }) => (
+        <button
+          key={view}
+          type="button"
+          aria-pressed={view === value}
+          aria-label={label}
+          title={label}
+          onClick={() => onChange(view)}
+          className={cn(
+            'flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs font-[650]',
+            view === value ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:text-ink',
+          )}
+        >
+          <Icon className="size-3.5" aria-hidden />
+          <span className="@max-[360px]/pane:sr-only">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 interface AttemptNav {
   current: Attempt;
@@ -1279,6 +1400,15 @@ function OutputPane({
   withheld?: { title: string; detail: string } | null;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
+  const [view, setViewState] = useState<ItemsView>(readItemsView);
+  const setView = (next: ItemsView) => {
+    setViewState(next);
+    try {
+      localStorage.setItem(ITEMS_VIEW_KEY, next);
+    } catch {
+      // storage unavailable: the pick lasts for this pane
+    }
+  };
   if (!hasRun || withheld) {
     return (
       <div
@@ -1302,7 +1432,7 @@ function OutputPane({
         <p className="max-w-[34ch] text-xs text-ink-3">
           {withheld
             ? withheld.detail
-            : `Test step runs it on ${sourceLabel ?? 'your test data'}, with every earlier step it needs. Nothing is sent for real in a dry run.`}
+            : `Runs on ${sourceLabel ?? 'your test data'}. A dry run sends nothing for real.`}
         </p>
         {onTest && (
           <Button size="sm" onClick={onTest} disabled={testing} data-testid="output-test-step">
@@ -1348,26 +1478,18 @@ function OutputPane({
             .join(' · ')}
         </span>
         {attempt && attempt.total > 1 && (
-          <span className="flex items-center gap-1 text-xs text-ink-3" data-testid="attempt-nav">
-            <button
-              type="button"
-              aria-label="Older attempt"
-              disabled={attempt.index >= attempt.total - 1}
-              onClick={attempt.onOlder}
-              className="rounded px-1 disabled:opacity-40"
-            >
-              ◂
-            </button>
-            attempt {attempt.total - attempt.index} of {attempt.total}
-            <button
-              type="button"
-              aria-label="Newer attempt"
-              disabled={attempt.index === 0}
-              onClick={attempt.onNewer}
-              className="rounded px-1 disabled:opacity-40"
-            >
-              ▸
-            </button>
+          <span className="flex items-center gap-1 text-xs text-ink-3" title="Your test attempts, newest last">
+            Try
+            <Stepper
+              testId="attempt-nav"
+              label="attempt"
+              position={attempt.total - attempt.index}
+              total={attempt.total}
+              onPrevious={attempt.index < attempt.total - 1 ? attempt.onOlder : undefined}
+              onNext={attempt.index > 0 ? attempt.onNewer : undefined}
+              previousLabel="Older attempt"
+              nextLabel="Newer attempt"
+            />
           </span>
         )}
         {attempt && attempt.total === 1 && (
@@ -1404,12 +1526,17 @@ function OutputPane({
       {state.status === 'test_data' ? (
         <p className="text-xs text-ink-3">What this trigger hands the next step in a test. Change it in Test with.</p>
       ) : (
-        <Tabs tabs={OUTPUT_TABS} labels={OUTPUT_TAB_LABEL} value={tab} onChange={setTab} />
+        <Tabs tabs={OUTPUT_TABS} labels={OUTPUT_TAB_LABEL} icons={OUTPUT_TAB_ICON} value={tab} onChange={setTab} />
       )}
-      {tab === 'output' && delta && <DeltaLine delta={delta} />}
+      {tab === 'output' && (delta || ports.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {delta ? <DeltaLine delta={delta} /> : <span />}
+          {ports.length > 0 && <ItemsViewSwitch value={view} onChange={setView} />}
+        </div>
+      )}
       {tab === 'output' &&
         (ports.length === 0 ? (
-          <p className="text-sm text-ink-3">This step emitted nothing.</p>
+          <p className="text-sm text-ink-3">This step returned nothing.</p>
         ) : (
           ports.map(([port, items]) => (
             <div key={port}>
@@ -1418,18 +1545,27 @@ function OutputPane({
                   {port} · {items.length} item{items.length === 1 ? '' : 's'}
                 </p>
               )}
-              <ItemRecords items={items as PinnedItem[]} label={`Output on ${port}`} />
+              {view === 'table' ? (
+                <ItemTable items={items as PinnedItem[]} label={`Output on ${port}`} />
+              ) : view === 'json' ? (
+                <JsonView value={items.map((item) => item.json)} testId="output-json" />
+              ) : (
+                <ItemRecords items={items as PinnedItem[]} label={`Output on ${port}`} />
+              )}
             </div>
           ))
         ))}
       {tab === 'sent' &&
         (state.sent ? (
-          <pre
-            className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 font-mono text-xs"
-            data-testid="output-sent"
-          >
-            {JSON.stringify(state.sent, null, 2)}
-          </pre>
+          <div className="relative">
+            <CopyButton text={() => JSON.stringify(state.sent, null, 2)} />
+            <pre
+              className="overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 p-2 pr-9 font-mono text-xs"
+              data-testid="output-sent"
+            >
+              {JSON.stringify(state.sent, null, 2)}
+            </pre>
+          </div>
         ) : (
           <p className="text-sm text-ink-3">This step reported nothing it sent.</p>
         ))}
@@ -1447,19 +1583,23 @@ function OutputPane({
 }
 
 /** 8.2: how the step reshapes its items, with field names set as code. */
+/** WB-3: what the step did to the fields, as three chips — new, kept,
+ *  removed — with the names on hover rather than in a sentence. */
 function DeltaLine({ delta }: { delta: ShapeDelta }) {
-  const names = (list: string[]) =>
-    list.map((name, i) => (
-      <span key={name}>
-        {i > 0 && ', '}
-        <code className="rounded bg-surface-2 px-1 font-mono text-ink-2">{name}</code>
-      </span>
-    ));
+  const chip = (count: number, word: string, names: string[], tone: string, sign: string) => (
+    <span
+      className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-[650]', count > 0 ? tone : 'bg-surface-2 text-ink-3')}
+      title={names.length > 0 ? names.join(', ') : undefined}
+    >
+      {sign}
+      {count} {word}
+    </span>
+  );
   return (
-    <p className="text-xs leading-relaxed text-ink-3" data-testid="shape-delta">
-      {delta.added.length > 0 ? <>Adds {names(delta.added)}</> : 'Adds nothing'}
-      {' · '}passes {delta.passed.length} through{' · '}
-      {delta.dropped.length > 0 ? <>drops {names(delta.dropped)}</> : 'drops none'}
+    <p className="flex flex-wrap items-center gap-1" data-testid="shape-delta" aria-label="Fields compared with the input">
+      {chip(delta.added.length, 'new', delta.added, 'bg-good-soft text-good-ink', '+')}
+      {chip(delta.passed.length, 'kept', delta.passed, 'bg-surface-2 text-ink-2', '')}
+      {chip(delta.dropped.length, 'removed', delta.dropped, 'bg-danger-soft text-danger-ink', '−')}
     </p>
   );
 }
@@ -1494,11 +1634,11 @@ function RailBar({
               className="max-w-[16ch] truncate whitespace-nowrap rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650] text-ink-2 hover:border-line-strong hover:text-ink"
               data-testid={`rail-${direction}`}
             >
-              {direction === 'previous' ? '◂ ' : ''}
+              {direction === 'previous' && <ChevronLeft className="-ml-1 inline size-3.5 align-[-2px]" aria-hidden />}
               {step.id}
               {step.port !== 'main' && <span className="text-ink-3"> · {step.port}</span>}
-              {ready && <span className="text-good-ink"> · input ready</span>}
-              {direction === 'next' ? ' ▸' : ''}
+              {ready && <Check className="ml-0.5 inline size-3.5 align-[-2px] text-good-ink" aria-label="input ready" />}
+              {direction === 'next' && <ChevronRight className="-mr-1 inline size-3.5 align-[-2px]" aria-hidden />}
             </button>
           );
         })}
@@ -1510,8 +1650,8 @@ function RailBar({
       {side('previous')}
       <span className="min-w-0 truncate text-sm font-[750] text-ink" title={current}>
         {current}
-        {latestStatus === 'succeeded' && <span className="text-good-ink"> ✓</span>}
-        {latestStatus === 'failed' && <span className="text-danger-ink"> ✗</span>}
+        {latestStatus === 'succeeded' && <CircleCheck className="ml-1 inline size-4 align-[-3px] text-good-ink" aria-label="passed" />}
+        {latestStatus === 'failed' && <CircleX className="ml-1 inline size-4 align-[-3px] text-danger-ink" aria-label="failed" />}
       </span>
       {side('next')}
     </nav>

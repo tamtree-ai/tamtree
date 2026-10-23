@@ -4970,6 +4970,7 @@ function FlowCanvasInner({
     caseConfig.testCase && panelId && selected ? (
       <CaseScopeBand
         caseName={caseConfig.testCase.name || 'Test case'}
+        caseId={caseConfig.testCase.id}
         kept={Boolean(caseKept)}
         onKeep={() =>
           caseConfig.keepStep(

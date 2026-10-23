@@ -258,8 +258,17 @@ test('the banner stack, and a hairline for a run this tab did not start', async 
 
   /* W6: a pinned run, in a tab that never streamed it. The hairline used to be
      absent entirely here — `runSummary(live)` had nothing to read. */
-  const any = runs.items[0];
-  test.skip(!any, 'no runs in the dev DB');
+  // The newest run that can be drawn: one whose workflow is still kept (a
+  // run without one shows "This run can't be drawn", with no canvas at all).
+  let any: (typeof runs.items)[number] | undefined;
+  for (const candidate of runs.items) {
+    if ((await page.request.get(`/api/runs/${candidate.id}/definition`)).ok()) {
+      any = candidate;
+      break;
+    }
+  }
+  test.skip(!any, 'no drawable runs in the dev DB');
+  if (!any) return;
   await page.goto(`/flows/${any.flow_id}/edit?run=${any.id}`);
   await page.waitForTimeout(5500);
   await page.screenshot({ path: `${DIR}/6-canvas-hairline.png` });

@@ -40,7 +40,7 @@ from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -4052,21 +4052,24 @@ async def get_run_definition(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
                 definition=FlowDefinition.model_validate(found.definition),
             )
 
-    # A draft test-run: the snapshot `create_test_run` wrote before the run
-    # started, which is exactly what the worker executed. Read outside the
-    # transaction — it is an object-store fetch, not a query.
+    # A draft run: the snapshot staged at `draft_definition_key` before it
+    # started, which is exactly what the worker executed — written there by
+    # `create_test_run` (whose `input_ref` names it) and by the eval gateway
+    # for a draft eval case run (whose `input_ref` is its trigger input, so it
+    # can't be read off `input_ref`). Read outside the transaction — it is an
+    # object-store fetch, not a query.
     if not row.input_ref:
         raise ApiError(404, "not_found", f"run {run_id} is a draft run with no recorded definition")
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
-    payload = await deps.object_store.get_json(str(row.input_ref))
-    if not isinstance(payload, dict):
+    payload = await deps.object_store.get_json(draft_definition_key(ctx.workspace_id, run_id))
+    try:
+        definition = FlowDefinition.model_validate(payload)
+    except ValidationError:
+        definition = None
+    if definition is None:
         raise ApiError(404, "not_found", f"run {run_id} has no readable definition snapshot")
-    return RunDefinitionOut(
-        source="snapshot",
-        flow_version=0,
-        definition=FlowDefinition.model_validate(payload),
-    )
+    return RunDefinitionOut(source="snapshot", flow_version=0, definition=definition)
 
 
 @studio_flows_router.get("/runs/{run_id}/output")

@@ -1104,6 +1104,28 @@ async def test_run_definition_serves_the_published_version(
     assert [node["id"] for node in served["definition"]["nodes"]] == ["start", "greet"]
 
 
+async def test_run_definition_serves_an_eval_case_runs_snapshot(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A draft eval case run's `input_ref` is its trigger input, not its
+    definition (the gateway stages the snapshot at `draft_definition_key`
+    alone), so reading the definition off `input_ref` answered 500 — and the
+    editor showed "This run can't be drawn" for every run Run all made. The
+    snapshot key is where every draft run's definition lives."""
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    run = started.json()
+    await _wait_terminal(api, run["id"])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE runs SET input_ref = input_ref || '.trigger' WHERE id = :id"),
+            {"id": run["id"]},
+        )
+    served = await api.get(f"/api/runs/{run['id']}/definition")
+    assert served.status_code == 200, served.text
+    assert [node["id"] for node in served.json()["definition"]["nodes"]] == ["start", "greet"]
+
+
 async def test_run_definition_on_unknown_run_is_404(api: httpx.AsyncClient) -> None:
     response = await api.get(f"/api/runs/{uuid.uuid4()}/definition")
     assert response.status_code == 404

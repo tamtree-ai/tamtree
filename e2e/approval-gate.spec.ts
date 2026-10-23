@@ -166,7 +166,11 @@ test('the same gate can be answered from the editor, without leaving it', async 
   // the canvas they started it from.
   await expect(banner).toBeHidden({ timeout: 30_000 });
 
-  const paid = await page.request.get(`/api/runs/${runId}/nodes/pay/output`);
-  expect(paid.ok(), await paid.text()).toBeTruthy();
-  expect(await paid.text()).toContain('"message":"approved from the editor"');
+  // The banner goes as the decision lands; the resumed run reaches `pay` a
+  // moment later, so wait for its output rather than reading it once.
+  await expect
+    .poll(async () => (await page.request.get(`/api/runs/${runId}/nodes/pay/output`)).text(), {
+      timeout: 30_000,
+    })
+    .toContain('"message":"approved from the editor"');
 });

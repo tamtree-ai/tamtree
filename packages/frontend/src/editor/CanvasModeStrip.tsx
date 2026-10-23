@@ -33,35 +33,46 @@ export interface CanvasModeActions {
   onDraft?: () => void;
 }
 
-/* Viewing a run is the mode that most needs noticing — nothing on it takes an
-   edit — so it is the loud one: solid ink, the editor's own colour inverted.
-   The draft on test data is still the draft, so it stays in the brand soft
-   tint the Run button's family wears. A grey band read as the page's own
-   chrome and was missed. */
+/* Each mode wears its own band (tokens: index.css, Canvas modes). Viewing a
+   run is espresso: dark and quiet, because nothing on it takes an edit. The
+   draft on a run's data is tangerine and on a test case amber: bright, because
+   edits there change the workflow. Three hues, so the three never pass for one
+   another — and none is the ember of the editor's own controls. */
 const TONE = {
   view: {
-    strip: 'bg-ink text-ink-inv',
-    muted: 'text-ink-inv/70',
-    badge: 'bg-ink-inv/15 text-ink-inv',
-    group: 'border-ink-inv/25 bg-ink-inv/10',
-    active: 'bg-ink-inv text-ink',
-    idle: 'text-ink-inv/75 hover:text-ink-inv',
-    exit: 'text-ink-inv/85 hover:bg-ink-inv/15 hover:text-ink-inv',
-    frame: 'border-ink',
+    strip: 'bg-mode-run text-mode-run-on',
+    muted: 'text-mode-run-muted',
+    badge: 'bg-white/20 text-mode-run-on',
+    group: 'border-black/10 bg-black/20',
+    active: 'bg-white text-mode-run-accent shadow-sm',
+    idle: 'text-mode-run-on/85 hover:bg-white/10 hover:text-mode-run-on',
+    exit: 'text-mode-run-on/90 hover:bg-white/15 hover:text-mode-run-on',
+    frame: 'border-mode-run-frame',
   },
   data: {
-    strip: 'border-b border-brand/40 bg-brand-soft text-brand-ink',
-    muted: 'text-ink-2',
-    badge: 'bg-surface text-brand-ink',
-    group: 'border-line-2 bg-surface-2',
-    active: 'bg-surface text-ink shadow-sm',
-    idle: 'text-ink-3 hover:text-ink',
-    exit: 'text-ink-2 hover:bg-brand-soft-2 hover:text-ink',
-    frame: 'border-brand/60',
+    strip: 'bg-mode-data text-mode-data-on',
+    muted: 'text-mode-data-muted',
+    badge: 'bg-mode-data-on text-mode-data',
+    group: 'border-black/10 bg-black/10',
+    active: 'bg-white text-mode-data-accent shadow-sm',
+    idle: 'text-mode-data-on hover:bg-white/25',
+    exit: 'text-mode-data-on hover:bg-white/25',
+    frame: 'border-mode-data-frame',
+  },
+  case: {
+    strip: 'bg-mode-case text-mode-case-on',
+    muted: 'text-mode-case-muted',
+    badge: 'bg-mode-case-on text-mode-case',
+    group: 'border-black/10 bg-black/10',
+    active: 'bg-white text-mode-case-accent shadow-sm',
+    idle: 'text-mode-case-on hover:bg-white/25',
+    exit: 'text-mode-case-on hover:bg-white/25',
+    frame: 'border-mode-case-frame',
   },
 } as const;
 
-const toneOf = (mode: CanvasMode) => (mode.kind === 'run-view' ? TONE.view : TONE.data);
+const toneOf = (mode: CanvasMode) =>
+  mode.kind === 'run-view' ? TONE.view : mode.kind === 'case' ? TONE.case : TONE.data;
 
 export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & CanvasModeActions) {
   if (mode.kind === 'draft') return null;
@@ -78,7 +89,7 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
         ? {
             Icon: Eye,
             title: `Testing with ${mode.runLabel}’s data`,
-            badges: [],
+            badges: ['Live edits'],
             detail: 'Edits change the workflow.',
           }
         : {
@@ -101,23 +112,23 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
 
   return (
     <div
-      className={cn('flex items-center gap-3 px-3 py-1.5 text-sm', tone.strip)}
+      className={cn('flex items-center gap-3 px-3 text-sm', 'min-h-11 py-1.5', tone.strip)}
       role="status"
       data-testid="canvas-mode-strip"
       data-mode={mode.kind}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon size={15} aria-hidden className="shrink-0" />
+        <Icon size={17} aria-hidden className="shrink-0" />
         <span className="min-w-0 truncate font-semibold">{title}</span>
         {badges.map((badge) => (
           <span
             key={badge}
-            className={cn('hidden shrink-0 rounded-full px-2 py-px text-xs font-semibold sm:inline', tone.badge)}
+            className={cn('hidden shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold sm:inline', tone.badge)}
           >
             {badge}
           </span>
         ))}
-        {detail && <span className={cn('hidden min-w-0 truncate text-xs xl:inline', tone.muted)}>{detail}</span>}
+        {detail && <span className={cn('hidden min-w-0 truncate text-xs font-medium xl:inline', tone.muted)}>{detail}</span>}
       </div>
       {views.length > 0 && (
         <div
@@ -161,14 +172,16 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
   );
 }
 
-/** The frame: drawn over the canvas, never in its way. */
+/** The frame: drawn over the canvas, never in its way. Above the step drawer
+ *  (`z-50`) too — under it, the drawer hid the frame's top edge and the band
+ *  read 2px shorter over the drawer than over the rail beside it. */
 export function CanvasModeFrame({ mode }: { mode: CanvasMode }) {
   if (mode.kind === 'draft') return null;
   return (
     <div
       aria-hidden
       data-testid="canvas-mode-frame"
-      className={cn('pointer-events-none absolute inset-0 z-50 border-2', toneOf(mode).frame)}
+      className={cn('pointer-events-none absolute inset-0 z-[60] border-2', toneOf(mode).frame)}
     />
   );
 }

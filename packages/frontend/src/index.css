@@ -122,6 +122,31 @@
   --compose-ring: rgba(124, 58, 237, 0.28);
   --compose-rgb: 124, 58, 237;
 
+  /* ── Canvas modes ──────────────────────────────────────────────────────────
+     The band and frame CanvasModeStrip draws when the canvas is not the plain
+     draft. Each mode owns a hue no other token claims, so the three never read
+     as one another: espresso for a past run as it ran (read-only, the quiet
+     one), tangerine for the draft on a run's data, amber for the draft on a
+     test case. -on is the text on the band (≥7:1 on all three), -muted the
+     band's secondary text, -accent the active segment's text on its white pill.
+     Dark keeps the two bright bands as they are and lifts espresso a step so it
+     still separates from the page. */
+  --mode-run: #3b2a20;
+  --mode-run-on: #ffffff;
+  --mode-run-muted: #e6d9cf;
+  --mode-run-accent: #3b2a20;
+  --mode-run-frame: #a89282;
+  --mode-data: #fb923c;
+  --mode-data-on: #3b1500;
+  --mode-data-muted: #4a1c00;
+  --mode-data-accent: #9a3412;
+  --mode-data-frame: #fb923c;
+  --mode-case: #f59e0b;
+  --mode-case-on: #3b1f00;
+  --mode-case-muted: #4a2800;
+  --mode-case-accent: #8a3b0b;
+  --mode-case-frame: #f59e0b;
+
   /* ── Focus ─────────────────────────────────────────────────────────────────
      Focus is not a brand moment. It is a blue that no other token in this file
      claims, so a focused field never reads as "ember state" — the border goes
@@ -382,6 +407,22 @@
     --compose-ring: rgba(167, 139, 250, 0.42);
     --compose-rgb: 167, 139, 250;
 
+    --mode-run: #4a3629;
+    --mode-run-on: #ffffff;
+    --mode-run-muted: #e6d9cf;
+    --mode-run-accent: #3b2a20;
+    --mode-run-frame: #8c7362;
+    --mode-data: #fb923c;
+    --mode-data-on: #3b1500;
+    --mode-data-muted: #4a1c00;
+    --mode-data-accent: #9a3412;
+    --mode-data-frame: #fb923c;
+    --mode-case: #f59e0b;
+    --mode-case-on: #3b1f00;
+    --mode-case-muted: #4a2800;
+    --mode-case-accent: #8a3b0b;
+    --mode-case-frame: #f59e0b;
+
     --focus: #60a5fa;
     --focus-ring: rgba(96, 165, 250, 0.28);
 
@@ -504,6 +545,22 @@
   --compose-ring: rgba(167, 139, 250, 0.42);
   --compose-rgb: 167, 139, 250;
 
+  --mode-run: #4a3629;
+  --mode-run-on: #ffffff;
+  --mode-run-muted: #e6d9cf;
+  --mode-run-accent: #3b2a20;
+  --mode-run-frame: #8c7362;
+  --mode-data: #fb923c;
+  --mode-data-on: #3b1500;
+  --mode-data-muted: #4a1c00;
+  --mode-data-accent: #9a3412;
+  --mode-data-frame: #fb923c;
+  --mode-case: #f59e0b;
+  --mode-case-on: #3b1f00;
+  --mode-case-muted: #4a2800;
+  --mode-case-accent: #8a3b0b;
+  --mode-case-frame: #f59e0b;
+
   --focus: #60a5fa;
   --focus-ring: rgba(96, 165, 250, 0.28);
 
@@ -614,6 +671,21 @@
   --color-compose-soft: var(--compose-soft);
   --color-compose-soft-2: var(--compose-soft-2);
   --color-compose-ring: var(--compose-ring);
+  --color-mode-run: var(--mode-run);
+  --color-mode-run-on: var(--mode-run-on);
+  --color-mode-run-muted: var(--mode-run-muted);
+  --color-mode-run-accent: var(--mode-run-accent);
+  --color-mode-run-frame: var(--mode-run-frame);
+  --color-mode-data: var(--mode-data);
+  --color-mode-data-on: var(--mode-data-on);
+  --color-mode-data-muted: var(--mode-data-muted);
+  --color-mode-data-accent: var(--mode-data-accent);
+  --color-mode-data-frame: var(--mode-data-frame);
+  --color-mode-case: var(--mode-case);
+  --color-mode-case-on: var(--mode-case-on);
+  --color-mode-case-muted: var(--mode-case-muted);
+  --color-mode-case-accent: var(--mode-case-accent);
+  --color-mode-case-frame: var(--mode-case-frame);
   --color-focus: var(--focus);
   --color-focus-ring: var(--focus-ring);
   --color-series-1: var(--series-1);

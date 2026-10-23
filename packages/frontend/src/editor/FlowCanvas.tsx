@@ -1932,7 +1932,17 @@ function FlowCanvasInner({
   const applyDraft = useCallback(
     (snapshot: FlowDefinition) => {
       const graph = flowToGraph(snapshot, manifests);
-      setNodes(graph.nodes);
+      /* Carry the selection across. `flowToGraph` builds nodes with no
+         `selected` flag, and React Flow reports that as an empty selection on
+         the next tick — which cleared `selectedId` and closed the step panel
+         on every ⌘Z (and on the removal toast's Undo), even when the step was
+         still there. A step that survives the restore stays selected. */
+      setNodes((current) => {
+        const selected = new Set(current.filter((node) => node.selected).map((node) => node.id));
+        return selected.size
+          ? graph.nodes.map((node) => (selected.has(node.id) ? { ...node, selected: true } : node))
+          : graph.nodes;
+      });
       setEdges(graph.edges);
       setPinnedData(snapshot.pinned_data ?? {});
       setTestDataSources(snapshot.settings?.test_data_sources ?? {});
@@ -1943,10 +1953,8 @@ function FlowCanvasInner({
       const memberIds = crewMemberGraph(snapshot.flow_type, graph.nodes).nodes;
       const validIds = new Set([...graph.nodes, ...memberIds].map((node) => node.id));
       setSelectedId((current) => (current && validIds.has(current) ? current : null));
-      /* Same reconciliation for T3.1's multi-selection. `flowToGraph` builds
-         nodes with no `selected` flag, so React Flow reports an empty selection
-         on the next tick anyway — clearing here keeps the two in step in the
-         frame before that, when the toolbar button is still readable. */
+      /* Same reconciliation for T3.1's multi-selection: drop the ids the
+         restored graph no longer has (the survivors keep their flag above). */
       setSelectedIds((current) => current.filter((id) => validIds.has(id)));
     },
     [manifests, setNodes, setEdges, setPinnedData],

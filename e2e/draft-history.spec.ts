@@ -117,3 +117,25 @@ test('a deleted step comes back from Draft history', async ({ page }) => {
     fields: { greeting: 'hello', audience: 'world' },
   });
 });
+
+test('⌘Z in the step panel undoes the edit and keeps the panel open', async ({ page }) => {
+  await signIn(page);
+  const flowId = await createFlow(page);
+
+  await page.goto(`/flows/${flowId}/edit`);
+  await expect(page.locator('.react-flow')).toBeVisible();
+  await stepNode(page, 'seed').dblclick();
+  const panel = page.getByTestId('inspector-panel');
+  await expect(panel).toHaveAttribute('data-open', 'true');
+
+  const keepOnly = panel.getByRole('switch', { name: /Keep only set fields/ });
+  await expect(keepOnly).not.toBeChecked();
+  await keepOnly.click();
+  await expect(keepOnly).toBeChecked();
+
+  // Focus is on the switch, not a text field, so ⌘Z is the canvas's undo.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(keepOnly).not.toBeChecked();
+  await expect(panel).toHaveAttribute('data-open', 'true');
+  await expect(panel.getByText('Fields to set')).toBeVisible();
+});

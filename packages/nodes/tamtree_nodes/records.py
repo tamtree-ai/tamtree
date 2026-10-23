@@ -56,6 +56,7 @@ RECORD_KEY: Final = "_record"
 _DEFAULT_SOURCE: Final = "google_sheets"
 _DEFAULT_LEASE_MINUTES: Final = 360
 _DEFAULT_CLAIM_VALUE: Final = "In progress"
+_DEFAULT_FAILED_VALUE: Final = "Failed"
 
 
 # -- shared params ---------------------------------------------------------------
@@ -319,6 +320,10 @@ class TakeNextRecordNode:
        hold what was read, or the record is someone else's and is skipped.
     4. The claims are read back, and only records whose marker names this run
        are emitted, so two runs racing for one record cannot both win it.
+
+    If the run then fails or is cancelled, the engine calls `release_claims`
+    and the record is put back, marked failed, or left until its claim runs out,
+    as "If the run fails" says.
     """
 
     name: ClassVar[str] = "tamtree.records_claim"
@@ -368,6 +373,37 @@ class TakeNextRecordNode:
                     "If a run stops without finishing, its record becomes available "
                     "again after this long."
                 ),
+            },
+            {
+                "name": "if_run_fails",
+                "label": "If the run fails",
+                "type": "options",
+                "default": "release",
+                "options": [
+                    {"value": "release", "label": "Put the record back"},
+                    {"value": "mark", "label": "Mark the record as failed"},
+                    {"value": "keep", "label": "Leave it taken until the claim runs out"},
+                ],
+                "description": (
+                    "Put back: the next run can take it again. Mark as failed: it is "
+                    "set aside for a person to look at."
+                ),
+            },
+            {
+                "name": "failed_value",
+                "label": "Failed value",
+                "type": "string",
+                "default": _DEFAULT_FAILED_VALUE,
+                "description": "Written to the claim column, e.g. Status = Failed.",
+                "display_options": {"show": {"if_run_fails": ["mark"]}},
+            },
+            {
+                "name": "error_column",
+                "label": "Write the error to column",
+                "type": "string",
+                "default": "",
+                "description": "Optional. Where to say why the run failed, e.g. Notes.",
+                "display_options": {"show": {"if_run_fails": ["mark"]}},
             },
         ],
     )
@@ -427,8 +463,48 @@ class TakeNextRecordNode:
         except RecordSourceError as error:
             raise _failed(error) from error
         if not taken:
+            # Nothing to do is a normal night, not a failure: said once, plainly,
+            # in the run view.
+            ctx.report_findings(
+                [{"level": "info", "message": "Nothing to take: no record matches right now."}]
+            )
             return {"main": [], "none": [item]}
         return {"main": [_item(r, item) for r in taken[:count]], "none": []}
+
+    async def release_claims(
+        self, ctx: ExecutionContext, *, outcome: str, error: str | None = None
+    ) -> int:
+        """Give back what this run holds, after it failed or was cancelled.
+
+        Called by the engine (not part of the node contract) once per Take next
+        record step in the flow, with the step's own params and credentials.
+        A step that never ran holds nothing, so this costs it one read. Returns
+        how many records it let go of.
+        """
+        item = Item()
+        policy = str(ctx.param("if_run_fails", item=item) or "release")
+        if policy == "keep":
+            return 0
+        source = _source(ctx, item)
+        location = _location(ctx, item)
+        held = await source.find(
+            ctx, location, RecordQuery(claimed_by=ctx.run_id), key_column=_key_column(ctx, item)
+        )
+        claim_column = str(ctx.param("claim_column", item=item) or "").strip() or None
+        error_column = str(ctx.param("error_column", item=item) or "").strip() or None
+        failed_value = ctx.param("failed_value", item=item) or _DEFAULT_FAILED_VALUE
+        reason = error or (
+            "The run was cancelled." if outcome == "cancelled" else "The run failed."
+        )
+        for record in held:
+            if policy == "mark":
+                fields: dict[str, Any] = {claim_column: failed_value} if claim_column else {}
+                if error_column:
+                    fields[error_column] = reason
+            else:
+                fields = dict(record.marker.previous or {})
+            await source.update(ctx, record.ref, fields, marker=RecordMarker(id=record.marker.id))
+        return len(held)
 
     @staticmethod
     async def _candidates(
@@ -475,7 +551,14 @@ class TakeNextRecordNode:
         claim_column: str | None,
         claim_value: Any,
     ) -> bool:
-        marker = RecordMarker(id=record.marker.id, claimed_by=ctx.run_id, claimed_at=_now())
+        # A record taken over from a run that died keeps what *that* claim
+        # overwrote: its "In progress" is not what to put back.
+        previous = record.marker.previous or (
+            {claim_column: record.fields.get(claim_column)} if claim_column else None
+        )
+        marker = RecordMarker(
+            id=record.marker.id, claimed_by=ctx.run_id, claimed_at=_now(), previous=previous
+        )
         try:
             await source.update(
                 ctx,

@@ -252,3 +252,72 @@ async def test_add_appends_one_record_per_item() -> None:
     out = await AddRecordNode().execute(ctx)
     assert len(out["main"]) == 2 and len(source.rows("videos")) == 5
     assert RECORD_KEY in out["main"][0].json_
+
+
+# -- giving records back (batch 2) ---------------------------------------------------------
+
+
+async def test_nothing_to_take_says_so_as_information() -> None:
+    ctx = _ctx(_videos(), filters=[{"column": "Status", "value": "ARCHIVED"}])
+    await TakeNextRecordNode().execute(ctx)
+    assert ctx.findings == [
+        {"level": "info", "message": "Nothing to take: no record matches right now."}
+    ]
+
+
+async def test_release_puts_back_exactly_what_the_claim_overwrote() -> None:
+    source = _videos()
+    params: dict[str, Any] = {"filters": TODO, "sort": OLDEST, "claim_column": "Status"}
+    await TakeNextRecordNode().execute(_ctx(source, **params))
+    released = await TakeNextRecordNode().release_claims(_ctx(source, **params), outcome="failed")
+    assert released == 1
+    assert source.rows("videos")[2]["Status"] == "TODO"
+    assert source.markers("videos")[2].claimed_by is None
+
+
+async def test_a_record_taken_over_from_a_dead_run_goes_back_to_todo() -> None:
+    """Not to the dead run's "In progress": the original value travels with the claim."""
+    source = _videos()
+    params: dict[str, Any] = {
+        "filters": TODO,
+        "sort": OLDEST,
+        "claim_column": "Status",
+        "lease_minutes": 60,
+    }
+    await TakeNextRecordNode().execute(_ctx(source, run_id="died", **params))
+    (cocoa,) = await source.find(FakeExecutionContext(), LIST, RecordQuery(claimed_by="died"))
+    long_ago = datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=2)
+    stale = cocoa.marker.model_copy(update={"claimed_at": long_ago})
+    await source.update(FakeExecutionContext(), cocoa.ref, {}, marker=stale)
+
+    await TakeNextRecordNode().execute(_ctx(source, run_id="next", **params))
+    await TakeNextRecordNode().release_claims(
+        _ctx(source, run_id="next", **params), outcome="failed"
+    )
+    assert source.rows("videos")[2]["Status"] == "TODO"
+
+
+async def test_mark_failed_writes_the_failed_value_and_the_reason() -> None:
+    source = _videos()
+    params: dict[str, Any] = {
+        "filters": TODO,
+        "claim_column": "Status",
+        "if_run_fails": "mark",
+        "error_column": "Notes",
+    }
+    await TakeNextRecordNode().execute(_ctx(source, **params))
+    await TakeNextRecordNode().release_claims(
+        _ctx(source, **params), outcome="failed", error="Render timed out"
+    )
+    assert source.rows("videos")[0] == {
+        "Title": "Coffee",
+        "Status": "Failed",
+        "Order": 2,
+        "Notes": "Render timed out",
+    }
+
+
+async def test_a_run_that_took_nothing_releases_nothing() -> None:
+    source = _videos()
+    assert await TakeNextRecordNode().release_claims(_ctx(source), outcome="failed") == 0
+    assert source.writes == []

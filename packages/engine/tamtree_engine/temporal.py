@@ -328,6 +328,7 @@ def worker_activities(
         pipeline.resume_from_approval,
         pipeline.create_error_run,
         pipeline.emit_output,
+        pipeline.release_record_claims,
         pipeline.finalize_run,
         crew.load_crew,
         crew.run_crew_segment,

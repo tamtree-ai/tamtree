@@ -132,6 +132,9 @@ class RecordMarker(BaseModel):
     id: str | None = None
     claimed_by: str | None = None  # the run that holds the record
     claimed_at: datetime.datetime | None = None
+    # What the claim overwrote in the user's columns (`{"Status": "TODO"}`), so
+    # giving the record back puts exactly that back.
+    previous: dict[str, Any] | None = None
 
 
 class RecordRef(BaseModel):

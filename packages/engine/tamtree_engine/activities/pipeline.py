@@ -3662,6 +3662,50 @@ class PipelineActivities:
         )
 
     @activity.defn
+    async def release_record_claims(self, inp: FinalizeRunInput) -> int:
+        """sheet-records: give back the records a failed or cancelled run took.
+
+        Every Take next record step in the flow is asked, through its node's
+        `release_claims`, with a context built from the step's own params and
+        credentials — so the release reads and writes exactly what the claim
+        did. A step that never ran holds nothing and lets go of nothing.
+
+        Best effort by design: a source that is down must not stand between a
+        failed run and its terminal row, and a claim not given back still runs
+        out after its lease. So each step's failure is logged and skipped.
+        """
+        definition = await self._definition(inp.run)
+        manifests = await self._manifests(inp.run.workspace_id)
+        reason = inp.error.message if inp.error is not None else None
+        released = 0
+        for node in definition.nodes:
+            manifest = manifests.get(node.type)
+            impl = None if manifest is None else self._node_impl(node.type, manifest)
+            release = getattr(impl, "release_claims", None)
+            if release is None:
+                continue
+            ctx = _NodeExecutionContext(
+                run=inp.run,
+                node=node,
+                inputs={"main": []},
+                node_items={},
+                store=WorkspaceObjectStore(self._store(), inp.run.workspace_id),
+                credential_provider=self._credential_provider(),
+                egress_block_private=self._ctx.settings.egress_block_private,
+                record_sources=self._ctx.registry.record_sources(),
+            )
+            try:
+                released += await release(ctx, outcome=inp.status, error=reason)
+            except Exception:
+                activity.logger.warning(
+                    "run %s: could not give back the records step %s took",
+                    inp.run.run_id,
+                    node.id,
+                    exc_info=True,
+                )
+        return released
+
+    @activity.defn
     @run_error_boundary
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
         """Terminal bookkeeping (§6.2): the worker writes the terminal

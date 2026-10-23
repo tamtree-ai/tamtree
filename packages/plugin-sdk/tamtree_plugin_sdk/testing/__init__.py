@@ -18,6 +18,7 @@ from tamtree_plugin_sdk.testing.contracts import (
     KnowledgeSourceContract,
     MemoryStoreContract,
     NodeContract,
+    RecordSourceContract,
     RerankerContract,
     SkillSourceContract,
     TelemetryExporterContract,
@@ -38,6 +39,7 @@ from tamtree_plugin_sdk.testing.node_test_kit import (
     NodeTestKit,
     RecordingTransport,
 )
+from tamtree_plugin_sdk.testing.records import InMemoryRecordSource
 from tamtree_plugin_sdk.testing.registrar import RecordingRegistrar, Registration
 
 __all__ = [
@@ -57,10 +59,12 @@ __all__ = [
     "FunctionProviderContract",
     "FunctionScenario",
     "GuardrailDetectorContract",
+    "InMemoryRecordSource",
     "KnowledgeSourceContract",
     "MemoryStoreContract",
     "NodeContract",
     "NodeTestKit",
+    "RecordSourceContract",
     "RecordingRegistrar",
     "RecordingTransport",
     "Registration",

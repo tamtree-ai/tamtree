@@ -710,4 +710,16 @@ from typing import Final
 # adds the members to stay `isinstance`-true; `FakeExecutionContext` and
 # `NodeTestKit` have them). Every field defaults to today's behaviour, so
 # `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.9.0"
+#
+# 2.10.0 (sheet-records): additive — a new family, `tamtree.record_sources`
+# (kind `record_source`, code only), the list a flow reads from and takes work
+# from. `records` holds the `RecordSource` Protocol and what it exchanges
+# (`RecordQuery`/`RecordFilter`/`RecordSort`, `Record`/`RecordRef`/
+# `RecordMarker`, `RecordSchema`/`RecordColumn`, the `RecordSourceError`
+# family) plus `apply_query`, the one filter every source applies.
+# `ExecutionContext` gains `record_source(name)` (the 1.15.0/2.5.0 precedent: a
+# context double adds it to stay `isinstance`-true; `FakeExecutionContext` and
+# `NodeTestKit` have it). `testing` gains `InMemoryRecordSource` and
+# `RecordSourceContract`. No existing member changed, so `^2.0` pins load
+# unchanged.
+CONTRACTS_VERSION: Final = "2.10.0"

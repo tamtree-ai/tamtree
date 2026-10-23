@@ -55,6 +55,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
+    GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
@@ -109,6 +110,11 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # promise a YAML runtime that `tamtree new extension --declarative` would
     # then have to refuse.
     GROUP_FUNCTION_PROVIDERS: frozenset({"code"}),
+    # Code-only (sheet-records). A source is a vendor's read, write and
+    # compare-before-write over its own API — and `update(expect=…)` is exactly
+    # the part an `HttpOperationSpec` cannot say. Claiming is the nodes', not
+    # the source's, so there is nothing declarative left to offer.
+    GROUP_RECORD_SOURCES: frozenset({"code"}),
     # Code-only, and only the computed half (ADR: credential setup steps). A
     # credential type's setup steps and their static guidance are data on
     # `CredentialTypeSpec.setup`, so the declarative tier already has them

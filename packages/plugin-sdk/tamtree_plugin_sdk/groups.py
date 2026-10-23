@@ -36,6 +36,11 @@ GROUP_TELEMETRY_EXPORTERS: Final = "tamtree.telemetry_exporters"
 # `https_function` connection on the built-in `https` provider. What remains for
 # this group is a cloud's auth protocol plus its control-plane client.
 GROUP_FUNCTION_PROVIDERS: Final = "tamtree.function_providers"
+# sheet-records: where the Records nodes read and take work from — a spreadsheet
+# tab, a table. The nodes own the filter language, claiming and finding a run's
+# record again; a source owns only how its rows are read and written, so a new
+# provider (Airtable, Excel, a database view) never re-implements claiming.
+GROUP_RECORD_SOURCES: Final = "tamtree.record_sources"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
 # check and no `_FAMILY_PROTOCOLS` entry. Read it through
@@ -69,6 +74,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_CURATED_BACKENDS,
         GROUP_TELEMETRY_EXPORTERS,
         GROUP_FUNCTION_PROVIDERS,
+        GROUP_RECORD_SOURCES,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

@@ -24,6 +24,7 @@ from tamtree_plugin_sdk.functions import (
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle, raise_suspended
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
@@ -421,6 +422,7 @@ class FakeExecutionContext:
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
         function_providers: dict[str, FunctionProvider] | None = None,
+        record_sources: dict[str, RecordSource] | None = None,
         run_mode: Literal["live", "test"] = "live",
         state: dict[str, Any] | None = None,
         dry_run: bool = False,
@@ -466,6 +468,7 @@ class FakeExecutionContext:
         self._chunks = chunks or {}
         self._detectors = detectors or {}
         self._function_providers = function_providers or {}
+        self._record_sources = record_sources or {}
         self._run_mode: Literal["live", "test"] = run_mode
         # §17.13: what `state()` answers — the dict a node suspended with, set
         # by a test that drives `resume`/`poll` directly — and every handle
@@ -596,6 +599,9 @@ class FakeExecutionContext:
 
     def function_provider(self, name: str) -> FunctionProvider | None:
         return self._function_providers.get(name)
+
+    def record_source(self, name: str) -> RecordSource | None:
+        return self._record_sources.get(name)
 
     def run_mode(self) -> Literal["live", "test"]:
         return self._run_mode

@@ -53,6 +53,7 @@ from tamtree_plugin_sdk.http_client import (
     check_egress_host,
     credential_auth_headers,
 )
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.suspension import (
     CallbackWait,
     PollOutcome,
@@ -2228,6 +2229,9 @@ class PipelineActivities:
             # §17.13: the clouds the Cloud Function node can call. Handed over
             # the way detectors are, so the node never touches the registry.
             function_providers=self._ctx.registry.function_providers(),
+            # sheet-records: the lists the Records nodes read, handed over the
+            # same way, so the nodes never touch the registry either.
+            record_sources=self._ctx.registry.record_sources(),
             # §17.13: where `ctx.prepare_resume` mints a token, and the ceiling
             # it caps a wait at.
             resume_tokens=self._ctx.resume_tokens,
@@ -3935,6 +3939,7 @@ class _NodeExecutionContext:
         detectors: "Mapping[str, GuardrailDetector] | None" = None,
         guardrails: "GuardrailGateway | None" = None,
         function_providers: "Mapping[str, FunctionProvider] | None" = None,
+        record_sources: "Mapping[str, RecordSource] | None" = None,
         resume_tokens: "ResumeTokenStore | None" = None,
         max_suspend_s: float = 7 * 24 * 3600,
         digests: DigestHandle | None = None,
@@ -3986,6 +3991,7 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._function_providers = dict(function_providers or {})
+        self._record_sources = dict(record_sources or {})
         # §17.13 step suspension. `prepared_tokens` is every token this step
         # minted, so the activity can revoke them if the step fails after
         # preparing (§5.2 step 4); `_state` is what `state()` answers inside a
@@ -4227,6 +4233,9 @@ class _NodeExecutionContext:
 
     def function_provider(self, name: str) -> FunctionProvider | None:
         return self._function_providers.get(name)
+
+    def record_source(self, name: str) -> RecordSource | None:
+        return self._record_sources.get(name)
 
     def run_mode(self) -> Literal["live", "test"]:
         """§17.13: `"test"` for an editor draft run (`flow_version` 0, the

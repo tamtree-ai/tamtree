@@ -34,6 +34,12 @@ from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.rag import KnowledgeChunkNode, KnowledgeSearchNode, KnowledgeUpsertNode
+from tamtree_nodes.records import (
+    AddRecordNode,
+    FindRecordsNode,
+    TakeNextRecordNode,
+    UpdateRecordNode,
+)
 from tamtree_nodes.triggers import DigestTriggerNode, PollTriggerNode
 from tamtree_nodes.utility import (
     ApprovalNode,
@@ -149,6 +155,10 @@ UTILITY_NODES: list[Any] = [
     SaveAssetNode(),
     LoadAssetNode(),
     ListAssetsNode(),
+    FindRecordsNode(),
+    TakeNextRecordNode(),
+    UpdateRecordNode(),
+    AddRecordNode(),
     *CONNECTOR_NODES,
 ]
 
@@ -162,6 +172,7 @@ __all__ = [
     "CONNECTOR_NODES",
     "TOOL_RUNTIMES",
     "UTILITY_NODES",
+    "AddRecordNode",
     "AddToDigestNode",
     "AggregateNode",
     "AppNode",
@@ -174,6 +185,7 @@ __all__ = [
     "DigestTriggerNode",
     "ErrorTriggerNode",
     "FilterNode",
+    "FindRecordsNode",
     "HttpRequestNode",
     "IfNode",
     "KnowledgeChunkNode",
@@ -200,6 +212,8 @@ __all__ = [
     "SubworkflowNode",
     "SubworkflowTriggerNode",
     "SwitchNode",
+    "TakeNextRecordNode",
+    "UpdateRecordNode",
     "WaitNode",
     "WebhookTriggerNode",
 ]

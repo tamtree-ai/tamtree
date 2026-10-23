@@ -17,6 +17,7 @@ import httpx
 from tamtree_plugin_sdk import Item
 from tamtree_plugin_sdk.context import Node
 from tamtree_plugin_sdk.functions import FunctionProvider
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.suspension import (
     PollOutcome,
     ResumeEvent,
@@ -188,6 +189,7 @@ class NodeTestKit:
         self._egress_block_private = False
         self._egress_allowlist: list[str] = []
         self._function_providers: dict[str, FunctionProvider] = {}
+        self._record_sources: dict[str, RecordSource] = {}
         self._run_mode: Literal["live", "test"] = "live"
         self._dry_run = False
         self._state: dict[str, Any] = {}
@@ -239,6 +241,11 @@ class NodeTestKit:
         self._function_providers = {provider.name: provider for provider in providers}
         return self
 
+    def record_sources(self, *sources: RecordSource) -> Self:
+        """What `ctx.record_source(name)` resolves (2.10.0), keyed by `name`."""
+        self._record_sources = {source.name: source for source in sources}
+        return self
+
     def run_mode(self, mode: Literal["live", "test"]) -> Self:
         """What `ctx.run_mode()` answers (§17.13): `"test"` stands for a run
         started from the editor."""
@@ -277,6 +284,7 @@ class NodeTestKit:
             egress_block_private=self._egress_block_private,
             egress_allowlist=self._egress_allowlist,
             function_providers=self._function_providers,
+            record_sources=self._record_sources,
             run_mode=self._run_mode,
             state=self._state,
             dry_run=self._dry_run,

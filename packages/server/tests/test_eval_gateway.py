@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import (
+    CaseRunRefused,
     EvalCaseOutcome,
     InMemoryObjectStore,
     draft_definition_key,
@@ -170,7 +171,7 @@ async def test_create_case_run_is_idempotent_and_stages_the_trigger_doc(
     run_id = await gateway.create_case_run(
         ws, eval_run_id=eval_run_id, case_id=case_ids[0], flow_id=flow_id, flow_version=1
     )
-    assert run_id is not None  # no quota configured — the admit succeeds
+    assert isinstance(run_id, str)  # no quota configured — the admit succeeds
     again = await gateway.create_case_run(
         ws, eval_run_id=eval_run_id, case_id=case_ids[0], flow_id=flow_id, flow_version=1
     )
@@ -405,6 +406,24 @@ async def _seed_fixture_case(
     return case_id
 
 
+#: A draft the fixture case below fits: its stub's step and port, its kept
+#: setting's step, and its variable all exist (test-case-configuration K4).
+ROUTE_AND_SEND: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {"id": "route", "type": "tamtree.if", "position": [1.0, 0.0]},
+        {"id": "send", "type": "tamtree.gmail_send", "position": [2.0, 0.0]},
+    ],
+    "connections": [
+        {"from_node": "start", "to_node": "route"},
+        {"from_node": "route", "from_port": "true", "to_node": "send"},
+    ],
+    "nodes_in_order": ["start", "route", "send"],
+    "variables": [{"name": "tier", "type": "string"}],
+}
+
+
 async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapshot(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
@@ -427,7 +446,7 @@ async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapsho
     )
     store = InMemoryObjectStore()
     snapshot_key = f"ws/{ws}/eval-runs/x/definition.json"
-    await store.put_json(snapshot_key, {"flow_type": "pipeline", "nodes": []})
+    await store.put_json(snapshot_key, ROUTE_AND_SEND)
     eval_run_id = str(uuid7())
     async with admin_engine.begin() as conn:
         await conn.execute(
@@ -441,17 +460,64 @@ async def test_a_fixture_case_on_a_draft_eval_run_stages_its_options_and_snapsho
     run_id = await gateway.create_case_run(
         ws, eval_run_id=eval_run_id, case_id=case_id, flow_id=flow_id, flow_version=0
     )
-    assert run_id is not None
+    assert isinstance(run_id, str)
     assert await store.get_json(run_options_key(ws, run_id)) == {
         "mocks": {"route": {"port": "false", "items": [{"json": {}}]}},
         "variables": {"tier": "gold"},
         "overrides": {"send": {"subject": "Final notice"}},
         "dry_run": True,
     }
-    assert await store.get_json(draft_definition_key(ws, run_id)) == {
-        "flow_type": "pipeline",
-        "nodes": [],
-    }
+    assert await store.get_json(draft_definition_key(ws, run_id)) == ROUTE_AND_SEND
+
+
+async def test_a_case_that_no_longer_fits_the_draft_is_refused_before_any_run(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """test-case-configuration K4: a kept setting the step no longer has, a
+    stub on a step that's gone: the case fails with both, and no run is made."""
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_flow(admin_engine, ws)
+    case_id = await _seed_fixture_case(
+        admin_engine,
+        ws,
+        {
+            "v": 1,
+            "trigger": {"items": []},
+            "mocks": {"gone": {"items": []}},
+            "overrides": {"send": {"subjekt": "Final notice"}},
+        },
+        [],
+    )
+    suite_id = await _scalar(
+        admin_engine, "SELECT suite_id FROM eval_cases WHERE id = :id", case_id
+    )
+    store = InMemoryObjectStore()
+    snapshot_key = f"ws/{ws}/eval-runs/y/definition.json"
+    await store.put_json(snapshot_key, ROUTE_AND_SEND)
+    eval_run_id = str(uuid7())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version,"
+                " definition_ref) VALUES (:id, :ws, :suite, :flow, 0, :ref)"
+            ),
+            {"id": eval_run_id, "ws": ws, "suite": suite_id, "flow": flow_id, "ref": snapshot_key},
+        )
+    gateway = _gateway(engine_role_engine, registry, store)
+    refused = await gateway.create_case_run(
+        ws, eval_run_id=eval_run_id, case_id=case_id, flow_id=flow_id, flow_version=0
+    )
+    assert isinstance(refused, CaseRunRefused)
+    assert "no step `gone`" in refused.detail
+    assert "no setting `subjekt`" in refused.detail
+    async with admin_engine.begin() as conn:
+        made = (
+            await conn.execute(
+                text("SELECT count(*) FROM runs WHERE idempotency_key = :key"),
+                {"key": f"eval:{eval_run_id}:{case_id}"},
+            )
+        ).scalar_one()
+    assert made == 0
 
 
 async def _scalar(engine: AsyncEngine, sql: str, value: str) -> str:

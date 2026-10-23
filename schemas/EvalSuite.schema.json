@@ -352,6 +352,13 @@
           ],
           "default": null,
           "title": "Flow Version"
+        },
+        "steps": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Steps",
+          "type": "object"
         }
       },
       "required": [

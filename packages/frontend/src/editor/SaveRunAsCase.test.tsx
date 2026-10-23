@@ -90,6 +90,53 @@ describe('SaveRunAsCase (R5)', () => {
   });
 });
 
+describe('SaveRunAsCase step settings (test-case-configuration K5)', () => {
+  const KEPT = {
+    ...SAVED,
+    fixture: {
+      ...SAVED.fixture,
+      overrides: {
+        greet: { fields: { greeting: 'hello' }, keep_only_set: false },
+        post: { method: 'POST' },
+      },
+    },
+    config_differences: { greet: ['fields'] },
+    config_not_kept: ['old_step'],
+  };
+
+  beforeEach(() => {
+    saveFlowCaseFromRun.mockReset().mockResolvedValue(KEPT);
+    updateEvalCase.mockReset().mockResolvedValue(KEPT);
+  });
+
+  it('keeps everything as it ran unless told otherwise, and writes nothing more', async () => {
+    renderButton();
+    fireEvent.click(screen.getByTestId('save-run-as-case'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save test case' }));
+    const section = await screen.findByTestId('keep-config');
+    expect(within(section).getByRole('radio', { name: /Keep everything as it ran/ })).toBeChecked();
+    expect(within(section).getByText(/1 step now set up differently/)).toBeTruthy();
+    expect(within(section).getByText(/Not kept: old_step/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Skip checks' }));
+    await waitFor(() => expect(screen.queryByTestId('keep-config')).not.toBeInTheDocument());
+    expect(updateEvalCase).not.toHaveBeenCalled();
+  });
+
+  it('narrows to only what differs from the workflow', async () => {
+    renderButton();
+    fireEvent.click(screen.getByTestId('save-run-as-case'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save test case' }));
+    const section = await screen.findByTestId('keep-config');
+    fireEvent.click(within(section).getByRole('radio', { name: /Keep only what differs/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip checks' }));
+    await waitFor(() =>
+      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c9', {
+        fixture: { ...KEPT.fixture, overrides: { greet: { fields: { greeting: 'hello' } } } },
+      }),
+    );
+  });
+});
+
 describe('stubNote (flow-test-management E2)', () => {
   const seeded = (extra: Record<string, unknown>) => ({ ...SAVED, ...extra }) as unknown as SeededCase;
 

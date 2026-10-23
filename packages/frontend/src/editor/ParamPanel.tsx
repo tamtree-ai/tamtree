@@ -1673,6 +1673,9 @@ export interface ParamPanelProps {
   readOnly?: boolean;
   /** Why `readOnly`, in a line above the fields. The Composer's by default. */
   readOnlyNote?: string;
+  /** test-case-configuration K9: whose settings the panel edits while a test
+   *  case is loaded (`CaseScopeBand`), above the fields. */
+  caseBand?: ReactNode;
   /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
    *  drawer header owns running (Test step, Continue from here) and the Output
    *  pane owns Pin output, so the panel's own copies are not drawn. */
@@ -1726,6 +1729,7 @@ export function ParamPanel({
   onInsertDockOpenChange,
   readOnly,
   readOnlyNote = 'The Composer is editing this flow — your changes are paused.',
+  caseBand,
   inWorkbench = false,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -2532,6 +2536,7 @@ export function ParamPanel({
           {readOnlyNote}
         </p>
       )}
+      {caseBand && !readOnly && <div className="border-b border-line px-4 py-2">{caseBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The

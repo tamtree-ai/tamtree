@@ -66,6 +66,9 @@ from .budget_out import BudgetOut
 from .budget_put import BudgetPut
 from .callback_in import CallbackIn
 from .callback_out import CallbackOut
+from .case_issue import CaseIssue
+from .case_issue_fix_type_0 import CaseIssueFixType0
+from .case_issue_kind import CaseIssueKind
 from .case_last_result import CaseLastResult
 from .catalog_author_out import CatalogAuthorOut
 from .catalog_entry import CatalogEntry
@@ -536,10 +539,13 @@ from .search_chunk_out import SearchChunkOut
 from .search_chunk_out_metadata import SearchChunkOutMetadata
 from .security_summary import SecuritySummary
 from .seed_from_run import SeedFromRun
+from .seed_from_run_keep_config_type_0 import SeedFromRunKeepConfigType0
+from .seed_from_run_keep_config_type_1 import SeedFromRunKeepConfigType1
 from .seed_from_run_mock_type_0 import SeedFromRunMockType0
 from .seed_from_run_scope_type_0 import SeedFromRunScopeType0
 from .seeded_case_out import SeededCaseOut
 from .seeded_eval_case_out import SeededEvalCaseOut
+from .seeded_eval_case_out_config_differences import SeededEvalCaseOutConfigDifferences
 from .seeded_eval_case_out_fixture_type_0 import SeededEvalCaseOutFixtureType0
 from .seeded_eval_case_out_input import SeededEvalCaseOutInput
 from .seeded_eval_case_out_suggested_checks_item import SeededEvalCaseOutSuggestedChecksItem
@@ -622,6 +628,7 @@ from .studio_test_run_out_error_type_0 import StudioTestRunOutErrorType0
 from .studio_test_run_out_metadata_type_0 import StudioTestRunOutMetadataType0
 from .suite_import import SuiteImport
 from .suite_import_out import SuiteImportOut
+from .suite_import_out_issues import SuiteImportOutIssues
 from .switch_workspace_body import SwitchWorkspaceBody
 from .sync_import_body import SyncImportBody
 from .sync_import_out import SyncImportOut
@@ -769,6 +776,9 @@ __all__ = (
     "BudgetPut",
     "CallbackIn",
     "CallbackOut",
+    "CaseIssue",
+    "CaseIssueFixType0",
+    "CaseIssueKind",
     "CaseLastResult",
     "CatalogAuthorOut",
     "CatalogEntry",
@@ -1240,10 +1250,13 @@ __all__ = (
     "SecuritySummary",
     "SeededCaseOut",
     "SeededEvalCaseOut",
+    "SeededEvalCaseOutConfigDifferences",
     "SeededEvalCaseOutFixtureType0",
     "SeededEvalCaseOutInput",
     "SeededEvalCaseOutSuggestedChecksItem",
     "SeedFromRun",
+    "SeedFromRunKeepConfigType0",
+    "SeedFromRunKeepConfigType1",
     "SeedFromRunMockType0",
     "SeedFromRunScopeType0",
     "SessionIn",
@@ -1323,6 +1336,7 @@ __all__ = (
     "StudioTestRunOutMetadataType0",
     "SuiteImport",
     "SuiteImportOut",
+    "SuiteImportOutIssues",
     "SwitchWorkspaceBody",
     "SyncImportBody",
     "SyncImportOut",

@@ -2955,6 +2955,84 @@
         "title": "CallbackOut",
         "type": "object"
       },
+      "CaseIssue": {
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "enum": [
+                  "forget_step",
+                  "drop_setting",
+                  "use_workflow_value",
+                  "stub_main_port",
+                  "remove_stub",
+                  "remove_variable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "enum": [
+              "step_removed",
+              "step_type_changed",
+              "setting_unknown",
+              "setting_invalid",
+              "stub_port_unknown",
+              "variable_undeclared"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setting"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variable"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "title": "CaseIssue",
+        "type": "object"
+      },
       "CaseLastResult": {
         "properties": {
           "detail": {
@@ -6281,6 +6359,13 @@
             "title": "Input",
             "type": "object"
           },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/CaseIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -7332,6 +7417,13 @@
             "additionalProperties": true,
             "title": "Input",
             "type": "object"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/CaseIssue"
+            },
+            "title": "Issues",
+            "type": "array"
           },
           "last": {
             "anyOf": [
@@ -16490,6 +16582,37 @@
             ],
             "title": "Case Id"
           },
+          "keep_config": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "differences",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "const": "all",
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ],
+            "default": "all",
+            "title": "Keep Config"
+          },
           "mock": {
             "anyOf": [
               {
@@ -16599,6 +16722,23 @@
             ],
             "title": "Checked Step"
           },
+          "config_differences": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Config Differences",
+            "type": "object"
+          },
+          "config_not_kept": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Config Not Kept",
+            "type": "array"
+          },
           "fixture": {
             "anyOf": [
               {
@@ -16619,6 +16759,13 @@
             "additionalProperties": true,
             "title": "Input",
             "type": "object"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/CaseIssue"
+            },
+            "title": "Issues",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -19097,6 +19244,16 @@
             "default": false,
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "issues": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/CaseIssue"
+              },
+              "type": "array"
+            },
+            "title": "Issues",
+            "type": "object"
           },
           "updated": {
             "items": {

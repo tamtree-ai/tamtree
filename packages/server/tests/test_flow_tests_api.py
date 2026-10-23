@@ -421,6 +421,7 @@ async def test_the_template_is_a_valid_suite_naming_the_flow(api: httpx.AsyncCli
         "updated": [],
         "warnings": [],
         "dry_run": False,
+        "issues": {},
     }
 
 
@@ -500,3 +501,65 @@ async def test_an_import_with_problems_writes_nothing_and_names_each(
     assert any(line.startswith('cases[1] "A" → fixture') for line in detail)
     cases = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()["own"]["cases"]
     assert len(cases) == 1
+
+
+async def test_a_case_saved_from_a_run_keeps_the_settings_it_ran_with(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """test-case-configuration K1: by default every step's settings are kept
+    as the run ran them; `differences` keeps only what the workflow has
+    changed since; the response says what differs either way."""
+    flow = await _flow(api)
+    run_id = await _seed_draft_run(api, admin_engine, object_store, flow)
+    changed = json.loads(json.dumps(DEFINITION))
+    changed["nodes"][1]["params"] = {"fields": {"greeting": "bonjour"}}
+    assert (
+        await api.put(f"/api/flows/{flow['id']}", json={"definition": changed}, headers=CSRF)
+    ).status_code == 200
+
+    everything = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}", json={}, headers=CSRF
+    )
+    assert everything.status_code == 201, everything.text
+    body = everything.json()
+    assert body["fixture"]["overrides"]["greet"]["fields"] == {"greeting": "hello"}
+    assert body["fixture"]["overrides"]["post"]["method"] == "POST"
+    assert body["fixture"]["basis"]["steps"]["greet"] == "tamtree.set"
+    assert body["config_differences"] == {"greet": ["fields"]}
+    assert body["config_not_kept"] == []
+    assert body["issues"] == []
+
+    only = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"keep_config": "differences"},
+        headers=CSRF,
+    )
+    assert only.status_code == 201, only.text
+    assert only.json()["fixture"]["overrides"] == {"greet": {"fields": {"greeting": "hello"}}}
+
+
+async def test_a_case_that_no_longer_fits_lists_its_issues_and_is_refused(
+    api: httpx.AsyncClient,
+) -> None:
+    """K3 + K4: a kept setting the step doesn't have reads as an issue with
+    its fix, and the editor won't run the case until it's fixed."""
+    flow = await _flow(api)
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={"fixture": {**FLOW_FIXTURE, "overrides": {"post": {"verb": "x"}}}},
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    [issue] = saved.json()["issues"]
+    assert (issue["kind"], issue["step"], issue["setting"], issue["fix"]) == (
+        "setting_unknown",
+        "post",
+        "verb",
+        "drop_setting",
+    )
+    refused = await api.post(
+        f"/api/flows/{flow['id']}/run-plan", json={"case_id": saved.json()["id"]}, headers=CSRF
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "case_incompatible"
+    assert "no setting `verb`" in refused.json()["error"]["message"]

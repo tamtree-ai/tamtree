@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const getFlowSuites = vi.fn();
 const createFlowCase = vi.fn();
 const listRuns = vi.fn();
+const updateEvalCase = vi.fn();
 
 vi.mock('../lib/evals', async (importActual) => ({
   ...(await importActual<typeof import('../lib/evals')>()),
   getFlowSuites: (...args: unknown[]) => getFlowSuites(...args),
   createFlowCase: (...args: unknown[]) => createFlowCase(...args),
+  updateEvalCase: (...args: unknown[]) => updateEvalCase(...args),
 }));
 vi.mock('../lib/flows', async (importActual) => ({
   ...(await importActual<typeof import('../lib/flows')>()),
@@ -125,5 +127,52 @@ describe('TestWithMenu (4.1)', () => {
     openMenu();
     await screen.findByRole('menuitem', { name: 'New test case…' });
     expect(screen.queryByRole('menuitem', { name: 'Manage tests…' })).not.toBeInTheDocument();
+  });
+
+  it('says at once when a chosen case no longer fits, and applies its fixes (test-case-configuration K7)', async () => {
+    const fixture = {
+      v: 1,
+      scope: { kind: 'flow' },
+      trigger: { items: [] },
+      mocks: { gone: { port: 'main', items: [] } },
+      variables: { region: 'eu' },
+    };
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
+        cases: [
+          {
+            id: 'c1',
+            suite_id: 's1',
+            name: 'old case',
+            input: {},
+            last: null,
+            source: 'manual',
+            fixture,
+            issues: [
+              { kind: 'step_removed', step: 'gone', message: 'The workflow has no step `gone` any more.', fix: 'forget_step' },
+              { kind: 'variable_undeclared', variable: 'region', message: 'No `$vars.region`.', fix: 'remove_variable' },
+            ],
+          },
+        ],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+    updateEvalCase.mockReset().mockResolvedValue({});
+    renderMenu();
+    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
+    openMenu();
+    expect(await screen.findByText('doesn’t fit')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /old case/ }));
+    const dialog = await screen.findByRole('dialog', { name: /doesn’t fit the workflow/ });
+    expect(dialog).toHaveTextContent('The workflow has no step gone any more.');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply all fixes' }));
+    await waitFor(() =>
+      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c1', {
+        fixture: { ...fixture, mocks: {}, overrides: {}, live: [], variables: {} },
+      }),
+    );
   });
 });

@@ -38,6 +38,7 @@ import {
   triggerDraftEvalRun,
 } from '../lib/evals';
 import { CaseFileActions, errorLines } from '../components/evals/CaseFileActions';
+import { issuesBadge } from '../lib/case-issues';
 import { FlowCaseEditor } from './FlowCaseEditor';
 import { valueText } from './flow-case-form';
 
@@ -64,11 +65,19 @@ export function configLine(fixture: FlowFixture | null | undefined): string[] {
   const variables = Object.entries(fixture?.variables ?? {}).map(
     ([name, value]) => `$vars.${name} = ${valueText(value)}`,
   );
-  const overrides = Object.entries(fixture?.overrides ?? {}).flatMap(([step, params]) =>
-    Object.entries(params).map(([param, value]) => `${step}.${param} = ${valueText(value)}`),
-  );
+  // A case saved from a run keeps every setting of every step by default
+  // (test-case-configuration K1): a step keeping many reads as a count.
+  const overrides = Object.entries(fixture?.overrides ?? {}).flatMap(([step, params]) => {
+    const entries = Object.entries(params);
+    return entries.length > KEPT_LISTED
+      ? [`${step}: ${entries.length} settings kept`]
+      : entries.map(([param, value]) => `${step}.${param} = ${valueText(value)}`);
+  });
   return [...variables, ...overrides];
 }
+
+/** The most kept settings of one step the configuration line lists one by one. */
+const KEPT_LISTED = 3;
 
 /** What a stale case names that the draft no longer has (steps, then variables). */
 export function staleLine(testCase: FlowCase): string | null {
@@ -246,7 +255,15 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
                         {label}
                       </button>
                       <LastResult testCase={testCase} running={isRunning} />
-                      {staleLine(testCase) && (
+                      {(testCase.issues?.length ?? 0) > 0 ? (
+                        <Tooltip
+                          content={(testCase.issues ?? []).map((issue) => issue.message.replaceAll('`', '')).join(' ')}
+                        >
+                          <span>
+                            <Badge tone="danger">{issuesBadge(testCase.issues ?? [])}</Badge>
+                          </span>
+                        </Tooltip>
+                      ) : staleLine(testCase) && (
                         <Tooltip content={staleLine(testCase)}>
                           <span>
                             <Badge tone="warn">Stale</Badge>

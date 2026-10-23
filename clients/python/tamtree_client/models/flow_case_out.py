@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.case_issue import CaseIssue
     from ..models.case_last_result import CaseLastResult
     from ..models.flow_case_out_fixture_type_0 import FlowCaseOutFixtureType0
     from ..models.flow_case_out_input import FlowCaseOutInput
@@ -29,6 +30,7 @@ class FlowCaseOut:
         weight (float):
         basis_changed (Union[None, Unset, bool]):
         fixture (Union['FlowCaseOutFixtureType0', None, Unset]):
+        issues (Union[Unset, list['CaseIssue']]):
         last (Union['CaseLastResult', None, Unset]):
         stale (Union[Unset, list[str]]):
         stale_variables (Union[Unset, list[str]]):
@@ -44,6 +46,7 @@ class FlowCaseOut:
     weight: float
     basis_changed: Union[None, Unset, bool] = UNSET
     fixture: Union["FlowCaseOutFixtureType0", None, Unset] = UNSET
+    issues: Union[Unset, list["CaseIssue"]] = UNSET
     last: Union["CaseLastResult", None, Unset] = UNSET
     stale: Union[Unset, list[str]] = UNSET
     stale_variables: Union[Unset, list[str]] = UNSET
@@ -84,6 +87,13 @@ class FlowCaseOut:
         else:
             fixture = self.fixture
 
+        issues: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.issues, Unset):
+            issues = []
+            for issues_item_data in self.issues:
+                issues_item = issues_item_data.to_dict()
+                issues.append(issues_item)
+
         last: Union[None, Unset, dict[str, Any]]
         if isinstance(self.last, Unset):
             last = UNSET
@@ -118,6 +128,8 @@ class FlowCaseOut:
             field_dict["basis_changed"] = basis_changed
         if fixture is not UNSET:
             field_dict["fixture"] = fixture
+        if issues is not UNSET:
+            field_dict["issues"] = issues
         if last is not UNSET:
             field_dict["last"] = last
         if stale is not UNSET:
@@ -129,6 +141,7 @@ class FlowCaseOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.case_issue import CaseIssue
         from ..models.case_last_result import CaseLastResult
         from ..models.flow_case_out_fixture_type_0 import FlowCaseOutFixtureType0
         from ..models.flow_case_out_input import FlowCaseOutInput
@@ -181,6 +194,13 @@ class FlowCaseOut:
 
         fixture = _parse_fixture(d.pop("fixture", UNSET))
 
+        issues = []
+        _issues = d.pop("issues", UNSET)
+        for issues_item_data in _issues or []:
+            issues_item = CaseIssue.from_dict(issues_item_data)
+
+            issues.append(issues_item)
+
         def _parse_last(data: object) -> Union["CaseLastResult", None, Unset]:
             if data is None:
                 return data
@@ -213,6 +233,7 @@ class FlowCaseOut:
             weight=weight,
             basis_changed=basis_changed,
             fixture=fixture,
+            issues=issues,
             last=last,
             stale=stale,
             stale_variables=stale_variables,

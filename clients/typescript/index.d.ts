@@ -1931,6 +1931,24 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** CaseIssue */
+        CaseIssue: {
+            /** Fix */
+            fix?: ("forget_step" | "drop_setting" | "use_workflow_value" | "stub_main_port" | "remove_stub" | "remove_variable") | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "step_removed" | "step_type_changed" | "setting_unknown" | "setting_invalid" | "stub_port_unknown" | "variable_undeclared";
+            /** Message */
+            message: string;
+            /** Setting */
+            setting?: string | null;
+            /** Step */
+            step?: string | null;
+            /** Variable */
+            variable?: string | null;
+        };
         /** CaseLastResult */
         CaseLastResult: {
             /** Detail */
@@ -3252,6 +3270,8 @@ export interface components {
             input: {
                 [key: string]: unknown;
             };
+            /** Issues */
+            issues?: components["schemas"]["CaseIssue"][];
             /** Name */
             name: string;
             /** Source */
@@ -3629,6 +3649,8 @@ export interface components {
             input: {
                 [key: string]: unknown;
             };
+            /** Issues */
+            issues?: components["schemas"]["CaseIssue"][];
             last?: components["schemas"]["CaseLastResult"] | null;
             /** Name */
             name: string;
@@ -7350,6 +7372,13 @@ export interface components {
             /** Case Id */
             case_id?: string | null;
             /**
+             * Keep Config
+             * @default all
+             */
+            keep_config: ("all" | "differences" | "none") | {
+                [key: string]: "all" | string[];
+            };
+            /**
              * Mock
              * @default side_effecting
              */
@@ -7392,6 +7421,12 @@ export interface components {
             basis_changed?: boolean | null;
             /** Checked Step */
             checked_step?: string | null;
+            /** Config Differences */
+            config_differences?: {
+                [key: string]: string[];
+            };
+            /** Config Not Kept */
+            config_not_kept?: string[];
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;
@@ -7402,6 +7437,8 @@ export interface components {
             input: {
                 [key: string]: unknown;
             };
+            /** Issues */
+            issues?: components["schemas"]["CaseIssue"][];
             /** Name */
             name: string;
             /** Output Step */
@@ -8356,6 +8393,10 @@ export interface components {
              * @default false
              */
             dry_run: boolean;
+            /** Issues */
+            issues?: {
+                [key: string]: components["schemas"]["CaseIssue"][];
+            };
             /** Updated */
             updated?: string[];
             /** Warnings */

@@ -4,10 +4,12 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.seed_from_run_keep_config_type_0 import SeedFromRunKeepConfigType0
 from ..models.seed_from_run_mock_type_0 import SeedFromRunMockType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.seed_from_run_keep_config_type_1 import SeedFromRunKeepConfigType1
     from ..models.seed_from_run_scope_type_0 import SeedFromRunScopeType0
 
 
@@ -20,6 +22,8 @@ class SeedFromRun:
     Attributes:
         assertions (Union[None, Unset, list[Any]]):
         case_id (Union[None, Unset, str]):
+        keep_config (Union['SeedFromRunKeepConfigType1', SeedFromRunKeepConfigType0, Unset]):  Default:
+            SeedFromRunKeepConfigType0.ALL.
         mock (Union[SeedFromRunMockType0, Unset, list[str]]):  Default: SeedFromRunMockType0.SIDE_EFFECTING.
         name (Union[Unset, str]):  Default: ''.
         node_id (Union[None, Unset, str]):
@@ -29,6 +33,7 @@ class SeedFromRun:
 
     assertions: Union[None, Unset, list[Any]] = UNSET
     case_id: Union[None, Unset, str] = UNSET
+    keep_config: Union["SeedFromRunKeepConfigType1", SeedFromRunKeepConfigType0, Unset] = SeedFromRunKeepConfigType0.ALL
     mock: Union[SeedFromRunMockType0, Unset, list[str]] = SeedFromRunMockType0.SIDE_EFFECTING
     name: Union[Unset, str] = ""
     node_id: Union[None, Unset, str] = UNSET
@@ -53,6 +58,14 @@ class SeedFromRun:
             case_id = UNSET
         else:
             case_id = self.case_id
+
+        keep_config: Union[Unset, dict[str, Any], str]
+        if isinstance(self.keep_config, Unset):
+            keep_config = UNSET
+        elif isinstance(self.keep_config, SeedFromRunKeepConfigType0):
+            keep_config = self.keep_config.value
+        else:
+            keep_config = self.keep_config.to_dict()
 
         mock: Union[Unset, list[str], str]
         if isinstance(self.mock, Unset):
@@ -87,6 +100,8 @@ class SeedFromRun:
             field_dict["assertions"] = assertions
         if case_id is not UNSET:
             field_dict["case_id"] = case_id
+        if keep_config is not UNSET:
+            field_dict["keep_config"] = keep_config
         if mock is not UNSET:
             field_dict["mock"] = mock
         if name is not UNSET:
@@ -102,6 +117,7 @@ class SeedFromRun:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.seed_from_run_keep_config_type_1 import SeedFromRunKeepConfigType1
         from ..models.seed_from_run_scope_type_0 import SeedFromRunScopeType0
 
         d = dict(src_dict)
@@ -131,6 +147,25 @@ class SeedFromRun:
             return cast(Union[None, Unset, str], data)
 
         case_id = _parse_case_id(d.pop("case_id", UNSET))
+
+        def _parse_keep_config(data: object) -> Union["SeedFromRunKeepConfigType1", SeedFromRunKeepConfigType0, Unset]:
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                keep_config_type_0 = SeedFromRunKeepConfigType0(data)
+
+                return keep_config_type_0
+            except:  # noqa: E722
+                pass
+            if not isinstance(data, dict):
+                raise TypeError()
+            keep_config_type_1 = SeedFromRunKeepConfigType1.from_dict(data)
+
+            return keep_config_type_1
+
+        keep_config = _parse_keep_config(d.pop("keep_config", UNSET))
 
         def _parse_mock(data: object) -> Union[SeedFromRunMockType0, Unset, list[str]]:
             if isinstance(data, Unset):
@@ -184,6 +219,7 @@ class SeedFromRun:
         seed_from_run = cls(
             assertions=assertions,
             case_id=case_id,
+            keep_config=keep_config,
             mock=mock,
             name=name,
             node_id=node_id,

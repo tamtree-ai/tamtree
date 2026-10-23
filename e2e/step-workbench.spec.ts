@@ -255,3 +255,56 @@ test('B9: install a template with tests, open on its first case, run all green',
   await expect(strip).not.toContainText('✗');
   await shot(page, 'b9-3-run-all');
 });
+
+test('B10: a case keeps the settings it ran with, and says when it no longer fits', async ({ page }) => {
+  // test-case-configuration K1–K7.
+  test.setTimeout(180_000);
+  await login(page);
+  const stamp = Date.now();
+  const flowId = await createFlow(page, `bench B10 ${stamp}`, "{{ $json['greeting'] }}");
+  const runId = await runFlow(page, flowId, { name: 'Ada' });
+
+  // The workflow moves on after the run: `label` is set up differently now.
+  const changed = definition("{{ $json['greeting'] }}!");
+  const put = await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: changed } });
+  expect(put.status(), await put.text()).toBe(200);
+
+  await page.goto(`/flows/${flowId}/edit?run=${runId}`);
+  await page.getByRole('button', { name: 'Save as test case' }).click();
+  await page.getByLabel('Test case name').fill('Ada, as it ran');
+  await page.getByRole('button', { name: 'Save test case' }).click();
+  const keep = page.getByTestId('keep-config');
+  await expect(keep.getByRole('radio', { name: /Keep everything as it ran/ })).toBeChecked();
+  await expect(keep).toContainText('1 step now set up differently');
+  await keep.getByRole('radio', { name: /Keep only what differs/ }).click();
+  await shot(page, 'b10-1-keep-config');
+  await page.getByRole('button', { name: 'Add these checks', exact: true }).click();
+  await expect(keep).toBeHidden();
+
+  const suites = async () => (await (await page.request.get(`/api/flows/${flowId}/eval-suites`)).json()).own.cases;
+  const saved = (await suites()).find((c: { name: string }) => c.name === 'Ada, as it ran');
+  expect(saved.fixture.overrides).toEqual({ label: { fields: { label: "{{ $json['greeting'] }}" } } });
+
+  // Now the step the case keeps settings for is deleted from the workflow.
+  const without = definition("{{ $json['greeting'] }}!");
+  without.nodes = without.nodes.filter((node) => node.id !== 'label');
+  without.connections = without.connections.filter((c) => c.to_node !== 'label');
+  without.nodes_in_order = ['start', 'seed'];
+  expect((await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: without } })).status()).toBe(200);
+  const refused = await page.request.post(`/api/flows/${flowId}/run-plan`, { headers: STUDIO, data: { case_id: saved.id } });
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).error.code).toBe('case_incompatible');
+
+  await page.goto(`/flows/${flowId}/edit`);
+  await page.getByTestId('test-with-trigger').click();
+  await page.getByRole('menuitem', { name: /Ada, as it ran/ }).click();
+  const notice = page.getByRole('dialog', { name: /doesn’t fit the workflow/ });
+  await expect(notice).toContainText('no step label any more');
+  await shot(page, 'b10-2-doesnt-fit');
+  await notice.getByRole('button', { name: 'Apply all fixes' }).click();
+  await expect(notice).toBeHidden();
+
+  await expect.poll(async () => (await suites()).find((c: { id: string }) => c.id === saved.id).issues).toEqual([]);
+  const planned = await page.request.post(`/api/flows/${flowId}/run-plan`, { headers: STUDIO, data: { case_id: saved.id } });
+  expect(planned.status(), await planned.text()).toBe(200);
+});

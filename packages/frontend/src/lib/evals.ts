@@ -39,7 +39,36 @@ export interface EvalCase {
   /** Whether the draft changed since the flow the case was written against
    *  (`fixture.basis`); null when the case has no basis or the draft doesn't validate. */
   basis_changed?: boolean | null;
+  /** test-case-configuration K3: every way the case doesn't fit the draft,
+   *  each with its fix. Any issue keeps the case from running. */
+  issues?: CaseIssue[];
 }
+
+/** K3: one way a test case no longer fits its workflow (server `CaseIssue`). */
+export interface CaseIssue {
+  kind:
+    | 'step_removed'
+    | 'step_type_changed'
+    | 'setting_unknown'
+    | 'setting_invalid'
+    | 'stub_port_unknown'
+    | 'variable_undeclared';
+  step?: string | null;
+  setting?: string | null;
+  variable?: string | null;
+  message: string;
+  fix?:
+    | 'forget_step'
+    | 'drop_setting'
+    | 'use_workflow_value'
+    | 'stub_main_port'
+    | 'remove_stub'
+    | 'remove_variable'
+    | null;
+}
+
+/** K1: which of a run's step settings a saved case keeps. */
+export type KeepConfig = 'all' | 'differences' | 'none' | Record<string, 'all' | string[]>;
 
 /** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */
 export interface FlowFixture {
@@ -52,7 +81,12 @@ export interface FlowFixture {
   overrides?: Record<string, Record<string, unknown>>;
   live?: string[];
   /** E1: the flow the case was written against (null `flow_version`: a draft). */
-  basis?: { flow_version: number | null; definition_hash: string } | null;
+  basis?: {
+    flow_version: number | null;
+    definition_hash: string;
+    /** K2: the kind of step (node type) each named step was. */
+    steps?: Record<string, string>;
+  } | null;
 }
 
 /** The WS4 catalog is wider (12 types); the UI builder writes these three
@@ -200,6 +234,10 @@ export interface SeededCase extends EvalCase {
    *  `checked_step` is null when every step before it is stubbed. */
   output_step?: string | null;
   checked_step?: string | null;
+  /** K1: each step's settings where the run differs from the workflow now
+   *  (kept or not), and the steps whose settings couldn't be kept. */
+  config_differences?: Record<string, string[]>;
+  config_not_kept?: string[];
 }
 
 export const seedFlowCaseFromRun = (
@@ -210,6 +248,7 @@ export const seedFlowCaseFromRun = (
     scope?: FlowFixture['scope'];
     mock?: 'side_effecting' | 'none' | string[];
     suggest_checks?: boolean;
+    keep_config?: KeepConfig;
     case_id?: string;
     name?: string;
     assertions?: EvalAssertion[];
@@ -304,6 +343,8 @@ export interface SuiteImportResult {
   updated: string[];
   warnings: string[];
   dry_run: boolean;
+  /** K3: by case name, the ways an imported case doesn't fit the workflow. */
+  issues?: Record<string, CaseIssue[]>;
 }
 
 /** E5: import a YAML file into a suite, matching cases by name. `dryRun`

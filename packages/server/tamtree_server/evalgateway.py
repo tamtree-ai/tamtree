@@ -17,10 +17,12 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import (
+    CaseRunRefused,
     EvalCaseOutcome,
     EvalPlan,
     ObjectStore,
@@ -48,10 +50,11 @@ from tamtree_evals import (
 )
 from tamtree_evals import evaluate_case as evals_evaluate_case
 from tamtree_evals import parse_assertions as evals_parse_assertions
-from tamtree_kernel import PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
 
+from tamtree_server.case_issues import case_issues, incompatible_message
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.usage_ledger import NS_EVAL, node_id, record_usage
 
@@ -195,14 +198,16 @@ class PgEvalGateway:
 
     async def create_case_run(
         self, workspace_id: str, *, eval_run_id: str, case_id: str, flow_id: str, flow_version: int
-    ) -> str | None:
+    ) -> str | CaseRunRefused | None:
         """One queued child run per (eval_run, case), idempotent via the runs
         table's (workspace_id, idempotency_key) uniqueness — an activity
         retry replays the original run. The case input is staged as the
         run's trigger doc before the row lands, so a run that starts
         immediately always finds its input. Returns None when the P9.7
         concurrent-run quota refuses the admit (skip + audit, budget-style);
-        the activity then fails the case closed."""
+        the activity then fails the case closed. `CaseRunRefused`, and no run,
+        when a workflow case no longer fits the flow it runs against
+        (test-case-configuration K4)."""
         idempotency_key = f"eval:{eval_run_id}:{case_id}"
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
@@ -238,6 +243,11 @@ class PgEvalGateway:
             # always guarded (D8): every side-effecting step not mocked or live
             # dry-runs, or is refused.
             fixture = FlowFixture.model_validate(raw_fixture)
+            refusal = await self._case_refusal(
+                workspace_id, fixture, flow_id, flow_version, definition_ref
+            )
+            if refusal is not None:
+                return refusal
             items = fixture.trigger.items if fixture.trigger is not None else []
             await self._store.put_json(input_ref, {"main": items} if items else {})
             options = RunOptions(
@@ -333,6 +343,40 @@ class PgEvalGateway:
                 raise
             return str(existing.id)
         return run_id
+
+    async def _case_refusal(
+        self,
+        workspace_id: str,
+        fixture: FlowFixture,
+        flow_id: str,
+        flow_version: int,
+        definition_ref: Any,
+    ) -> CaseRunRefused | None:
+        """K4: the case's issues against the definition this eval run runs —
+        its draft snapshot, or the published version."""
+        if flow_version == 0:
+            doc = await self._store.get_json(str(definition_ref)) if definition_ref else None
+        else:
+            async with self._engine.begin() as conn:
+                await self._begin(conn, workspace_id)
+                doc = (
+                    await conn.execute(
+                        text(
+                            "SELECT definition FROM flow_versions"
+                            " WHERE flow_id = :f AND version = :v"
+                        ),
+                        {"f": flow_id, "v": flow_version},
+                    )
+                ).scalar_one_or_none()
+        if isinstance(doc, str):
+            doc = json.loads(doc)
+        try:
+            definition = FlowDefinition.model_validate(doc)
+        except ValidationError:
+            return None  # nothing to check against: the run reports what's wrong
+        manifests = {name: impl.manifest for name, impl in self._registry.nodes().items()}
+        issues = case_issues(fixture, definition, manifests)
+        return CaseRunRefused(detail=incompatible_message(issues)) if issues else None
 
     async def _audit_concurrency_skip(
         self, workspace_id: str, flow_id: str, *, eval_run_id: str, case_id: str

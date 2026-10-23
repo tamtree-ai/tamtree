@@ -20,8 +20,9 @@
  * are renamed, edited and deleted (flow-test-management T1).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, FlaskConical, ListChecks, Plus, Sparkles } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FlaskConical, ListChecks, Plus, Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 
 import {
@@ -35,12 +36,16 @@ import {
   Modal,
   Textarea,
 } from '../components/ui';
+import { CaseIssuesNotice } from '../components/evals/CaseIssuesNotice';
+import { fixAll, issuesBadge } from '../lib/case-issues';
+import { FlowCaseEditor } from '../pages/FlowCaseEditor';
 import {
   DEFAULT_CASE_NAME,
   type FlowCase,
   createFlowCase,
   flowSuitesKey,
   getFlowSuites,
+  updateEvalCase,
 } from '../lib/evals';
 import { cn } from '../lib/utils';
 import { edgeCases } from './edge-cases';
@@ -92,6 +97,10 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
     null,
   );
   const [draftError, setDraftError] = useState<string | null>(null);
+  // test-case-configuration K7: a chosen case that no longer fits the
+  // workflow says so at once, with its fixes, rather than failing on Run.
+  const [unfit, setUnfit] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
 
   const create = useMutation({
     mutationFn: (body: { name: string; payload: unknown; source: 'manual' | 'synthetic' }) =>
@@ -138,6 +147,26 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
         .filter((entry) => entry.payload !== null),
     );
   const empty = own.length === 0;
+  const unfitCase = own.find((testCase) => testCase.id === unfit);
+  const editingCase = own.find((testCase) => testCase.id === editing);
+
+  const fixCase = useMutation({
+    mutationFn: async (testCase: FlowCase) => {
+      if (!testCase.fixture) return;
+      await updateEvalCase(testCase.suite_id, testCase.id, {
+        fixture: fixAll(testCase.fixture, testCase.issues ?? []),
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
+      setUnfit(null);
+    },
+  });
+
+  const choose = (testCase: FlowCase) => {
+    chooseCase(testCase.id);
+    if ((testCase.issues?.length ?? 0) > 0) setUnfit(testCase.id);
+  };
 
   const defaultCase = own.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
   const selectedCase =
@@ -195,6 +224,12 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
             <span className="text-ink-3 @max-[960px]/bar:sr-only">Test with</span>
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
+            {(selectedCase?.issues?.length ?? 0) > 0 && (
+              <AlertTriangle
+                className="h-3.5 w-3.5 text-danger-ink"
+                aria-label={issuesBadge(selectedCase?.issues ?? [])}
+              />
+            )}
             <ChevronDown className="h-3.5 w-3.5" aria-hidden />
           </Button>
         </MenuTrigger>
@@ -210,14 +245,18 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
                 This flow's tests
               </p>
               {own.map((testCase) => (
-                <MenuItem key={testCase.id} onSelect={() => chooseCase(testCase.id)}>
+                <MenuItem key={testCase.id} onSelect={() => choose(testCase)}>
                   <CaseDot testCase={testCase} />
                   <span className="truncate">{testCase.name || 'Untitled case'}</span>
                   {testCase.source === 'synthetic' && (
                     <span className="ml-auto text-xs text-ink-3">synthetic</span>
                   )}
-                  {(testCase.stale?.length ?? 0) > 0 && (
-                    <span className="ml-auto text-xs text-warn-ink">stale</span>
+                  {(testCase.issues?.length ?? 0) > 0 ? (
+                    <span className="ml-auto text-xs text-danger-ink">doesn’t fit</span>
+                  ) : (
+                    (testCase.stale?.length ?? 0) > 0 && (
+                      <span className="ml-auto text-xs text-warn-ink">stale</span>
+                    )
                   )}
                 </MenuItem>
               ))}
@@ -284,6 +323,61 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
           )}
         </MenuContent>
       </Menu>
+      {selectedCase && (selectedCase.issues?.length ?? 0) > 0 && !unfit && (
+        <button
+          type="button"
+          className="text-xs font-medium text-danger-ink hover:underline"
+          onClick={() => setUnfit(selectedCase.id)}
+          data-testid="test-with-unfit"
+        >
+          {issuesBadge(selectedCase.issues ?? [])}
+        </button>
+      )}
+      {unfitCase &&
+        createPortal(
+          <Modal
+            isOpen
+            onClose={() => setUnfit(null)}
+            title={`“${unfitCase.name || 'Test case'}” doesn’t fit the workflow`}
+            description="Fix it before testing with it: Run won’t start with this test case until then."
+            footer={
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" onClick={() => setUnfit(null)}>
+                  Close
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setEditing(unfitCase.id);
+                    setUnfit(null);
+                  }}
+                >
+                  Fix in test case
+                </Button>
+                <Button
+                  onClick={() => fixCase.mutate(unfitCase)}
+                  disabled={fixCase.isPending || !(unfitCase.issues ?? []).every((issue) => issue.fix)}
+                >
+                  Apply all fixes
+                </Button>
+              </div>
+            }
+          >
+            <CaseIssuesNotice issues={unfitCase.issues ?? []} />
+          </Modal>,
+          document.body,
+        )}
+      {editingCase &&
+        ownSuiteId &&
+        createPortal(
+          <FlowCaseEditor
+            flowId={flowId}
+            suiteId={ownSuiteId}
+            testCase={editingCase}
+            onClose={() => setEditing(null)}
+          />,
+          document.body,
+        )}
       <Modal
         isOpen={draft !== null}
         onClose={() => setDraft(null)}

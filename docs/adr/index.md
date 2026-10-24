@@ -34,3 +34,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0013](0013-whole-flow-test-cases.md) | A test case tests the whole flow, and is a file a person can write | Accepted (narrowed by 0015) | 2026-10-23 |
 | [0014](0014-past-output-next-to-its-config.md) | A past output is only ever shown next to the configuration that produced it | Accepted | 2026-10-23 |
 | [0015](0015-test-case-keeps-its-settings.md) | A test case keeps the step settings it chooses, and refuses to run when it no longer fits | Accepted | 2026-10-23 |
+| [0016](0016-draft-history.md) | The draft keeps its history; an autosave is never the only copy | Accepted | 2026-10-24 |

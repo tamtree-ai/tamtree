@@ -118,7 +118,7 @@ test('a deleted step comes back from Draft history', async ({ page }) => {
   });
 });
 
-test('⌘Z in the step panel undoes the edit and keeps the panel open', async ({ page }) => {
+test('⌘Z and the panel’s ↶ ↷ undo the edit and keep the panel open', async ({ page }) => {
   await signIn(page);
   const flowId = await createFlow(page);
 
@@ -138,4 +138,13 @@ test('⌘Z in the step panel undoes the edit and keeps the panel open', async ({
   await expect(keepOnly).not.toBeChecked();
   await expect(panel).toHaveAttribute('data-open', 'true');
   await expect(panel.getByText('Fields to set')).toBeVisible();
+
+  // The panel's own ↶ ↷, for when it covers the toolbar.
+  const controls = panel.getByTestId('step-panel-history');
+  await controls.getByRole('button', { name: 'Redo change' }).click();
+  await expect(keepOnly).toBeChecked();
+  await controls.getByRole('button', { name: 'Undo change' }).click();
+  await expect(keepOnly).not.toBeChecked();
+  await expect(controls.getByRole('button', { name: 'Undo change' })).toBeDisabled();
+  await expect(panel).toHaveAttribute('data-open', 'true');
 });

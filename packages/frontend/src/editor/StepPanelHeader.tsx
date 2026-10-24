@@ -1,4 +1,4 @@
-import { Copy, X } from 'lucide-react';
+import { Copy, Redo2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../components/ui';
@@ -166,6 +166,16 @@ export function StepName({
   );
 }
 
+/** The canvas's undo stack, offered in the panel. The panel can cover the
+ *  canvas toolbar (a narrow window, a wide panel), and ⌘Z inside a text field
+ *  is that field's own undo, so the panel carries the buttons itself. */
+export interface StepHistoryControls {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+}
+
 export interface StepPanelHeaderProps {
   tile: Tile;
   manifest: NodeManifest;
@@ -196,7 +206,12 @@ export interface StepPanelHeaderProps {
    *  every other step keeps `manifest.display_name`/`manifest.description`,
    *  unchanged. */
   subtitle?: string;
+  /** Undo / redo for the whole canvas. Omitted on a viewed run (read-only). */
+  history?: StepHistoryControls;
 }
+
+const HISTORY_BUTTON =
+  'touch-target flex size-[30px] shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-surface/80 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:size-11';
 
 /**
  * The identity band: tile, name, type, run status — and, since C8, the
@@ -231,6 +246,7 @@ export function StepPanelHeader({
   readOnly,
   subtitle,
   hideIdleStatus = false,
+  history,
 }: StepPanelHeaderProps) {
   const defaultSubtitle =
     manifest.display_name + (manifest.description ? ` · ${manifest.description}` : '');
@@ -268,6 +284,30 @@ export function StepPanelHeader({
         <>
           {!(hideIdleStatus && (runState?.status ?? 'idle') === 'idle' && runFinished === undefined) && (
             <RunStatusChip state={runState} runFinished={runFinished} />
+          )}
+          {history && (
+            <span className="flex shrink-0 items-center" data-testid="step-panel-history">
+              <button
+                type="button"
+                aria-label="Undo change"
+                title="Undo (⌘Z)"
+                disabled={!history.canUndo}
+                onClick={history.onUndo}
+                className={HISTORY_BUTTON}
+              >
+                <Undo2 className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="Redo change"
+                title="Redo (⇧⌘Z)"
+                disabled={!history.canRedo}
+                onClick={history.onRedo}
+                className={HISTORY_BUTTON}
+              >
+                <Redo2 className="size-4" aria-hidden />
+              </button>
+            </span>
           )}
           {onClose && (
             <Button

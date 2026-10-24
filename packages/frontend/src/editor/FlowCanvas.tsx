@@ -212,6 +212,7 @@ import {
 import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
 import { removalNotice } from './draft-summary';
 import { StepSettingsHistory } from './StepSettingsHistory';
+import type { StepHistoryControls } from './StepPanelHeader';
 import { useCrewLayout } from './crew-layout';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
@@ -660,6 +661,8 @@ export interface EditorSidePanelProps {
   onDeleteNode?: () => void;
   /** Draft history: open the selected step's Settings history. */
   onSettingsHistory?: () => void;
+  /** The canvas's undo / redo, repeated in the step panel header. */
+  stepHistory?: StepHistoryControls;
   /** T1.3: rename the selected step. Undefined when there is nothing selected
    *  or the Composer holds the flow. */
   onRenameNode?: (nextId: string) => void;
@@ -1205,6 +1208,7 @@ export function EditorSidePanel({
   onDuplicateNode,
   onDeleteNode,
   onSettingsHistory,
+  stepHistory,
   onRenameNode,
   nodeIds,
   reopenSignal,
@@ -1345,6 +1349,7 @@ export function EditorSidePanel({
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
       onSettingsHistory={onSettingsHistory}
+      stepHistory={stepHistory}
       onRename={onRenameNode}
       nodeIds={nodeIds}
       stepOrderIds={stepOrderIds}
@@ -2030,6 +2035,17 @@ function FlowCanvasInner({
     replaying.current = true;
     dispatchHistory({ type: 'redo' });
   }, [history, applySnapshot, frozen]);
+  /* The same stack, offered again in the step panel header: the panel can
+     cover the toolbar's ↶ ↷, and ⌘Z in a text field is the field's own. */
+  const stepHistory = useMemo<StepHistoryControls>(
+    () => ({
+      canUndo: !frozen && canUndo(history),
+      canRedo: !frozen && canRedo(history),
+      onUndo: undo,
+      onRedo: redo,
+    }),
+    [frozen, history, undo, redo],
+  );
 
   /* §20.3 §4: an open item names a step; clicking it lands the user on that
      step's params, which is where the credential or the missing value actually
@@ -5816,7 +5832,18 @@ function FlowCanvasInner({
      no per-keystroke history entry (that would evict genuine structural history
      under HISTORY_CAP). `onParamCommit` (blur) records exactly one entry for the
      whole edit, mirroring how JsonControl already batches to its blur boundary. */
-  const onParamInput = setParam;
+  /* Set by a keystroke (or a slider drag), cleared by the blur that records
+     it. A blur with nothing typed records nothing: focus leaving a switch or
+     an untouched field after an undo used to commit the re-emitted draft as a
+     "new" edit, which wiped the redo stack (⌘Z, then ↷, did nothing). */
+  const typedSinceCommit = useRef(false);
+  const onParamInput = useCallback(
+    (name: string, value: unknown) => {
+      typedSinceCommit.current = true;
+      setParam(name, value);
+    },
+    [setParam],
+  );
   /* Step Workbench 4.4: an attempt's whole config back on the step, in one
      render and so one undo entry ("Restore this config"). */
   const onRestoreConfig = useCallback(
@@ -5834,6 +5861,8 @@ function FlowCanvasInner({
     [panelId, setNodes],
   );
   const onParamCommit = useCallback(() => {
+    if (!typedSinceCommit.current) return;
+    typedSinceCommit.current = false;
     dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
 
@@ -5843,6 +5872,7 @@ function FlowCanvasInner({
   const onNoteInput = useCallback(
     (note: string | null) => {
       if (!selectedId) return;
+      typedSinceCommit.current = true;
       setNodes((current) =>
         current.map((node) =>
           node.id === selectedId
@@ -7456,6 +7486,7 @@ function FlowCanvasInner({
         onSettingsHistory={
           panelId && !selectedChild && onRestoreStep ? () => setSettingsHistoryFor(panelId) : undefined
         }
+        stepHistory={stepHistory}
         onRenameNode={panelId && !selectedChild ? onRenameNode : undefined}
         /* The names already taken — in the document the step actually lives in,
            so a clash is judged against the right flow. */

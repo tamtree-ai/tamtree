@@ -32,6 +32,7 @@ from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.v1 import (
     ApiError,
     DepsDep,
@@ -367,6 +368,14 @@ async def apply_proposal(
             definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
         )
 
+        await record_draft_revision(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=str(row.flow_id),
+            definition=definition.model_dump(mode="json", by_alias=True),
+            source="proposal",
+            author_id=_session_user_id(ctx),
+        )
         await conn.execute(
             text(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"

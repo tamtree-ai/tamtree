@@ -16,19 +16,29 @@ import {
 
 export type ToastVariant = 'success' | 'error' | 'info';
 
+/** One button on the toast — "Undo" after a removal. Pressing it runs
+ *  `onClick` and dismisses the toast. */
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastItem {
   id: number;
   message: string;
   variant: ToastVariant;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  toast: (message: string, variant?: ToastVariant) => void;
+  toast: (message: string, variant?: ToastVariant, options?: { action?: ToastAction }) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const AUTO_DISMISS_MS = 4000;
+/** A toast with an action stays a little longer: it asks for a decision. */
+const ACTION_DISMISS_MS = 6000;
 
 const VARIANT = {
   success: { border: 'border-l-good', icon: CheckCircle2, iconColor: 'text-good-ink' },
@@ -44,10 +54,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (message: string, variant: ToastVariant = 'info') => {
+    (message: string, variant: ToastVariant = 'info', options?: { action?: ToastAction }) => {
       const id = Date.now() + Math.random();
-      setToasts((current) => [...current, { id, message, variant }]);
-      window.setTimeout(() => dismiss(id), AUTO_DISMISS_MS);
+      const action = options?.action;
+      setToasts((current) => [...current, { id, message, variant, action }]);
+      window.setTimeout(() => dismiss(id), action ? ACTION_DISMISS_MS : AUTO_DISMISS_MS);
     },
     [dismiss],
   );
@@ -69,6 +80,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             >
               <Icon className={`h-[18px] w-[18px] shrink-0 ${meta.iconColor}`} aria-hidden />
               <span className="flex-1 text-sm font-medium text-ink">{t.message}</span>
+              {t.action && (
+                <button
+                  type="button"
+                  className="shrink-0 text-sm font-semibold text-brand-ink hover:underline"
+                  onClick={() => {
+                    t.action?.onClick();
+                    dismiss(t.id);
+                  }}
+                >
+                  {t.action.label}
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Dismiss"

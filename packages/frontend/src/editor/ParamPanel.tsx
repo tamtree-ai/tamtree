@@ -68,7 +68,7 @@ import { previewLine, useExpressionPreview } from './use-expression-preview';
 import { refKey } from './pill-types';
 import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
-import { StepPanelHeader } from './StepPanelHeader';
+import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
@@ -1640,6 +1640,10 @@ export interface ParamPanelProps {
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** Draft history: this step's saved settings, ready to restore. */
+  onSettingsHistory?: () => void;
+  /** The canvas's undo / redo, shown in the header. */
+  stepHistory?: StepHistoryControls;
   /** T1.3: rename the step. A step's id is its name (§17.10 has no separate
    *  label), so the canvas owns the refactor — edges, pinned data and every
    *  `$node("id")` reference move with it. Omit and the title is plain text. */
@@ -1732,6 +1736,8 @@ export function ParamPanel({
   onDeclareVariable,
   onDuplicate,
   onDelete,
+  onSettingsHistory,
+  stepHistory,
   onRename,
   nodeIds = [],
   stepOrderIds,
@@ -2551,6 +2557,7 @@ export function ParamPanel({
         belongsToFlow={belongsToFlow}
         onRename={onRename}
         onClose={onClose}
+        history={readOnly ? undefined : stepHistory}
         // Design spec §B1: "Code · Runs your Python in a sandbox" — the
         // manifest's own title plus a clause naming the thing that actually
         // varies here (the language toggle), replacing the generic
@@ -2936,6 +2943,7 @@ export function ParamPanel({
         onScopeHover={onRunScopeHover}
         onDuplicate={onDuplicate}
         onDelete={onDelete}
+        onSettingsHistory={readOnly ? undefined : onSettingsHistory}
         readOnly={readOnly}
       />
       {isCloudFunction && cloudCall.dialog}

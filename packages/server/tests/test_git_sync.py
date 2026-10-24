@@ -293,6 +293,11 @@ async def test_reimport_updates_by_name_as_new_draft_version(
         versions = (await conn.execute(text("SELECT count(*) FROM agent_versions"))).scalar_one()
     assert agents == 1
     assert versions == 2  # the re-import added a new version
+    async with _tx(app_engine, ws) as conn:
+        sources = (
+            (await conn.execute(text("SELECT source FROM flow_draft_revisions"))).scalars().all()
+        )
+    assert sources == ["push"]  # draft history: a push over an existing flow is recorded
 
 
 async def test_display_name_never_becomes_the_identity_name(

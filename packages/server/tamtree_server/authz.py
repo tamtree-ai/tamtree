@@ -327,6 +327,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
+    # Draft history: everyone who can see the flow sees its revisions (settled
+    # 2026-10-23); a restore is a draft edit.
+    ("GET", "/api/flows/{flow_id}/drafts"): _VIEWER,
+    ("GET", "/api/flows/{flow_id}/drafts/{revision_id}"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/drafts/{revision_id}/restore"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/drafts/{revision_id}/restore-step"): _EDITOR,
     # -- guardrails (P7.1) — runtime safety config is admin -------------------
     ("GET", "/api/guardrails"): _VIEWER,
     ("GET", "/api/guardrails/judge-profile"): _VIEWER,

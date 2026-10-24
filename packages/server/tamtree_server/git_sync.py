@@ -53,6 +53,7 @@ from tamtree_server.declarative_extensions import (
     declarative_node_manifests_on,
     upsert_declarative_extension,
 )
+from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.template_io import (
     _KB_FIELDS,
     TemplateError,
@@ -1017,6 +1018,13 @@ async def _upsert_flow(
 
     existing = flow_ids.get(name)
     if existing is not None:
+        await record_draft_revision(
+            conn,
+            workspace_id=workspace_id,
+            flow_id=existing,
+            definition=rewritten.model_dump(),
+            source="push",
+        )
         await conn.execute(
             text(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"

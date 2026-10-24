@@ -67,6 +67,7 @@ from tamtree_server.declarative_extensions import (
     declarative_node_manifests_on,
     upsert_declarative_extension,
 )
+from tamtree_server.draft_history import record_draft_revision
 from tamtree_server.skill_provenance import upsert_source_ref
 
 if TYPE_CHECKING:  # `template_collisions` imports this module, so the
@@ -2217,6 +2218,13 @@ async def _install_template_package(
             # is replaced and nothing else moves. The published version keeps
             # running until someone publishes this draft (D5 — never automatic),
             # and that publish is what runs the eval gate.
+            await record_draft_revision(
+                conn,
+                workspace_id=workspace_id,
+                flow_id=update_flow_ids[flow.metadata.name],
+                definition=rewritten.model_dump(),
+                source="import",
+            )
             await conn.execute(
                 text(
                     "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"

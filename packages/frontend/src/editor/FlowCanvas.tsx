@@ -210,6 +210,9 @@ import {
   reconnectInChild,
 } from './subflow-edit';
 import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
+import { removalNotice } from './draft-summary';
+import { StepSettingsHistory } from './StepSettingsHistory';
+import type { StepHistoryControls } from './StepPanelHeader';
 import { useCrewLayout } from './crew-layout';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
@@ -656,6 +659,10 @@ export interface EditorSidePanelProps {
   selectedRunFinished?: boolean;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
+  /** Draft history: open the selected step's Settings history. */
+  onSettingsHistory?: () => void;
+  /** The canvas's undo / redo, repeated in the step panel header. */
+  stepHistory?: StepHistoryControls;
   /** T1.3: rename the selected step. Undefined when there is nothing selected
    *  or the Composer holds the flow. */
   onRenameNode?: (nextId: string) => void;
@@ -1200,6 +1207,8 @@ export function EditorSidePanel({
   selectedRunFinished,
   onDuplicateNode,
   onDeleteNode,
+  onSettingsHistory,
+  stepHistory,
   onRenameNode,
   nodeIds,
   reopenSignal,
@@ -1339,6 +1348,8 @@ export function EditorSidePanel({
       runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
+      onSettingsHistory={onSettingsHistory}
+      stepHistory={stepHistory}
       onRename={onRenameNode}
       nodeIds={nodeIds}
       stepOrderIds={stepOrderIds}
@@ -1607,6 +1618,13 @@ export interface FlowCanvasProps {
    *  other's. Only the ids that *actually* saved, so a partial failure leaves
    *  the rest still marked. */
   savedChildren?: { ids: readonly string[]; nonce: number };
+  /** Draft history: a draft the server just restored. Bumping `nonce` applies
+   *  it to the canvas as one undo entry (the composer's apply path), so ⌘Z
+   *  takes the restore back. */
+  restoredDraft?: { definition: FlowDefinition; nonce: number };
+  /** Draft history: restore one step from a saved draft. The page owns the
+   *  request (it flushes pending saves first) and answers with `restoredDraft`. */
+  onRestoreStep?: (revisionId: string, nodeId: string) => Promise<void>;
   /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
    *  per drag) — the page uses it to block Publish and list flow-level issues. */
   onLintChange?: (issues: FlowLintIssue[]) => void;
@@ -1698,6 +1716,8 @@ function FlowCanvasInner({
   onDefinitionChange,
   onChildDraftsChange,
   savedChildren,
+  restoredDraft,
+  onRestoreStep,
   onLintChange,
   run,
   variables,
@@ -1818,6 +1838,38 @@ function FlowCanvasInner({
     docSnapshot(flowId, definition),
     initHistory,
   );
+  /* H7 (draft history): an edit that removes something — a step, or fields
+     from one — says so, with Undo. Read off the stack rather than hooked into
+     each of the places that commit: a new present that is not an undo/redo
+     replay (`replaying`) is a commit. The toast's Undo only acts while that
+     commit is still the newest entry — undoing whatever came after it instead
+     would be worse than nothing. Server-side draft history covers everything
+     after these few seconds. */
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const replaying = useRef(false);
+  const undoRef = useRef<() => void>(() => {});
+  const previousPresent = useRef(history.present);
+  useEffect(() => {
+    const before = previousPresent.current;
+    previousPresent.current = history.present;
+    if (replaying.current) {
+      replaying.current = false;
+      return;
+    }
+    if (before === history.present) return;
+    const notice = removalNotice(before[flowId], history.present[flowId]);
+    if (!notice) return;
+    const committed = history.present;
+    toast(notice, 'info', {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          if (historyRef.current.present === committed) undoRef.current();
+        },
+      },
+    });
+  }, [history.present, flowId, toast]);
   /* Every document the undo stack should hold right now: the parent's live
      draft plus each open child's. One helper, because a commit dispatched from
      six places must not be able to disagree with the others about which
@@ -1885,7 +1937,17 @@ function FlowCanvasInner({
   const applyDraft = useCallback(
     (snapshot: FlowDefinition) => {
       const graph = flowToGraph(snapshot, manifests);
-      setNodes(graph.nodes);
+      /* Carry the selection across. `flowToGraph` builds nodes with no
+         `selected` flag, and React Flow reports that as an empty selection on
+         the next tick — which cleared `selectedId` and closed the step panel
+         on every ⌘Z (and on the removal toast's Undo), even when the step was
+         still there. A step that survives the restore stays selected. */
+      setNodes((current) => {
+        const selected = new Set(current.filter((node) => node.selected).map((node) => node.id));
+        return selected.size
+          ? graph.nodes.map((node) => (selected.has(node.id) ? { ...node, selected: true } : node))
+          : graph.nodes;
+      });
       setEdges(graph.edges);
       setPinnedData(snapshot.pinned_data ?? {});
       setTestDataSources(snapshot.settings?.test_data_sources ?? {});
@@ -1896,10 +1958,8 @@ function FlowCanvasInner({
       const memberIds = crewMemberGraph(snapshot.flow_type, graph.nodes).nodes;
       const validIds = new Set([...graph.nodes, ...memberIds].map((node) => node.id));
       setSelectedId((current) => (current && validIds.has(current) ? current : null));
-      /* Same reconciliation for T3.1's multi-selection. `flowToGraph` builds
-         nodes with no `selected` flag, so React Flow reports an empty selection
-         on the next tick anyway — clearing here keeps the two in step in the
-         frame before that, when the toolbar button is still readable. */
+      /* Same reconciliation for T3.1's multi-selection: drop the ids the
+         restored graph no longer has (the survivors keep their flag above). */
       setSelectedIds((current) => current.filter((id) => validIds.has(id)));
     },
     [manifests, setNodes, setEdges, setPinnedData],
@@ -1954,14 +2014,38 @@ function FlowCanvasInner({
   const undo = useCallback(() => {
     if (frozen || !canUndo(history)) return;
     applySnapshot(history.past[history.past.length - 1]!);
+    replaying.current = true;
     dispatchHistory({ type: 'undo' });
   }, [history, applySnapshot, frozen]);
+  undoRef.current = undo;
+
+  /* Draft history: a restore the page wrote lands as one undo entry, exactly
+     like a composer turn. */
+  const lastRestored = useRef(restoredDraft?.nonce ?? 0);
+  useEffect(() => {
+    if (!restoredDraft || restoredDraft.nonce === lastRestored.current) return;
+    lastRestored.current = restoredDraft.nonce;
+    onComposerApply(restoredDraft.definition);
+  }, [restoredDraft, onComposerApply]);
+  const [settingsHistoryFor, setSettingsHistoryFor] = useState<string | null>(null);
 
   const redo = useCallback(() => {
     if (frozen || !canRedo(history)) return;
     applySnapshot(history.future[0]!);
+    replaying.current = true;
     dispatchHistory({ type: 'redo' });
   }, [history, applySnapshot, frozen]);
+  /* The same stack, offered again in the step panel header: the panel can
+     cover the toolbar's ↶ ↷, and ⌘Z in a text field is the field's own. */
+  const stepHistory = useMemo<StepHistoryControls>(
+    () => ({
+      canUndo: !frozen && canUndo(history),
+      canRedo: !frozen && canRedo(history),
+      onUndo: undo,
+      onRedo: redo,
+    }),
+    [frozen, history, undo, redo],
+  );
 
   /* §20.3 §4: an open item names a step; clicking it lands the user on that
      step's params, which is where the credential or the missing value actually
@@ -5748,7 +5832,18 @@ function FlowCanvasInner({
      no per-keystroke history entry (that would evict genuine structural history
      under HISTORY_CAP). `onParamCommit` (blur) records exactly one entry for the
      whole edit, mirroring how JsonControl already batches to its blur boundary. */
-  const onParamInput = setParam;
+  /* Set by a keystroke (or a slider drag), cleared by the blur that records
+     it. A blur with nothing typed records nothing: focus leaving a switch or
+     an untouched field after an undo used to commit the re-emitted draft as a
+     "new" edit, which wiped the redo stack (⌘Z, then ↷, did nothing). */
+  const typedSinceCommit = useRef(false);
+  const onParamInput = useCallback(
+    (name: string, value: unknown) => {
+      typedSinceCommit.current = true;
+      setParam(name, value);
+    },
+    [setParam],
+  );
   /* Step Workbench 4.4: an attempt's whole config back on the step, in one
      render and so one undo entry ("Restore this config"). */
   const onRestoreConfig = useCallback(
@@ -5766,6 +5861,8 @@ function FlowCanvasInner({
     [panelId, setNodes],
   );
   const onParamCommit = useCallback(() => {
+    if (!typedSinceCommit.current) return;
+    typedSinceCommit.current = false;
     dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
 
@@ -5775,6 +5872,7 @@ function FlowCanvasInner({
   const onNoteInput = useCallback(
     (note: string | null) => {
       if (!selectedId) return;
+      typedSinceCommit.current = true;
       setNodes((current) =>
         current.map((node) =>
           node.id === selectedId
@@ -7231,6 +7329,15 @@ function FlowCanvasInner({
         onPick={onCrewPick}
         initialQuery={pickerQuery}
       />
+      {settingsHistoryFor && onRestoreStep && (
+        <StepSettingsHistory
+          flowId={flowId}
+          nodeId={settingsHistoryFor}
+          current={latestDraft.current.nodes.find((node) => node.id === settingsHistoryFor) ?? null}
+          onRestore={onRestoreStep}
+          onClose={() => setSettingsHistoryFor(null)}
+        />
+      )}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -7374,6 +7481,12 @@ function FlowCanvasInner({
            write to the wrong document. */
         onDuplicateNode={panelId && !selectedChild ? onDuplicateNode : undefined}
         onDeleteNode={panelId && !selectedChild ? onDeleteNode : undefined}
+        /* Draft history is per flow; a child's step has its own flow's history,
+           which this canvas's restore would write to the wrong document. */
+        onSettingsHistory={
+          panelId && !selectedChild && onRestoreStep ? () => setSettingsHistoryFor(panelId) : undefined
+        }
+        stepHistory={stepHistory}
         onRenameNode={panelId && !selectedChild ? onRenameNode : undefined}
         /* The names already taken — in the document the step actually lives in,
            so a clash is judged against the right flow. */

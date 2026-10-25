@@ -1957,6 +1957,11 @@ export interface components {
             eval_run_id: string;
             /** First Failure */
             first_failure?: string | null;
+            /**
+             * Flow Version
+             * @default 0
+             */
+            flow_version: number;
             /** Passed */
             passed: boolean;
         };

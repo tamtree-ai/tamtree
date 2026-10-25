@@ -1392,6 +1392,9 @@ class CaseLastResult(BaseModel):
     detail: str | None = None
     #: The first failing check's detail, for the bench's "first failing check".
     first_failure: str | None = None
+    #: Version clarity B7: what the verdict ran on — a published version, or
+    #: 0 for the draft — so a result never reads as the draft's when it isn't.
+    flow_version: int = 0
 
 
 class FlowCaseOut(EvalCaseOut):
@@ -1419,7 +1422,8 @@ async def _last_results(conn: AsyncConnection, suite_id: str) -> dict[str, CaseL
     rows = (
         await conn.execute(
             text(
-                "SELECT id, results FROM eval_runs WHERE suite_id = :id AND status = 'succeeded'"
+                "SELECT id, flow_version, results FROM eval_runs"
+                " WHERE suite_id = :id AND status = 'succeeded'"
                 " ORDER BY id DESC LIMIT 20"
             ),
             {"id": suite_id},
@@ -1436,6 +1440,7 @@ async def _last_results(conn: AsyncConnection, suite_id: str) -> dict[str, CaseL
                 passed=bool(outcome.get("passed")),
                 detail=outcome.get("detail"),
                 first_failure=(failing or {}).get("detail") if failing else outcome.get("detail"),
+                flow_version=int(row.flow_version),
             )
     return last
 

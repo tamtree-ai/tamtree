@@ -3061,6 +3061,11 @@
             ],
             "title": "First Failure"
           },
+          "flow_version": {
+            "default": 0,
+            "title": "Flow Version",
+            "type": "integer"
+          },
           "passed": {
             "title": "Passed",
             "type": "boolean"

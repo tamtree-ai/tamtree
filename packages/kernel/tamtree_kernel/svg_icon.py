@@ -71,6 +71,10 @@ ALLOWED_ATTRIBUTES = frozenset(
         "cx",
         "cy",
         "r",
+        # A radial gradient's focal point and radius: geometry, not a reference.
+        "fx",
+        "fy",
+        "fr",
         "rx",
         "ry",
         "d",
@@ -105,6 +109,11 @@ ALLOWED_ATTRIBUTES = frozenset(
 )
 
 _URL_CALL = re.compile(r"url\s*\(", re.IGNORECASE)
+#: The one `url(...)` an icon may use: a fragment naming an element of the same
+#: document — how a fill reaches a gradient (`fill="url(#g)"`) or a clip its
+#: path. It resolves inside the file, so there is nothing to fetch; anything
+#: else inside the parentheses (a scheme, a path, a bare file) is refused.
+_LOCAL_URL_CALL = re.compile(r"url\s*\(\s*#[A-Za-z_][\w.:-]*\s*\)", re.IGNORECASE)
 
 
 class IconRejected(ValueError):
@@ -174,7 +183,7 @@ def _check_element(element: Element) -> None:
             )
         if attribute == "href":
             _check_reference(name, value)
-        if _URL_CALL.search(value):
+        if _URL_CALL.search(_LOCAL_URL_CALL.sub("", value)):
             raise IconRejected(
                 f"<{name}> has a url(...) in its {attribute!r} — an external fetch at "
                 "render time is exactly what bundling the icon exists to avoid"

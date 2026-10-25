@@ -79,10 +79,10 @@ class _Scripted(FakeExecutionContext):
     def __init__(self, script: list[httpx.Response | Exception], **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.script = list(script)
-        self.sent: list[httpx.Request] = []
+        self.requests_sent: list[httpx.Request] = []
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
-        self.sent.append(request)
+        self.requests_sent.append(request)
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
@@ -340,15 +340,15 @@ async def test_a_lost_reply_after_the_last_byte_is_found_not_reuploaded() -> Non
     ctx = _scripted([_session_opened(), httpx.ReadTimeout("lost"), _video()])
     out = await YouTubeUploadVideoNode().execute(ctx)
     assert out["main"][0].json_["remote_id"] == "vid123"
-    assert len(ctx.sent) == 3  # start, upload, progress probe — no second upload
-    assert ctx.sent[2].headers["Content-Range"] == f"bytes */{len(VIDEO)}"
+    assert len(ctx.requests_sent) == 3  # start, upload, progress probe — no second upload
+    assert ctx.requests_sent[2].headers["Content-Range"] == f"bytes */{len(VIDEO)}"
 
 
 async def test_resumes_from_zero_when_google_holds_nothing() -> None:
     ctx = _scripted([_session_opened(), httpx.ConnectError("reset"), httpx.Response(308), _video()])
     await YouTubeUploadVideoNode().execute(ctx)
-    assert ctx.sent[3].content == VIDEO
-    assert "Content-Range" not in ctx.sent[3].headers
+    assert ctx.requests_sent[3].content == VIDEO
+    assert "Content-Range" not in ctx.requests_sent[3].headers
 
 
 async def test_gives_up_without_a_retryable_error_once_bytes_were_sent() -> None:

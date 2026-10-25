@@ -202,6 +202,7 @@ class TikTokUploadToInboxNode(ProgrammaticNode):
                 "per day."
             ),
             "category": "Connectors",
+            "icon": "icons/tiktok.svg",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main", "output_schema": OUTPUT_SCHEMA}],

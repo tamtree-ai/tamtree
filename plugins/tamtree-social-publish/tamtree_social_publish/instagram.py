@@ -89,6 +89,7 @@ class InstagramUploadReelNode(ProgrammaticNode):
                 "ideally after an approval step, within about 24 hours."
             ),
             "category": "Connectors",
+            "icon": "icons/instagram.svg",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main", "output_schema": OUTPUT_SCHEMA}],
@@ -226,6 +227,7 @@ class InstagramPublishReelNode(ProgrammaticNode):
                 "live, and it is never retried automatically."
             ),
             "category": "Connectors",
+            "icon": "icons/instagram.svg",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main", "output_schema": OUTPUT_SCHEMA}],

@@ -113,6 +113,27 @@ def test_the_nodes_declare_the_credentials_the_plugin_contributes(
     assert declared <= set(registry.credential_types())
 
 
+@pytest.mark.parametrize(
+    ("node_type", "icon"),
+    [
+        ("youtube.upload_video", "youtube"),
+        ("facebook.upload_reel", "facebook"),
+        ("instagram.upload_reel", "instagram"),
+        ("instagram.publish_reel", "instagram"),
+        ("tiktok.upload_to_inbox", "tiktok"),
+    ],
+)
+def test_every_node_ships_its_brand_icon(
+    registry: PluginRegistry, node_type: str, icon: str
+) -> None:
+    """Declared, bundled and accepted by the icon validator at load — a bad
+    file would have refused the boot, so a served asset is the proof."""
+    assert registry.nodes()[node_type].manifest.icon == f"icons/{icon}.svg"
+    asset = registry.icon(GROUP_NODES, node_type)
+    assert asset is not None
+    assert asset.svg.startswith(b"<svg")
+
+
 def test_the_nodes_land_in_the_connectors_category(registry: PluginRegistry) -> None:
     for node in registry.nodes().values():
         assert node.manifest.category == "Connectors"

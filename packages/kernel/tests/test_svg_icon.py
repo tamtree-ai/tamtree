@@ -111,3 +111,37 @@ def test_unparseable_bytes_are_refused_rather_than_raised_raw() -> None:
 def test_an_empty_file_is_refused() -> None:
     with pytest.raises(IconRejected, match="empty"):
         validate_icon(b"   ")
+
+
+def test_a_fill_may_reach_a_gradient_in_the_same_file() -> None:
+    """`url(#id)` resolves inside the document — how real logos (Instagram's,
+    for one) paint gradients and clip paths. Nothing is fetched."""
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs>'
+        b'<radialGradient id="g" cx="12" cy="12" r="12" fx="6" fy="18" fr="0">'
+        b'<stop offset="0" stop-color="#fd5"/><stop offset="1" stop-color="#ff543e"/>'
+        b'</radialGradient><clipPath id="c"><rect width="24" height="24" rx="6"/></clipPath>'
+        b'</defs><rect width="24" height="24" fill="url(#g)" clip-path="url( #c )"/></svg>'
+    )
+    assert validate_icon(svg).svg == svg
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        b"url(http://evil.example/x.svg#g)",
+        b"url(//evil.example/x)",
+        b"url(data:image/svg+xml;base64,PHN2Zz4=)",
+        b"url(other.svg#g)",
+        b"url(#g) url(https://evil.example/x)",  # one local reference does not excuse another
+    ],
+)
+def test_any_url_that_leaves_the_file_is_still_refused(value: bytes) -> None:
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        b'<defs><linearGradient id="g"/></defs><rect width="24" height="24" fill="'
+        + value
+        + b'"/></svg>'
+    )
+    with pytest.raises(IconRejected, match="url"):
+        validate_icon(svg)

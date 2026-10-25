@@ -365,6 +365,7 @@ class YouTubeUploadVideoNode(ProgrammaticNode):
                 "timeout in Settings."
             ),
             "category": "Connectors",
+            "icon": "icons/youtube.svg",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main", "output_schema": OUTPUT_SCHEMA}],

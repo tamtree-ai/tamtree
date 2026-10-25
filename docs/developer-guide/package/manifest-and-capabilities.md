@@ -278,6 +278,12 @@ attributes, external `href`/`xlink:href` references, embedded `<style>` with
 neutered drawing: you'll see the refusal at boot, naming your package, the
 same way a malformed `tamtree-plugin.toml` is refused today.
 
+References inside the file are fine: `href="#id"`, and `url(#id)` in
+`fill`, `stroke`, `clip-path` or `mask`, which is how a logo reaches its
+own gradients and clip paths. Any `url(...)` that points anywhere else, a
+`data:` URI included, is refused. So are `style` attributes and `<style>`
+elements: write colours as presentation attributes (`fill="#0866ff"`).
+
 Omitting `icon` is legal and common: you fall through to a category icon,
 exactly as before this existed.
 

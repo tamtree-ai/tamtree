@@ -113,6 +113,7 @@ class FacebookUploadReelNode(ProgrammaticNode):
                 "processes it. Reels must be 3–90 seconds."
             ),
             "category": "Connectors",
+            "icon": "icons/facebook.svg",
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main", "output_schema": OUTPUT_SCHEMA}],

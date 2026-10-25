@@ -141,6 +141,12 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **Brand icons on the social upload steps.** YouTube, Facebook, Instagram and
+  TikTok steps show their official logos, shipped in the plugin through
+  `manifest.icon`. A plugin's brand icon may now reach its own gradients and
+  clip paths with `url(#id)` (and use `fx`/`fy`/`fr` on a radial gradient);
+  any `url(...)` that leaves the file is still refused at load.
+
 - **Step Workbench: build and test a workflow one verified step at a time.**
   A step opens in a drawer over the canvas with its input, settings and
   output side by side. **Test step** runs that one step and leaves no run

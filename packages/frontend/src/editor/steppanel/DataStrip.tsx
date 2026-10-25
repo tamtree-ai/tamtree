@@ -64,10 +64,12 @@ import {
   Type,
   Zap,
 } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
+import { createFlowCase, flowSuitesKey } from '../../lib/evals';
 import { cn } from '../../lib/utils';
 import { SchemaBuilder } from '../SchemaBuilder';
 import { relativeTime } from '../../lib/format';
@@ -84,9 +86,11 @@ import {
   testDataToText,
 } from '../test-data';
 import type { PinnedItem, TestDataSource } from '../types';
+import { useTestWith } from '../use-test-with';
 import { useTriggerTestData } from '../use-trigger-test-data';
 import { CompactEmpty, StepCard } from './StepCard';
 import { flattenItem, sampleText } from './InputCard';
+import { TriggerDataTable } from './TriggerDataTable';
 
 /** The sentence that says how later steps read the test data. Kept as one
  *  string so the empty state, the editor footer, and the collapsed summary
@@ -725,24 +729,75 @@ function EvalsLink({ origin }: { origin?: TestDataOrigin }) {
 }
 
 /**
- * The trigger's strip, read from the Test with selection (O14) through
- * `useTriggerTestData`. Read-only: test cases and their data are managed on
- * the Evals page (evals-only test data), which the strip links to.
+ * The trigger's data, as `TriggerDataTable` (manual-trigger-panel). A picked
+ * test case or run supplies it read-only, through `useTriggerTestData`; with
+ * nothing picked, the values typed on the panel are the trigger's pin
+ * (`typedItems`), written through `onTypedChange` (D1).
  */
-export function TriggerDataStrip(
-  props: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'>,
-) {
+export function TriggerDataStrip({
+  typedItems,
+  onTypedChange,
+  ...props
+}: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'> & {
+  typedItems?: PinnedItem[];
+  onTypedChange?: (items: PinnedItem[] | null) => void;
+}) {
   const data = useTriggerTestData(props.flowId, props.nodeId);
+  const { chooseCase } = useTestWith();
+  const queryClient = useQueryClient();
+  const typed = typedItems ?? [];
+  const saveAsCase = useMutation({
+    mutationFn: () =>
+      createFlowCase(props.flowId!, {
+        name: caseNameFor(typed),
+        fixture: {
+          v: 1,
+          scope: { kind: 'flow' },
+          trigger: { items: typed as unknown as Array<Record<string, unknown>> },
+        },
+        source: 'manual',
+      }),
+    /* Picking the new case is the confirmation: the chip turns into
+       "Test case: <name>" and the values show read-only. */
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(props.flowId!) });
+      chooseCase(created.id);
+    },
+  });
+
   return (
-    <DataStrip
-      {...props}
-      items={data.items}
+    <TriggerDataTable
+      items={data.kind === 'none' ? typed : data.items}
       origin={{
         kind: data.kind,
         caseName: data.caseName,
         runId: data.runId,
         editHref: data.editHref,
       }}
+      schema={props.schema}
+      schemaField={props.schemaField}
+      onSchemaChange={props.onSchemaChange}
+      onChange={onTypedChange}
+      onSaveAsCase={props.flowId ? () => saveAsCase.mutate() : undefined}
+      saving={saveAsCase.isPending}
+      saveError={
+        saveAsCase.error
+          ? saveAsCase.error instanceof Error
+            ? saveAsCase.error.message
+            : 'Couldn’t save the test case.'
+          : null
+      }
     />
   );
+}
+
+/** A new case's name, from the first short text value typed — "group chats"
+ *  reads better in Tests than a date. */
+function caseNameFor(items: PinnedItem[]): string {
+  const first = Object.values(items[0]?.json ?? {}).find(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  );
+  if (!first) return 'Typed values';
+  const trimmed = first.trim();
+  return trimmed.length > 40 ? `${trimmed.slice(0, 39)}…` : trimmed;
 }

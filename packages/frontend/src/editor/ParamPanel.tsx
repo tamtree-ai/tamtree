@@ -102,6 +102,7 @@ import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './s
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { TriggerDataStrip } from './steppanel/DataStrip';
+import { TriggerPurposeCard } from './steppanel/TriggerPurposeCard';
 import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
@@ -137,6 +138,7 @@ import type {
   NodeSettings,
   ParamField,
   PinnedData,
+  PinnedItem,
   VariableSpec,
 } from './types';
 
@@ -1626,6 +1628,11 @@ export interface ParamPanelProps {
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
+  /** manual-trigger-panel D1: write the values typed on a trigger's panel (its
+   *  pin); `null` clears them. Omitted when the panel is read-only. */
+  onTriggerDataChange?: (items: PinnedItem[] | null) => void;
+  /** Open the step catalogue on triggers — the Manual Trigger's way to go live. */
+  onAddTrigger?: () => void;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1742,6 +1749,8 @@ export function ParamPanel({
   upstreamSteps = [],
   runId,
   pinnedData,
+  onTriggerDataChange,
+  onAddTrigger,
   onChange,
   onInput,
   onCommit,
@@ -2760,8 +2769,14 @@ export function ParamPanel({
               used to open with an Input card of the same data; the insert
               picker is how those fields get into a param now, so the card is
               gone everywhere except here. */}
+          {manifest.name === 'tamtree.manual_trigger' && (
+            <TriggerPurposeCard onAddTrigger={readOnly ? undefined : onAddTrigger} />
+          )}
+
           {isTrigger && (
             <TriggerDataStrip
+              typedItems={pinnedData?.[instance.id]}
+              onTypedChange={readOnly ? undefined : onTriggerDataChange}
               schema={schemaParam(values['input_schema'])}
               /* P3: the "Fields it sends to later steps" card used to mount
                  separately, below this one, describing the same payload — which
@@ -2971,13 +2986,18 @@ export function ParamPanel({
           setupSettings.length === 0 &&
           slots.length === 0 &&
           plan.cards.length === 0 ? (
-            <CompactEmpty icon={SlidersHorizontal}>
-              This step has nothing to configure.
-              {hasAdvanced &&
-                (onSettingsChange
-                  ? ' Its retries and timeout are under Error handling & retries.'
-                  : ' Its note is below.')}
-            </CompactEmpty>
+            /* A trigger's panel already has its data card; "nothing to
+               configure" under it only adds a line to read
+               (manual-trigger-panel). */
+            isTrigger ? null : (
+              <CompactEmpty icon={SlidersHorizontal}>
+                This step has nothing to configure.
+                {hasAdvanced &&
+                  (onSettingsChange
+                    ? ' Its retries and timeout are under Error handling & retries.'
+                    : ' Its note is below.')}
+              </CompactEmpty>
+            )
           ) : (
             <>
               {setupRows.map((row) => (

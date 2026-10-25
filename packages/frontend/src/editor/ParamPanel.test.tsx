@@ -202,11 +202,18 @@ describe('ParamPanel field rendering', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps the trigger Test data strip', () => {
+  it('opens a Manual Trigger on its purpose, then the data it sends', () => {
     panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.manual_trigger' });
-    // Read-only (evals-only test data): with no case picked, a run has no data.
-    expect(screen.getByText(/no test case picked starts with no data/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'You start it, by hand' })).toBeInTheDocument();
+    expect(screen.getByText('Data it sends')).toBeInTheDocument();
+    expect(screen.getByText('Your values')).toBeInTheDocument();
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
+  });
+
+  it('keeps the purpose card to the Manual Trigger', () => {
+    panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.webhook_trigger' });
+    expect(screen.queryByText('You start it, by hand')).not.toBeInTheDocument();
+    expect(screen.getByText('Data it sends')).toBeInTheDocument();
   });
 
   it('shows the empty state when no node is selected', () => {

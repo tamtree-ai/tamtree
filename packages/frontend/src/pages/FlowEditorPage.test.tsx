@@ -1111,7 +1111,9 @@ describe('FlowEditorPage test data', () => {
         expect.arrayContaining([expect.stringContaining('/test-run')]),
       ),
     );
-    expect(testRunBody()?.input).toEqual({ topic: 'the water cycle' });
+    expect((testRunBody() as { input?: unknown } | undefined)?.input).toEqual({
+      topic: 'the water cycle',
+    });
     expect(
       fetchMock.mock.calls.some(([input]) => String(input).endsWith('/default-from-pins')),
     ).toBe(false);

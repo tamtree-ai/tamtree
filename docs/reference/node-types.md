@@ -857,7 +857,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.manual_trigger`
 
-**Manual Trigger** — Starts the flow when you run it from the editor or CLI. Runs it with the test data you set on this step.
+**Manual Trigger** — Starts the flow only when you run it, from the editor or the CLI.
 
 `kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main`
 

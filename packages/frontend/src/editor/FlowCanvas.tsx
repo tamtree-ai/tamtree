@@ -591,6 +591,10 @@ export interface EditorSidePanelProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
+  /** manual-trigger-panel D1: write a trigger's typed values (its pin). */
+  onTriggerDataChange?: (nodeId: string, items: PinnedItem[] | null) => void;
+  /** Open the step catalogue on triggers. */
+  onAddTrigger?: () => void;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -1180,6 +1184,8 @@ export function EditorSidePanel({
   upstreamSteps,
   runId,
   pinnedData,
+  onTriggerDataChange,
+  onAddTrigger,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -1322,6 +1328,12 @@ export function EditorSidePanel({
       upstreamSteps={upstreamSteps}
       runId={runId}
       pinnedData={pinnedData}
+      onTriggerDataChange={
+        onTriggerDataChange && selectedId
+          ? (items) => onTriggerDataChange(selectedId, items)
+          : undefined
+      }
+      onAddTrigger={onAddTrigger}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -2892,6 +2904,21 @@ function FlowCanvasInner({
         migratedPins.current = false;
       });
   }, [pinnedData, nodes, onMigratePins, frozen]);
+
+  /* manual-trigger-panel D1: the values typed on a trigger's panel are its pin,
+     for runs with no test case picked. One undo entry per committed value. */
+  const onTriggerDataChange = useCallback(
+    (nodeId: string, items: PinnedItem[] | null) => {
+      if (frozen) return;
+      setPinnedData((current) => {
+        if (items && items.length > 0) return { ...current, [nodeId]: items };
+        if (!(nodeId in current)) return current;
+        return Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId));
+      });
+      pendingCommit.current = true;
+    },
+    [frozen],
+  );
 
   /* Live run progress → the tile's state layer, plus the failure reason and
      the run it belongs to (so the failed tile's chip can link to the trace).
@@ -7354,6 +7381,8 @@ function FlowCanvasInner({
         upstreamSteps={upstreamSteps}
         runId={pinnedRunId ?? undefined}
         pinnedData={pinnedData}
+        onTriggerDataChange={readOnly ? undefined : onTriggerDataChange}
+        onAddTrigger={readOnly ? undefined : () => openAddCatalogue('trigger')}
         onParamChange={onParamChange}
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}

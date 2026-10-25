@@ -26,7 +26,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, ListChecks } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { ranOnLabel } from '../../components/evals/RunTargetSelect';
@@ -74,6 +74,21 @@ export function TestsMenu({ flowId }: { flowId: string }) {
   /* Picking is the whole job: a pick closes the menu, so test case mode is
      what is on screen next. */
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  /* A click on the canvas must close it too. Radix defers an outside click to
+     the `click` and keeps the popover open when the target stops the
+     `mousedown` — which React Flow's pane (d3-zoom) does on every press. */
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (contentRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open]);
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
   const own = suites.data?.own;
 
@@ -116,6 +131,7 @@ export function TestsMenu({ flowId }: { flowId: string }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="sm"
           data-testid="tests-menu"
@@ -149,7 +165,7 @@ export function TestsMenu({ flowId }: { flowId: string }) {
           <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[360px]">
+      <PopoverContent ref={contentRef} align="end" className="w-[360px]">
         <div data-testid="case-strip">
           {!own || ownCases.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-6 text-center">

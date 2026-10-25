@@ -108,6 +108,14 @@ describe('TestsMenu (5.3, redesign L1)', () => {
       expect(await screen.findByText('suite page')).toBeInTheDocument();
     });
 
+    it('closes on a press outside it, even where the target swallows the mousedown (the canvas)', async () => {
+      mount();
+      fireEvent.click(await screen.findByTestId('tests-menu'));
+      await screen.findByTestId('case-strip');
+      fireEvent.pointerDown(document.body);
+      await waitFor(() => expect(screen.queryByTestId('case-strip')).toBeNull());
+    });
+
     it('opens the flow’s suite from Manage tests…', async () => {
       mount();
       fireEvent.click(await screen.findByTestId('tests-menu'));

@@ -241,6 +241,12 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     expect(within(editor).getByLabelText('Input (JSON)')).toHaveValue('{\n  "email": "ada@example.com"\n}');
   });
 
+  it('opens a new case for ?case=new (the editor’s Tests menu)', async () => {
+    stubApi();
+    mount('/evals/s1?case=new');
+    expect(await screen.findByRole('dialog', { name: 'New test case' })).toBeInTheDocument();
+  });
+
   it('edits a case: input, a step setting, and a check on the final output', async () => {
     const fetchMock = stubApi();
     mount();

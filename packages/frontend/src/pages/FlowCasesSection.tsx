@@ -164,13 +164,14 @@ export function FlowCasesSection({
   const cases = suites.data?.own?.cases ?? [];
 
   /* Evals-only test data: the editor's "Edit in Evals" links here with
-     `?case=<id>`, which opens that case's editor once the cases load. The
-     param is dropped as it opens, so closing the editor stays closed. */
+     `?case=<id>`, which opens that case's editor once the cases load
+     (`?case=new`, from the editor's Tests menu, opens a new one). The param is
+     dropped as it opens, so closing the editor stays closed. */
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedCaseId = searchParams.get('case');
   useEffect(() => {
-    if (!linkedCaseId) return;
-    const linked = cases.find((testCase) => testCase.id === linkedCaseId);
+    if (!linkedCaseId || !suites.data) return;
+    const linked = linkedCaseId === 'new' ? 'new' : cases.find((testCase) => testCase.id === linkedCaseId);
     if (!linked) return;
     setEditing(linked);
     setSearchParams(
@@ -181,7 +182,7 @@ export function FlowCasesSection({
       },
       { replace: true },
     );
-  }, [linkedCaseId, cases, setSearchParams]);
+  }, [linkedCaseId, cases, suites.data, setSearchParams]);
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });

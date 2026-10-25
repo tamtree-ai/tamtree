@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 const getFlowSuites = vi.fn();
@@ -11,6 +11,10 @@ vi.mock('../../lib/evals', async (importActual) => ({
 }));
 
 const { TestsMenu, suiteState } = await import('./CaseStrip');
+
+function SuitePage() {
+  return <p>suite page{useLocation().search}</p>;
+}
 
 describe('TestsMenu (5.3, redesign L1)', () => {
   it('shows each case’s last result, and has no Run all (a picker only)', async () => {
@@ -74,7 +78,7 @@ describe('TestsMenu (5.3, redesign L1)', () => {
           <MemoryRouter initialEntries={[url]}>
             <Routes>
               <Route path="/flows/f1" element={<TestsMenu flowId="f1" />} />
-              <Route path="/evals/:id" element={<p>suite page</p>} />
+              <Route path="/evals/:id" element={<SuitePage />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
@@ -105,7 +109,7 @@ describe('TestsMenu (5.3, redesign L1)', () => {
       const dialog = await screen.findByRole('dialog', { name: /doesn’t fit the workflow/ });
       expect(dialog).toHaveTextContent('The workflow has no step gone any more.');
       fireEvent.click(screen.getByRole('button', { name: 'Fix in Evals' }));
-      expect(await screen.findByText('suite page')).toBeInTheDocument();
+      expect(await screen.findByText(/^suite page/)).toBeInTheDocument();
     });
 
     it('closes on a press outside it, even where the target swallows the mousedown (the canvas)', async () => {
@@ -116,11 +120,18 @@ describe('TestsMenu (5.3, redesign L1)', () => {
       await waitFor(() => expect(screen.queryByTestId('case-strip')).toBeNull());
     });
 
-    it('opens the flow’s suite from Manage tests…', async () => {
+    it('opens a new case in Evals from New test case', async () => {
+      mount();
+      fireEvent.click(await screen.findByTestId('tests-menu'));
+      fireEvent.click(await screen.findByTestId('new-test-case'));
+      expect(await screen.findByText('suite page?case=new')).toBeInTheDocument();
+    });
+
+    it('opens the flow’s suite from Manage tests', async () => {
       mount();
       fireEvent.click(await screen.findByTestId('tests-menu'));
       fireEvent.click(await screen.findByTestId('manage-tests'));
-      expect(await screen.findByText('suite page')).toBeInTheDocument();
+      expect(await screen.findByText(/^suite page/)).toBeInTheDocument();
     });
 
     it('says there are no cases yet instead of vanishing', async () => {

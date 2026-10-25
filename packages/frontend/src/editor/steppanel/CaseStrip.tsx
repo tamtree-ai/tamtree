@@ -16,7 +16,8 @@
  * flask to open: the trigger names the picked case, the list's first row is
  * "No test data" (a run with no test data), each case says when it doesn't fit
  * the workflow (picking one explains and links to the Evals page), and
- * **Manage tests…** opens the suite there. Cases are made and edited on the
+ * **Manage tests** opens the suite there and **New test case** its new-case
+ * editor (`?case=new`). Cases are made and edited on the
  * Evals page only.
  *
  * **A picker only (2026-10-26).** Picking a case opens test case mode, which is
@@ -25,7 +26,17 @@
  * last results, so it still reads as the suite's state at a glance.
  */
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, ListChecks } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleDashed,
+  FlaskConical,
+  Plus,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -247,10 +258,17 @@ export function TestsMenu({ flowId }: { flowId: string }) {
                           </span>
                           <span
                             className={cn(
-                              'mt-0.5 block text-xs leading-snug',
+                              'mt-0.5 flex items-start gap-1 text-xs leading-snug',
                               passed === undefined ? 'text-ink-3' : passed ? 'text-good-ink' : 'text-danger-ink',
                             )}
                           >
+                            {passed === undefined ? (
+                              <CircleDashed className="mt-px h-3 w-3 shrink-0" aria-hidden />
+                            ) : passed ? (
+                              <Check className="mt-px h-3 w-3 shrink-0" strokeWidth={2.75} aria-hidden />
+                            ) : (
+                              <X className="mt-px h-3 w-3 shrink-0" strokeWidth={2.75} aria-hidden />
+                            )}
                             {passed === undefined
                               ? 'Not run yet'
                               : passed
@@ -267,15 +285,30 @@ export function TestsMenu({ flowId }: { flowId: string }) {
             </>
           )}
           {own && (
-            <div className="border-t border-line bg-surface-2/50 p-2">
+            <div className="flex items-center justify-between gap-2 border-t border-line bg-surface-2/50 p-2">
               <button
                 type="button"
-                onClick={() => navigate(`/evals/${own.suite.id}`)}
+                onClick={() => {
+                  setOpen(false);
+                  navigate(`/evals/${own.suite.id}?case=new`);
+                }}
+                className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-2 hover:bg-hover"
+                data-testid="new-test-case"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                New test case
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  navigate(`/evals/${own.suite.id}`);
+                }}
                 className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-2 hover:bg-hover"
                 data-testid="manage-tests"
               >
-                <ListChecks className="h-4 w-4" aria-hidden />
-                Manage tests…
+                Manage tests
+                <ArrowUpRight className="h-4 w-4" aria-hidden />
               </button>
             </div>
           )}

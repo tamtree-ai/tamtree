@@ -15,7 +15,7 @@
 import { FlaskConical, Info, Loader2, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { Switch, Tooltip } from '../components/ui';
+import { Label, Switch, Tooltip } from '../components/ui';
 import { cn } from '../lib/utils';
 
 export interface CaseScopeBandProps {
@@ -87,7 +87,11 @@ export function CaseScopeBand({ caseName, caseId, kept, onKeep, onRelease, savin
           <Info className="size-3.5" aria-hidden />
         </button>
       </Tooltip>
-      <label htmlFor={switchId} className="ml-auto flex cursor-pointer items-center gap-1.5 text-ink-2">
+      <Label
+        variant="row"
+        htmlFor={switchId}
+        className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs font-normal text-ink-2"
+      >
         {saving && <Loader2 className="size-3.5 animate-spin text-ink-3" aria-label="Saving" />}
         Separate settings
         <Switch
@@ -96,7 +100,7 @@ export function CaseScopeBand({ caseName, caseId, kept, onKeep, onRelease, savin
           disabled={saving}
           onCheckedChange={(on) => (on ? onKeep() : onRelease())}
         />
-      </label>
+      </Label>
       <button
         type="button"
         onClick={hide}

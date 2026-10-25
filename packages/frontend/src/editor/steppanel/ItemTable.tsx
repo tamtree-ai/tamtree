@@ -8,6 +8,8 @@
  */
 
 import { unionColumns } from '../../components/runs/runtree/ItemRecords';
+import { Table, Td, Th, Tr } from '../../components/ui';
+import { cn } from '../../lib/utils';
 import type { PinnedItem } from '../types';
 
 /** Rows past this go to the run page; a drawer table is a glance. */
@@ -29,38 +31,42 @@ export function ItemTable({ items, label }: { items: readonly PinnedItem[]; labe
   const rows = items.slice(0, ROWS_MAX);
   return (
     <div className="overflow-auto rounded-btn border border-line-2 bg-surface" data-testid="item-table">
-      <table className="w-full border-collapse text-xs" aria-label={label}>
-        <thead className="sticky top-0 bg-surface-2">
-          <tr>
-            <th className="px-2 py-1.5 text-right font-[650] text-ink-3">#</th>
+      {/* The system's dense table (page conformance: no hand-rolled table).
+          Field names keep their own case: "Title" is data, not a caption. */}
+      <Table dense aria-label={label}>
+        <thead className="sticky top-0">
+          <Tr>
+            <Th numeric>#</Th>
             {columns.map((column) => (
-              <th key={column} className="whitespace-nowrap px-2 py-1.5 text-left font-mono font-[650] text-ink-2">
+              <Th key={column} className="font-mono normal-case tracking-normal text-ink-2">
                 {column}
-              </th>
+              </Th>
             ))}
-          </tr>
+          </Tr>
         </thead>
         <tbody>
           {rows.map((item, index) => (
-            <tr key={index} className="border-t border-line hover:bg-surface-2">
-              <td className="px-2 py-1.5 text-right tabular-nums text-ink-3">{index + 1}</td>
+            <Tr key={index} className="hover:bg-surface-2">
+              <Td numeric className="px-2 text-ink-3">
+                {index + 1}
+              </Td>
               {columns.map((column) => {
                 const has = item.json && column in item.json;
                 const text = has ? cellText(item.json[column]) : '—';
                 return (
-                  <td
+                  <Td
                     key={column}
                     title={has ? text : 'Not on this item'}
-                    className={`max-w-[220px] truncate px-2 py-1.5 font-mono ${has ? 'text-ink' : 'text-ink-3'}`}
+                    className={cn('max-w-[220px] truncate px-2 font-mono', has ? 'text-ink' : 'text-ink-3')}
                   >
                     {text}
-                  </td>
+                  </Td>
                 );
               })}
-            </tr>
+            </Tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       {items.length > ROWS_MAX && (
         <p className="border-t border-line px-2 py-1.5 text-xs text-ink-3">
           Showing the first {ROWS_MAX} of {items.length}.

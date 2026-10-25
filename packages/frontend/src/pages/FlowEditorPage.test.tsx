@@ -471,6 +471,82 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
   });
 });
 
+/* Version clarity C2b: one editor at a time. While another tab holds the
+   flow's edit lock the canvas is read-only and says who; a draft write the
+   server refuses with 423 turns it read-only the same way. */
+describe('FlowEditorPage edit lock (C2b)', () => {
+  const alice = (stale = false) => ({
+    held: false,
+    holder: { user_id: 'u2', name: 'Alice' },
+    acquired_at: '2026-10-25T10:00:00Z',
+    renewed_at: '2026-10-25T10:00:00Z',
+    stale,
+  });
+  /** Answer the lock routes with `lock`, everything else as `stubApi` does. */
+  function serveLock(lock: unknown) {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      /\/edit-lock(\/take-over)?$/.test(String(input))
+        ? Promise.resolve(
+            new Response(JSON.stringify(lock), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : base(input, init),
+    );
+  }
+
+  it('is read-only while someone else is editing, and names them', async () => {
+    stubApi(flow('pipeline'));
+    serveLock(alice());
+    renderEditor();
+    const band = await screen.findByTestId('edit-lock-band');
+    expect(band).toHaveTextContent('Alice is editing · read-only');
+    // Not stale, and this viewer isn't an admin: nothing to take over yet.
+    expect(screen.getByRole('button', { name: 'Take over editing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Run draft', exact: true })).toBeDisabled();
+    // Every draft write from this tab carries its session, so the server can tell.
+    const acquire = vi
+      .mocked(fetch)
+      .mock.calls.find(([input]) => String(input).endsWith('/api/flows/flow-1/edit-lock'));
+    expect((acquire?.[1]?.headers as Record<string, string>)['X-Tamtree-Edit-Session']).toBeTruthy();
+  });
+
+  it('offers Take over once the holder has stopped, and edits again after it', async () => {
+    stubApi(flow('pipeline'));
+    serveLock(alice(true));
+    renderEditor();
+    const takeOver = await screen.findByRole('button', { name: 'Take over editing' });
+    expect(takeOver).toBeEnabled();
+    serveLock({ ...alice(), held: true, holder: { user_id: 'u1', name: 'Me' } });
+    fireEvent.click(takeOver);
+    await waitFor(() => expect(screen.queryByTestId('edit-lock-band')).not.toBeInTheDocument());
+    expect(
+      vi.mocked(fetch).mock.calls.some(
+        ([input, init]) => String(input).endsWith('/edit-lock/take-over') && init?.method === 'POST',
+      ),
+    ).toBe(true);
+  });
+
+  it('goes read-only when a save is refused because someone else took the lock', async () => {
+    stubApi(flow('pipeline'), {
+      status: 423,
+      body: {
+        error: {
+          code: 'locked',
+          message: 'Alice is editing this workflow',
+          detail: { locked_by: { user_id: 'u2', name: 'Alice' }, renewed_at: '2026-10-25T10:00:00Z', stale: false },
+        },
+      },
+    });
+    renderEditor();
+    await pressSave();
+    expect(await screen.findByTestId('edit-lock-band')).toHaveTextContent('Alice is editing');
+  });
+});
+
 /* A1/A2 — which execution the editor is showing lives in `?run=`.
 
    It used to be `run?.runId ?? latestRunId`: a derived fallback nobody could

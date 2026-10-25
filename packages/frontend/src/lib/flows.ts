@@ -6,6 +6,7 @@
 
 import type { FlowDefinition } from '../editor/types';
 import { api } from './api';
+import { EDIT_SESSION_ID, editSessionHeaders } from './edit-session';
 import type { CostSource } from './format';
 
 export interface StudioFlow {
@@ -48,6 +49,8 @@ export interface StudioFlow {
   managed_by: 'code' | null;
   created_at: string;
   updated_at: string;
+  /** C2a: the edit lock, on `GET /api/flows/{id}` only. */
+  edit_lock?: EditLock | null;
 }
 
 /** One suite's contribution to a publish gate (server `GateResultOut`). */
@@ -441,7 +444,39 @@ export interface FlowRollup {
 export const getFlowsRollup = (days = 7) =>
   api<FlowRollup>(`/api/flows/rollup?days=${days}`);
 
-export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
+export const getFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}`, { headers: editSessionHeaders() });
+
+/** C2a/C2b: who holds a flow's edit lock; `held` is whether this tab does. */
+export interface EditLock {
+  held: boolean;
+  holder: { user_id: string; name: string | null } | null;
+  acquired_at: string | null;
+  renewed_at: string | null;
+  /** The holder stopped renewing: anyone may take over. */
+  stale: boolean;
+}
+
+/** Acquire, or renew, this tab's edit lock. Held elsewhere: `held: false`. */
+export const acquireEditLock = (id: string) =>
+  api<EditLock>(`/api/flows/${id}/edit-lock`, { method: 'POST', headers: editSessionHeaders() });
+
+export const takeOverEditLock = (id: string) =>
+  api<EditLock>(`/api/flows/${id}/edit-lock/take-over`, {
+    method: 'POST',
+    headers: editSessionHeaders(),
+  });
+
+/** Let go. `keepalive` so it survives the page unloading (`pagehide`) — a
+ *  beacon can't carry the CSRF or session header. Best effort: a release that
+ *  never lands goes stale in 45 s. */
+export const releaseEditLock = (id: string) =>
+  fetch(`/api/flows/${id}/edit-lock`, {
+    method: 'DELETE',
+    keepalive: true,
+    credentials: 'same-origin',
+    headers: { 'X-Tamtree-Client': 'studio', 'X-Tamtree-Edit-Session': EDIT_SESSION_ID },
+  }).catch(() => undefined);
 
 export const createFlow = (
   name: string,
@@ -461,7 +496,11 @@ export const updateFlow = (
     description?: string;
     override_managed?: boolean;
   },
-) => api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
+) =>
+  /* C2b: the editor tab's session rides on every draft write, so a tab that
+     doesn't hold the edit lock is refused (423) rather than racing the one
+     that does. */
+  api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body, headers: editSessionHeaders() });
 
 /** P10.21 (G2): clone a flow's draft into a fresh, independent draft flow.
  *  Returns the new flow (`"<name> (copy)"`, no published version, no triggers). */
@@ -521,7 +560,10 @@ export const getRunDefinition = (runId: string) =>
  *  definition into the draft and stages a new candidate. Responds like publish,
  *  so the caller refetches the flow and resumes `publish-status` polling. */
 export const rollbackFlowVersion = (id: string, version: number) =>
-  api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
+  api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, {
+    method: 'POST',
+    headers: editSessionHeaders(),
+  });
 
 /** Version clarity B1: copy version N into the draft and publish nothing — the
  *  live version and the triggers stay as they are. Any version is a valid
@@ -531,6 +573,7 @@ export const restoreFlowVersion = (id: string, version: number, overrideManaged 
   api<StudioFlow>(`/api/flows/${id}/versions/${version}/restore`, {
     method: 'POST',
     body: { override_managed: overrideManaged },
+    headers: editSessionHeaders(),
   });
 
 /** Draft history: what wrote a revision. `baseline` is the draft a flow had
@@ -602,6 +645,7 @@ export const restoreDraftRevision = (id: string, revisionId: string, overrideMan
   api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore`, {
     method: 'POST',
     body: { override_managed: overrideManaged },
+    headers: editSessionHeaders(),
   });
 
 /** Put one step back as it was in a revision (params, settings, credentials,
@@ -615,6 +659,7 @@ export const restoreDraftStep = (
   api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore-step`, {
     method: 'POST',
     body: { node_id: nodeId, override_managed: overrideManaged },
+    headers: editSessionHeaders(),
   });
 
 /** P12.2 TR10e: this flow's registered triggers and their health. Empty until

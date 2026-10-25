@@ -63,6 +63,9 @@ import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { diffDefinitions } from '../editor/diff';
 import { DiffList } from '../editor/DiffList';
+import { EditLockBand } from '../editor/EditLockBand';
+import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
+import { useSession } from '../lib/session';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
@@ -462,6 +465,16 @@ export function FlowEditorPage() {
            banner still finds its structured issues; which flow it was about
            travels alongside rather than wrapped around it. */
         setRefusedChild(child.name);
+        /* C2b: a child someone else is editing refuses this tab (423). That is
+           the child's lock, not this canvas's — say so as a refusal rather
+           than turning the whole parent read-only. */
+        const childLock = lockFromRefusal(error);
+        if (childLock) {
+          throw new ApiError(409, {
+            code: 'child_locked',
+            message: `${childLock.holder?.name || 'Someone'} is editing “${child.name}” — its changes here weren’t saved.`,
+          });
+        }
         throw error;
       }
     }
@@ -503,6 +516,29 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  /* C2b: one editor at a time. Only an editable canvas takes the edit lock —
+     a viewed run is read-only anyway, and a viewer never edits. While someone
+     else holds it the canvas is read-only; when it comes back, the canvas
+     remounts on the latest draft (`lockEpoch`), which is whatever they saved. */
+  const session = useSession();
+  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const isWorkspaceAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const [lockEpoch, setLockEpoch] = useState(0);
+  const onLockRegained = useCallback(() => {
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+    }
+    draft.current = null;
+    draftFlowId.current = null;
+    seededRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ['flow', id] }).then(() => setLockEpoch((epoch) => epoch + 1));
+  }, [queryClient, id]);
+  const editLock = useEditLock(id, {
+    enabled: !viewing && canWrite && Boolean(flowQuery.data),
+    onRegained: onLockRegained,
+  });
+  const lockedOut = editLock.readOnly;
   const drawerMode = useRef<RunDrawerMode | undefined>(undefined);
   const rememberDrawerMode = useCallback((mode: RunDrawerMode) => {
     drawerMode.current = mode;
@@ -587,6 +623,24 @@ export function FlowEditorPage() {
      than read off `save.error` so dismissing it sticks — and so a *successful*
      retry clears it, which is the only other way it should ever go away. */
   const [refusal, setRefusal] = useState<unknown>(null);
+  /* C2b: a draft write refused with 423 means another tab holds the lock now —
+     the canvas goes read-only and names them, instead of showing an error. */
+  const markLockLost = editLock.markLost;
+  const onWriteError = useCallback(
+    (error: unknown) => {
+      const lock = lockFromRefusal(error);
+      if (lock) {
+        if (autosaveTimer.current) {
+          clearTimeout(autosaveTimer.current);
+          autosaveTimer.current = null;
+        }
+        markLockLost(lock);
+        return;
+      }
+      setRefusal(error);
+    },
+    [markLockLost],
+  );
   /** Which *child* flow a refused save was about, when it was not the parent. */
   const [refusedChild, setRefusedChild] = useState<string | null>(null);
   /* The node an issue row asked the canvas to select. Separate from the `?node=`
@@ -699,7 +753,7 @@ export function FlowEditorPage() {
       markPersisted(definition);
       onFlowChanged(flow);
     },
-    onError: setRefusal,
+    onError: onWriteError,
   });
   saveMutateRef.current = save.mutate;
   savePendingRef.current = save.isPending;
@@ -841,7 +895,7 @@ export function FlowEditorPage() {
       markPersisted(definitionAtPublish);
       onFlowChanged(flow);
     },
-    onError: setRefusal,
+    onError: onWriteError,
   });
 
   const toggleActive = useMutation({
@@ -963,7 +1017,7 @@ export function FlowEditorPage() {
        about. */
     mutationFn: (runId: string) => cancelRun(runId),
     onSuccess: () => setRefusal(null),
-    onError: setRefusal,
+    onError: onWriteError,
   });
   /* The acknowledgement outlives the request: a cancel returns long before the
      worker winds the run down, and a button that flips back to "Stop" in that
@@ -1131,8 +1185,9 @@ export function FlowEditorPage() {
      §6.7 undeclared-write error is the first that is not, and a pipeline with
      no crew in it being told to fix its crew is worse than saying less. */
   const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
-  const publishBlockedReason =
-    blockingLint(lintIssues).length > 0
+  const publishBlockedReason = lockedOut
+    ? 'Someone else is editing this workflow — it is read-only for you'
+    : blockingLint(lintIssues).length > 0
       ? 'Fix the problems on the canvas before publishing'
       : null;
   /* T4.3: what the server said when it refused the last save or publish. The
@@ -1300,7 +1355,8 @@ export function FlowEditorPage() {
   /* V2: a callback that writes the draft, or starts a run from it, is withheld
      while a run is viewed. The canvas refuses edits too (`readOnly`); this is
      the half that guarantees the run's graph never reaches the draft. */
-  const draftOnly = <T,>(callback: T | undefined): T | undefined => (viewing ? undefined : callback);
+  const draftOnly = <T,>(callback: T | undefined): T | undefined =>
+    viewing || lockedOut ? undefined : callback;
 
   const runCluster = (
     <>
@@ -1424,7 +1480,7 @@ export function FlowEditorPage() {
                 ? setChatFocusSignal((signal) => signal + 1)
                 : run.mutate(undefined)
             }
-            disabled={!affordance.enabled}
+            disabled={!affordance.enabled || lockedOut}
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
@@ -1673,6 +1729,15 @@ export function FlowEditorPage() {
             : undefined
         }
       />
+      {lockedOut && editLock.state.kind === 'locked' && (
+        <EditLockBand
+          lock={editLock.state.lock}
+          canTakeOver={editLock.state.lock.stale || isWorkspaceAdmin}
+          takingOver={editLock.takingOver}
+          error={editLock.takeOverError}
+          onTakeOver={() => void editLock.takeOver()}
+        />
+      )}
       <div className="relative min-h-0 flex-1">
         <CanvasModeFrame mode={canvasMode} />
         {/* V2: a viewed run whose definition is gone (or still loading) has no
@@ -1692,7 +1757,7 @@ export function FlowEditorPage() {
                into a child flow was a new tab. A remount is also the right reset
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
-            key={viewing ? `view:${editorRun.runId}` : `${flow!.flow_type}:${id}`}
+            key={viewing ? `view:${editorRun.runId}` : `${flow!.flow_type}:${id}:${lockEpoch}`}
             /* Leaving a viewed run remounts the canvas (the key above); the run
                drawer comes back as it was — on the list, with its filters —
                rather than folding to its resting state. */
@@ -1707,7 +1772,7 @@ export function FlowEditorPage() {
             publishedVersion={flow!.published_version}
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
-            readOnly={viewing}
+            readOnly={viewing || lockedOut}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because

@@ -91,7 +91,7 @@ async function newCase(page: Page, flowId: string, name: string, payload: object
   });
   expect(created.status(), await created.text()).toBe(201);
   await page.goto(`/flows/${flowId}/edit?case=${(await created.json()).id}`);
-  await expect(page.getByTestId('test-with-trigger')).toContainText(name);
+  await expect(page.getByTestId('tests-menu')).toContainText(name);
 }
 
 /** Saving opens "Saved …" with the suggested checks; keep them. */
@@ -256,7 +256,7 @@ test('B9: install a template with tests, open on its first case, run all green',
   await page.getByRole('link', { name: /Open .invoice-reminders. on the canvas/ }).click();
   await page.waitForURL(/\/flows\/[^/]+\/edit\?case=/);
 
-  await expect(page.getByTestId('test-with-trigger')).toContainText('Overdue invoice sends a reminder');
+  await expect(page.getByTestId('tests-menu')).toContainText('Overdue invoice sends a reminder');
   await shot(page, 'b9-2-test-with');
 
   // The send step dry-runs in a test, and its Sent record is what the checks read.
@@ -310,8 +310,8 @@ test('B10: a case keeps the settings it ran with, and says when it no longer fit
   expect((await refused.json()).error.code).toBe('case_incompatible');
 
   await page.goto(`/flows/${flowId}/edit`);
-  await page.getByTestId('test-with-trigger').click();
-  await page.getByRole('menuitem', { name: /Ada, as it ran/ }).click();
+  await page.getByTestId('tests-menu').click();
+  await page.getByTestId('case-chip').filter({ hasText: 'Ada, as it ran' }).click();
   const notice = page.getByRole('dialog', { name: /doesn’t fit the workflow/ });
   await expect(notice).toContainText('no step label any more');
   await shot(page, 'b10-2-doesnt-fit');

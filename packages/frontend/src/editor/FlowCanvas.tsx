@@ -285,7 +285,7 @@ import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
-import { caseEditHref } from './TestWithMenu';
+import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic

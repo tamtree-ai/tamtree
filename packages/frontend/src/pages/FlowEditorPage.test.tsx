@@ -1168,13 +1168,18 @@ describe('FlowEditorPage test data', () => {
     expect(testRunBody()).toBeUndefined();
   });
 
-  it('names no case in Test with when none is picked, Default case or not', async () => {
+  /* One test control on the toolbar: Tests ▾ took over Test with's picker. With
+     nothing picked it names no case, Default case or not. */
+  it('has one test control, naming no case when none is picked, Default case or not', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
     await screen.findByRole('button', { name: /^Run draft$/ });
-    expect(screen.getByTestId('test-with-trigger')).not.toHaveTextContent('Default');
+    expect(screen.queryByTestId('test-with-trigger')).not.toBeInTheDocument();
+    const tests = await screen.findByTestId('tests-menu');
+    expect(tests).not.toHaveTextContent('Default');
+    expect(screen.queryByTestId('tests-menu-picked')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
   });
 

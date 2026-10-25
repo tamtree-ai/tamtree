@@ -87,7 +87,6 @@ import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
-import { TestWithMenu } from '../editor/TestWithMenu';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
@@ -1500,9 +1499,9 @@ export function FlowEditorPage() {
           read as editable (V2). */}
       {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
         <>
-          <TestWithMenu flowId={id} />
-          {/* Workbench redesign L1: the flow's suite and Run all, which used
-              to be a band inside the step drawer. */}
+          {/* One flask: the flow's tests — pick the case to test with, Run all,
+              Manage tests… (workbench redesign L1; it also took over the
+              separate "Test with" button, evals-only test data). */}
           <TestsMenu flowId={id} getDefinition={() => draft.current ?? flowQuery.data?.definition} />
         </>
       )}

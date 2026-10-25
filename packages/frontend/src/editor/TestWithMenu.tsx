@@ -25,7 +25,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, FlaskConical, ListChecks } from 'lucide-react';
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 
 import {
@@ -35,10 +34,9 @@ import {
   MenuItem,
   MenuSeparator,
   MenuTrigger,
-  Modal,
 } from '../components/ui';
-import { CaseIssuesNotice } from '../components/evals/CaseIssuesNotice';
 import { issuesBadge } from '../lib/case-issues';
+import { CaseUnfitDialog } from './CaseUnfitDialog';
 import { type FlowCase, flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { cn } from '../lib/utils';
 import { shortRunId } from './use-editor-run';
@@ -77,9 +75,6 @@ function CaseDot({ testCase }: { testCase: FlowCase }) {
     />
   );
 }
-
-/** Where a case is edited: its suite on the Evals page, opened on the case. */
-export const caseEditHref = (testCase: FlowCase) => `/evals/${testCase.suite_id}?case=${testCase.id}`;
 
 export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMenuProps) {
   const navigate = useNavigate();
@@ -214,26 +209,7 @@ export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMen
           {issuesBadge(selectedCase.issues ?? [])}
         </button>
       )}
-      {unfitCase &&
-        createPortal(
-          <Modal
-            isOpen
-            onClose={() => setUnfit(null)}
-            title={`“${unfitCase.name || 'Test case'}” doesn’t fit the workflow`}
-            description="Fix it on the Evals page before testing with it: Run won’t start with this test case until then."
-            footer={
-              <div className="flex items-center justify-end gap-2">
-                <Button variant="ghost" onClick={() => setUnfit(null)}>
-                  Close
-                </Button>
-                <Button onClick={() => navigate(caseEditHref(unfitCase))}>Fix in Evals</Button>
-              </div>
-            }
-          >
-            <CaseIssuesNotice issues={unfitCase.issues ?? []} />
-          </Modal>,
-          document.body,
-        )}
+      {unfitCase && <CaseUnfitDialog testCase={unfitCase} onClose={() => setUnfit(null)} />}
     </>
   );
 }

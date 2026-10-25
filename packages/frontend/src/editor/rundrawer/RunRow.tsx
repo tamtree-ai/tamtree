@@ -3,6 +3,8 @@
  *
  * Trimmed against `/runs`: no Workflow column (it is this workflow), no Cost
  * column (that is a reporting question, and `/runs` is where reporting lives).
+ * The **Version** column stays (A3): the canvas is the draft, and a run of v2
+ * listed under it has to say it ran v2.
  * What survives is what answers "which of these do I open" — and the **Detail**
  * column, which is the one thing this list has that a bare status column does
  * not.
@@ -17,7 +19,7 @@ import { ChevronRight } from 'lucide-react';
 import { RunFailureChip } from '../../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
 import { Td, Tr } from '../../components/ui';
-import { formatDuration, formatTimestamp, runDurationMs } from '../../lib/format';
+import { formatDuration, formatRunVersion, formatTimestamp, runDurationMs } from '../../lib/format';
 import type { StudioRun } from '../../lib/flows';
 import { parseRunFailure } from '../../lib/run-errors';
 import { cn } from '../../lib/utils';
@@ -60,6 +62,11 @@ export function RunRow({ run, pinned, onSelect }: RunRowProps) {
         </span>
       </Td>
       <Td className="font-mono text-ink-2">#{shortRunId(run.id)}</Td>
+      {/* A3: which definition ran. The canvas above is the draft, so a row that
+          ran v2 has to say so — otherwise its steps read as the draft's. */}
+      <Td className={cn('whitespace-nowrap', run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3')}>
+        {formatRunVersion(run.flow_version)}
+      </Td>
       <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
       <Td numeric className="text-ink-3">
         {formatDuration(runDurationMs(run))}

@@ -159,6 +159,26 @@ describe('RunListView — rows', () => {
     expect(screen.getAllByText('Manual test').length).toBe(2);
   });
 
+  it('says which definition each run executed — a version or the draft (A3)', async () => {
+    stubRuns([
+      {
+        items: [
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', flow_version: 0 }),
+          run({ id: '01a00f00-0000-7000-8000-000000bbbbbb', flow_version: 2, trigger_type: 'schedule' }),
+        ],
+        next_cursor: null,
+      },
+    ]);
+    mount(<Harness />);
+
+    await screen.findByText('#aaaaaa');
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Version' })).toBeInTheDocument();
+    const [, draftRow, versionRow] = within(table).getAllByRole('row');
+    expect(within(draftRow).getByText('Draft')).toBeInTheDocument();
+    expect(within(versionRow).getByText('v2')).toBeInTheDocument();
+  });
+
   it('asks the row for the run, by click and by keyboard', async () => {
     stubRuns([{ items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' })], next_cursor: null }]);
     const onSelect = vi.fn();

@@ -24,6 +24,12 @@ export function formatTimestamp(iso: string, now = new Date()): string {
   return `${when.toLocaleDateString()} ${time}`;
 }
 
+/** Which definition a run executed, as a run list labels it: `v3` for a
+ *  published version, `Draft` for a test run of the draft (stored as version 0). */
+export function formatRunVersion(flowVersion: number): string {
+  return flowVersion > 0 ? `v${flowVersion}` : 'Draft';
+}
+
 export function formatDuration(ms: number | null | undefined): string {
   if (ms == null) return '—';
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`;

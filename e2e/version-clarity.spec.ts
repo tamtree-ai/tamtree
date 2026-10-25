@@ -391,7 +391,8 @@ test('deleting old versions takes their runs and leaves the live one intact', as
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
   await dialog.getByRole('button', { name: /^v3/ }).click();
-  await dialog.getByRole('button', { name: 'Delete versions before v3' }).click();
+  await dialog.getByRole('button', { name: 'Delete versions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete versions before v3' }).click();
   const confirm = page.getByRole('dialog', { name: 'Delete v1 and v2?' });
   await expect(confirm.getByTestId('version-delete-summary')).toContainText('2 runs');
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click();

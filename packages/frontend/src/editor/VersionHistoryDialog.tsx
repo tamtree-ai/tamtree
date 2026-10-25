@@ -19,18 +19,26 @@
  * - **Republish vN** (was "Roll back") republishes an older *published* version
  *   through the promotion gate — so on success the caller refetches the flow and
  *   resumes `publish-status` polling exactly as after a Publish click.
+ *
+ * The buttons hold their places from version to version: one that doesn't
+ * apply to the selected version is disabled, with the reason as its title,
+ * rather than dropped — dropping it moved everything after it. Deleting (D3b)
+ * is the trash menu's: this version, or every version before it.
  */
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, FlaskConical, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { Eye, FlaskConical, Radio, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import {
   Button,
-  Checkbox,
   ConfirmDialog,
   Label,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   Modal,
   SegmentedTabs,
   fieldClass,
@@ -107,7 +115,9 @@ const FILTERS: { value: VersionFilter; label: string; none: string }[] = [
 
 /** The row's chip — only when it says something. A plain published version
  *  is most of the list, so it carries no chip. */
-function statusChip(version: FlowVersion): { text: string; className: string } | null {
+function statusChip(
+  version: FlowVersion,
+): { text: string; className: string; live?: boolean } | null {
   if (version.status === 'pending_gate')
     return { text: 'Gate running…', className: 'bg-warn-soft text-warn-ink' };
   if (version.status === 'blocked')
@@ -115,7 +125,28 @@ function statusChip(version: FlowVersion): { text: string; className: string } |
   if (version.status === 'archived')
     return { text: 'Archived', className: 'bg-surface-2 text-ink-3' };
   // published
-  return version.active ? { text: 'Live', className: 'bg-good-soft text-good-ink' } : null;
+  return version.active ? { text: 'Live', className: 'bg-good-soft text-good-ink', live: true } : null;
+}
+
+function StatusChip({ chip }: { chip: NonNullable<ReturnType<typeof statusChip>> }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold',
+        chip.className,
+      )}
+    >
+      {chip.live && <Radio size={12} aria-hidden="true" />}
+      {chip.text}
+    </span>
+  );
+}
+
+/** Why Republish is off for this version, or null when it isn't. */
+function republishBlocked(version: FlowVersion): string | null {
+  if (version.active) return 'This version is already live.';
+  if (version.status !== 'published') return 'Only a version that passed its gate can be republished.';
+  return null;
 }
 
 /** A version the server will run tests on: one that passed its gate (B6). */
@@ -282,11 +313,10 @@ export function VersionHistoryDialog({
           : null;
   const busy = rollback.isPending || restore.isPending;
 
-  /* D3b: delete versions with their runs. Ticked rows, or "everything before
+  /* D3b: delete versions with their runs. This version, or "everything before
      vN"; either way the server judges each version (D3a) and the confirm
      shows its preview — the runs that go, and what is kept and why. */
   const queryClient = useQueryClient();
-  const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [deleteAsk, setDeleteAsk] = useState<number[] | null>(null);
   const [deletedNote, setDeletedNote] = useState<string | null>(null);
   const deletePreview = useQuery({
@@ -299,7 +329,6 @@ export function VersionHistoryDialog({
     mutationFn: (numbers: number[]) => deleteFlowVersions(flowId, numbers),
     onSuccess: (result) => {
       setDeleteAsk(null);
-      setTicked(new Set());
       if (selected !== null && result.deleted.includes(selected)) setSelected(null);
       setDeletedNote(
         `Deleted ${versionsPhrase(result.deleted)}${
@@ -317,7 +346,7 @@ export function VersionHistoryDialog({
   /* The list stays a list: each row says which version, when and by whom.
      Everything you can do to a version lives in the panel beside it, once,
      for the selected one — not repeated as links under every row. */
-  const renderRow = (version: FlowVersion, selectable = false) => {
+  const renderRow = (version: FlowVersion) => {
     const chip = statusChip(version);
     const isSelected = version.version === selectedVersion;
     return (
@@ -325,19 +354,6 @@ export function VersionHistoryDialog({
         key={version.version}
         className={cn('flex items-center border-b border-line last:border-b-0', isSelected && 'bg-surface-2')}
       >
-        {canDelete && selectable && (
-          <Checkbox
-            className="ml-4 shrink-0"
-            aria-label={`Select v${version.version}`}
-            checked={ticked.has(version.version)}
-            onChange={(event) => {
-              const next = new Set(ticked);
-              if (event.target.checked) next.add(version.version);
-              else next.delete(version.version);
-              setTicked(next);
-            }}
-          />
-        )}
         <button
           type="button"
           aria-current={isSelected ? 'true' : undefined}
@@ -350,11 +366,7 @@ export function VersionHistoryDialog({
           <span className="min-w-0 grow">
             <span className="flex items-center gap-2">
               <span className="text-sm font-semibold text-ink">v{version.version}</span>
-              {chip && (
-                <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', chip.className)}>
-                  {chip.text}
-                </span>
-              )}
+              {chip && <StatusChip chip={chip} />}
               {version.version === newest && !version.active && (
                 <span className="text-xs font-semibold text-ink-3">Latest</span>
               )}
@@ -383,9 +395,10 @@ export function VersionHistoryDialog({
   const current = versions.find((v) => v.version === selectedVersion) ?? null;
   const currentChip = current ? statusChip(current) : null;
   const asking = current && confirming?.version === current.version ? confirming.action : null;
+  const republishOff = current ? republishBlocked(current) : null;
 
   return (
-    <Modal isOpen onClose={onClose} title="Version history" maxWidth={720} bodyClassName="p-0">
+    <Modal isOpen onClose={onClose} title="Version history" maxWidth={800} bodyClassName="p-0">
       {onRestoreDraft && (
         <div className="px-5 pb-3">
           <SegmentedTabs
@@ -407,7 +420,7 @@ export function VersionHistoryDialog({
           onRestore={onRestoreDraft}
         />
       ) : (
-        <div className="grid max-h-[70vh] grid-cols-[0.38fr_0.62fr] border-t border-line">
+        <div className="grid max-h-[70vh] grid-cols-[0.34fr_0.66fr] border-t border-line">
           {/* Version list */}
           <div className="max-h-[70vh] overflow-y-auto border-r border-line">
             {!versionsQuery.isLoading && versions.length > 0 && (
@@ -438,7 +451,7 @@ export function VersionHistoryDialog({
               </p>
             )}
             {pinned.map((version) => renderRow(version))}
-            {listed.map((version) => renderRow(version, true))}
+            {listed.map((version) => renderRow(version))}
             {!versionsQuery.isLoading && versions.length > 0 && listed.length === 0 && (
               <p className="px-4 py-4 text-sm text-ink-3">
                 {FILTERS.find((option) => option.value === filter)?.none}
@@ -448,17 +461,6 @@ export function VersionHistoryDialog({
               <p className="px-4 py-3 text-sm text-good-ink" role="status">
                 {deletedNote}
               </p>
-            )}
-            {ticked.size > 0 && (
-              <div className="sticky bottom-0 flex items-center gap-2 border-t border-line bg-surface px-4 py-2">
-                <span className="grow text-sm text-ink-2">{ticked.size} selected</span>
-                <Button variant="ghost" size="sm" onClick={() => setTicked(new Set())}>
-                  Clear
-                </Button>
-                <Button variant="danger" size="sm" onClick={() => setDeleteAsk([...ticked])}>
-                  Delete…
-                </Button>
-              </div>
             )}
             {versionsQuery.hasNextPage && (
               <div className="px-4 py-3">
@@ -490,11 +492,7 @@ export function VersionHistoryDialog({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-lg font-semibold text-ink">v{current.version}</span>
-                    {currentChip && (
-                      <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', currentChip.className)}>
-                        {currentChip.text}
-                      </span>
-                    )}
+                    {currentChip && <StatusChip chip={currentChip} />}
                   </div>
                   <p className="mt-0.5 text-sm text-ink-3">
                     {formatTimestamp(current.published_at)}
@@ -547,29 +545,30 @@ export function VersionHistoryDialog({
                         View
                       </Button>
                     )}
-                    {ownSuite && canTest(current) && (
+                    {ownSuite && (
                       <Button
                         variant="secondary"
                         size="sm"
                         aria-label={`Run tests on v${current.version}`}
-                        disabled={testsRunning}
+                        title={canTest(current) ? undefined : 'Tests run on a version that passed its gate.'}
+                        disabled={testsRunning || !canTest(current)}
                         onClick={() => runTests.mutate(current.version)}
                       >
                         <FlaskConical size={15} aria-hidden="true" />
                         Run tests
                       </Button>
                     )}
-                    {current.status === 'published' && !current.active && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label={`Republish v${current.version}`}
-                        onClick={() => setConfirming({ version: current.version, action: 'republish' })}
-                      >
-                        <Upload size={15} aria-hidden="true" />
-                        Republish
-                      </Button>
-                    )}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Republish v${current.version}`}
+                      title={republishOff ?? undefined}
+                      disabled={republishOff !== null}
+                      onClick={() => setConfirming({ version: current.version, action: 'republish' })}
+                    >
+                      <Upload size={15} aria-hidden="true" />
+                      Republish
+                    </Button>
                     {onRestoreVersion && (
                       <Button
                         variant="primary"
@@ -580,19 +579,40 @@ export function VersionHistoryDialog({
                         Restore to draft
                       </Button>
                     )}
-                    {canDelete && current.version > 1 && (
-                      <Button
-                        variant="icon"
-                        size="sm"
-                        className="ml-auto text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
-                        aria-label={`Delete versions before v${current.version}`}
-                        title={`Delete versions before v${current.version}`}
-                        onClick={() =>
-                          setDeleteAsk(Array.from({ length: current.version - 1 }, (_, i) => i + 1))
-                        }
-                      >
-                        <Trash2 size={15} aria-hidden="true" />
-                      </Button>
+                    {canDelete && (
+                      <Menu>
+                        <MenuTrigger asChild>
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            className="ml-auto shrink-0 text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+                            aria-label="Delete versions"
+                            title="Delete versions"
+                          >
+                            <Trash2 size={15} aria-hidden="true" />
+                          </Button>
+                        </MenuTrigger>
+                        <MenuContent align="end">
+                          {/* The live version is never deleted; the server's
+                              preview says why for anything else it keeps. */}
+                          <MenuItem
+                            danger
+                            disabled={current.active}
+                            onSelect={() => setDeleteAsk([current.version])}
+                          >
+                            Delete v{current.version}
+                          </MenuItem>
+                          <MenuItem
+                            danger
+                            disabled={current.version === 1}
+                            onSelect={() =>
+                              setDeleteAsk(Array.from({ length: current.version - 1 }, (_, i) => i + 1))
+                            }
+                          >
+                            Delete versions before v{current.version}
+                          </MenuItem>
+                        </MenuContent>
+                      </Menu>
                     )}
                   </div>
                 )}

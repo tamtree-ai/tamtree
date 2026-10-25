@@ -9,6 +9,14 @@ import * as flows from '../lib/flows';
 import * as evals from '../lib/evals';
 import { MemoryRouter } from 'react-router';
 
+/** Radix opens a DropdownMenu on pointerdown, not click (`FlowsPage.test.tsx`). */
+function openDeleteMenu() {
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Delete versions' }), {
+    button: 0,
+    pointerType: 'mouse',
+  });
+}
+
 vi.mock('../lib/flows', () => ({
   deleteFlowVersions: vi.fn(),
   listFlowVersionPage: vi.fn(),
@@ -140,9 +148,10 @@ describe('VersionHistoryDialog', () => {
   it('republishes and fires onRolledBack + onClose', async () => {
     vi.mocked(flows.rollbackFlowVersion).mockResolvedValue({} as flows.StudioFlow);
     const props = setup();
-    // The live version (selected first) can't be republished; an older one can.
+    // The live version (selected first) can't be republished — the button
+    // keeps its place, disabled, so the row doesn't shift; an older one can.
     await screen.findByRole('button', { name: /^v2/ });
-    expect(screen.queryByRole('button', { name: /^Republish v/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Republish v2' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /^v1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
     expect(screen.getByText('Republish v1 through its gate?')).toBeInTheDocument();
@@ -189,8 +198,9 @@ describe('VersionHistoryDialog', () => {
     for (const n of [3, 2, 1]) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^v${n}`) }));
       expect(screen.getByRole('button', { name: 'Restore to draft' })).toBeInTheDocument();
-      // Republish keeps the published-only rule: not v3 (blocked), not v2 (live).
-      if (n !== 1) expect(screen.queryByRole('button', { name: `Republish v${n}` })).toBeNull();
+      // Republish keeps the published-only rule: not v3 (blocked), not v2 (live)
+      // — shown disabled, in the same place.
+      expect(screen.getByRole('button', { name: `Republish v${n}` })).toHaveProperty('disabled', n !== 1);
     }
   });
 
@@ -287,9 +297,9 @@ describe('VersionHistoryDialog', () => {
     expect(onViewVersion).toHaveBeenCalledWith(1);
   });
 
-  /* D3b: delete versions with their runs — ticked, or everything before vN —
-     behind a confirm that shows the server's preview. */
-  it('deletes ticked versions after a confirm that names the runs and what is kept', async () => {
+  /* D3b: delete versions with their runs — this one, or everything before vN,
+     from the panel's trash menu — behind a confirm that shows the server's preview. */
+  it('deletes a version after a confirm that names the runs', async () => {
     const three = [
       { ...versions[0], version: 3 },
       { ...versions[1], version: 2, note: null },
@@ -308,11 +318,14 @@ describe('VersionHistoryDialog', () => {
       }),
     );
     setup({ canDelete: true });
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select v1' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select v2' }));
-    // The pinned live row has no checkbox: it can't be deleted.
-    expect(screen.queryByRole('checkbox', { name: 'Select v3' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    // The live version (selected first) can't be deleted.
+    await screen.findByRole('button', { name: /^v3/ });
+    openDeleteMenu();
+    expect(await screen.findByRole('menuitem', { name: 'Delete v3' })).toHaveAttribute('data-disabled');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    fireEvent.click(screen.getAllByRole('button', { name: /^v2/ })[0]);
+    openDeleteMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete v2' }));
 
     const summary = await screen.findByTestId('version-delete-summary');
     expect(summary).toHaveTextContent('12 runs');
@@ -321,10 +334,10 @@ describe('VersionHistoryDialog', () => {
       'href',
       '/runs?flow=flow-1',
     );
-    expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [1, 2], true);
+    expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [2], true);
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [1, 2]));
-    expect(await screen.findByText('Deleted v1 and v2 and 12 runs.')).toBeInTheDocument();
+    await waitFor(() => expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [2]));
+    expect(await screen.findByText('Deleted v2 and 12 runs.')).toBeInTheDocument();
   });
 
   it('offers to delete every version before one, and lists what stays and why', async () => {
@@ -338,7 +351,9 @@ describe('VersionHistoryDialog', () => {
       preview: true,
     });
     setup({ canDelete: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete versions before v2' }));
+    await screen.findByRole('button', { name: /^v2/ });
+    openDeleteMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete versions before v2' }));
     expect(await screen.findByText('Nothing here can be deleted')).toBeInTheDocument();
     expect(screen.getByTestId('version-delete-summary')).toHaveTextContent(
       'v1, it is the newest published version',
@@ -349,7 +364,6 @@ describe('VersionHistoryDialog', () => {
   it('offers no deleting to someone who cannot write', async () => {
     setup();
     await screen.findByRole('button', { name: /^v2/ });
-    expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Delete versions before/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete versions' })).toBeNull();
   });
 });

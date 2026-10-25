@@ -468,6 +468,9 @@ from .policy_update import PolicyUpdate
 from .policy_update_enforcement_type_0 import PolicyUpdateEnforcementType0
 from .policy_version_out import PolicyVersionOut
 from .policy_version_page import PolicyVersionPage
+from .poll_sample_out import PollSampleOut
+from .poll_sample_out_items_item import PollSampleOutItemsItem
+from .poll_sample_out_run_items_item import PollSampleOutRunItemsItem
 from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
@@ -702,7 +705,10 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .version_delete_in import VersionDeleteIn
+from .version_delete_out import VersionDeleteOut
 from .version_out import VersionOut
+from .version_refusal_out import VersionRefusalOut
 from .webhook_capture_out import WebhookCaptureOut
 from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
@@ -1194,6 +1200,9 @@ __all__ = (
     "PolicyUpdateEnforcementType0",
     "PolicyVersionOut",
     "PolicyVersionPage",
+    "PollSampleOut",
+    "PollSampleOutItemsItem",
+    "PollSampleOutRunItemsItem",
     "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
@@ -1426,7 +1435,10 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "VersionDeleteIn",
+    "VersionDeleteOut",
     "VersionOut",
+    "VersionRefusalOut",
     "WebhookCaptureOut",
     "WidgetCancelIn",
     "WidgetConfigOut",

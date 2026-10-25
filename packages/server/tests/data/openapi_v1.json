@@ -8534,6 +8534,24 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          },
+          "pinned": {
+            "items": {
+              "$ref": "#/components/schemas/FlowVersionOut"
+            },
+            "title": "Pinned",
+            "type": "array"
           }
         },
         "required": [
@@ -14917,6 +14935,65 @@
           "items"
         ],
         "title": "PolicyVersionPage",
+        "type": "object"
+      },
+      "PollSampleOut": {
+        "description": "What \"Fetch sample now\" found at the trigger's source, on the draft.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "filter_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Error"
+          },
+          "filtered_count": {
+            "default": 0,
+            "title": "Filtered Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "run_items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Run Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "run_items",
+          "total"
+        ],
+        "title": "PollSampleOut",
         "type": "object"
       },
       "PrepIn": {
@@ -21536,6 +21613,93 @@
         "title": "VectorStorePage",
         "type": "object"
       },
+      "VersionDeleteIn": {
+        "description": "Version clarity D3a: which versions to delete, with their runs.",
+        "properties": {
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "VersionDeleteIn",
+        "type": "object"
+      },
+      "VersionDeleteOut": {
+        "properties": {
+          "deleted": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "eval_runs": {
+            "default": 0,
+            "title": "Eval Runs",
+            "type": "integer"
+          },
+          "first_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Run At"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/VersionRefusalOut"
+            },
+            "title": "Refused",
+            "type": "array"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "refused",
+          "runs"
+        ],
+        "title": "VersionDeleteOut",
+        "type": "object"
+      },
       "VersionOut": {
         "properties": {
           "built_at": {
@@ -21643,6 +21807,24 @@
           "status"
         ],
         "title": "VersionOut",
+        "type": "object"
+      },
+      "VersionRefusalOut": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "title": "VersionRefusalOut",
         "type": "object"
       },
       "WebhookCaptureOut": {

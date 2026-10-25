@@ -4099,6 +4099,10 @@ export interface components {
         FlowVersionPage: {
             /** Items */
             items: components["schemas"]["FlowVersionOut"][];
+            /** Next Before */
+            next_before?: number | null;
+            /** Pinned */
+            pinned?: components["schemas"]["FlowVersionOut"][];
         };
         /** FolderIn */
         FolderIn: {
@@ -6594,6 +6598,31 @@ export interface components {
         PolicyVersionPage: {
             /** Items */
             items: components["schemas"]["PolicyVersionOut"][];
+        };
+        /**
+         * PollSampleOut
+         * @description What "Fetch sample now" found at the trigger's source, on the draft.
+         */
+        PollSampleOut: {
+            /** Error */
+            error?: string | null;
+            /** Filter Error */
+            filter_error?: string | null;
+            /**
+             * Filtered Count
+             * @default 0
+             */
+            filtered_count: number;
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
+            /** Run Items */
+            run_items: {
+                [key: string]: unknown;
+            }[];
+            /** Total */
+            total: number;
         };
         /**
          * PrepIn
@@ -9317,6 +9346,42 @@ export interface components {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
         };
+        /**
+         * VersionDeleteIn
+         * @description Version clarity D3a: which versions to delete, with their runs.
+         */
+        VersionDeleteIn: {
+            /**
+             * Preview
+             * @default false
+             */
+            preview: boolean;
+            /** Versions */
+            versions: number[];
+        };
+        /** VersionDeleteOut */
+        VersionDeleteOut: {
+            /** Deleted */
+            deleted: number[];
+            /**
+             * Eval Runs
+             * @default 0
+             */
+            eval_runs: number;
+            /** First Run At */
+            first_run_at?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /**
+             * Preview
+             * @default false
+             */
+            preview: boolean;
+            /** Refused */
+            refused: components["schemas"]["VersionRefusalOut"][];
+            /** Runs */
+            runs: number;
+        };
         /** VersionOut */
         VersionOut: {
             /** Built At */
@@ -9344,6 +9409,13 @@ export interface components {
             status: string;
             /** Status Reason */
             status_reason?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** VersionRefusalOut */
+        VersionRefusalOut: {
+            /** Reason */
+            reason: string;
             /** Version */
             version: number;
         };

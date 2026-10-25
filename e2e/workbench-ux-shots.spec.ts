@@ -105,7 +105,7 @@ test('workbench UX shots', async ({ page }) => {
   await page.getByTestId('test-with-trigger').click();
   await page.getByRole('menuitem', { name: /New test case/ }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Ada, inbound');
-  await page.getByLabel('Payload (JSON)').fill(JSON.stringify(PAYLOAD));
+  await page.getByLabel('Input (JSON)').fill(JSON.stringify(PAYLOAD));
   await page.getByRole('button', { name: 'Save test case' }).click();
   await expect(page.getByTestId('test-with-trigger')).toContainText('Ada');
   await shot(page, '01-canvas');

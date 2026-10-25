@@ -81,7 +81,7 @@ async function newCase(page: Page, name: string, payload: object) {
   await page.getByTestId('test-with-trigger').click();
   await page.getByRole('menuitem', { name: /New test case/ }).click();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-  await page.getByLabel('Payload (JSON)').fill(JSON.stringify(payload));
+  await page.getByLabel('Input (JSON)').fill(JSON.stringify(payload));
   await page.getByRole('button', { name: 'Save test case' }).click();
   await expect(page.getByTestId('test-with-trigger')).toContainText(name);
 }

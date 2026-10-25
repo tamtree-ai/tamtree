@@ -93,6 +93,8 @@ describe('TestsMenu (5.3, redesign L1)', () => {
       expect(await screen.findByTestId('no-test-case')).toHaveAttribute('aria-pressed', 'false');
       fireEvent.click(screen.getByTestId('no-test-case'));
       await waitFor(() => expect(screen.queryByTestId('tests-menu-picked')).toBeNull());
+      // A pick closes the menu.
+      expect(screen.queryByTestId('case-strip')).toBeNull();
     });
 
     it('says a case does not fit when it is picked, and links to fix it in Evals', async () => {

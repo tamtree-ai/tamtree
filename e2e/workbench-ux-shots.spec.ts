@@ -113,8 +113,8 @@ test('workbench UX shots', async ({ page }) => {
   await page.goto(`/flows/${flowId}/edit`);
 
   await page.getByTestId('tests-menu').click();
+  // A pick closes the menu.
   await page.getByTestId('case-chip').filter({ hasText: 'Ada, inbound' }).click();
-  await page.keyboard.press('Escape');
   await expect(page.getByTestId('tests-menu')).toContainText('Ada');
   await shot(page, '01-canvas');
 

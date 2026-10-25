@@ -71,6 +71,9 @@ export function TestsMenu({ flowId }: { flowId: string }) {
   const { selection, chooseCase, clear } = useTestWith();
   // A picked case that no longer fits the workflow says so at once (K7).
   const [unfit, setUnfit] = useState<string | null>(null);
+  /* Picking is the whole job: a pick closes the menu, so test case mode is
+     what is on screen next. */
+  const [open, setOpen] = useState(false);
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
   const own = suites.data?.own;
 
@@ -103,13 +106,14 @@ export function TestsMenu({ flowId }: { flowId: string }) {
         ? `Run #${shortRunId(selection.runId)}`
         : null;
   const choose = (testCase: (typeof ownCases)[number]) => {
+    setOpen(false);
     chooseCase(testCase.id);
     if ((testCase.issues?.length ?? 0) > 0) setUnfit(testCase.id);
   };
 
   return (
     <>
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
@@ -183,7 +187,10 @@ export function TestsMenu({ flowId }: { flowId: string }) {
                 <li className="mb-1 border-b border-dashed border-line pb-1">
                   <button
                     type="button"
-                    onClick={clear}
+                    onClick={() => {
+                      setOpen(false);
+                      clear();
+                    }}
                     aria-pressed={selection.kind === 'none'}
                     className={rowClass(selection.kind === 'none')}
                     data-testid="no-test-case"

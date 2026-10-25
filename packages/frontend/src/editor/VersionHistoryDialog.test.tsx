@@ -61,6 +61,7 @@ const versions: flows.FlowVersion[] = [
     published_at: '2026-07-01T10:00:00Z',
     created_at: '2026-07-01T10:00:00Z',
     active: false,
+    note: 'First cut: refunds under 50 approve themselves',
   },
 ];
 
@@ -112,6 +113,10 @@ describe('VersionHistoryDialog', () => {
     expect(screen.getByText('Published')).toBeInTheDocument();
     // Gate score shown when present.
     expect(screen.getByText('94%')).toBeInTheDocument();
+    // C1: the publisher's note, when there is one.
+    expect(screen.getByTestId('version-note')).toHaveTextContent(
+      'First cut: refunds under 50 approve themselves',
+    );
   });
 
   it('renders diff entries when a version is selected', async () => {

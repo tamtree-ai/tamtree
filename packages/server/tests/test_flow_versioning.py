@@ -474,6 +474,50 @@ async def test_restore_into_a_code_managed_flow_needs_the_override(
     assert _greeting(forced.json()["definition"]) == "hello"
 
 
+# -- publish notes (version clarity C1) ----------------------------------------
+
+
+async def test_publish_keeps_what_changed_on_the_version(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    noted = await api.post(
+        f"/api/flows/{flow_id}/publish", json={"note": "  First cut  "}, headers=CSRF
+    )
+    assert noted.status_code == 200, noted.text
+    await _save_draft(api, flow_id, DRAFT_B)
+    await _publish(api, flow_id)  # no body: still a publish, no note
+    await _save_draft(api, flow_id, _definition("again"))
+    blank = await api.post(f"/api/flows/{flow_id}/publish", json={"note": "  "}, headers=CSRF)
+    assert blank.status_code == 200, blank.text
+
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [(v["version"], v["note"]) for v in listed] == [
+        (3, None),
+        (2, None),
+        (1, "First cut"),
+    ]
+    detail = (await api.get(f"/api/flows/{flow_id}/versions/1")).json()
+    assert detail["note"] == "First cut"
+
+    too_long = await api.post(
+        f"/api/flows/{flow_id}/publish", json={"note": "x" * 2001}, headers=CSRF
+    )
+    assert too_long.status_code == 422
+
+    # Part of what was published: as immutable as the definition.
+    async with admin_engine.connect() as conn:
+        with pytest.raises(DBAPIError, match="immutable"):
+            await conn.execute(
+                text(
+                    "UPDATE flow_versions SET note = 'rewritten'"
+                    " WHERE flow_id = :fid AND version = 1"
+                ),
+                {"fid": flow_id},
+            )
+            await conn.commit()
+
+
 # -- /v1 draft/publish semantics (P9.1) ----------------------------------------
 
 
@@ -535,3 +579,26 @@ async def test_v1_put_saves_draft_only_and_publish_promotes(
     assert published.status_code == 200, published.text
     assert published.json() == {"version": 2, "status": "published"}
     assert (await v1_api.get(f"/v1/flows/{flow_id}")).json()["version"] == 2
+
+
+async def test_v1_publish_takes_an_optional_note(
+    v1_api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """C1 on `/v1`: additive — a body with `note` is kept on the version, and
+    the bodyless publish above still works."""
+    created = await v1_api.post("/v1/flows", json={"name": "noted", "definition": DRAFT_A})
+    flow_id = created.json()["id"]
+    await v1_api.put(f"/v1/flows/{flow_id}", json={"definition": DRAFT_B})
+    published = await v1_api.post(
+        f"/v1/flows/{flow_id}/publish", json={"note": "Say goodbye instead"}
+    )
+    assert published.status_code == 200, published.text
+    assert published.json()["version"] == 2
+    async with admin_engine.begin() as conn:
+        note = (
+            await conn.execute(
+                text("SELECT note FROM flow_versions WHERE flow_id = :fid AND version = 2"),
+                {"fid": flow_id},
+            )
+        ).scalar_one()
+    assert note == "Say goodbye instead"

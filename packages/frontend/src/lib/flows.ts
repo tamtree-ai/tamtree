@@ -386,6 +386,8 @@ export interface FlowVersion {
   created_at: string;
   /** The row `flows.active_version_id` points at — the live published version. */
   active: boolean;
+  /** Version clarity C1: what the publisher said changed, when they said. */
+  note?: string | null;
 }
 
 /** A version with its stored definition, for the history diff view (P9.1). */
@@ -472,8 +474,12 @@ export const duplicateFlow = (id: string) =>
 export const deleteFlow = (id: string) => api<void>(`/api/flows/${id}`, { method: 'DELETE' });
 
 /** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
-export const publishFlow = (id: string) =>
-  api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });
+export const publishFlow = (id: string, note?: string) =>
+  api<StudioFlow>(`/api/flows/${id}/publish`, {
+    method: 'POST',
+    // C1: the publisher's "What changed?", kept on the version (optional).
+    ...(note?.trim() ? { body: { note: note.trim() } } : {}),
+  });
 
 /** P7.5: the latest version's gate status + per-suite breakdown. The editor
  *  polls this after a gated publish until `status` leaves `pending_gate`. */

@@ -1101,6 +1101,8 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
+    // C1: the last step before a publish is the optional "What changed?".
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
   });
 
@@ -1113,6 +1115,8 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
+    // C1: the last step before a publish is the optional "What changed?".
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
   });
 
@@ -1129,7 +1133,30 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText('v1')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
+  });
+
+  it('asks what changed and keeps the answer on the version (C1)', async () => {
+    stubApi(flow('pipeline'), undefined, { judgeProfile: 'gpt-4o', models: [], policies: [] });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('What changed?')).toBeInTheDocument();
+    // Nothing is published until the author says so.
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/publish')),
+    ).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'What changed' }), {
+      target: { value: 'Retry the payment twice' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }));
+    await waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(([input]) => String(input).endsWith('/api/flows/flow-1/publish'));
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call![1]?.body))).toEqual({ note: 'Retry the payment twice' });
+    });
   });
 
   it('canceling the confirm dialog publishes nothing', async () => {

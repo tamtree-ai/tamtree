@@ -110,6 +110,7 @@ test('Support escalation crew: install, the crew canvas, and a streamed reply', 
   const publishButton = page.getByRole('button', { name: 'Publish' });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
+    await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
   const chatPanel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });

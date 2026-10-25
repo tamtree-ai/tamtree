@@ -90,6 +90,7 @@ test('a published pipeline composes into a crew, editor→editor, with a toast',
   const publish = page.getByRole('button', { name: 'Publish' });
   await expect(publish).toBeEnabled();
   await publish.click();
+  await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
   await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
 
   // Settings → Use this pipeline from a crew → Create crew.

@@ -36,9 +36,9 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
@@ -159,6 +159,7 @@ from tamtree_server.v1 import (
     ConversationCreate,
     ConversationOut,
     DepsDep,
+    FlowPublishIn,
     FlowValidationApiError,
     MessageAccepted,
     MessageIn,
@@ -403,6 +404,8 @@ class FlowVersionOut(BaseModel):
     published_at: datetime
     created_at: datetime
     active: bool
+    #: Version clarity C1: the publisher's "What changed?", when they said.
+    note: str | None = None
 
 
 class FlowVersionDetailOut(FlowVersionOut):
@@ -1387,7 +1390,12 @@ async def _fetch_published_definition(
 
 
 @studio_flows_router.post("/flows/{flow_id}/publish")
-async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+async def publish_flow(
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    body: Annotated[FlowPublishIn | None, Body()] = None,
+) -> StudioFlowOut:
     """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
     gate (P7.5): with no gate-attached suites the version activates inline
     (moves `active_version_id`, re-registers an active flow's triggers). With
@@ -1407,6 +1415,7 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
+            note=body.note if body else None,
         )
         # SEC-H1 minimum event set: publish is auditable.
         await record_audit(
@@ -1882,7 +1891,7 @@ async def remove_gate(flow_id: str, suite_id: str, ctx: WorkspaceDep, deps: Deps
 
 _VERSION_COLUMNS = (
     "v.version, v.status, v.eval_score, v.published_by, v.published_at,"
-    " v.created_at, (v.id = f.active_version_id) AS active,"
+    " v.created_at, (v.id = f.active_version_id) AS active, v.note,"
     " u.display_name AS published_by_name"
 )
 _VERSION_FROM = (
@@ -1902,6 +1911,7 @@ def _version_out(row: Any) -> FlowVersionOut:
         published_at=row.published_at,
         created_at=row.created_at,
         active=bool(row.active),
+        note=row.note,
     )
 
 

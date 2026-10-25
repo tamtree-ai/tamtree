@@ -47,6 +47,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Textarea,
   useToast,
   Tooltip,
 } from '../components/ui';
@@ -809,6 +810,11 @@ export function FlowEditorPage() {
     [flowQuery.data, onSaveSettings],
   );
 
+  /* C1: Publish asks "What changed?" last, after any warning has been
+     answered; the answer rides on a ref so every path into `publish` sends it. */
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [publishNote, setPublishNote] = useState('');
+  const publishNoteRef = useRef('');
   const publish = useMutation({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
@@ -826,10 +832,12 @@ export function FlowEditorPage() {
          while the engine runs its *published* version, which is what the frame
          header's `Draft` chip is there to say. */
       await saveChildren();
-      return { flow: await publishFlow(id), definitionAtPublish };
+      return { flow: await publishFlow(id, publishNoteRef.current), definitionAtPublish };
     },
     onSuccess: ({ flow, definitionAtPublish }) => {
       setRefusal(null);
+      setPublishNote('');
+      publishNoteRef.current = '';
       markPersisted(definitionAtPublish);
       onFlowChanged(flow);
     },
@@ -1384,7 +1392,7 @@ export function FlowEditorPage() {
               ? setConfirmDryRunOpen(true)
               : mandatoryDependsOnUnusableJudge
                 ? setConfirmPublishOpen(true)
-                : publish.mutate()
+                : setNoteOpen(true)
           }
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
@@ -1971,7 +1979,7 @@ export function FlowEditorPage() {
               onClick={() => {
                 setConfirmDryRunOpen(false);
                 if (mandatoryDependsOnUnusableJudge) setConfirmPublishOpen(true);
-                else publish.mutate();
+                else setNoteOpen(true);
               }}
             >
               Publish anyway
@@ -1994,7 +2002,7 @@ export function FlowEditorPage() {
               size="sm"
               onClick={() => {
                 setConfirmPublishOpen(false);
-                publish.mutate();
+                setNoteOpen(true);
               }}
             >
               Publish anyway
@@ -2002,6 +2010,39 @@ export function FlowEditorPage() {
           </>
         }
       />
+      <Modal
+        isOpen={noteOpen}
+        onClose={() => setNoteOpen(false)}
+        title="What changed?"
+        description="Optional. Kept on the new version, so its history says why it exists."
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setNoteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setNoteOpen(false);
+                publishNoteRef.current = publishNote;
+                publish.mutate();
+              }}
+            >
+              Publish now
+            </Button>
+          </>
+        }
+      >
+        <Textarea
+          aria-label="What changed"
+          rows={3}
+          maxLength={2000}
+          value={publishNote}
+          onChange={(event) => setPublishNote(event.target.value)}
+          placeholder="e.g. Retries the payment step twice before giving up"
+        />
+      </Modal>
       {/* A7/D6 — the same question `/runs/:id` asks, in the same words. The
           editor's Stop now reaches runs this session did not start, and
           cancelling someone else's run on a single unguarded click is not the

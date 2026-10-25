@@ -315,6 +315,12 @@ export function VersionHistoryDialog({
                         {formatTimestamp(version.published_at)}
                         {version.published_by && <> · by {version.published_by}</>}
                       </span>
+                      {/* C1: why this version exists, in the publisher's words. */}
+                      {version.note && (
+                        <span className="mt-0.5 block text-sm text-ink-2" data-testid="version-note">
+                          {version.note}
+                        </span>
+                      )}
                     </span>
                     {version.eval_score != null && (
                       <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">

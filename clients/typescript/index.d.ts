@@ -3876,6 +3876,15 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * FlowPublishIn
+         * @description Optional body of `POST /flows/{id}/publish` (version clarity C1,
+         *     additive): what changed in this version, kept on it.
+         */
+        FlowPublishIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /**
          * FlowPublishOut
          * @description `POST /flows/{id}/publish` (P9.1): the candidate version staged and
          *     whether it went live inline (`published`) or is running its promotion
@@ -4003,6 +4012,8 @@ export interface components {
             definition: components["schemas"]["FlowDefinition"];
             /** Eval Score */
             eval_score?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Published At
              * Format: date-time
@@ -4035,6 +4046,8 @@ export interface components {
             created_at: string;
             /** Eval Score */
             eval_score?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Published At
              * Format: date-time
@@ -10232,7 +10245,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FlowPublishIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

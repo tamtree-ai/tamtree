@@ -24,6 +24,7 @@ class FlowVersionOut:
             status (FlowVersionOutStatus):
             version (int):
             eval_score (Union[None, Unset, float]):
+            note (Union[None, Unset, str]):
             published_by (Union[None, Unset, str]):
             published_by_name (Union[None, Unset, str]):
     """
@@ -34,6 +35,7 @@ class FlowVersionOut:
     status: FlowVersionOutStatus
     version: int
     eval_score: Union[None, Unset, float] = UNSET
+    note: Union[None, Unset, str] = UNSET
     published_by: Union[None, Unset, str] = UNSET
     published_by_name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -54,6 +56,12 @@ class FlowVersionOut:
             eval_score = UNSET
         else:
             eval_score = self.eval_score
+
+        note: Union[None, Unset, str]
+        if isinstance(self.note, Unset):
+            note = UNSET
+        else:
+            note = self.note
 
         published_by: Union[None, Unset, str]
         if isinstance(self.published_by, Unset):
@@ -80,6 +88,8 @@ class FlowVersionOut:
         )
         if eval_score is not UNSET:
             field_dict["eval_score"] = eval_score
+        if note is not UNSET:
+            field_dict["note"] = note
         if published_by is not UNSET:
             field_dict["published_by"] = published_by
         if published_by_name is not UNSET:
@@ -109,6 +119,15 @@ class FlowVersionOut:
 
         eval_score = _parse_eval_score(d.pop("eval_score", UNSET))
 
+        def _parse_note(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        note = _parse_note(d.pop("note", UNSET))
+
         def _parse_published_by(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -134,6 +153,7 @@ class FlowVersionOut:
             status=status,
             version=version,
             eval_score=eval_score,
+            note=note,
             published_by=published_by,
             published_by_name=published_by_name,
         )

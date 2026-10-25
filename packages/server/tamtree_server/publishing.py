@@ -109,13 +109,17 @@ async def stage_publish(
     workspace_id: str,
     flow_id: str,
     published_by: str | None = None,
+    note: str | None = None,
 ) -> StagedPublish:
     """Copy the flow's draft into an immutable candidate `flow_versions` row.
 
     Runs inside the caller's workspace-scoped transaction. Ungated: the row
     lands `published` and activates inline (`temporal` re-registers an active
     flow's triggers). Gated: the row lands `pending_gate` with one staged
-    `eval_runs` row per suite — call `dispatch_promotion` after commit."""
+    `eval_runs` row per suite — call `dispatch_promotion` after commit.
+
+    `note` (version clarity C1) is the publisher's "What changed?", kept on the
+    version and as immutable as its definition; blank reads as none."""
     # Call-time import: these helpers live in v1.py, which imports this module.
     from tamtree_server.v1 import (
         ApiError,
@@ -178,9 +182,9 @@ async def stage_publish(
     await conn.execute(
         text(
             "INSERT INTO flow_versions"
-            " (id, workspace_id, flow_id, version, definition, status, published_by)"
+            " (id, workspace_id, flow_id, version, definition, status, published_by, note)"
             " VALUES (:id, :ws, :flow_id, :version, CAST(:definition AS jsonb),"
-            " :status, :published_by)"
+            " :status, :published_by, :note)"
         ),
         {
             "id": version_id,
@@ -190,6 +194,7 @@ async def stage_publish(
             "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
             "status": status,
             "published_by": published_by,
+            "note": note.strip() or None if note else None,
         },
     )
 

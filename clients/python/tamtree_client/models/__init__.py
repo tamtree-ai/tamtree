@@ -218,6 +218,7 @@ from .flow_definition_pinned_data import FlowDefinitionPinnedData
 from .flow_organization_put import FlowOrganizationPut
 from .flow_out import FlowOut
 from .flow_page import FlowPage
+from .flow_publish_in import FlowPublishIn
 from .flow_publish_out import FlowPublishOut
 from .flow_publish_out_status import FlowPublishOutStatus
 from .flow_ref import FlowRef
@@ -939,6 +940,7 @@ __all__ = (
     "FlowOrganizationPut",
     "FlowOut",
     "FlowPage",
+    "FlowPublishIn",
     "FlowPublishOut",
     "FlowPublishOutStatus",
     "FlowRef",

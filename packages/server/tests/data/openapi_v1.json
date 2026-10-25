@@ -7948,6 +7948,25 @@
         "title": "FlowPage",
         "type": "object"
       },
+      "FlowPublishIn": {
+        "description": "Optional body of `POST /flows/{id}/publish` (version clarity C1,\nadditive): what changed in this version, kept on it.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "FlowPublishIn",
+        "type": "object"
+      },
       "FlowPublishOut": {
         "description": "`POST /flows/{id}/publish` (P9.1): the candidate version staged and\nwhether it went live inline (`published`) or is running its promotion\ngate (`pending_gate`).",
         "properties": {
@@ -8267,6 +8286,17 @@
             ],
             "title": "Eval Score"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "published_at": {
             "format": "date-time",
             "title": "Published At",
@@ -8342,6 +8372,17 @@
               }
             ],
             "title": "Eval Score"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "published_at": {
             "format": "date-time",
@@ -23040,6 +23081,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FlowPublishIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

@@ -639,6 +639,9 @@ export interface EditorSidePanelProps {
   stepOrderIds?: string[];
   /** UX1 H2: the flow's name, for the workbench bar's breadcrumb. */
   flowName?: string;
+  /** UQ7: the flow toolbar is hidden (focus mode hides its pills while a
+   *  panel is open), so the workbench bar carries Tests ▾ itself. */
+  flowBarHidden?: boolean;
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
   /** C8: the step a run is executing, when it is not the selected one. */
@@ -1196,6 +1199,7 @@ export function EditorSidePanel({
   onDeclareVariable,
   stepOrderIds,
   flowName,
+  flowBarHidden,
   onSelectStep,
   otherRunningStep,
   onStopAndRun,
@@ -1545,6 +1549,7 @@ export function EditorSidePanel({
                   flowName={belongsToFlow ?? flowName}
                   caseScope={caseScope}
                   nodeType={selected?.data.manifest?.name}
+                  showTestsMenu={flowBarHidden}
                   position={stepNeighbours(selectedId, stepOrderIds ?? [])}
                 >
                   {inspector}
@@ -7352,6 +7357,7 @@ function FlowCanvasInner({
         onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
         flowName={flowName}
+        flowBarHidden={focusMode}
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}

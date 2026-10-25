@@ -91,6 +91,7 @@ import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { ItemTable } from './ItemTable';
 import { WorkbenchHeader } from './WorkbenchHeader';
+import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
@@ -183,6 +184,10 @@ export interface StepWorkbenchProps {
   caseScope?: CaseScope;
   /** UX3 O1: the step's node type, for its result in its own words. */
   nodeType?: string;
+  /** UQ7: the flow toolbar is hidden while this drawer is open (focus mode),
+   *  so the bar carries the flow's Tests ▾ — otherwise Run all would be out
+   *  of reach until the drawer closed. */
+  showTestsMenu?: boolean;
 }
 
 export function StepWorkbench({
@@ -216,6 +221,7 @@ export function StepWorkbench({
   position,
   caseScope,
   nodeType,
+  showTestsMenu = false,
 }: StepWorkbenchProps) {
   const triggerSchema = useMemo(
     () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
@@ -554,6 +560,7 @@ export function StepWorkbench({
                 variant="chip"
                 scope={caseScope}
               />
+              {showTestsMenu && <TestsMenu flowId={flowId} getDefinition={getDefinition} />}
               <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
                 flowId={flowId}
@@ -715,7 +722,8 @@ export function StepWorkbench({
         </Pane>
       ))}
     </div>
-    {/* L1: the flow's Tests and Run all moved to the editor toolbar. */}
+    {/* L1: the flow's Tests and Run all moved to the editor toolbar (and to
+        this bar's Tests ▾ while that toolbar is hidden, UQ7). */}
     </div>
     </RunBannerSlotContext.Provider>
     </InsertTargetProvider>

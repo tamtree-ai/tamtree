@@ -77,11 +77,17 @@ def system_client() -> FakeSystemClient:
 
 
 @pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
 def ws_app(
     engine_role_engine: AsyncEngine,
     app_engine: AsyncEngine,
     registry: PluginRegistry,
     system_client: FakeSystemClient,
+    object_store: InMemoryObjectStore,
 ) -> FastAPI:
     # The studio control plane runs under the engine role; auth under app.
     return create_app(
@@ -89,7 +95,7 @@ def ws_app(
             db=engine_role_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
-            object_store=InMemoryObjectStore(),
+            object_store=object_store,
             temporal_system=cast(TemporalClient, system_client),
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="p91-test-secret-0123456789abcdef"),
@@ -655,3 +661,189 @@ async def test_version_history_pages_filters_and_pins_live_and_latest(
 
     bad = await api.get(base, params={"status": "deleted"})
     assert bad.status_code == 422
+
+
+# -- version clarity D3a: delete versions with their runs ----------------------
+
+
+async def _published_flow(api: httpx.AsyncClient, count: int) -> str:
+    """A flow with v1..v{count} published; the last is live."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    for n in range(count):
+        await _save_draft(api, flow_id, DRAFT_B if n % 2 else DRAFT_A)
+        await _publish(api, flow_id)
+    return flow_id
+
+
+async def _add_run(
+    admin_engine: AsyncEngine, ws: str, flow_id: str, version: int, status: str = "succeeded"
+) -> str:
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
+                " VALUES (:id, :ws, :fid, :v, :status, 'schedule')"
+            ),
+            {"id": run_id, "ws": ws, "fid": flow_id, "v": version, "status": status},
+        )
+    return run_id
+
+
+async def _add_eval_run(
+    admin_engine: AsyncEngine, ws: str, flow_id: str, version: int, status: str
+) -> None:
+    async with admin_engine.begin() as conn:
+        suite = (
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_suites (workspace_id, name) VALUES (:ws, :name) RETURNING id"
+                ),
+                {"ws": ws, "name": f"suite {uuid.uuid4().hex[:8]}"},
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO eval_runs (workspace_id, suite_id, flow_id, flow_version, status)"
+                " VALUES (:ws, :suite, :fid, :v, :status)"
+            ),
+            {"ws": ws, "suite": suite, "fid": flow_id, "v": version, "status": status},
+        )
+
+
+async def _count(admin_engine: AsyncEngine, sql: str, **params: Any) -> int:
+    async with admin_engine.connect() as conn:
+        return int((await conn.execute(text(sql), params)).scalar_one())
+
+
+async def test_deleting_versions_refuses_each_one_that_must_stay(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # v1..v6 published (v6 live), then v7 gate-failed above it as the newest.
+    flow_id = await _published_flow(api, 6)
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        for version, status in ((7, "blocked"),):
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions"
+                    " (id, workspace_id, flow_id, version, definition, status)"
+                    " VALUES (:id, :ws, :fid, :v, CAST(:definition AS jsonb), :status)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": ws,
+                    "fid": flow_id,
+                    "v": version,
+                    "definition": json.dumps(DRAFT_B),
+                    "status": status,
+                },
+            )
+    await _add_eval_run(admin_engine, ws, flow_id, 2, "running")
+    await _add_run(admin_engine, ws, flow_id, 3, "awaiting_human")
+    await _add_eval_run(admin_engine, ws, flow_id, 4, "succeeded")  # finished: no refusal
+
+    resp = await api.post(
+        f"/api/flows/{flow_id}/versions/delete",
+        json={"versions": [1, 2, 3, 4, 6, 7, 9], "preview": True},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["preview"] is True
+    assert sorted(body["deleted"]) == [1, 4]
+    reasons = {row["version"]: row["reason"] for row in body["refused"]}
+    assert reasons == {
+        9: "there is no v9",
+        7: "it is the newest version, so its number stays taken",
+        6: "it is live",
+        3: "a run of it hasn't finished",
+        2: "a test run on it is still running",
+    }
+    assert body["eval_runs"] == 1  # v4's finished one would go with it
+    # A preview deleted nothing.
+    assert (
+        await _count(
+            admin_engine, "SELECT count(*) FROM flow_versions WHERE flow_id = :f", f=flow_id
+        )
+        == 7
+    )
+
+
+async def test_deleting_versions_takes_their_runs_completely_and_never_reuses_a_number(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _published_flow(api, 3)  # v3 live
+    ws = await _workspace_id(admin_engine, flow_id)
+    run_old = await _add_run(admin_engine, ws, flow_id, 1)
+    run_kept = await _add_run(admin_engine, ws, flow_id, 3)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                " VALUES (:ws, :run, 1, 'run_started', '{}'::jsonb)"
+            ),
+            {"ws": ws, "run": run_old},
+        )
+        asset = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO assets (id, workspace_id, name, kind, mime_type, size_bytes,"
+                " storage_key, content_hash, created_by_run_id)"
+                " VALUES (:id, :ws, 'clip', 'image', 'image/png', 3, :key, 'h', :run)"
+            ),
+            {"id": asset, "ws": ws, "key": f"ws/{ws}/assets/{asset}", "run": run_old},
+        )
+    await _add_eval_run(admin_engine, ws, flow_id, 1, "succeeded")
+    payload_key = f"ws/{ws}/runs/{run_old}/output.json"
+    kept_key = f"ws/{ws}/runs/{run_kept}/output.json"
+    asset_key = f"ws/{ws}/assets/{asset}/content"
+    for key in (payload_key, kept_key, asset_key):
+        await object_store.put_json(key, {"x": 1})
+
+    resp = await api.post(
+        f"/api/flows/{flow_id}/versions/delete", json={"versions": [1]}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deleted"] == [1] and resp.json()["runs"] == 1
+
+    # No orphan run, event, asset or eval run; the other version's run stays.
+    for sql in (
+        "SELECT count(*) FROM runs WHERE id = :r",
+        "SELECT count(*) FROM run_events WHERE run_id = :r",
+        "SELECT count(*) FROM assets WHERE created_by_run_id = :r",
+    ):
+        assert await _count(admin_engine, sql, r=run_old) == 0, sql
+    assert await _count(admin_engine, "SELECT count(*) FROM runs WHERE id = :r", r=run_kept) == 1
+    # … and no orphan blob: the run's payloads and its asset's bytes are gone.
+    assert await object_store.get_json(payload_key) is None
+    assert await object_store.get_json(asset_key) is None
+    assert await object_store.get_json(kept_key) == {"x": 1}
+    assert (
+        await _count(
+            admin_engine,
+            "SELECT count(*) FROM eval_runs WHERE flow_id = :f AND flow_version = 1",
+            f=flow_id,
+        )
+        == 0
+    )
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [row["version"] for row in listed] == [3, 2]
+
+    # Audited by the handler, once, with what went.
+    async with admin_engine.connect() as conn:
+        audits = (
+            await conn.execute(
+                text(
+                    "SELECT metadata FROM audit_log WHERE target_id = :f"
+                    " AND action = 'flow.versions_delete'"
+                ),
+                {"f": flow_id},
+            )
+        ).all()
+    assert len(audits) == 1
+    assert audits[0].metadata["versions"] == [1] and audits[0].metadata["runs"] == 1
+
+    # The next publish is v4, never a freed number.
+    await _save_draft(api, flow_id, DRAFT_A)
+    assert (await _publish(api, flow_id))["published_version"] == 4

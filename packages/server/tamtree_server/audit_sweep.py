@@ -83,6 +83,9 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # Version clarity B1: the handler records `flow.version_restore` with
         # the version restored, in the same transaction as the draft write.
         ("POST", "/api/flows/{flow_id}/versions/{version}/restore"),
+        # D3a: the handler records `flow.versions_delete` with the versions and
+        # the run count (a preview deletes nothing and records nothing).
+        ("POST", "/api/flows/{flow_id}/versions/delete"),
         # C2a: acquiring/renewing (every ~20 s per open editor) and releasing
         # the edit lock change no configuration — a row per renewal would bury
         # the log. A take-over is recorded by its handler.

@@ -140,6 +140,7 @@ from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fie
 from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
 from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
 from tamtree_server.schema_gen import (
     SchemaGenIn,
@@ -205,6 +206,7 @@ from tamtree_server.v1 import (
     run_list_predicates,
     validate_definition_for_workspace,
 )
+from tamtree_server.version_cleanup import apply_version_cleanup, plan_version_cleanup
 from tamtree_server.webhook_capture import (
     arm_capture,
     capture_url,
@@ -2095,6 +2097,83 @@ async def get_flow_version(
     base = _version_out(row)
     return FlowVersionDetailOut(
         **base.model_dump(), definition=FlowDefinition.model_validate(row.definition)
+    )
+
+
+class VersionDeleteIn(BaseModel):
+    """Version clarity D3a: which versions to delete, with their runs."""
+
+    versions: list[int] = Field(min_length=1, max_length=500)
+    #: Say what would go and what stays, and delete nothing — the numbers the
+    #: editor's confirm shows.
+    preview: bool = False
+
+
+class VersionRefusalOut(BaseModel):
+    version: int
+    #: Why it stays, as a sentence: "it is live".
+    reason: str
+
+
+class VersionDeleteOut(BaseModel):
+    #: Deleted — or, on a preview, what would be.
+    deleted: list[int]
+    refused: list[VersionRefusalOut]
+    #: The runs those versions made, which go with them.
+    runs: int
+    first_run_at: datetime | None = None
+    last_run_at: datetime | None = None
+    #: Finished eval and gate runs on those versions, which go too.
+    eval_runs: int = 0
+    preview: bool = False
+
+
+@studio_flows_router.post("/flows/{flow_id}/versions/delete")
+async def delete_flow_versions(
+    flow_id: str, body: VersionDeleteIn, ctx: WorkspaceDep, deps: DepsDep
+) -> VersionDeleteOut:
+    """Version clarity D3a: delete versions **and every run they made** —
+    `version_cleanup` has the refusal rules, `run_cascade` the cascade
+    (privacy erase's). Each version is judged on its own: the refused ones say
+    why, the rest are deleted. Version numbers are never reused. Audited by the
+    handler as `flow.versions_delete`, with the versions and the run count.
+    `preview` answers the same question and deletes nothing."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        # Serialize with publish and rollback (the same lock): the newest
+        # version can't change between judging and deleting.
+        await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
+        plan = await plan_version_cleanup(conn, flow_id=flow_id, versions=body.versions)
+        deleted = RunsDeleted()
+        if not body.preview and plan.deletable:
+            deleted = await apply_version_cleanup(conn, flow_id=flow_id, plan=plan)
+            await record_audit(
+                conn,
+                ctx,
+                action="flow.versions_delete",
+                target_type="flow",
+                target_id=flow_id,
+                metadata={
+                    "versions": plan.deletable,
+                    "runs": deleted.runs,
+                    "eval_runs": plan.eval_runs,
+                    "refused": {str(version): why for version, why in plan.refused.items()},
+                },
+            )
+    if deleted.runs or deleted.asset_storage_keys:
+        await reclaim_run_objects(
+            deps.object_store, ctx.workspace_id, plan.run_ids, deleted.asset_storage_keys
+        )
+    return VersionDeleteOut(
+        deleted=plan.deletable,
+        refused=[
+            VersionRefusalOut(version=version, reason=why) for version, why in plan.refused.items()
+        ],
+        runs=len(plan.run_ids),
+        first_run_at=plan.first_run_at,
+        last_run_at=plan.last_run_at,
+        eval_runs=plan.eval_runs,
+        preview=body.preview,
     )
 
 

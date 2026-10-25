@@ -9,6 +9,7 @@
  */
 
 import { X } from 'lucide-react';
+import { useState } from 'react';
 
 import { Button, Input } from '../components/ui';
 import { issueText } from '../components/evals/CaseIssuesNotice';
@@ -47,22 +48,36 @@ export function CaseStepSettings({
   const manifestOf = (node?: NodeInstance) => manifests.find((m) => m.name === node?.type);
   const nowOf = (node?: NodeInstance) =>
     node ? effectiveParams(node.params, manifestOf(node)?.params) : {};
-  const steps = [...new Set(rows.map((row) => row.step).filter(Boolean))];
-  const free = nodes.filter((node) => !steps.includes(node.id));
+  // A step picked from "Keep a step's own settings…" whose settings are all
+  // unset keeps no rows yet; it still gets its card, to pick settings from.
+  const [opened, setOpened] = useState<string[]>([]);
+  const kept = [...new Set(rows.map((row) => row.step).filter(Boolean))];
+  const steps = [...kept, ...opened.filter((step) => !kept.includes(step) && nodeById(step))];
+  const hasSettings = (node: NodeInstance) =>
+    (manifestOf(node)?.params ?? []).length > 0 || Object.keys(nowOf(node)).length > 0;
+  const free = nodes.filter((node) => !steps.includes(node.id) && hasSettings(node));
+  const unsettable = nodes.filter((node) => !steps.includes(node.id) && !hasSettings(node));
 
   const set = (index: number, value: string) =>
     onChange(rows.map((row, i) => (i === index ? { ...row, value } : row)));
   const drop = (index: number) => onChange(rows.filter((_, i) => i !== index));
   const keepNow = (step: string) => onChange(keepStepNow(rows, step, nowOf(nodeById(step))));
-  const follow = (step: string) => onChange(rows.filter((row) => row.step !== step));
+  const follow = (step: string) => {
+    setOpened((current) => current.filter((candidate) => candidate !== step));
+    onChange(rows.filter((row) => row.step !== step));
+  };
+  const open = (step: string) => {
+    setOpened((current) => (current.includes(step) ? current : [...current, step]));
+    keepNow(step);
+  };
 
   return (
     <div className="flex flex-col gap-3" data-testid="case-step-settings">
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-xs text-ink-3">
-          {steps.length === 0
+          {kept.length === 0
             ? 'Every step uses the workflow’s settings, whatever they are when the test runs.'
-            : `${steps.length} of ${nodes.length || steps.length} steps keep their own settings; the rest use the workflow’s.`}
+            : `${kept.length} of ${nodes.length || kept.length} steps keep their own settings; the rest use the workflow’s.`}
         </p>
         <Button
           variant="ghost"
@@ -74,7 +89,15 @@ export function CaseStepSettings({
         >
           Keep every step’s current settings
         </Button>
-        <Button variant="ghost" size="sm" disabled={steps.length === 0} onClick={() => onChange([])}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={steps.length === 0}
+          onClick={() => {
+            setOpened([]);
+            onChange([]);
+          }}
+        >
           Follow the workflow for everything
         </Button>
       </div>
@@ -86,8 +109,8 @@ export function CaseStepSettings({
         const ran = ranNodes?.find((candidate) => candidate.id === step);
         const ranParams = ran ? effectiveParams(ran.params, manifests.find((m) => m.name === ran.type)?.params) : null;
         const declared = manifest?.params ?? [];
-        const kept = rows.map((row, index) => ({ row, index })).filter(({ row }) => row.step === step);
-        const addable = declared.filter((param) => !kept.some(({ row }) => row.param === param.name));
+        const keptRows = rows.map((row, index) => ({ row, index })).filter(({ row }) => row.step === step);
+        const addable = declared.filter((param) => !keptRows.some(({ row }) => row.param === param.name));
         const stepIssues = issues.filter((issue) => issue.step === step && !issue.setting);
         return (
           <div
@@ -105,7 +128,9 @@ export function CaseStepSettings({
                 {node ? (manifest?.display_name ?? node.type) : loaded ? 'no longer in the workflow' : ''}
               </span>
               <span className="mr-auto text-xs text-ink-3">
-                · keeps {kept.length} setting{kept.length === 1 ? '' : 's'}
+                {keptRows.length === 0
+                  ? '· keeps nothing yet'
+                  : `· keeps ${keptRows.length} setting${keptRows.length === 1 ? '' : 's'}`}
               </span>
               {node && (
                 <Button variant="ghost" size="sm" onClick={() => keepNow(step)}>
@@ -121,7 +146,7 @@ export function CaseStepSettings({
                 {issueText(issue.message)}
               </p>
             ))}
-            {kept.map(({ row, index }) => {
+            {keptRows.map(({ row, index }) => {
               const param = declared.find((p) => p.name === row.param);
               const issue = issues.find((candidate) => candidate.step === step && candidate.setting === row.param);
               const workflowValue = row.param in now ? valueText(now[row.param]) : null;
@@ -185,19 +210,24 @@ export function CaseStepSettings({
         );
       })}
 
-      {free.length > 0 && (
+      {(free.length > 0 || unsettable.length > 0) && (
         <select
           aria-label="Keep a step’s settings"
           className={`${SELECT} self-start`}
           value=""
           onChange={(event) => {
-            if (event.target.value) keepNow(event.target.value);
+            if (event.target.value) open(event.target.value);
           }}
         >
           <option value="">Keep a step’s own settings…</option>
           {free.map((node) => (
             <option key={node.id} value={node.id}>
               {node.id}
+            </option>
+          ))}
+          {unsettable.map((node) => (
+            <option key={node.id} value={node.id} disabled>
+              {node.id} — no settings
             </option>
           ))}
         </select>

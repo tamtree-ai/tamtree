@@ -11,8 +11,9 @@
  *   on the editable draft instead.
  * - **Payloads from other suites** — a gate suite is run-only here (O5), but
  *   its payloads can be *copied* into a new case of this flow.
- * - **+ New**: type or paste a payload, or generate one from the trigger's
- *   schema (labelled *synthetic*).
+ * - **+ New**: opens the same case editor as the Evals page (input,
+ *   configuration, expected, stubs), empty or seeded with a payload generated
+ *   from the trigger's schema (labelled *synthetic*) or copied from a gate suite.
  *
  * A fresh flow with nothing to choose opens on "No test data yet".
  *
@@ -27,18 +28,16 @@ import { useNavigate } from 'react-router';
 
 import {
   Button,
-  Input,
   Menu,
   MenuContent,
   MenuItem,
   MenuSeparator,
   MenuTrigger,
   Modal,
-  Textarea,
 } from '../components/ui';
 import { CaseIssuesNotice } from '../components/evals/CaseIssuesNotice';
 import { fixAll, issuesBadge } from '../lib/case-issues';
-import { FlowCaseEditor } from '../pages/FlowCaseEditor';
+import { type CaseSeed, FlowCaseEditor } from '../pages/FlowCaseEditor';
 import {
   DEFAULT_CASE_NAME,
   type FlowCase,
@@ -93,30 +92,13 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
   const navigate = useNavigate();
   const { selection, chooseCase, clear } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
-  const [draft, setDraft] = useState<{ name: string; json: string; synthetic: boolean } | null>(
-    null,
-  );
-  const [draftError, setDraftError] = useState<string | null>(null);
+  // A new case opens the same editor as the Evals page, seeded with the
+  // generated or copied payload.
+  const [draft, setDraft] = useState<CaseSeed | null>(null);
   // test-case-configuration K7: a chosen case that no longer fits the
   // workflow says so at once, with its fixes, rather than failing on Run.
   const [unfit, setUnfit] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-
-  const create = useMutation({
-    mutationFn: (body: { name: string; payload: unknown; source: 'manual' | 'synthetic' }) =>
-      createFlowCase(flowId, {
-        name: body.name,
-        source: body.source,
-        fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: body.payload }] } },
-      }),
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
-      setDraft(null);
-      chooseCase(created.id);
-    },
-    onError: (error: unknown) =>
-      setDraftError(error instanceof Error ? error.message : 'Could not save the test case'),
-  });
 
   // 9.2: edge cases from the payload in use (the Default or chosen case's
   // trigger items), else from the trigger's schema.
@@ -189,33 +171,14 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
      and "auto" says nobody picked it — it is what Run falls back to. */
   const automatic = selection.kind === 'none' && Boolean(defaultCase);
 
-  const openDraft = (synthetic: boolean, payload?: unknown) => {
-    setDraftError(null);
-    const json = synthetic
-      ? exampleFromSchema((triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0])
-      : (payload ?? {});
+  const openDraft = (synthetic: boolean, payload?: unknown) =>
     setDraft({
       name: synthetic ? 'Generated from the trigger schema' : '',
-      json: JSON.stringify(json, null, 2),
+      payload: synthetic
+        ? exampleFromSchema((triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0])
+        : payload,
       synthetic,
     });
-  };
-
-  const saveDraft = () => {
-    if (!draft) return;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(draft.json);
-    } catch {
-      setDraftError('That is not valid JSON.');
-      return;
-    }
-    create.mutate({
-      name: draft.name || 'New test case',
-      payload,
-      source: draft.synthetic ? 'synthetic' : 'manual',
-    });
-  };
 
   return (
     <>
@@ -401,44 +364,16 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
           />,
           document.body,
         )}
-      <Modal
-        isOpen={draft !== null}
-        onClose={() => setDraft(null)}
-        title={draft?.synthetic ? 'New synthetic test case' : 'New test case'}
-        description="The trigger's payload for this case. It is saved to this flow's own tests."
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
-            <Button onClick={saveDraft} disabled={create.isPending}>
-              Save test case
-            </Button>
-          </div>
-        }
-      >
-        {draft && (
-          <div className="flex flex-col gap-3">
-            <Input
-              aria-label="Name"
-              placeholder="Name, e.g. Customer has no email"
-              value={draft.name}
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-            />
-            <Textarea
-              aria-label="Payload (JSON)"
-              rows={10}
-              className="font-mono text-xs"
-              value={draft.json}
-              onChange={(event) => setDraft({ ...draft, json: event.target.value })}
-            />
-            {draft.synthetic && (
-              <p className="text-xs text-ink-3">Synthetic: generated, not captured from a real event.</p>
-            )}
-            {draftError && <p className="text-sm text-danger-ink">{draftError}</p>}
-          </div>
+      {draft &&
+        createPortal(
+          <FlowCaseEditor
+            flowId={flowId}
+            seed={draft}
+            onClose={() => setDraft(null)}
+            onSaved={(saved) => chooseCase(saved.id)}
+          />,
+          document.body,
         )}
-      </Modal>
     </>
   );
 }

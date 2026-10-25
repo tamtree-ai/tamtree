@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -150,11 +150,15 @@ describe('CloudConnectionRow', () => {
   it('lists both kinds in one place, keys first, each named with its kind', async () => {
     setup({});
     open();
-    const options = await screen.findAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual([
-      'Dev keys · AWS access keys',
-      'Prod role · AWS role',
-    ]);
+    await waitFor(() =>
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        'Dev keys · AWS access keys',
+        'Prod role · AWS role',
+        // Redesign S3: the create paths are the list's last items.
+        'New AWS access keys',
+        'New AWS role',
+      ]),
+    );
   });
 
   it('sets the chosen kind and clears the other', async () => {
@@ -173,16 +177,42 @@ describe('CloudConnectionRow', () => {
     expect(screen.getByRole('combobox', { name: 'Connection' })).toHaveTextContent('Prod role');
   });
 
-  it('offers to create either kind', async () => {
-    setup({});
-    expect(await screen.findByRole('link', { name: 'AWS access keys' })).toHaveAttribute(
-      'href',
-      '/credentials/new?type=aws_sigv4',
+  /* Redesign S3: both create paths stay one pick away, inside the list. */
+  it('offers to create either kind from the list', async () => {
+    vi.mocked(listCredentials).mockResolvedValue({ items: [] } as never);
+    vi.mocked(listCredentialTypes).mockResolvedValue({
+      items: [
+        { type: 'aws_role', display_name: 'AWS role' },
+        { type: 'aws_sigv4', display_name: 'AWS access keys' },
+      ],
+    } as never);
+    function Where() {
+      const location = useLocation();
+      return <p data-testid="where">{location.pathname + location.search}</p>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/f1']}>
+          <Routes>
+            <Route
+              path="/flows/f1"
+              element={<CloudConnectionRow types={TYPES} menuOrder={MENU} bound={{}} onChange={vi.fn()} />}
+            />
+            <Route path="*" element={<Where />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
-    expect(screen.getByRole('link', { name: 'AWS role' })).toHaveAttribute(
-      'href',
-      '/credentials/new?type=aws_role',
-    );
+    expect(await screen.findByText(/Nothing saved for this yet/)).toBeInTheDocument();
+    open();
+    fireEvent.click(await screen.findByRole('option', { name: 'New AWS access keys' }));
+    expect(await screen.findByTestId('where')).toHaveTextContent('/credentials/new?type=aws_sigv4');
+  });
+
+  it('says the chosen connection’s state under the picker', async () => {
+    setup({ aws_role: 'role-1' });
+    expect(await screen.findByTestId('connection-status')).toHaveTextContent('AWS role');
   });
 });
 

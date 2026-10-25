@@ -74,9 +74,11 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
   // A type the server does not list (the Google bot, until an operator sets it
   // up) cannot be created, so it is not offered.
   const known = kinds.data?.items;
+  // Until the types load there is no name to offer a create path under; a
+  // raw `aws_sigv4` in the list is worse than the item arriving a beat later.
   const creatable = known
     ? menuOrder.filter((type) => known.some((entry) => entry.type === type))
-    : menuOrder;
+    : [];
 
   const navigate = useNavigate();
   const selected = items.find((item) => item.id === selectedId);
@@ -113,7 +115,6 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
             <SelectItem
               key={`${CREATE_PREFIX}${type}`}
               value={`${CREATE_PREFIX}${type}`}
-              aria-label={`Create new ${kindLabel(type)}`}
             >
               <span className="flex items-center gap-1.5 font-semibold text-brand-ink">
                 <Plus className="size-3.5" aria-hidden />

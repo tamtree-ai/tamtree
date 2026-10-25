@@ -213,6 +213,16 @@ class EvalRunCreate(BaseModel):
     #: With `draft`: the editor's definition as it is now, so an edit autosave
     #: has not stored yet is what runs. Absent: the stored draft.
     definition: dict[str, Any] | None = None
+    #: Version clarity B6: run a chosen published version rather than the live
+    #: one. Exclusive with `draft`. Child flows still run their *current* live
+    #: version (no child pinning yet), so this pins the parent only.
+    flow_version: int | None = Field(default=None, ge=1)
+
+
+def require_one_target(body: EvalRunCreate) -> None:
+    """B6: `draft` and `flow_version` name two different definitions."""
+    if body.draft and body.flow_version is not None:
+        raise ApiError(422, "validation_error", "pass either `draft` or `flow_version`, not both")
 
 
 class EvalRunOut(BaseModel):
@@ -1216,13 +1226,38 @@ async def import_suite_cases(
     return out
 
 
+async def eval_target_version(conn: AsyncConnection, flow_id: str, version: int) -> int:
+    """B6: the version an eval run pinned to `flow_version` runs — 404 when the
+    flow has no such version, 409 when it never passed its gate (a blocked or
+    still-gating candidate is not something a test should report on as if it
+    were published). The definition is read by the eval gateway from the run's
+    `flow_version`, the same way a gate run reads its candidate."""
+    row = (
+        await conn.execute(
+            text("SELECT status FROM flow_versions WHERE flow_id = :fid AND version = :ver"),
+            {"fid": flow_id, "ver": version},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
+    if row.status not in ("published", "archived"):
+        raise ApiError(
+            409,
+            "conflict",
+            f"version {version} never passed its gate; run its tests on the draft instead",
+        )
+    return version
+
+
 @evals_router.post("/{suite_id}/run", status_code=202)
 async def trigger_eval_run(
     suite_id: str, body: EvalRunCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> EvalRunOut:
-    """Run the suite against a flow's published version: every case fans out
-    as a child run in simulate mode through the tamtree-system
-    `EvalRunWorkflow`. Returns 202 with the queued eval run."""
+    """Run the suite against a flow's live version — or its draft (`draft`), or
+    a chosen published version (`flow_version`, B6): every case fans out as a
+    child run in simulate mode through the tamtree-system `EvalRunWorkflow`.
+    Returns 202 with the queued eval run, which records the version it ran."""
+    require_one_target(body)
     if deps.temporal_system is None:
         raise ApiError(500, "internal", "temporal is unavailable")
     eval_run_id = str(uuid7())
@@ -1265,6 +1300,8 @@ async def trigger_eval_run(
                     raise ApiError(422, "validation_error", str(error)) from error
             definition_ref = f"ws/{ctx.workspace_id}/eval-runs/{eval_run_id}/definition.json"
             await deps.object_store.put_json(definition_ref, snapshot)
+        elif body.flow_version is not None:
+            await eval_target_version(conn, body.flow_id, body.flow_version)
         elif flow.version is None:
             raise ApiError(409, "conflict", f"flow {body.flow_id} has no published version")
         await check_budget(conn, ctx.workspace_id)  # P4.9: eval runs spend real tokens
@@ -1282,7 +1319,11 @@ async def trigger_eval_run(
                     "ws": ctx.workspace_id,
                     "suite_id": suite_id,
                     "flow_id": body.flow_id,
-                    "version": 0 if body.draft else int(flow.version),
+                    "version": 0
+                    if body.draft
+                    else body.flow_version
+                    if body.flow_version is not None
+                    else int(flow.version),
                     "definition_ref": definition_ref,
                     "case_ids": body.case_ids,
                 },

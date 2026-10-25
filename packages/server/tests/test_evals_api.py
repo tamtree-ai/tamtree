@@ -690,6 +690,56 @@ async def test_draft_eval_run_snapshots_the_definition_it_was_sent(
     assert bad.status_code == 422
 
 
+async def test_eval_run_targets_a_chosen_version(
+    api_sys: httpx.AsyncClient, admin_engine: AsyncEngine, spy_temporal: _SpyTemporal
+) -> None:
+    """Version clarity B6: `flow_version` runs a chosen published version
+    instead of the live one; it is exclusive with `draft`, 404s a version the
+    flow doesn't have, 409s one that never passed its gate, and the eval run
+    records the version it ran."""
+    ws = await _workspace_id(api_sys, admin_engine)
+    suite = await api_sys.post("/api/eval-suites", json={"name": "by-version"}, headers=CSRF)
+    suite_id = suite.json()["id"]
+    await api_sys.post(
+        f"/api/eval-suites/{suite_id}/cases",
+        json={"input": {"message": "hi"}, "assertions": [{"type": "contains", "value": "x"}]},
+        headers=CSRF,
+    )
+    flow_id = await _seed_published_flow(admin_engine, ws)  # v1, live
+    async with admin_engine.begin() as conn:
+        for version, status in ((2, "published"), (3, "blocked")):
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions"
+                    " (id, workspace_id, flow_id, version, definition, status)"
+                    " VALUES (:vid, :ws, :fid, :ver, CAST('{}' AS jsonb), :status)"
+                ),
+                {"vid": str(uuid7()), "ws": ws, "fid": flow_id, "ver": version, "status": status},
+            )
+    run = f"/api/eval-suites/{suite_id}/run"
+
+    pinned = await api_sys.post(run, json={"flow_id": flow_id, "flow_version": 2}, headers=CSRF)
+    assert pinned.status_code == 202, pinned.text
+    assert pinned.json()["flow_version"] == 2
+    listed = (await api_sys.get(f"/api/eval-suites/{suite_id}/runs")).json()["items"]
+    assert [item["flow_version"] for item in listed] == [2]
+
+    live = await api_sys.post(run, json={"flow_id": flow_id}, headers=CSRF)
+    assert live.json()["flow_version"] == 1  # unchanged default: the live version
+
+    both = await api_sys.post(
+        run, json={"flow_id": flow_id, "draft": True, "flow_version": 2}, headers=CSRF
+    )
+    assert both.status_code == 422
+    missing = await api_sys.post(run, json={"flow_id": flow_id, "flow_version": 9}, headers=CSRF)
+    assert missing.status_code == 404
+    blocked = await api_sys.post(run, json={"flow_id": flow_id, "flow_version": 3}, headers=CSRF)
+    assert blocked.status_code == 409
+    assert "gate" in blocked.json()["error"]["message"]
+    # Refusals dispatch nothing: the two accepted runs only.
+    assert len(spy_temporal.started) == 2
+
+
 async def test_trigger_eval_run_requires_temporal(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

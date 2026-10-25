@@ -6795,6 +6795,18 @@
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
+          },
+          "flow_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Version"
           }
         },
         "required": [

@@ -3448,6 +3448,8 @@ export interface components {
             draft: boolean;
             /** Flow Id */
             flow_id: string;
+            /** Flow Version */
+            flow_version?: number | null;
         };
         /** EvalRunDetail */
         EvalRunDetail: {

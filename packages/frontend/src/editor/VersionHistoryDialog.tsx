@@ -14,12 +14,13 @@
  *   the unsaved edits that have to be flushed first and the ⌘Z entry after.
  * - **Run tests on vN** (B7) runs the flow's own test cases on that version
  *   and says how they did, right on the row — before you restore or republish it.
+ * - **View** (D2b) opens it on the canvas, read-only, leaving the draft alone.
  * - **Republish vN** (was "Roll back") republishes an older *published* version
  *   through the promotion gate — so on success the caller refetches the flow and
  *   resumes `publish-status` polling exactly as after a Publish click.
  */
 
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -29,9 +30,10 @@ import { TERMINAL_EVAL_RUN } from '../lib/eval-card';
 import { flowSuitesKey, getEvalRun, getFlowSuites, triggerEvalRunOn } from '../lib/evals';
 import {
   getFlowVersion,
-  listFlowVersions,
+  listFlowVersionPage,
   rollbackFlowVersion,
   type FlowVersion,
+  type VersionFilter,
 } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
 import { cn } from '../lib/utils';
@@ -60,11 +62,20 @@ export interface VersionHistoryDialogProps {
   draftHasChanges?: boolean;
   /** B2: the flow runs child flows; a restore leaves their drafts alone. */
   hasChildren?: boolean;
+  /** D2b: open version N on the canvas, read-only. Absent: no View. */
+  onViewVersion?: (version: number) => void;
 }
 
 export type HistoryTab = 'published' | 'drafts';
 
 type CompareBase = number | 'draft';
+
+/** D2: the filter's words, and what an empty list says under each. */
+const FILTERS: { value: VersionFilter; label: string; none: string }[] = [
+  { value: 'published', label: 'Published', none: 'No other published versions.' },
+  { value: 'gate_failed', label: 'Gate failed', none: 'No other versions failed their gate.' },
+  { value: 'all', label: 'All', none: 'No other versions.' },
+];
 
 function statusChip(version: FlowVersion): { text: string; className: string } {
   if (version.status === 'pending_gate')
@@ -166,13 +177,23 @@ export function VersionHistoryDialog({
   onRestoreVersion,
   draftHasChanges = false,
   hasChildren = false,
+  onViewVersion,
 }: VersionHistoryDialogProps) {
   const [tab, setTab] = useState<HistoryTab>(onRestoreDraft ? initialTab : 'published');
-  const versionsQuery = useQuery({
-    queryKey: ['flow-versions', flowId],
-    queryFn: () => listFlowVersions(flowId),
+  /* D2: paged and filtered, with the live and the newest version pinned on
+     top by the server whatever the filter. The key extends `['flow-versions',
+     flowId]`, so a publish's invalidation refreshes this list too. */
+  const [filter, setFilter] = useState<VersionFilter>('published');
+  const versionsQuery = useInfiniteQuery({
+    queryKey: ['flow-versions', flowId, 'page', filter],
+    queryFn: ({ pageParam }) => listFlowVersionPage(flowId, { status: filter, before: pageParam }),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next_before ?? undefined,
   });
-  const versions = versionsQuery.data?.items ?? [];
+  const pinned = versionsQuery.data?.pages[0]?.pinned ?? [];
+  const listed = versionsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  const versions = [...pinned, ...listed];
+  const newest = pinned.reduce((max, v) => Math.max(max, v.version), 0);
   const active = versions.find((v) => v.active) ?? null;
 
   const [selected, setSelected] = useState<number | null>(null);
@@ -230,6 +251,162 @@ export function VersionHistoryDialog({
           : null;
   const busy = rollback.isPending || restore.isPending;
 
+  const renderRow = (version: FlowVersion) => {
+    const chip = statusChip(version);
+    const isSelected = version.version === selectedVersion;
+    const canRollBack = version.status === 'published' && !version.active;
+    const canRestore = Boolean(onRestoreVersion);
+    const asking = confirming?.version === version.version ? confirming.action : null;
+    return (
+      <div
+        key={version.version}
+        className={cn(
+          'border-b border-line last:border-b-0',
+          isSelected && 'bg-surface-2',
+        )}
+      >
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
+          onClick={() => {
+            setSelected(version.version);
+            setConfirming(null);
+          }}
+        >
+          <span className="min-w-0 grow">
+            <span className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-ink">
+                v{version.version}
+              </span>
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-xs font-semibold',
+                  chip.className,
+                )}
+              >
+                {chip.text}
+              </span>
+              {version.version === newest && !version.active && (
+                <span className="text-xs font-semibold text-ink-3">Latest</span>
+              )}
+            </span>
+            <span className="mt-0.5 block text-sm text-ink-3">
+              {formatTimestamp(version.published_at)}
+              {version.published_by_name && <> · by {version.published_by_name}</>}
+            </span>
+            {/* C1: why this version exists, in the publisher's words. */}
+            {version.note && (
+              <span className="mt-0.5 block text-sm text-ink-2" data-testid="version-note">
+                {version.note}
+              </span>
+            )}
+          </span>
+          {version.eval_score != null && (
+            <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
+              {Math.round(version.eval_score * 100)}%
+            </span>
+          )}
+        </button>
+        {testing?.version === version.version && ownSuite && (
+          <TestRunLine
+            version={version.version}
+            suiteId={ownSuite.id}
+            detail={testRun.data ?? null}
+          />
+        )}
+        {(onViewVersion || canRestore || canRollBack || (ownSuite && canTest(version))) && (
+          <div className="px-4 pb-3">
+            {asking ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm text-ink-2">
+                  {asking === 'restore' ? (
+                    <>
+                      Replace the draft with v{version.version}? Nothing is published.
+                      {draftHasChanges && ' Your current draft is kept in Draft history.'}
+                      {hasChildren && ' Child workflows keep their own drafts.'}
+                    </>
+                  ) : (
+                    <>Republish v{version.version} through its gate?</>
+                  )}
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirming(null)}
+                    disabled={busy}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      asking === 'restore'
+                        ? restore.mutate(version.version)
+                        : rollback.mutate(version.version)
+                    }
+                    disabled={busy}
+                  >
+                    {asking === 'restore'
+                      ? restore.isPending
+                        ? 'Restoring…'
+                        : 'Restore to draft'
+                      : rollback.isPending
+                        ? 'Republishing…'
+                        : `Republish v${version.version}`}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {onViewVersion && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-brand-ink hover:underline"
+                    onClick={() => onViewVersion(version.version)}
+                  >
+                    View
+                  </button>
+                )}
+                {ownSuite && canTest(version) && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-brand-ink hover:underline disabled:opacity-50"
+                    disabled={testsRunning}
+                    onClick={() => runTests.mutate(version.version)}
+                  >
+                    Run tests on v{version.version}
+                  </button>
+                )}
+                {canRestore && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-brand-ink hover:underline"
+                    onClick={() => setConfirming({ version: version.version, action: 'restore' })}
+                  >
+                    Restore to draft
+                  </button>
+                )}
+                {canRollBack && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-brand-ink hover:underline"
+                    onClick={() =>
+                      setConfirming({ version: version.version, action: 'republish' })
+                    }
+                  >
+                    Republish v{version.version}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <Modal
       isOpen
@@ -270,154 +447,40 @@ export function VersionHistoryDialog({
             {versionsQuery.isLoading && (
               <p className="px-4 py-6 text-sm text-ink-3">Loading…</p>
             )}
-            {!versionsQuery.isLoading && versions.length === 0 && (
+            {!versionsQuery.isLoading && versions.length === 0 && filter === 'published' && (
               <p className="px-4 py-6 text-sm text-ink-3">
                 No published versions yet. Publish this workflow to start its history.
               </p>
             )}
-            {versions.map((version) => {
-              const chip = statusChip(version);
-              const isSelected = version.version === selectedVersion;
-              const canRollBack = version.status === 'published' && !version.active;
-              const canRestore = Boolean(onRestoreVersion);
-              const asking = confirming?.version === version.version ? confirming.action : null;
-              return (
-                <div
-                  key={version.version}
-                  className={cn(
-                    'border-b border-line last:border-b-0',
-                    isSelected && 'bg-surface-2',
-                  )}
+            {pinned.map(renderRow)}
+            {!versionsQuery.isLoading && versions.length > 0 && (
+              <div className="border-b border-line px-4 py-2">
+                <SegmentedTabs
+                  aria-label="Show versions"
+                  value={filter}
+                  onChange={setFilter}
+                  options={FILTERS.map(({ value, label }) => ({ value, label }))}
+                />
+              </div>
+            )}
+            {listed.map(renderRow)}
+            {!versionsQuery.isLoading && versions.length > 0 && listed.length === 0 && (
+              <p className="px-4 py-4 text-sm text-ink-3">
+                {FILTERS.find((option) => option.value === filter)?.none}
+              </p>
+            )}
+            {versionsQuery.hasNextPage && (
+              <div className="px-4 py-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void versionsQuery.fetchNextPage()}
+                  disabled={versionsQuery.isFetchingNextPage}
                 >
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
-                    onClick={() => {
-                      setSelected(version.version);
-                      setConfirming(null);
-                    }}
-                  >
-                    <span className="min-w-0 grow">
-                      <span className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-ink">
-                          v{version.version}
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5 text-xs font-semibold',
-                            chip.className,
-                          )}
-                        >
-                          {chip.text}
-                        </span>
-                      </span>
-                      <span className="mt-0.5 block text-sm text-ink-3">
-                        {formatTimestamp(version.published_at)}
-                        {version.published_by && <> · by {version.published_by}</>}
-                      </span>
-                      {/* C1: why this version exists, in the publisher's words. */}
-                      {version.note && (
-                        <span className="mt-0.5 block text-sm text-ink-2" data-testid="version-note">
-                          {version.note}
-                        </span>
-                      )}
-                    </span>
-                    {version.eval_score != null && (
-                      <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
-                        {Math.round(version.eval_score * 100)}%
-                      </span>
-                    )}
-                  </button>
-                  {testing?.version === version.version && ownSuite && (
-                    <TestRunLine
-                      version={version.version}
-                      suiteId={ownSuite.id}
-                      detail={testRun.data ?? null}
-                    />
-                  )}
-                  {(canRestore || canRollBack || (ownSuite && canTest(version))) && (
-                    <div className="px-4 pb-3">
-                      {asking ? (
-                        <div className="flex flex-col gap-2">
-                          <p className="text-sm text-ink-2">
-                            {asking === 'restore' ? (
-                              <>
-                                Replace the draft with v{version.version}? Nothing is published.
-                                {draftHasChanges && ' Your current draft is kept in Draft history.'}
-                                {hasChildren && ' Child workflows keep their own drafts.'}
-                              </>
-                            ) : (
-                              <>Republish v{version.version} through its gate?</>
-                            )}
-                          </p>
-                          <div className="flex items-center justify-end gap-2">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setConfirming(null)}
-                              disabled={busy}
-                            >
-                              Cancel
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() =>
-                                asking === 'restore'
-                                  ? restore.mutate(version.version)
-                                  : rollback.mutate(version.version)
-                              }
-                              disabled={busy}
-                            >
-                              {asking === 'restore'
-                                ? restore.isPending
-                                  ? 'Restoring…'
-                                  : 'Restore to draft'
-                                : rollback.isPending
-                                  ? 'Republishing…'
-                                  : `Republish v${version.version}`}
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          {ownSuite && canTest(version) && (
-                            <button
-                              type="button"
-                              className="text-sm font-medium text-brand-ink hover:underline disabled:opacity-50"
-                              disabled={testsRunning}
-                              onClick={() => runTests.mutate(version.version)}
-                            >
-                              Run tests on v{version.version}
-                            </button>
-                          )}
-                          {canRestore && (
-                            <button
-                              type="button"
-                              className="text-sm font-medium text-brand-ink hover:underline"
-                              onClick={() => setConfirming({ version: version.version, action: 'restore' })}
-                            >
-                              Restore to draft
-                            </button>
-                          )}
-                          {canRollBack && (
-                            <button
-                              type="button"
-                              className="text-sm font-medium text-brand-ink hover:underline"
-                              onClick={() =>
-                                setConfirming({ version: version.version, action: 'republish' })
-                              }
-                            >
-                              Republish v{version.version}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                  {versionsQuery.isFetchingNextPage ? 'Loading…' : 'Load older'}
+                </Button>
+              </div>
+            )}
           </div>
 
           {/* Diff panel */}

@@ -10,7 +10,7 @@ import * as evals from '../lib/evals';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../lib/flows', () => ({
-  listFlowVersions: vi.fn(),
+  listFlowVersionPage: vi.fn(),
   getFlowVersion: vi.fn(),
   rollbackFlowVersion: vi.fn(),
 }));
@@ -65,6 +65,14 @@ const versions: flows.FlowVersion[] = [
   },
 ];
 
+/** One page the way the server builds it (D2): the live and the newest
+ *  version pinned, the rest in `items`. */
+function page(all: flows.FlowVersion[], next_before: number | null = null): flows.FlowVersionPage {
+  const newest = Math.max(...all.map((v) => v.version));
+  const pinned = all.filter((v) => v.active || v.version === newest);
+  return { pinned, items: all.filter((v) => !pinned.includes(v)), next_before };
+}
+
 const ownSuite = {
   own: { suite: { id: 'suite-1', name: 'Tests' }, cases: [{ id: 'c1' }, { id: 'c2' }] },
   shared: [],
@@ -74,7 +82,7 @@ function setup(
   overrides: Partial<Parameters<typeof VersionHistoryDialog>[0]> = {},
   withCases = false,
 ) {
-  vi.mocked(flows.listFlowVersions).mockResolvedValue({ items: versions });
+  vi.mocked(flows.listFlowVersionPage).mockResolvedValue(page(versions));
   vi.mocked(evals.getFlowSuites).mockResolvedValue(
     withCases ? ownSuite : ({ own: null, shared: [] } as unknown as evals.FlowSuites),
   );
@@ -109,8 +117,9 @@ describe('VersionHistoryDialog', () => {
     setup();
     expect(await screen.findByRole('button', { name: /^v2/ })).toBeInTheDocument();
     expect(screen.getByText('Live')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^v1/ })).toBeInTheDocument();
-    expect(screen.getByText('Published')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('button', { name: /^v1/ })).getByText('Published'),
+    ).toBeInTheDocument();
     // Gate score shown when present.
     expect(screen.getByText('94%')).toBeInTheDocument();
     // C1: the publisher's note, when there is one.
@@ -153,9 +162,9 @@ describe('VersionHistoryDialog', () => {
   /* Version clarity B2: Restore to draft publishes nothing, and any version is
      a source — the live one, and a gate-failed one (to fix it). */
   it('offers Restore to draft on every version, gate-failed included', async () => {
-    vi.mocked(flows.listFlowVersions).mockResolvedValue({
-      items: [{ ...versions[0], version: 3, status: 'blocked', active: false }, ...versions],
-    });
+    vi.mocked(flows.listFlowVersionPage).mockResolvedValue(
+      page([{ ...versions[0], version: 3, status: 'blocked', active: false }, ...versions]),
+    );
     const onRestoreVersion = vi.fn().mockResolvedValue(undefined);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     vi.mocked(evals.getFlowSuites).mockResolvedValue({ own: null } as unknown as evals.FlowSuites);
@@ -218,5 +227,54 @@ describe('VersionHistoryDialog', () => {
     setup();
     await screen.findByRole('button', { name: /^v2/ });
     expect(screen.queryByRole('button', { name: 'Restore to draft' })).toBeNull();
+  });
+  /* Version clarity D2: Published by default, Live and Latest pinned whatever
+     the filter, the rest paged with Load older. */
+  it('filters, pins the live and newest versions, and loads older ones', async () => {
+    const older = { ...versions[1], version: 0 } as flows.FlowVersion;
+    vi.mocked(flows.listFlowVersionPage)
+      .mockResolvedValueOnce(page(versions, 1))
+      .mockResolvedValueOnce({ pinned: [], items: [older], next_before: null });
+    setup();
+    expect(await screen.findByRole('button', { name: /^v2/ })).toBeInTheDocument();
+    expect(flows.listFlowVersionPage).toHaveBeenCalledWith('flow-1', {
+      status: 'published',
+      before: null,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    expect(await screen.findByRole('button', { name: /^v0/ })).toBeInTheDocument();
+    expect(flows.listFlowVersionPage).toHaveBeenCalledWith('flow-1', {
+      status: 'published',
+      before: 1,
+    });
+
+    vi.mocked(flows.listFlowVersionPage).mockResolvedValue({
+      pinned: [versions[0]],
+      items: [],
+      next_before: null,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Gate failed' }));
+    expect(await screen.findByText('No other versions failed their gate.')).toBeInTheDocument();
+    // The live version stays on top under any filter.
+    expect(screen.getByRole('button', { name: /^v2/ })).toBeInTheDocument();
+  });
+
+  it('names the publisher, not their id', async () => {
+    vi.mocked(flows.listFlowVersionPage).mockResolvedValueOnce(
+      page([{ ...versions[0], published_by_name: 'Alice' }, versions[1]]),
+    );
+    setup();
+    expect(await screen.findByText(/by Alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/user-1/)).toBeNull();
+  });
+
+  /* D2b: View opens the version on the canvas, read-only. */
+  it('offers View on each version and hands the number to the page', async () => {
+    const onViewVersion = vi.fn();
+    setup({ onViewVersion });
+    const views = await screen.findAllByRole('button', { name: 'View' });
+    expect(views).toHaveLength(2);
+    fireEvent.click(views[1]);
+    expect(onViewVersion).toHaveBeenCalledWith(1);
   });
 });

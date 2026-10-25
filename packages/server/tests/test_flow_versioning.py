@@ -612,3 +612,46 @@ async def test_v1_publish_takes_an_optional_note(
             )
         ).scalar_one()
     assert note == "Say goodbye instead"
+
+
+async def test_version_history_pages_filters_and_pins_live_and_latest(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Version clarity D2: a paged history keeps the live and the newest
+    version on top whatever the filter, and pages the rest by version."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    for n in range(5):  # v1..v5, alternating drafts; v5 is live
+        await _save_draft(api, flow_id, DRAFT_B if n % 2 else DRAFT_A)
+        await _publish(api, flow_id)
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 6, CAST(:definition AS jsonb), 'blocked')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "fid": flow_id, "definition": json.dumps(DRAFT_B)},
+        )
+    base = f"/api/flows/{flow_id}/versions"
+
+    def numbers(rows: list[dict[str, Any]]) -> list[int]:
+        return [row["version"] for row in rows]
+
+    first = (await api.get(base, params={"status": "published", "limit": 2})).json()
+    assert numbers(first["pinned"]) == [6, 5]  # latest (gate failed) and live
+    assert numbers(first["items"]) == [4, 3]  # neither pinned row repeats
+    assert first["next_before"] == 3
+    second = (await api.get(base, params={"status": "published", "limit": 2, "before": 3})).json()
+    assert numbers(second["items"]) == [2, 1] and second["next_before"] is None
+
+    failed = (await api.get(base, params={"status": "gate_failed", "limit": 20})).json()
+    assert numbers(failed["pinned"]) == [6, 5] and failed["items"] == []
+
+    # Unpaged: every version, nothing pinned — what the pickers have always had.
+    everything = (await api.get(base)).json()
+    assert numbers(everything["items"]) == [6, 5, 4, 3, 2, 1]
+    assert everything["pinned"] == [] and everything["next_before"] is None
+
+    bad = await api.get(base, params={"status": "deleted"})
+    assert bad.status_code == 422

@@ -480,6 +480,12 @@ class FlowVersionDetailOut(FlowVersionOut):
 
 class FlowVersionPage(BaseModel):
     items: list[FlowVersionOut]
+    #: Version clarity D2, only when the request pages (`limit`): the live
+    #: version and the newest one, whatever the filter, so the two rows an
+    #: author looks for first never scroll away. They are left out of `items`.
+    pinned: list[FlowVersionOut] = Field(default_factory=list)
+    #: The `before` that fetches the next, older page; `None` on the last one.
+    next_before: int | None = None
 
 
 class DraftRevisionOut(BaseModel):
@@ -2002,18 +2008,71 @@ def _version_out(row: Any) -> FlowVersionOut:
     )
 
 
+#: Version clarity D2: the history's filter, in the words the dialog uses.
+#: "Published" counts archived versions, which passed their gate once.
+_VERSION_FILTERS: dict[str, str] = {
+    "all": "",
+    "published": " AND v.status IN ('published', 'archived')",
+    "gate_failed": " AND v.status = 'blocked'",
+}
+
+
 @studio_flows_router.get("/flows/{flow_id}/versions")
-async def list_flow_versions(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> FlowVersionPage:
-    """The flow's immutable version history, newest first (P9.1)."""
+async def list_flow_versions(
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    status: Literal["all", "published", "gate_failed"] = "all",
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    before: Annotated[int | None, Query(ge=1)] = None,
+) -> FlowVersionPage:
+    """The flow's immutable version history, newest first (P9.1).
+
+    Version clarity D2: `status` filters, and `limit` pages (keyset on the
+    version number: `before` = the last page's `next_before`). A paged request
+    also gets `pinned`, the live and the newest version regardless of the
+    filter, and those two are not repeated in `items`. Without `limit` the
+    answer is every version, as before, for the pickers that need them all."""
+    where = _VERSION_FILTERS[status]
+    params: dict[str, Any] = {"fid": flow_id, "ws": ctx.workspace_id}
+    pinned: list[FlowVersionOut] = []
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if limit is not None:
+            pinned_rows = (
+                await conn.execute(
+                    text(
+                        f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM}"
+                        " AND (v.id = f.active_version_id OR v.version ="
+                        " (SELECT max(version) FROM flow_versions WHERE flow_id = :fid))"
+                        " ORDER BY v.version DESC"
+                    ),
+                    params,
+                )
+            ).all()
+            pinned = [_version_out(row) for row in pinned_rows]
+            if pinned:
+                where += " AND v.version <> ALL(:pinned)"
+                params["pinned"] = [version.version for version in pinned]
+        if before is not None:
+            where += " AND v.version < :before"
+            params["before"] = before
+        page = f" LIMIT {limit + 1}" if limit is not None else ""
         rows = (
             await conn.execute(
-                text(f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM} ORDER BY v.version DESC"),
-                {"fid": flow_id, "ws": ctx.workspace_id},
+                text(
+                    f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM}{where} ORDER BY v.version DESC{page}"
+                ),
+                params,
             )
         ).all()
-    return FlowVersionPage(items=[_version_out(row) for row in rows])
+    more = limit is not None and len(rows) > limit
+    items = [_version_out(row) for row in (rows[:limit] if limit is not None else rows)]
+    return FlowVersionPage(
+        items=items,
+        pinned=pinned,
+        next_before=items[-1].version if more and items else None,
+    )
 
 
 @studio_flows_router.get("/flows/{flow_id}/versions/{version}")

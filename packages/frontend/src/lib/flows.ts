@@ -388,6 +388,8 @@ export interface FlowVersion {
   status: 'pending_gate' | 'published' | 'blocked' | 'archived';
   eval_score: number | null;
   published_by: string | null;
+  /** The publisher's display name, when the server could resolve it. */
+  published_by_name?: string | null;
   published_at: string;
   created_at: string;
   /** The row `flows.active_version_id` points at — the live published version. */
@@ -542,6 +544,30 @@ export const getPublishStatus = (id: string) =>
 /** P9.1 version history: every published/gating version, newest first. */
 export const listFlowVersions = (id: string) =>
   api<{ items: FlowVersion[] }>(`/api/flows/${id}/versions`);
+
+/** Version clarity D2: the history's filter. "Published" includes archived
+ *  versions (they passed their gate once). */
+export type VersionFilter = 'published' | 'gate_failed' | 'all';
+
+/** One page of version history. `pinned` (the live and the newest version,
+ *  whatever the filter) comes with every page and is never repeated in
+ *  `items`; `next_before` fetches the next, older page. */
+export interface FlowVersionPage {
+  items: FlowVersion[];
+  pinned: FlowVersion[];
+  next_before: number | null;
+}
+
+export const VERSION_PAGE_SIZE = 20;
+
+export const listFlowVersionPage = (
+  id: string,
+  { status, before }: { status: VersionFilter; before?: number | null },
+) => {
+  const query = new URLSearchParams({ status, limit: String(VERSION_PAGE_SIZE) });
+  if (before != null) query.set('before', String(before));
+  return api<FlowVersionPage>(`/api/flows/${id}/versions?${query.toString()}`);
+};
 
 /** One version's stored definition (by version number), for the diff view. */
 export const getFlowVersion = (id: string, version: number) =>

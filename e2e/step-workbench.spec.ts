@@ -133,15 +133,17 @@ async function saveRunAsCase(page: Page, flowId: string, runId: string, name: st
 
 /** Run the flow's tests from its suite in Evals — the editor's Tests menu only
  *  picks a case — then come back and open the menu, which shows the results. */
-async function runAllInEvals(page: Page, passes?: number) {
+async function runAllInEvals(page: Page, allPass = false) {
   const editorUrl = page.url();
   await page.getByTestId('tests-menu').click();
   await page.getByTestId('manage-tests').click();
   await page.waitForURL(/\/evals\//);
   await page.getByRole('button', { name: 'Run all tests' }).click();
-  const pass = page.getByText('Pass', { exact: true });
-  if (passes === undefined) await expect(pass.first()).toBeVisible({ timeout: 90_000 });
-  else await expect(pass).toHaveCount(passes, { timeout: 90_000 });
+  // The run lands in Runs with its score once it settles.
+  const scored = page
+    .getByRole('region', { name: /^Runs/ })
+    .getByRole('button', { name: allPass ? /· Draft .* 100%$/ : /· Draft .* \d+%$/ });
+  await expect(scored.first()).toBeVisible({ timeout: 90_000 });
   await page.goto(editorUrl);
   await page.getByTestId('tests-menu').click();
   const strip = page.getByTestId('case-strip');
@@ -270,7 +272,7 @@ test('B9: install a template with tests, open on its first case, run all green',
   await shot(page, 'b9-2-test-with');
 
   // The send step dry-runs in a test, and its Sent record is what the checks read.
-  const strip = await runAllInEvals(page, 3);
+  const strip = await runAllInEvals(page, true);
   await expect(strip).toContainText('Customer has no email');
   await expect(strip.getByText('Passed', { exact: true })).toHaveCount(3);
   await expect(strip).not.toContainText('Failed');

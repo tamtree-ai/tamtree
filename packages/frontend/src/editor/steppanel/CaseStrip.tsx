@@ -73,7 +73,7 @@ function Radio({ on }: { on: boolean }) {
 
 const rowClass = (on: boolean) =>
   cn(
-    'flex w-full items-start gap-3 rounded-[10px] border px-2.5 py-2 text-left text-sm',
+    'flex w-full items-start gap-3 rounded-md border px-2.5 py-2 text-left text-sm',
     on ? 'border-brand/30 bg-brand-soft' : 'border-transparent hover:bg-hover',
   );
 
@@ -207,7 +207,7 @@ export function TestsMenu({ flowId }: { flowId: string }) {
                   )}
                 </p>
               </div>
-              <p className="px-4 pb-1.5 text-[11px] font-[650] uppercase tracking-wider text-ink-3">
+              <p className="px-4 pb-1.5 text-xs font-[650] uppercase tracking-wider text-ink-3">
                 Work on the draft with
               </p>
               <ul className="flex max-h-[320px] flex-col gap-0.5 overflow-y-auto px-2 pb-2">

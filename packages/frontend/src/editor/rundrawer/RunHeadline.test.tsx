@@ -10,8 +10,8 @@
  * which is what leaves "why is this step not clickable" unanswered.
  */
 
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { RunHeadline } from './RunHeadline';
 
@@ -91,5 +91,22 @@ describe('RunHeadline — what it cost, and what the checks did', () => {
     expect(screen.queryByText('free')).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(screen.queryByText('Clean')).toBeNull();
+  });
+
+  /* Version clarity D2b: the version a run used, one click away. */
+  it('offers to view the version the run executed', () => {
+    const onViewVersion = vi.fn();
+    render(
+      <RunHeadline
+        label="#01a00f"
+        status="succeeded"
+        runFinished
+        ranOnVersion={3}
+        onViewVersion={onViewVersion}
+        now={NOW}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'View v3' }));
+    expect(onViewVersion).toHaveBeenCalledWith(3);
   });
 });

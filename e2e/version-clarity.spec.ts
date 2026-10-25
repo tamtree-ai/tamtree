@@ -304,3 +304,53 @@ test('a save over a draft someone else changed asks first, then overwrites', asy
     }[]).find((n) => n.id === 'greet')?.params.fields.greeting;
   await expect.poll(greeting).toBe('mine');
 });
+
+/* D2b: View vN puts a published version on the canvas, read-only. It never
+   writes the draft and takes no edit lock; the deep link opens it, Escape and
+   Back to draft leave it, and Restore to draft from its band asks first. */
+test('a version opens read-only on the canvas and leaves the draft alone', async ({ page }) => {
+  await login(page);
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `version view e2e ${Date.now()}`, definition: definition('hello') },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id as string;
+  await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO }); // v1 = hello
+  await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('wip') } });
+
+  const flow = async () => (await page.request.get(`/api/flows/${flowId}`)).json();
+  const greeting = async () =>
+    ((await flow()).definition.nodes as { id: string; params: { fields: { greeting: string } } }[]).find(
+      (n) => n.id === 'greet',
+    )?.params.fields.greeting;
+  const strip = page.getByTestId('canvas-mode-strip');
+
+  // -- the deep link opens it, read-only ---------------------------------------
+  await page.goto(`/flows/${flowId}/edit?version=1`);
+  await expect(strip).toHaveAttribute('data-mode', 'version-view');
+  await expect(strip).toContainText('Viewing v1');
+  await expect(strip).toContainText('Read-only');
+  await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
+  await page.waitForTimeout(3_000); // longer than the autosave debounce
+  expect(await greeting()).toBe('wip');
+  expect((await flow()).edit_lock ?? null).toBeNull();
+
+  // -- Escape goes back to the draft ------------------------------------------
+  await page.keyboard.press('Escape');
+  await expect(strip).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get('version')).toBeNull();
+
+  // -- Version history → View, then Restore to draft from the band ------------
+  await page.getByRole('button', { name: /Open publish options/ }).click();
+  await page.getByRole('menuitem', { name: 'Version history…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  const v1Row = dialog.locator('div.border-b', { has: page.getByRole('button', { name: /^v1/ }) });
+  await v1Row.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(strip).toHaveAttribute('data-mode', 'version-view');
+  await strip.getByRole('button', { name: 'Restore to draft' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Restore to draft' }).click();
+  await expect(strip).toHaveCount(0);
+  await expect.poll(greeting).toBe('hello');
+  expect((await flow()).published_version).toBe(1);
+});

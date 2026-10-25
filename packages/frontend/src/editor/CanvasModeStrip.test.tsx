@@ -87,4 +87,35 @@ describe('CanvasModeStrip', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Exit to the draft' }));
     expect(onDraft).toHaveBeenCalledOnce();
   });
+
+  /* Version clarity D2b: a published version, read-only, with its three ways on. */
+  it('names a viewed version, who published it, and offers restore, tests and back', () => {
+    const onDraft = vi.fn();
+    const onRestoreToDraft = vi.fn();
+    const onRunTestsOnVersion = vi.fn();
+    render(
+      <CanvasModeStrip
+        mode={{
+          kind: 'version-view',
+          version: 3,
+          publishedAt: '2026-10-12T09:00:00Z',
+          publishedBy: 'Alice',
+        }}
+        onDraft={onDraft}
+        onRestoreToDraft={onRestoreToDraft}
+        onRunTestsOnVersion={onRunTestsOnVersion}
+      />,
+    );
+    const strip = screen.getByTestId('canvas-mode-strip');
+    expect(strip).toHaveAttribute('data-mode', 'version-view');
+    expect(strip).toHaveTextContent('Viewing v3');
+    expect(strip).toHaveTextContent(/published .*12.* by Alice/);
+    expect(strip).toHaveTextContent('Read-only');
+    fireEvent.click(screen.getByRole('button', { name: 'Run tests on v3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to draft' }));
+    expect(onRunTestsOnVersion).toHaveBeenCalledOnce();
+    expect(onRestoreToDraft).toHaveBeenCalledOnce();
+    expect(onDraft).toHaveBeenCalledOnce();
+  });
 });

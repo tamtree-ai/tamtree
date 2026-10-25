@@ -1,6 +1,7 @@
 /**
- * Which canvas you are on — the draft, the draft on some test data, or a past
- * run as it ran (run view modes, ADR 0014) — said on the canvas itself.
+ * Which canvas you are on — the draft, the draft on some test data, a past run
+ * as it ran (run view modes, ADR 0014), or a published version (version
+ * clarity D2b) — said on the canvas itself.
  *
  * The header chip used to be the only place that knew, and the header is not
  * where anyone looks while working a flow. So a mode other than the plain
@@ -29,7 +30,10 @@ export type CanvasMode =
       stepsDiffer?: number | null;
     }
   /** `?case=<id>` — the draft, on a test case's data. */
-  | { kind: 'case'; caseName: string };
+  | { kind: 'case'; caseName: string }
+  /** `?version=<n>` (version clarity D2b) — a published version's own
+   *  definition, read-only; the draft is untouched. */
+  | { kind: 'version-view'; version: number; publishedAt: string | null; publishedBy: string | null };
 
 export interface CanvasModeActions {
   /** To the draft on the same data (from a viewed run). */
@@ -42,6 +46,10 @@ export interface CanvasModeActions {
   onShowDifferences?: () => void;
   /** B4: replace the draft with the version the run used, staying on its data. */
   onStartFromVersion?: () => void;
+  /** D2b: put the viewed version into the draft (asks first). */
+  onRestoreToDraft?: () => void;
+  /** D2b: run the flow's own test cases on the viewed version. */
+  onRunTestsOnVersion?: () => void;
 }
 
 /* Each mode wears its own band (tokens: index.css, Canvas modes). Viewing a
@@ -79,14 +87,37 @@ const TONE = {
   },
 } as const;
 
+/* A viewed version wears the viewed run's espresso: it is read-only for the
+   same reason — it is not the draft — and a fourth hue would ask the reader to
+   learn a difference that does not matter to what they can do. */
 const toneOf = (mode: CanvasMode) =>
-  mode.kind === 'run-view' ? TONE.view : mode.kind === 'case' ? TONE.case : TONE.data;
+  mode.kind === 'run-view' || mode.kind === 'version-view'
+    ? TONE.view
+    : mode.kind === 'case'
+      ? TONE.case
+      : TONE.data;
+
+/** "published 12 Oct by Alice" — the parts that are known. */
+function publishedLine(at: string | null, by: string | null): string {
+  const when = at
+    ? new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    : null;
+  if (when && by) return `published ${when} by ${by}`;
+  if (when) return `published ${when}`;
+  return by ? `published by ${by}` : '';
+}
 
 export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & CanvasModeActions) {
   if (mode.kind === 'draft') return null;
   const tone = toneOf(mode);
   const { Icon, title, badges } =
-    mode.kind === 'run-view'
+    mode.kind === 'version-view'
+      ? {
+          Icon: History,
+          title: `Viewing v${mode.version}`,
+          badges: [publishedLine(mode.publishedAt, mode.publishedBy), 'Read-only'].filter(Boolean),
+        }
+      : mode.kind === 'run-view'
       ? {
           Icon: History,
           title: `Viewing ${mode.runLabel}`,
@@ -115,7 +146,7 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
      only the way out. Exit is not called "Draft": the Publish control beside
      it already says Draft, about something else. */
   const views =
-    mode.kind === 'case'
+    mode.kind === 'case' || mode.kind === 'version-view'
       ? []
       : [
           { label: 'As it ran', active: mode.kind === 'run-view', onSelect: actions.onViewAsRan },
@@ -172,6 +203,28 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
           )}
         </div>
       )}
+      {mode.kind === 'version-view' && (actions.onRunTestsOnVersion || actions.onRestoreToDraft) && (
+        <div className="flex shrink-0 items-center gap-1 text-xs font-[650]">
+          {actions.onRunTestsOnVersion && (
+            <button
+              type="button"
+              onClick={actions.onRunTestsOnVersion}
+              className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
+            >
+              Run tests on v{mode.version}
+            </button>
+          )}
+          {actions.onRestoreToDraft && (
+            <button
+              type="button"
+              onClick={actions.onRestoreToDraft}
+              className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
+            >
+              Restore to draft
+            </button>
+          )}
+        </div>
+      )}
       {views.length > 0 && (
         <div
           className={cn('flex shrink-0 gap-0.5 rounded-btn border p-0.5', tone.group)}
@@ -199,15 +252,19 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
         <button
           type="button"
           onClick={actions.onDraft}
-          aria-label="Exit to the draft"
-          title="Back to the draft, with no run or test case"
+          aria-label={mode.kind === 'version-view' ? 'Back to draft' : 'Exit to the draft'}
+          title={
+            mode.kind === 'version-view'
+              ? 'Back to the draft (Esc)'
+              : 'Back to the draft, with no run or test case'
+          }
           className={cn(
             'touch-target inline-flex h-6 shrink-0 items-center gap-1 rounded-btn px-2 text-xs font-[650] transition-colors',
             tone.exit,
           )}
         >
           <X size={13} aria-hidden />
-          Exit
+          {mode.kind === 'version-view' ? 'Back to draft' : 'Exit'}
         </button>
       )}
     </div>

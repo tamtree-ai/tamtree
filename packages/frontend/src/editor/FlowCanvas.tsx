@@ -1625,6 +1625,9 @@ export interface FlowCanvasProps {
   /** Draft history: restore one step from a saved draft. The page owns the
    *  request (it flushes pending saves first) and answers with `restoredDraft`. */
   onRestoreStep?: (revisionId: string, nodeId: string) => Promise<void>;
+  /** Version clarity D2b: open the version a pinned run ran on, read-only — the
+   *  run headline's "View vN" beside "ran on vN". */
+  onViewVersion?: (version: number) => void;
   /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
    *  per drag) — the page uses it to block Publish and list flow-level issues. */
   onLintChange?: (issues: FlowLintIssue[]) => void;
@@ -1718,6 +1721,7 @@ function FlowCanvasInner({
   savedChildren,
   restoredDraft,
   onRestoreStep,
+  onViewVersion,
   onLintChange,
   run,
   variables,
@@ -6483,6 +6487,7 @@ function FlowCanvasInner({
             costUsd={pinnedUsage?.cost}
             trustStatus={pinnedRun.data?.trust_status}
             ranOnVersion={ranOnVersion}
+            onViewVersion={onViewVersion}
           />
         ) : runDrawer.mode === 'collapsed' ? (
           // Folded, "Newest first" is a fact about a list nobody can see.

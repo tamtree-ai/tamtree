@@ -160,10 +160,11 @@ test('a version goes back into the draft without being published', async ({ page
   await chip(/Open publish options/).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
-  const v1Row = dialog.locator('div.border-b', { has: page.getByRole('button', { name: /^v1/ }) });
-  await v1Row.getByRole('button', { name: 'Restore to draft' }).click();
-  await expect(v1Row).toContainText('Your current draft is kept in Draft history');
-  await v1Row.getByRole('button', { name: 'Restore to draft' }).click();
+  await dialog.getByRole('button', { name: /^v1/ }).click();
+  const v1Detail = dialog.getByTestId('version-detail');
+  await v1Detail.getByRole('button', { name: 'Restore to draft' }).click();
+  await expect(v1Detail).toContainText('Your current draft is kept in Draft history');
+  await v1Detail.getByRole('button', { name: 'Restore to draft' }).click();
   await expect(dialog).toBeHidden();
   await expect.poll(greeting).toBe('hello');
   await expect(chip(/Workflow state: Draft · 1 change · v2 live/)).toBeVisible();
@@ -346,8 +347,8 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   await page.getByRole('button', { name: /Open publish options/ }).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
-  const v1Row = dialog.locator('div.border-b', { has: page.getByRole('button', { name: /^v1/ }) });
-  await v1Row.getByRole('button', { name: 'View', exact: true }).click();
+  await dialog.getByRole('button', { name: /^v1/ }).click();
+  await dialog.getByTestId('version-detail').getByRole('button', { name: 'View', exact: true }).click();
   await expect(strip).toHaveAttribute('data-mode', 'version-view');
   await strip.getByRole('button', { name: 'Restore to draft' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restore to draft' }).click();
@@ -389,7 +390,8 @@ test('deleting old versions takes their runs and leaves the live one intact', as
   await page.getByRole('button', { name: /Open publish options/ }).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
-  await dialog.getByRole('button', { name: 'Delete versions before v3' }).first().click();
+  await dialog.getByRole('button', { name: /^v3/ }).click();
+  await dialog.getByRole('button', { name: 'Delete versions before v3' }).click();
   const confirm = page.getByRole('dialog', { name: 'Delete v1 and v2?' });
   await expect(confirm.getByTestId('version-delete-summary')).toContainText('2 runs');
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click();

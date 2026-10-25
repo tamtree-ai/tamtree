@@ -117,10 +117,11 @@ describe('VersionHistoryDialog', () => {
   it('renders the version list with plain-language status chips', async () => {
     setup();
     expect(await screen.findByRole('button', { name: /^v2/ })).toBeInTheDocument();
-    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: /^v2/ })).getByText('Live')).toBeInTheDocument();
+    // A plain published version carries no chip — only the ones that say something.
     expect(
-      within(screen.getByRole('button', { name: /^v1/ })).getByText('Published'),
-    ).toBeInTheDocument();
+      within(screen.getByRole('button', { name: /^v1/ })).queryByText('Published'),
+    ).toBeNull();
     // Gate score shown when present.
     expect(screen.getByText('94%')).toBeInTheDocument();
     // C1: the publisher's note, when there is one.
@@ -139,8 +140,10 @@ describe('VersionHistoryDialog', () => {
   it('republishes and fires onRolledBack + onClose', async () => {
     vi.mocked(flows.rollbackFlowVersion).mockResolvedValue({} as flows.StudioFlow);
     const props = setup();
-    // Only an older published version can be republished — not the live one.
-    expect(await screen.findAllByRole('button', { name: /^Republish v/ })).toHaveLength(1);
+    // The live version (selected first) can't be republished; an older one can.
+    await screen.findByRole('button', { name: /^v2/ });
+    expect(screen.queryByRole('button', { name: /^Republish v/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^v1/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
     expect(screen.getByText('Republish v1 through its gate?')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
@@ -154,7 +157,8 @@ describe('VersionHistoryDialog', () => {
       new ApiError(409, { code: 'conflict', message: 'not published' }),
     );
     const props = setup();
-    fireEvent.click(await screen.findByRole('button', { name: 'Republish v1' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^v1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
     expect(await screen.findByText(/never passed its gate/)).toBeInTheDocument();
     expect(props.onRolledBack).not.toHaveBeenCalled();
@@ -181,17 +185,20 @@ describe('VersionHistoryDialog', () => {
         />
       </QueryClientProvider>,
     );
-    expect(await screen.findAllByRole('button', { name: 'Restore to draft' })).toHaveLength(3);
-    // Republish keeps the published-only rule: not v3 (blocked), not v2 (live).
-    expect(screen.queryByRole('button', { name: 'Republish v3' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Republish v2' })).toBeNull();
+    // The actions sit once, for the selected version — pick each in turn.
+    for (const n of [3, 2, 1]) {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^v${n}`) }));
+      expect(screen.getByRole('button', { name: 'Restore to draft' })).toBeInTheDocument();
+      // Republish keeps the published-only rule: not v3 (blocked), not v2 (live).
+      if (n !== 1) expect(screen.queryByRole('button', { name: `Republish v${n}` })).toBeNull();
+    }
   });
 
   it('restores a version into the draft after a confirm that says what is kept', async () => {
     const onRestoreVersion = vi.fn().mockResolvedValue(undefined);
     const props = setup({ onRestoreVersion, draftHasChanges: true, hasChildren: true });
-    const [, v1Restore] = await screen.findAllByRole('button', { name: 'Restore to draft' });
-    fireEvent.click(v1Restore);
+    fireEvent.click(await screen.findByRole('button', { name: /^v1/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore to draft' }));
     const ask = screen.getByText(
       'Replace the draft with v1? Nothing is published. Your current draft is kept in Draft history. Child workflows keep their own drafts.',
     );
@@ -210,6 +217,7 @@ describe('VersionHistoryDialog', () => {
       results: [{ passed: true }, { passed: false }],
     } as unknown as evals.EvalRunDetail);
     setup({}, true);
+    fireEvent.click(await screen.findByRole('button', { name: /^v1/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Run tests on v1' }));
     await waitFor(() => expect(evals.triggerEvalRunOn).toHaveBeenCalledWith('suite-1', 'flow-1', 1));
     expect(await screen.findByTestId('version-test-result')).toHaveTextContent(
@@ -254,7 +262,7 @@ describe('VersionHistoryDialog', () => {
       items: [],
       next_before: null,
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gate failed' }));
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'gate_failed' } });
     expect(await screen.findByText('No other versions failed their gate.')).toBeInTheDocument();
     // The live version stays on top under any filter.
     expect(screen.getByRole('button', { name: /^v2/ })).toBeInTheDocument();
@@ -270,12 +278,12 @@ describe('VersionHistoryDialog', () => {
   });
 
   /* D2b: View opens the version on the canvas, read-only. */
-  it('offers View on each version and hands the number to the page', async () => {
+  it('offers View on the selected version and hands the number to the page', async () => {
     const onViewVersion = vi.fn();
     setup({ onViewVersion });
-    const views = await screen.findAllByRole('button', { name: 'View' });
-    expect(views).toHaveLength(2);
-    fireEvent.click(views[1]);
+    fireEvent.click(await screen.findByRole('button', { name: /^v1/ }));
+    expect(screen.getAllByRole('button', { name: 'View' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(onViewVersion).toHaveBeenCalledWith(1);
   });
 

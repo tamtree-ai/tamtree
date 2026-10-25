@@ -185,6 +185,9 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
           : empty
             ? 'No test data yet'
             : 'Choose test data';
+  /* O14: nothing chosen still runs on the Default case. The label names it,
+     and "auto" says nobody picked it — it is what Run falls back to. */
+  const automatic = selection.kind === 'none' && Boolean(defaultCase);
 
   const openDraft = (synthetic: boolean, payload?: unknown) => {
     setDraftError(null);
@@ -218,12 +221,29 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
     <>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" data-testid="test-with-trigger">
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="test-with-trigger"
+            title={
+              automatic
+                ? 'Nothing is chosen, so runs use the Default test case. Choose another case to test with it.'
+                : undefined
+            }
+          >
             <FlaskConical className="h-4 w-4" aria-hidden />
             {/* In the workbench bar the flask says it; the label goes when that bar is narrow. */}
             <span className="text-ink-3 @max-[960px]/bar:sr-only">Test with</span>
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
+            {automatic && (
+              <span
+                className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-3"
+                data-testid="test-with-auto"
+              >
+                auto
+              </span>
+            )}
             {(selectedCase?.issues?.length ?? 0) > 0 && (
               <AlertTriangle
                 className="h-3.5 w-3.5 text-danger-ink"
@@ -248,6 +268,9 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
                 <MenuItem key={testCase.id} onSelect={() => choose(testCase)}>
                   <CaseDot testCase={testCase} />
                   <span className="truncate">{testCase.name || 'Untitled case'}</span>
+                  {testCase.id === defaultCase?.id && (
+                    <span className="ml-auto shrink-0 text-xs text-ink-3">used when none is chosen</span>
+                  )}
                   {testCase.source === 'synthetic' && (
                     <span className="ml-auto text-xs text-ink-3">synthetic</span>
                   )}

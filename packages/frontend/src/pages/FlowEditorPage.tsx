@@ -1191,13 +1191,16 @@ export function FlowEditorPage() {
   );
   // Read at run time, from the router rather than `window.location`.
   const { selection: testWith, clear: clearTestWith } = useTestWith();
-  /* The canvas mode strip names a chosen case. The same query Test with makes,
-     so it is one request between them. */
+  /* The canvas mode strip names a chosen case, and the bar needs to know
+     whether a Default case exists (it is what a plain run uses). The same query
+     Test with makes, so it is one request between them. */
   const flowSuites = useQuery({
     queryKey: flowSuitesKey(id),
     queryFn: () => getFlowSuites(id),
-    enabled: testWith.kind === 'case' || viewingVersion,
   });
+  const hasDefaultCase = Boolean(
+    flowSuites.data?.own?.cases.some((testCase) => testCase.name === DEFAULT_CASE_NAME),
+  );
   /* D2b: "Run tests on vN" from the viewed version's band — the flow's own
      cases, on that version, like the history row's (B7). The toast leads to the
      results rather than holding the band open on a run that takes a while. */
@@ -1696,8 +1699,15 @@ export function FlowEditorPage() {
               place the payload lives. */}
           {/* Only when the data is the trigger's own: with a case or a run
               chosen, Test with and the canvas mode strip already name it,
-              and a third label for it is what overflowed the bar. */}
-          {affordance.kind === 'test_run' && hasTestData && fixture && testWith.kind === 'none' && (
+              and a third label for it is what overflowed the bar. With
+              nothing chosen but a Default case, the run uses that case
+              (O14), which Test with names — the trigger's data would be the
+              wrong answer. */}
+          {affordance.kind === 'test_run' &&
+            hasTestData &&
+            fixture &&
+            testWith.kind === 'none' &&
+            !hasDefaultCase && (
             <button
               type="button"
               onClick={() => setIssueFocusNodeId(fixture.nodeId)}

@@ -1131,7 +1131,7 @@ describe('FlowEditorPage test data', () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'the water cycle' });
     renderEditor();
-    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
+    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
@@ -1173,12 +1173,16 @@ describe('FlowEditorPage test data', () => {
     expect(testRunBody()).toBeUndefined();
   });
 
-  it('names the fixture on the run control, rather than marking it with a dot', async () => {
+  /* O14: with nothing chosen, a run uses the Default case — Test with names it
+     as automatic, and the trigger's "Test data" chip, a different answer, goes. */
+  it('names the Default case as what a run uses, not the trigger’s Test data', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
-    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
+    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
+    expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default');
+    expect(screen.queryByRole('button', { name: /^Test data$/ })).toBeNull();
   });
 
   it('says nothing on the run control when no fixture is set', async () => {

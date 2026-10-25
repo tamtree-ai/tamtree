@@ -53,6 +53,28 @@ describe('TestWithMenu (4.1)', () => {
     await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('No test data yet'));
   });
 
+  it('names the Default case as automatic when nothing is chosen (O14)', async () => {
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
+        cases: [
+          { id: 'c0', name: 'Default', input: {}, source: 'manual' },
+          { id: 'c1', name: 'happy path', input: {}, source: 'manual' },
+        ],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+    renderMenu();
+    const trigger = screen.getByTestId('test-with-trigger');
+    await waitFor(() => expect(trigger).toHaveTextContent('Default'));
+    expect(screen.getByTestId('test-with-auto')).toHaveTextContent('auto');
+    expect(trigger).toHaveAttribute('title', expect.stringContaining('runs use the Default test case'));
+    openMenu();
+    expect(await screen.findByText('used when none is chosen')).toBeInTheDocument();
+  });
+
   it("lists the flow's cases with their last result, and no past runs", async () => {
     getFlowSuites.mockResolvedValue({
       own: {

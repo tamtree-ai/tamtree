@@ -1096,23 +1096,25 @@ describe('FlowEditorPage test data', () => {
     return typeof body === 'string' ? JSON.parse(body) : undefined;
   }
 
-  /* O14: a draft's trigger pin is not a second source. It moves into the
-     Default case when the editor opens, as step pins do (6.2). */
-  it('moves a pinned trigger’s data into the Default case', async () => {
+  /* manual-trigger-panel D1: a trigger's pin is the values typed on its
+     panel. It stays in the draft (only step pins move into the Default case),
+     and a run with no case picked sends it as the input. */
+  it('keeps a trigger’s typed values and runs with them when no case is picked', async () => {
     stubApi(withFixture({ topic: 'the water cycle' }));
     renderEditor();
 
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
+
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
-    await waitFor(() => {
-      const call = fetchMock.mock.calls.find(([input]) =>
-        String(input).endsWith('/api/flows/flow-1/test-cases/default-from-pins'),
-      );
-      expect(JSON.parse(String((call?.[1] as RequestInit | undefined)?.body))).toEqual({
-        ports: { root_1: 'main' },
-        triggers: ['root_1'],
-        pins: { root_1: [{ json: { topic: 'the water cycle' } }] },
-      });
-    });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls).toContainEqual(
+        expect.arrayContaining([expect.stringContaining('/test-run')]),
+      ),
+    );
+    expect(testRunBody()?.input).toEqual({ topic: 'the water cycle' });
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).endsWith('/default-from-pins')),
+    ).toBe(false);
   });
 
   /* Evals-only test data: test data lives in test cases. With nothing picked,

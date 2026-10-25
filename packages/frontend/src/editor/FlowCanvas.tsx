@@ -2852,44 +2852,38 @@ function FlowCanvasInner({
     );
   }, [pinnedData, caseMocked, setNodes]);
 
-  /* Step Workbench 6.2 (D12) and O14: a pin is case data now. On the first
-     load of a flow that still has pins, they move into its test case named
-     "Default" and leave the draft as one undo entry. Evals-only test data
-     keeps this move for old drafts: that case is an ordinary one now, run only
-     when picked, and a pin left in the draft would ride along on every plain
-     run (the engine still reads `pinned_data`); a step's pin becomes a mock (it
-     still reads as Pinned), a trigger's pin becomes the case's trigger items,
-     which is where the trigger card reads and writes its test data. Once per
-     mount. */
+  /* Step Workbench 6.2 (D12) and O14: a step's pin is case data now. On the
+     first load of a flow that still has step pins, they move into its test
+     case named "Default" as mocks (they still read as Pinned) and leave the
+     draft as one undo entry. Evals-only test data keeps this move for old
+     drafts: that case is an ordinary one now, run only when picked, and a pin
+     left in the draft would ride along on every plain run (the engine still
+     reads `pinned_data`). A trigger's pin is the exception and stays (see
+     below). Once per mount. */
   const migratedPins = useRef(false);
   useEffect(() => {
     if (migratedPins.current || !onMigratePins || frozen) return;
+    /* A trigger's pin stays: it is the values typed on its panel for runs with
+       no test case picked (manual-trigger-panel D1), and a picked case always
+       wins over it on the server. */
     const stepPins = Object.fromEntries(
       Object.entries(pinnedData).filter(([nodeId, items]) => {
         const node = nodes.find((candidate) => candidate.id === nodeId);
-        return items.length > 0 && node;
+        return items.length > 0 && node && node.data.manifest?.kind !== 'trigger';
       }),
     );
     if (Object.keys(stepPins).length === 0) return;
     migratedPins.current = true;
-    const triggers = Object.keys(stepPins).filter(
-      (nodeId) =>
-        nodes.find((candidate) => candidate.id === nodeId)?.data.manifest?.kind === 'trigger',
-    );
     const ports = Object.fromEntries(
       Object.keys(stepPins).map((nodeId) => {
         const node = nodes.find((candidate) => candidate.id === nodeId);
         return [nodeId, node?.data.instance.type === 'tamtree.if' ? 'true' : 'main'];
       }),
     );
-    void onMigratePins({ pins: stepPins, ports, triggers })
+    void onMigratePins({ pins: stepPins, ports, triggers: [] })
       .then(() => {
         setPinnedData((current) =>
           Object.fromEntries(Object.entries(current).filter(([id]) => !(id in stepPins))),
-        );
-        // A trigger's recorded provenance belonged to its pin.
-        setTestDataSources((current) =>
-          Object.fromEntries(Object.entries(current).filter(([id]) => !triggers.includes(id))),
         );
         pendingCommit.current = true;
       })

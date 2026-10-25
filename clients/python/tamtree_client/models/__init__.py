@@ -543,6 +543,8 @@ from .scaffold_family_out import ScaffoldFamilyOut
 from .scaffold_family_page import ScaffoldFamilyPage
 from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
+from .schedule_preview_in import SchedulePreviewIn
+from .schedule_preview_out import SchedulePreviewOut
 from .schema_drift import SchemaDrift
 from .schema_drift_kind import SchemaDriftKind
 from .schema_gen_in import SchemaGenIn
@@ -1267,6 +1269,8 @@ __all__ = (
     "ScaffoldFamilyPage",
     "ScaffoldTierOut",
     "ScanFindingOut",
+    "SchedulePreviewIn",
+    "SchedulePreviewOut",
     "SchemaDrift",
     "SchemaDriftKind",
     "SchemaGenIn",

@@ -16715,6 +16715,55 @@
         "title": "ScanFindingOut",
         "type": "object"
       },
+      "SchedulePreviewIn": {
+        "description": "The schedule trigger's cron and timezone as they are on screen \u2014 the\ndraft's, unsaved edits included.",
+        "properties": {
+          "cron": {
+            "maxLength": 200,
+            "title": "Cron",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "cron"
+        ],
+        "title": "SchedulePreviewIn",
+        "type": "object"
+      },
+      "SchedulePreviewOut": {
+        "properties": {
+          "next_runs": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next_runs",
+          "timezone"
+        ],
+        "title": "SchedulePreviewOut",
+        "type": "object"
+      },
       "SchemaDrift": {
         "additionalProperties": false,
         "description": "One way the last run disagreed with what the step promised.\n\nNothing here fails a run: `input_schema` is descriptive, not enforced (P12.2\nTR10e), and a declaration that has fallen behind reality is a thing to tell\nthe author about, not a reason to refuse their data. It is a badge because\nthe alternative \u2014 the state of the market \u2014 is a silently stale schema and a\nmapping that breaks somewhere downstream, hours later.",

@@ -7428,6 +7428,24 @@ export interface components {
             severity: string;
         };
         /**
+         * SchedulePreviewIn
+         * @description The schedule trigger's cron and timezone as they are on screen — the
+         *     draft's, unsaved edits included.
+         */
+        SchedulePreviewIn: {
+            /** Cron */
+            cron: string;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** SchedulePreviewOut */
+        SchedulePreviewOut: {
+            /** Next Runs */
+            next_runs: string[];
+            /** Timezone */
+            timezone: string;
+        };
+        /**
          * SchemaDrift
          * @description One way the last run disagreed with what the step promised.
          *

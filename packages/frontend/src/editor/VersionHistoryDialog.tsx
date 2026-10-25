@@ -24,7 +24,15 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, ConfirmDialog, Label, Modal, SegmentedTabs, fieldClass } from '../components/ui';
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Label,
+  Modal,
+  SegmentedTabs,
+  fieldClass,
+} from '../components/ui';
 import { ApiError } from '../lib/api';
 import { TERMINAL_EVAL_RUN } from '../lib/eval-card';
 import { flowSuitesKey, getEvalRun, getFlowSuites, triggerEvalRunOn } from '../lib/evals';
@@ -318,8 +326,7 @@ export function VersionHistoryDialog({
       >
         <div className="flex items-center">
           {canDelete && selectable && (
-            <input
-              type="checkbox"
+            <Checkbox
               className="ml-4 shrink-0"
               aria-label={`Select v${version.version}`}
               checked={ticked.has(version.version)}

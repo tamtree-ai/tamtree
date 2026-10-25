@@ -868,6 +868,29 @@ export const getWebhookCapture = (flowId: string, nodeId: string) =>
 export const stopWebhookCapture = (flowId: string, nodeId: string) =>
   api<void>(capturePath(flowId, nodeId), { method: 'DELETE' });
 
+/** Version clarity D1b: what "Fetch sample now" found at a polling trigger's
+ *  source (server `PollSampleOut`). Fetched on the worker from the saved draft;
+ *  the trigger's dedupe state is never touched. `error` is an answer, not a
+ *  failure: the endpoint was unreachable, said the way the trigger's health
+ *  row would say it. */
+export interface PollSample {
+  /** The items that passed the trigger's filter, at most 20. */
+  items: Record<string, unknown>[];
+  /** What one run would start with — all of `items` in batch mode, the first
+   *  in per-item mode. "Use as test data" keeps these. */
+  run_items: Record<string, unknown>[];
+  /** How many items the response held, before the filter and the cap. */
+  total: number;
+  filtered_count: number;
+  filter_error: string | null;
+  error: string | null;
+}
+
+export const samplePollTrigger = (flowId: string, nodeId: string) =>
+  api<PollSample>(`/api/flows/${flowId}/steps/${encodeURIComponent(nodeId)}/poll-sample`, {
+    method: 'POST',
+  });
+
 export const getStepContract = (
   flowId: string,
   nodeId: string,

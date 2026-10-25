@@ -290,3 +290,103 @@ async def _runs_workspace(admin_engine: AsyncEngine, flow_id: str) -> str:
         ).first()
     assert row is not None
     return str(row.workspace_id)
+
+
+# -- version clarity D1b: "Fetch sample now" ---------------------------------------
+
+
+async def _seen_state(admin_engine: AsyncEngine, trigger_id: str) -> dict[str, Any]:
+    """The whole row — cursor, seen keys, health and `updated_at` — so a sample
+    that wrote anything at all, even an unchanged value, shows up."""
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT * FROM trigger_state WHERE trigger_id = :t"), {"t": trigger_id}
+            )
+        ).first()
+    assert row is not None
+    return dict(row._mapping)
+
+
+async def test_sample_shows_the_feed_and_leaves_the_live_trigger_alone(
+    api: httpx.AsyncClient,
+    temporal_env: WorkflowEnvironment,
+    admin_engine: AsyncEngine,
+    feed: tuple[_Feed, str],
+) -> None:
+    state, url = feed
+    state.items = [{"id": "a"}]
+    flow_id = await _activate(api, _definition(url))
+    trigger_id = await _trigger_id(admin_engine, flow_id)
+    ws = await _runs_workspace(admin_engine, flow_id)
+    assert await _fire(temporal_env, flow_id, trigger_id, ws) == []  # baseline
+    before = await _seen_state(admin_engine, trigger_id)
+
+    state.items = [{"id": "a"}, {"id": "b"}]
+    sampled = await api.post(f"/api/flows/{flow_id}/steps/poll/poll-sample", headers=CSRF)
+    assert sampled.status_code == 200, sampled.text
+    body = sampled.json()
+    # No dedupe in a sample: the already-seen item shows too.
+    assert body["items"] == [{"id": "a"}, {"id": "b"}]
+    assert body["run_items"] == body["items"]  # batch mode: one run takes them all
+    assert body["total"] == 2 and body["error"] is None
+
+    # The trigger's memory did not move, and no run started …
+    assert await _seen_state(admin_engine, trigger_id) == before
+    assert await _runs(admin_engine, flow_id) == []
+    # … so the live trigger still finds `b` new and fires on it.
+    assert len(await _fire(temporal_env, flow_id, trigger_id, ws)) == 1
+
+
+async def test_sample_works_on_a_draft_that_was_never_published(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, feed: tuple[_Feed, str]
+) -> None:
+    state, url = feed
+    state.items = [{"id": "x", "n": 1}]
+    created = await api.post(
+        "/api/flows", json={"name": "poll draft", "definition": _definition(url)}, headers=CSRF
+    )
+    flow_id = str(created.json()["id"])
+
+    sampled = await api.post(f"/api/flows/{flow_id}/steps/poll/poll-sample", headers=CSRF)
+    assert sampled.status_code == 200, sampled.text
+    assert sampled.json()["items"] == [{"id": "x", "n": 1}]
+    # Nothing was registered and nothing ran: a sample is not an activation.
+    async with admin_engine.connect() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM triggers WHERE flow_id = :f"), {"f": flow_id}
+            )
+        ).scalar_one()
+    assert count == 0
+    assert await _runs(admin_engine, flow_id) == []
+
+
+async def test_sample_of_an_unreachable_source_answers_with_the_reason(
+    api: httpx.AsyncClient,
+) -> None:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "poll nope", "definition": _definition("http://127.0.0.1:1/nope")},
+        headers=CSRF,
+    )
+    flow_id = str(created.json()["id"])
+    sampled = await api.post(f"/api/flows/{flow_id}/steps/poll/poll-sample", headers=CSRF)
+    assert sampled.status_code == 200, sampled.text
+    body = sampled.json()
+    assert body["items"] == [] and body["error"]
+    assert "127.0.0.1" not in body["error"]  # sanitized, like the health row
+
+
+async def test_sample_refuses_a_step_that_is_not_a_polling_trigger(
+    api: httpx.AsyncClient, feed: tuple[_Feed, str]
+) -> None:
+    _, url = feed
+    created = await api.post(
+        "/api/flows", json={"name": "poll set", "definition": _definition(url)}, headers=CSRF
+    )
+    flow_id = str(created.json()["id"])
+    refused = await api.post(f"/api/flows/{flow_id}/steps/greet/poll-sample", headers=CSRF)
+    assert refused.status_code == 422, refused.text
+    missing = await api.post(f"/api/flows/{flow_id}/steps/nope/poll-sample", headers=CSRF)
+    assert missing.status_code == 404, missing.text

@@ -48,9 +48,13 @@ from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
     TQ_DEFAULT,
+    TQ_IO,
     FlowValidationError,
     ObjectStoreTenantError,
     PipelineWorkflow,
+    PollSampleInput,
+    PollSampleOutcome,
+    PollSampleWorkflow,
     RunInput,
     RunOptions,
     ScopedPlan,
@@ -111,6 +115,7 @@ from tamtree_server.code_run import (
     strip_control,
     variable_defaults,
 )
+from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.digests import (
     active_digests,
     cancel_digest_workflows,
@@ -158,9 +163,11 @@ from tamtree_server.step_test import (
 )
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import (
+    TRIGGER_NODE_KINDS,
     deregister_flow_triggers,
     preview_schedule_times,
     register_flow_triggers,
+    trigger_config_payload,
 )
 from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, NS_STEP_TEST, record_usage
@@ -2183,6 +2190,65 @@ async def preview_flow_schedule(
     return SchedulePreviewOut(next_runs=times, timezone=body.timezone or "UTC")
 
 
+# -- poll sample (version clarity D1b) ----------------------------------------------
+
+
+class PollSampleOut(BaseModel):
+    """What "Fetch sample now" found at the trigger's source, on the draft."""
+
+    #: The items that passed the trigger's filter, at most 20.
+    items: list[dict[str, Any]]
+    #: What one run would start with: all of `items` in batch mode, the first
+    #: in per-item mode. This is what "Use as test data" keeps.
+    run_items: list[dict[str, Any]]
+    #: How many items the response held, before the filter and the cap.
+    total: int
+    filtered_count: int = 0
+    filter_error: str | None = None
+    #: The fetch failed: the sanitized message a live fire would record.
+    error: str | None = None
+
+
+@studio_flows_router.post("/flows/{flow_id}/steps/{node_id}/poll-sample")
+async def sample_poll_trigger(
+    flow_id: str, node_id: str, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> PollSampleOut:
+    """ "Fetch sample now": fetch a polling trigger's source once, on the
+    worker, from the **saved** draft, and say what came back. Nothing is
+    published or registered, no run starts, and the trigger's dedupe state is
+    never read or written (`PipelineActivities.sample_poll`), so a live
+    trigger still fires on an item a sample has shown. The saved draft rather
+    than the screen: the fetch resolves the node's credentials, and those are
+    bound to what the draft stores. Editor role (the matrix), budget and the
+    step-test rate, like any author-pressed outbound request."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if not flow.draft_definition:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(flow.draft_definition)
+        node = next((n for n in definition.nodes if n.id == node_id), None)
+        if node is None:
+            raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+        spec = (await declarative_trigger_specs_on(conn, ctx.workspace_id)).get(node.type)
+        if spec is None and TRIGGER_NODE_KINDS.get(node.type) != "polling":
+            raise ApiError(422, "validation_error", f"step {node_id!r} is not a polling trigger")
+        await check_budget(conn, ctx.workspace_id)
+    await _check_code_run_rate(request, ctx.workspace_id, bucket="pollsample")
+    outcome: PollSampleOutcome = await deps.temporal.execute_workflow(
+        PollSampleWorkflow.run,
+        PollSampleInput(
+            workspace_id=ctx.workspace_id,
+            config=trigger_config_payload(node, kind="polling", spec=spec),
+        ),
+        id=f"poll-sample-{uuid7()}",
+        task_queue=TQ_IO,
+        execution_timeout=_STEP_TEST_TIMEOUT,
+    )
+    return PollSampleOut.model_validate(outcome.model_dump())
+
+
 # -- edit lock (version clarity C2a) ---------------------------------------------
 
 
@@ -3112,15 +3178,19 @@ async def _studio_tool_runtime(request: Request, deps: V1Deps) -> Any:
     return runtime
 
 
-async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
+async def _check_code_run_rate(
+    request: Request, workspace_id: str, *, bucket: str = "coderun"
+) -> None:
     """TI-6 noisy-neighbour: a per-workspace requests/minute cap on Run Code,
     reusing the P9.7 limiter. Fails open (the limiter itself fails open on a
-    Redis outage — availability over strictness)."""
+    Redis outage — availability over strictness). `bucket` keeps another
+    author-pressed request (D1b's sample fetch) under the same rate without
+    spending Run Code's."""
     limiter = getattr(request.app.state, "rate_limiter", None)
     rpm = Settings().code_run_rate_per_min
     if limiter is None or rpm <= 0:
         return
-    limits = KeyLimits(key_ref=f"coderun:{workspace_id}", rate_limit_rpm=rpm)
+    limits = KeyLimits(key_ref=f"{bucket}:{workspace_id}", rate_limit_rpm=rpm)
     try:
         await limiter.acquire(limits)  # no concurrency permit → nothing to release
     except RateLimited as error:

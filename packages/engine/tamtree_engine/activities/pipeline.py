@@ -122,6 +122,8 @@ from tamtree_engine.models import (
     PolledRunSpec,
     PolledTrigger,
     PollFireInput,
+    PollSampleInput,
+    PollSampleOutcome,
     PrepareWaitInput,
     PublishedFlow,
     RecordPollErrorInput,
@@ -152,7 +154,12 @@ from tamtree_engine.models import (
     capped_logs,
     capped_variables,
 )
-from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
+from tamtree_engine.polling import (
+    PER_ITEM_RUN_CAP,
+    FeedTooLargeError,
+    diff_poll_items,
+    sample_poll_items,
+)
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
 from tamtree_engine.sent import redact_sent
 from tamtree_engine.step_overrides import apply_step_overrides
@@ -2717,6 +2724,57 @@ class PipelineActivities:
                     await self._store().delete_prefix(spec.input_ref)
             return []
         return created
+
+    @activity.defn
+    @run_error_boundary
+    async def sample_poll(self, inp: PollSampleInput) -> PollSampleOutcome:
+        """Version clarity D1b: fetch a polling trigger's source once, for the
+        author, on the draft. The fetch is a live fire's — `_fetch_poll` or
+        `_declarative_poll`, SafeHttpClient, the trigger's own credentials —
+        and the item selection and filter are `polling.sample_poll_items`, the
+        same ones a fire applies. What a fire does *after* that is all left
+        out: no `trigger_state` read or write, no dedupe, no run. So a sample
+        never moves a live trigger's cursor, and an item seen in a sample
+        still fires once it is new to the live trigger.
+
+        A fetch failure comes back as `error` (the sanitized message a fire
+        would record), not as an exception: it is the answer to "what does my
+        endpoint return", and the editor shows it as one."""
+        config = inp.config
+        declarative_type = config.get("declarative_type")
+        try:
+            if isinstance(declarative_type, str) and declarative_type:
+                # No cursor: a sample asks for the feed as a first poll would.
+                trigger = PolledTrigger(config=config, enabled=True, cursor={}, seen_keys=[])
+                body, _ = await self._declarative_poll(inp.workspace_id, declarative_type, trigger)
+                items_path = ""
+            else:
+                url = config.get("url")
+                if not isinstance(url, str) or not url.strip():
+                    return PollSampleOutcome(error="the trigger has no address configured")
+                body = await self._fetch_poll(
+                    inp.workspace_id, url, config.get("credentials") or {}
+                )
+                items_path = str(config.get("items_path") or "")
+            sample = sample_poll_items(
+                body, items_path=items_path, filter_expr=str(config.get("filter") or "")
+            )
+        except ApplicationError as error:
+            if error.type != "PollFetchError":
+                raise
+            return PollSampleOutcome(error=str(error.message))
+        except Exception:
+            # An items path that does not resolve against this body, say. Said
+            # without the body or the URL, like every poll error (LL6).
+            return PollSampleOutcome(error="the response could not be read as items")
+        fire_mode = str(config.get("fire_mode") or "batch")
+        return PollSampleOutcome(
+            items=sample.items,
+            run_items=sample.items[:1] if fire_mode == "per_item" else sample.items,
+            total=sample.total,
+            filtered_count=sample.filtered_count,
+            filter_error=sample.filter_error,
+        )
 
     async def _declarative_poll(
         self, workspace_id: str, node_type: str, trigger: "PolledTrigger"

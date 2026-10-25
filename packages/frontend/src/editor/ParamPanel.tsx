@@ -2680,6 +2680,10 @@ export function ParamPanel({
               flowId={flowId}
               nodeId={instance.id}
               nodeType={manifest.name}
+              /* D1b: every declarative trigger registers as polling. */
+              canSample={
+                manifest.name === 'tamtree.poll_trigger' || manifest.tier === 'declarative'
+              }
               onUseFields={(next) => onChange('input_schema', next)}
               runId={runId}
               runState={runState}

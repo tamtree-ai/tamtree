@@ -214,6 +214,32 @@ class RecordPollErrorInput(BaseModel):
     message: str
 
 
+class PollSampleInput(BaseModel):
+    """Version clarity D1b: one sample fetch of a polling trigger *on the draft*.
+    `config` is the payload registration would store for the node
+    (`triggers.trigger_config_payload`), built from the saved draft, so a sample
+    and a live fire fetch the same way. There is no trigger row and no cursor:
+    a sample has no `trigger_state` to read or to advance."""
+
+    workspace_id: str
+    config: dict[str, Any]
+
+
+class PollSampleOutcome(BaseModel):
+    """What one sample fetch found. `items` is what passed the trigger's filter,
+    capped; `run_items` is what one run would start with (all of `items` in
+    `batch` mode, the first in `per_item`). A failed fetch is an answer, not an
+    exception: `error` carries the same sanitized message a live fire would
+    record on the trigger's health row."""
+
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    run_items: list[dict[str, Any]] = Field(default_factory=list)
+    total: int = 0
+    filtered_count: int = 0
+    filter_error: str | None = None
+    error: str | None = None
+
+
 class TriggeredRun(BaseModel):
     """What `RunStore.create_triggered_run` hands back to the fire workflow:
     enough to start the `PipelineWorkflow` child on the flow's queue."""

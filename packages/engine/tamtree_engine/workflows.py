@@ -128,6 +128,8 @@ with workflow.unsafe.imports_passed_through():
         PipelineCallResult,
         PlanNode,
         PollFireInput,
+        PollSampleInput,
+        PollSampleOutcome,
         PreparePipelineCallInput,
         PrepareWaitInput,
         PrivacyEraseInput,
@@ -192,6 +194,7 @@ __all__ = [
     "PartitionMaintenanceWorkflow",
     "PipelineWorkflow",
     "PollFireWorkflow",
+    "PollSampleWorkflow",
     "PrivacyEraseWorkflow",
     "PromotionWorkflow",
     "ResumeTokenSweepWorkflow",
@@ -255,6 +258,9 @@ _POLL_RETRY = RetryPolicy(
     maximum_interval=_RETRY_CEILING,
     maximum_attempts=3,
 )
+
+#: D1b: a sample fetch is one request with no retries; the editor waits on it.
+_POLL_SAMPLE_TIMEOUT = timedelta(seconds=60)
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 # Housekeeping is exactly that shape — a short transaction against the run
@@ -670,6 +676,24 @@ class PollFireWorkflow:
 # usually one status read, so 200 keeps a busy key's history to roughly a
 # thousand events however long the client keeps commenting.
 _DIGEST_SIGNALS_BEFORE_CONTINUE = 200
+
+
+@workflow.defn
+class PollSampleWorkflow:
+    """Version clarity D1b: "Fetch sample now" — one fetch of a polling
+    trigger's source on the draft, answered to the API in the request. Runs on
+    tq-io like a fire (I1 fairness: a sample is a poll), but it is not a fire:
+    no Schedule, no trigger row, no run. One attempt — the author pressed a
+    button once, and a retry would be a second request to their endpoint."""
+
+    @workflow.run
+    async def run(self, inp: PollSampleInput) -> PollSampleOutcome:
+        return await workflow.execute_activity_method(
+            PipelineActivities.sample_poll,
+            inp,
+            start_to_close_timeout=_POLL_SAMPLE_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
 
 
 @workflow.defn

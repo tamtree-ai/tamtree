@@ -110,6 +110,34 @@ MAX_JITTER_SECONDS = 300
 NO_CATCHUP = timedelta(minutes=1)
 
 
+def trigger_config_payload(
+    node: NodeInstance, *, kind: str, spec: "DeclarativeTriggerSpec | None" = None
+) -> dict[str, Any]:
+    """The `triggers.config` a node registers with — and, for a polling
+    trigger, what "Fetch sample now" (version clarity D1b) fetches with, so a
+    sample and a live fire cannot disagree about the address, the auth or the
+    item selection."""
+    # Persist the node's credential *references* (type -> credential_id, never
+    # secrets — I7) so the worker resolves auth from `triggers.config` without
+    # reloading the flow definition. Only kinds that bind credentials (polling)
+    # carry the key.
+    config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
+    if kind == "digest":
+        # Looked up by `config->>'digest_name'`, so store it trimmed.
+        config_payload["digest_name"] = str(node.params["digest_name"]).strip()
+    if node.credentials:
+        config_payload["credentials"] = node.credentials
+    if spec is not None:
+        # The worker resolves the spec by type at fire time (so an edited
+        # spec takes effect), but the *dedupe key* is snapshotted here with
+        # the rest of the node's config — same discipline as a flow pinning
+        # `type_version`: changing how a live trigger dedupes is a republish,
+        # not a side effect of editing YAML.
+        config_payload["declarative_type"] = node.type
+        config_payload["dedupe_key"] = spec.dedupe_key
+    return config_payload
+
+
 async def register_flow_triggers(
     conn: AsyncConnection,
     *,
@@ -154,24 +182,7 @@ async def register_flow_triggers(
             # INSERT, so the counts see only already-registered digests.
             await _require_digest(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
-        # Persist the node's credential *references* (type -> credential_id, never
-        # secrets — I7) so the worker resolves auth from `triggers.config` without
-        # reloading the flow definition. Only kinds that bind credentials (polling)
-        # carry the key.
-        config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
-        if kind == "digest":
-            # Looked up by `config->>'digest_name'`, so store it trimmed.
-            config_payload["digest_name"] = str(node.params["digest_name"]).strip()
-        if node.credentials:
-            config_payload["credentials"] = node.credentials
-        if spec is not None:
-            # The worker resolves the spec by type at fire time (so an edited
-            # spec takes effect), but the *dedupe key* is snapshotted here with
-            # the rest of the node's config — same discipline as a flow pinning
-            # `type_version`: changing how a live trigger dedupes is a republish,
-            # not a side effect of editing YAML.
-            config_payload["declarative_type"] = node.type
-            config_payload["dedupe_key"] = spec.dedupe_key
+        config_payload = trigger_config_payload(node, kind=kind, spec=spec)
         await conn.execute(
             text(
                 "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"

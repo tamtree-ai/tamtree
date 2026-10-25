@@ -273,6 +273,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
     ("DELETE", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
+    # Version clarity D1b: "Fetch sample now" makes a real request with the
+    # trigger's credentials, so it is an editor's, like arming a capture.
+    ("POST", "/api/flows/{flow_id}/steps/{node_id}/poll-sample"): _EDITOR,
     # CN7 AI codegen: spends the workspace's model budget and produces code for
     # a step the caller must be able to edit anyway.
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/generate-code"): _EDITOR,

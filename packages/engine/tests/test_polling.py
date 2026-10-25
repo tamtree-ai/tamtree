@@ -7,10 +7,12 @@ from typing import Any
 
 import pytest
 from tamtree_engine.polling import (
+    SAMPLE_ITEMS_CAP,
     SEEN_KEYS_CAP,
     FeedTooLargeError,
     PollDiff,
     diff_poll_items,
+    sample_poll_items,
 )
 
 
@@ -200,3 +202,26 @@ def test_baseline_ignores_the_filter() -> None:
     assert diff.new_items == []
     assert diff.filtered_count == 0
     assert diff.next_seen == ["1"]
+
+
+# -- version clarity D1b: a sample ------------------------------------------------
+
+
+def test_sample_selects_and_filters_like_a_fire() -> None:
+    sample = sample_poll_items(
+        {"items": [{"id": "1", "status": "open"}, {"id": "2", "status": "closed"}]},
+        items_path="{{ $json['items'] }}",
+        filter_expr="{{ $json['status'] == 'open' }}",
+    )
+    assert sample.items == [{"id": "1", "status": "open"}]
+    assert sample.total == 2
+    assert sample.filtered_count == 1
+
+
+def test_sample_has_no_baseline_and_caps_what_it_returns() -> None:
+    # A first poll fires nothing (no backfill); a sample shows the feed, since
+    # seeing it is the point — but only the first SAMPLE_ITEMS_CAP of it.
+    feed = [{"id": str(n)} for n in range(SAMPLE_ITEMS_CAP + 5)]
+    sample = sample_poll_items(feed, items_path="")
+    assert sample.total == SAMPLE_ITEMS_CAP + 5
+    assert sample.items == feed[:SAMPLE_ITEMS_CAP]

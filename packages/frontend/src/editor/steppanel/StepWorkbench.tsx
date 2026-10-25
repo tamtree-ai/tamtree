@@ -537,11 +537,16 @@ export function StepWorkbench({
         <div className="flex shrink-0 items-center gap-2">
           {flowId !== undefined && (
             <>
-              {/* H3: the drawer names the test case once — this chip — and
-                  says in its menu when the case keeps its own settings for
-                  this step (read-only: they are edited in Evals). */}
-              <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
-              {showTestsMenu && <TestsMenu flowId={flowId} />}
+              {/* One test control in view. With the flow bar hidden its Tests
+                  menu comes here, and names the case itself (the scope band
+                  says when the case keeps its own settings for this step).
+                  Otherwise H3's chip names the case, and says in its menu when
+                  the case keeps its own settings (read-only: edited in Evals). */}
+              {showTestsMenu ? (
+                <TestsMenu flowId={flowId} />
+              ) : (
+                <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
+              )}
               <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
                 flowId={flowId}

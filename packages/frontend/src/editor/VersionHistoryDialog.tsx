@@ -11,7 +11,7 @@
  *
  * - **Restore to draft** copies it into the draft and publishes nothing. Any
  *   version, gate-failed ones included — restoring a blocked version to fix it
- *   is the point. The page does the write (`onRestoreVersion`), because it owns
+ *   is the point — but disabled when the draft already matches it. The page does the write (`onRestoreVersion`), because it owns
  *   the unsaved edits that have to be flushed first and the ⌘Z entry after.
  * - **Run tests on vN** (B7) runs the flow's own test cases on that version
  *   and says how they did, right on the row — before you restore or republish it.
@@ -396,6 +396,21 @@ export function VersionHistoryDialog({
   const currentChip = current ? statusChip(current) : null;
   const asking = current && confirming?.version === current.version ? confirming.action : null;
   const republishOff = current ? republishBlocked(current) : null;
+  /* Restoring a version the draft already matches writes nothing new, so it is
+     disabled with the reason, like Republish. Same query key as `DiffView`'s
+     target, so this is the fetch the diff below makes anyway. */
+  const selectedDefinition = useQuery({
+    queryKey: ['flow-version', flowId, current?.version],
+    queryFn: () => getFlowVersion(flowId, current!.version),
+    enabled: current !== null,
+  });
+  const restoreOff = useMemo(() => {
+    const definition = selectedDefinition.data?.definition;
+    if (!current || !currentDraft || !definition) return null;
+    return isEmptyDiff(diffDefinitions(currentDraft, definition))
+      ? `The draft already matches v${current.version}.`
+      : null;
+  }, [current, currentDraft, selectedDefinition.data]);
 
   return (
     <Modal isOpen onClose={onClose} title="Version history" maxWidth={800} bodyClassName="p-0">
@@ -573,6 +588,8 @@ export function VersionHistoryDialog({
                       <Button
                         variant="primary"
                         size="sm"
+                        title={restoreOff ?? undefined}
+                        disabled={restoreOff !== null}
                         onClick={() => setConfirming({ version: current.version, action: 'restore' })}
                       >
                         <RotateCcw size={15} aria-hidden="true" />

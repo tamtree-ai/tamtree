@@ -242,6 +242,23 @@ describe('VersionHistoryDialog', () => {
     expect(screen.queryByRole('button', { name: /Run tests on/ })).toBeNull();
   });
 
+  it('disables Restore to draft on a version the draft already matches', async () => {
+    setup({ onRestoreVersion: vi.fn(), currentDraft: V2_DEF });
+    fireEvent.click(await screen.findByRole('button', { name: /^v2/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Restore to draft' })).toHaveProperty('disabled', true),
+    );
+    expect(screen.getByRole('button', { name: 'Restore to draft' })).toHaveAttribute(
+      'title',
+      'The draft already matches v2.',
+    );
+    // A version that differs from the draft can still be restored.
+    fireEvent.click(screen.getByRole('button', { name: /^v1/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Restore to draft' })).toHaveProperty('disabled', false),
+    );
+  });
+
   it('offers no Restore when the caller cannot write the draft', async () => {
     setup();
     await screen.findByRole('button', { name: /^v2/ });

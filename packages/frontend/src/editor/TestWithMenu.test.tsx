@@ -20,17 +20,13 @@ vi.mock('../lib/flows', async (importActual) => ({
 }));
 
 const { TestWithMenu } = await import('./TestWithMenu');
-const { exampleFromSchema } = await import('./schema-example');
 
 function renderMenu() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/flows/f1']}>
-        <TestWithMenu
-          flowId="f1"
-          triggerSchema={{ type: 'object', properties: { email: { type: 'string' } } }}
-        />
+        <TestWithMenu flowId="f1" />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -46,14 +42,14 @@ describe('TestWithMenu (4.1)', () => {
     listRuns.mockReset();
   });
 
-  it('opens a fresh flow on "No test data yet"', async () => {
+  it('opens a fresh flow on "No test cases yet"', async () => {
     getFlowSuites.mockResolvedValue({ own: null, gates: [] });
     listRuns.mockResolvedValue({ items: [], next_cursor: null });
     renderMenu();
-    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('No test data yet'));
+    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('No test cases yet'));
   });
 
-  it('names the Default case as automatic when nothing is chosen (O14)', async () => {
+  it('picks no case when nothing is chosen, not even one named Default (evals-only test data)', async () => {
     getFlowSuites.mockResolvedValue({
       own: {
         suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
@@ -68,11 +64,11 @@ describe('TestWithMenu (4.1)', () => {
     });
     renderMenu();
     const trigger = screen.getByTestId('test-with-trigger');
-    await waitFor(() => expect(trigger).toHaveTextContent('Default'));
-    expect(screen.getByTestId('test-with-auto')).toHaveTextContent('auto');
-    expect(trigger).toHaveAttribute('title', expect.stringContaining('runs use the Default test case'));
+    await waitFor(() => expect(trigger).toHaveTextContent('No test case'));
+    expect(trigger).not.toHaveTextContent('Default');
     openMenu();
-    expect(await screen.findByText('used when none is chosen')).toBeInTheDocument();
+    // It is listed as an ordinary case, to pick like any other.
+    expect(await screen.findByText('Default')).toBeInTheDocument();
   });
 
   it("lists the flow's cases with their last result, and no past runs", async () => {
@@ -104,15 +100,6 @@ describe('TestWithMenu (4.1)', () => {
     expect(screen.queryByText('Past runs')).toBeNull();
   });
 
-  it('generates a synthetic payload from the trigger schema', () => {
-    expect(
-      exampleFromSchema({
-        type: 'object',
-        properties: { email: { type: 'string' }, total: { type: 'number' }, tags: { type: 'array', items: { type: 'string' } } },
-      }),
-    ).toEqual({ email: 'ada@example.com', total: 12.5, tags: ['example tags'] });
-  });
-
   it("opens the flow's suite from Manage tests…", async () => {
     getFlowSuites.mockResolvedValue({
       own: {
@@ -141,43 +128,18 @@ describe('TestWithMenu (4.1)', () => {
     expect(await screen.findByText('suite page')).toBeInTheDocument();
   });
 
-  it('opens New test case… in the full case editor, seeded from the schema, and chooses what it saves', async () => {
-    getFlowSuites.mockResolvedValue({ own: null, gates: [] });
-    listRuns.mockResolvedValue({ items: [], next_cursor: null });
-    createFlowCase.mockResolvedValue({ id: 'c9', name: 'Generated from the trigger schema' });
-    renderMenu();
-    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
-    openMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: "Generate from the trigger's schema" }));
-    await screen.findByTestId('flow-case-editor');
-    expect(screen.getByText('New synthetic test case')).toBeInTheDocument();
-    for (const section of ['Input', 'Configuration', 'Expected', 'Stubs']) {
-      expect(screen.getByRole('heading', { name: section })).toBeInTheDocument();
-    }
-    expect(JSON.parse((screen.getByLabelText('Input (JSON)') as HTMLTextAreaElement).value)).toEqual({
-      email: 'ada@example.com',
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save test case' }));
-    await waitFor(() =>
-      expect(createFlowCase).toHaveBeenCalledWith(
-        'f1',
-        expect.objectContaining({ name: 'Generated from the trigger schema', source: 'synthetic' }),
-      ),
-    );
-    await waitFor(() => expect(screen.queryByTestId('flow-case-editor')).toBeNull());
-  });
-
   it('has no Manage tests… before the flow has a suite', async () => {
     getFlowSuites.mockResolvedValue({ own: null, gates: [] });
     listRuns.mockResolvedValue({ items: [], next_cursor: null });
     renderMenu();
     await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
     openMenu();
-    await screen.findByRole('menuitem', { name: 'New test case…' });
+    await screen.findByText(/No test cases yet\. Add them on the Evals page/);
     expect(screen.queryByRole('menuitem', { name: 'Manage tests…' })).not.toBeInTheDocument();
   });
 
-  it('says at once when a chosen case no longer fits, and applies its fixes (test-case-configuration K7)', async () => {
+  /* Evals-only test data: the fixes are made on the Evals page. */
+  it('says at once when a chosen case no longer fits, and sends you to Evals to fix it (test-case-configuration K7)', async () => {
     const fixture = {
       v: 1,
       scope: { kind: 'flow' },
@@ -208,32 +170,39 @@ describe('TestWithMenu (4.1)', () => {
       },
       gates: [],
     });
-    updateEvalCase.mockReset().mockResolvedValue({});
-    renderMenu();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/f1']}>
+          <Routes>
+            <Route path="/flows/f1" element={<TestWithMenu flowId="f1" />} />
+            <Route path="/evals/:id" element={<p>suite page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
     await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
     openMenu();
     expect(await screen.findByText('doesn’t fit')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: /old case/ }));
     const dialog = await screen.findByRole('dialog', { name: /doesn’t fit the workflow/ });
     expect(dialog).toHaveTextContent('The workflow has no step gone any more.');
-    fireEvent.click(screen.getByRole('button', { name: 'Apply all fixes' }));
-    await waitFor(() =>
-      expect(updateEvalCase).toHaveBeenCalledWith('s1', 'c1', {
-        fixture: { ...fixture, mocks: {}, overrides: {}, live: [], variables: {} },
-      }),
-    );
+    expect(screen.queryByRole('button', { name: 'Apply all fixes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Fix in Evals' }));
+    expect(await screen.findByText('suite page')).toBeInTheDocument();
   });
 });
 
 /* Workbench redesign H3: the drawer's one test-case chip carries the step's
-   case scope — "Separate settings for this test" — in its menu. */
+   case scope — read-only (evals-only test data): it says when the case keeps
+   its own settings for the step, and links to edit them in Evals. */
 describe('TestWithMenu as the case chip (H3)', () => {
   beforeEach(() => {
     getFlowSuites.mockReset();
     getFlowSuites.mockResolvedValue({
       own: {
         suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
-        cases: [{ id: 'c1', name: 'Default', input: {}, last: null, source: 'manual' }],
+        cases: [{ id: 'c1', suite_id: 's1', name: 'Ada', input: {}, last: null, source: 'manual' }],
         run_only: false,
         threshold: null,
       },
@@ -242,43 +211,50 @@ describe('TestWithMenu as the case chip (H3)', () => {
   });
 
   function renderChip(scope: Partial<import('./TestWithMenu').CaseScope> = {}) {
-    const onKeep = vi.fn();
-    const onRelease = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
-          <TestWithMenu
-            flowId="f1"
-            variant="chip"
-            scope={{ kept: false, onKeep, onRelease, saving: false, error: null, ...scope }}
-          />
+          <Routes>
+            <Route
+              path="/flows/f1"
+              element={
+                <TestWithMenu
+                  flowId="f1"
+                  variant="chip"
+                  scope={{ kept: false, editHref: '/evals/s1?case=c1', ...scope }}
+                />
+              }
+            />
+            <Route path="/evals/:id" element={<p>suite page</p>} />
+          </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    return { onKeep, onRelease };
   }
 
   it('names the case without a "Test with" prefix', async () => {
     renderChip();
-    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default'));
+    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Ada'));
     expect(screen.getByTestId('test-with-trigger')).not.toHaveTextContent('Test with');
   });
 
-  it('turns separate settings on from the menu', async () => {
-    const { onKeep } = renderChip();
-    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default'));
+  it('offers no switch to keep settings in the case: they are edited in Evals', async () => {
+    renderChip();
+    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Ada'));
     openMenu();
-    const toggle = await screen.findByTestId('case-keep-toggle');
-    expect(toggle).toHaveTextContent('Edits here change only the test, never the workflow.');
-    fireEvent.click(toggle);
-    expect(onKeep).toHaveBeenCalled();
+    await screen.findByText("This flow's tests");
+    expect(screen.queryByTestId('case-keep-toggle')).toBeNull();
+    expect(screen.queryByTestId('case-settings-in-evals')).toBeNull();
   });
 
-  it('says on the chip when the case keeps its own settings', async () => {
+  it('says on the chip when the case keeps its own settings, and links to them in Evals', async () => {
     renderChip({ kept: true });
     await waitFor(() =>
       expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('separate settings'),
     );
+    openMenu();
+    fireEvent.click(await screen.findByTestId('case-settings-in-evals'));
+    expect(await screen.findByText('suite page')).toBeInTheDocument();
   });
 });

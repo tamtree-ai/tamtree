@@ -248,7 +248,6 @@ import { stripViewport } from './steppanel/workbench-layout';
 import { changedSince, staleDownstream } from './staleness';
 import { type BuildProgress, buildProgress } from './build-progress';
 import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
-import { effectiveSelection, useDefaultCase } from './use-default-case';
 import { useTestWith } from './use-test-with';
 import { flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { type Rail, railFor } from './steppanel/step-rail';
@@ -285,8 +284,8 @@ import type {
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
-import { effectiveParams } from '../pages/flow-case-form';
 import { CaseScopeBand } from './CaseScopeBand';
+import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
@@ -592,9 +591,6 @@ export interface EditorSidePanelProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
-  /** Writes the selected node's pinned items (`null` clears) and where they
-   *  came from — what the trigger's Test data card saves. */
-  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -1184,7 +1180,6 @@ export function EditorSidePanel({
   upstreamSteps,
   runId,
   pinnedData,
-  onPinnedChange,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -1327,7 +1322,6 @@ export function EditorSidePanel({
       upstreamSteps={upstreamSteps}
       runId={runId}
       pinnedData={pinnedData}
-      onPinnedChange={onPinnedChange}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -1548,7 +1542,6 @@ export function EditorSidePanel({
                   rail={rail}
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
-                  onPinChange={onPinnedChange ? (items) => onPinnedChange(items) : undefined}
                   changedSinceRun={selectedChanged}
                   inboundSources={inboundSources}
                   inputStale={inputStale}
@@ -1663,9 +1656,9 @@ export interface FlowCanvasProps {
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   /** Step Workbench 6.1: re-run one upstream step (`scope=step`) on the open
    *  run's data, so a stale input is refreshed and nothing downstream runs. */
-  /** Step Workbench 6.2 (D12), O14: move pins (a trigger's too) into the
-   *  flow's Default test case. Resolves once stored; the canvas then drops
-   *  them from the draft. */
+  /** Step Workbench 6.2 (D12): move an old draft's pins (a trigger's too) into
+   *  its test case named "Default" — an ordinary case since evals-only test
+   *  data. Resolves once stored; the canvas then drops them from the draft. */
   /** Step Workbench 8.4: told whenever build progress changes, for the
    *  publish preflight. */
   onBuildProgress?: (progress: BuildProgress) => void;
@@ -2834,21 +2827,19 @@ function FlowCanvasInner({
     });
   }, [progress, setNodes]);
 
-  /* 6.2 (D12): the steps the case in use mocks — the Test with case, or the
-     flow's Default case when nothing is chosen. */
+  /* 6.2 (D12): the steps the picked test case mocks. */
   const { selection: testWithSelection } = useTestWith();
-  const defaultCase = useDefaultCase(flowId);
   const caseSuites = useQuery({
     queryKey: flowSuitesKey(flowId ?? ''),
     queryFn: () => getFlowSuites(flowId!),
     enabled: Boolean(flowId),
   });
   const caseMocked = useMemo(() => {
-    const effective = effectiveSelection(testWithSelection, defaultCase);
-    if (effective.kind !== 'case') return NO_CHANGES;
-    const testCase = caseSuites.data?.own?.cases.find((candidate) => candidate.id === effective.caseId);
+    if (testWithSelection.kind !== 'case') return NO_CHANGES;
+    const caseId = testWithSelection.caseId;
+    const testCase = caseSuites.data?.own?.cases.find((candidate) => candidate.id === caseId);
     return new Set(Object.keys(testCase?.fixture?.mocks ?? {}));
-  }, [testWithSelection, defaultCase, caseSuites.data]);
+  }, [testWithSelection, caseSuites.data]);
 
   useEffect(() => {
     setNodes((current) =>
@@ -2862,8 +2853,11 @@ function FlowCanvasInner({
   }, [pinnedData, caseMocked, setNodes]);
 
   /* Step Workbench 6.2 (D12) and O14: a pin is case data now. On the first
-     load of a flow that still has pins, they move into its Default test case
-     and leave the draft as one undo entry; a step's pin becomes a mock (it
+     load of a flow that still has pins, they move into its test case named
+     "Default" and leave the draft as one undo entry. Evals-only test data
+     keeps this move for old drafts: that case is an ordinary one now, run only
+     when picked, and a pin left in the draft would ride along on every plain
+     run (the engine still reads `pinned_data`); a step's pin becomes a mock (it
      still reads as Pinned), a trigger's pin becomes the case's trigger items,
      which is where the trigger card reads and writes its test data. Once per
      mount. */
@@ -2904,41 +2898,6 @@ function FlowCanvasInner({
         migratedPins.current = false;
       });
   }, [pinnedData, nodes, onMigratePins, frozen]);
-
-  /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
-     pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
-  const pinNode = useCallback(
-    (nodeId: string, items: PinnedItem[], source?: TestDataSource) => {
-      if (frozen) return;
-      setPinnedData((current) => ({ ...current, [nodeId]: items }));
-      /* Written in the same gesture as the pin, so the card can never show a
-         payload whose stated source belongs to the one before it. A pin with
-         no source given (every non-trigger pin) drops any stale entry rather
-         than keeping one. */
-      setTestDataSources((current) => {
-        const next = { ...current };
-        if (source) next[nodeId] = source;
-        else delete next[nodeId];
-        return next;
-      });
-      pendingCommit.current = true; // pin is its own discrete undo entry
-    },
-    [frozen],
-  );
-
-  const unpinNode = useCallback(
-    (nodeId: string) => {
-      if (frozen) return;
-      setPinnedData((current) =>
-        Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
-      );
-      setTestDataSources((current) =>
-        Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
-      );
-      pendingCommit.current = true; // unpin is its own discrete undo entry
-    },
-    [frozen],
-  );
 
   /* Live run progress → the tile's state layer, plus the failure reason and
      the run it belongs to (so the failed tile's chip can link to the trace).
@@ -5073,44 +5032,20 @@ function FlowCanvasInner({
     return (subflowGraph.nodes.find((node) => node.id === panelId) as CanvasNode) ?? null;
   }, [nodes, panelId, subflowGraph]);
 
-  /* test-case-configuration K9: with a test case loaded, a step it keeps its
-     own settings for shows and edits the case's settings, not the workflow's. */
+  /* test-case-configuration K9: a step the picked test case keeps its own
+     settings for says so, and where to edit them — the Evals page. The panel
+     itself always edits the workflow (evals-only test data). */
   const caseConfig = useCaseStepConfig(flowId, !frozen);
-  const caseKept = panelId ? caseConfig.kept(panelId) : undefined;
-  const panelSelected = useMemo(() => {
-    if (!selected || !caseKept) return selected;
-    const instance = selected.data.instance;
-    return { ...selected, data: { ...selected.data, instance: { ...instance, params: { ...instance.params, ...caseKept } } } };
-  }, [selected, caseKept]);
   const caseScope: CaseScope | undefined =
     caseConfig.testCase && panelId && selected
-      ? {
-          kept: Boolean(caseKept),
-          onKeep: () =>
-            caseConfig.keepStep(
-              panelId,
-              effectiveParams(selected.data.instance.params, selected.data.manifest?.params),
-            ),
-          onRelease: () => caseConfig.releaseStep(panelId),
-          saving: caseConfig.saving,
-          error: caseConfig.error,
-        }
+      ? { kept: caseConfig.keeps(panelId), editHref: caseEditHref(caseConfig.testCase) }
       : undefined;
   const caseBand =
-    caseConfig.testCase && panelId && selected ? (
+    caseConfig.testCase && panelId && selected && caseConfig.keeps(panelId) ? (
       <CaseScopeBand
         caseName={caseConfig.testCase.name || 'Test case'}
         caseId={caseConfig.testCase.id}
-        kept={Boolean(caseKept)}
-        onKeep={() =>
-          caseConfig.keepStep(
-            panelId,
-            effectiveParams(selected.data.instance.params, selected.data.manifest?.params),
-          )
-        }
-        onRelease={() => caseConfig.releaseStep(panelId)}
-        saving={caseConfig.saving}
-        error={caseConfig.error}
+        editHref={caseEditHref(caseConfig.testCase)}
       />
     ) : undefined;
 
@@ -6693,9 +6628,9 @@ function FlowCanvasInner({
           /* A nested row's "Open sub-flow" is the same navigation an expanded
              frame's step already offers — one drill-in, not two that differ. */
           onOpenSubflow={onProjectedNodeClick}
-          isPinned={(stepId) => Boolean(pinnedData[stepId]?.length)}
-          onPin={pinNode}
-          onUnpin={unpinNode}
+          /* Evals-only test data: a pin is a mock of the picked test case,
+             set from the workbench's Pin output; the trace only shows it. */
+          isPinned={(stepId) => caseMocked.has(stepId)}
         />
       ) : (
         <RunListView
@@ -7416,7 +7351,7 @@ function FlowCanvasInner({
         caseBand={caseBand}
         caseScope={caseScope}
         flowId={flowId}
-        selected={panelSelected}
+        selected={selected}
         selectedId={panelId}
         selectedMember={selectedMember}
         configFacet={configFacet}
@@ -7425,24 +7360,9 @@ function FlowCanvasInner({
         upstreamSteps={upstreamSteps}
         runId={pinnedRunId ?? undefined}
         pinnedData={pinnedData}
-        onPinnedChange={
-          // Pins are draft state; a viewed run has no draft to pin into (V2).
-          panelId && !readOnly
-            ? (items, source) => (items ? pinNode(panelId, items, source) : unpinNode(panelId))
-            : undefined
-        }
-        onParamChange={
-          caseKept && panelId
-            ? (name, value) => {
-                caseConfig.set(panelId, name, value);
-                caseConfig.commit();
-              }
-            : onParamChange
-        }
-        onParamInput={
-          caseKept && panelId ? (name, value) => caseConfig.set(panelId, name, value) : onParamInput
-        }
-        onParamCommit={caseKept ? caseConfig.commit : onParamCommit}
+        onParamChange={onParamChange}
+        onParamInput={onParamInput}
+        onParamCommit={onParamCommit}
         onCredentialChange={onCredentialChange}
         onMemberInput={onMemberInput}
         onMemberModelChange={onMemberModelChange}

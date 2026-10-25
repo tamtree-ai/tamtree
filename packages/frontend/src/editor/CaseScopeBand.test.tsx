@@ -1,45 +1,39 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { CaseScopeBand } from './CaseScopeBand';
 
-const props = { caseName: 'Ada, as it ran', caseId: 'c1', onKeep: vi.fn(), onRelease: vi.fn(), saving: false, error: null };
+function mount() {
+  return render(
+    <MemoryRouter>
+      <CaseScopeBand caseName="rerere" caseId="c1" editHref="/evals/s1?case=c1" />
+    </MemoryRouter>,
+  );
+}
 
 describe('CaseScopeBand', () => {
-  beforeEach(() => sessionStorage.clear());
+  afterEach(() => sessionStorage.clear());
 
-  it('says the workflow’s settings are in use, as a slim neutral row', () => {
-    render(<CaseScopeBand {...props} kept={false} />);
+  it('says the test runs with its own settings, and links to edit them in Evals', () => {
+    mount();
     const band = screen.getByTestId('case-scope-band');
-    expect(band).toHaveAttribute('data-tone', 'neutral');
-    expect(band).toHaveTextContent('Uses the workflow’s settings');
-    expect(screen.getByRole('switch')).not.toBeChecked();
+    expect(band).toHaveTextContent('rerere');
+    expect(band).toHaveTextContent('Test-only settings');
+    expect(screen.getByRole('link', { name: 'Edit the test’s settings in Evals' })).toHaveAttribute(
+      'href',
+      '/evals/s1?case=c1',
+    );
+    // Read-only (evals-only test data): no switch edits the case from here.
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  it('the switch keeps and releases the step’s settings', () => {
-    const onKeep = vi.fn();
-    const onRelease = vi.fn();
-    const { rerender } = render(<CaseScopeBand {...props} kept={false} onKeep={onKeep} onRelease={onRelease} />);
-    fireEvent.click(screen.getByRole('switch'));
-    expect(onKeep).toHaveBeenCalled();
-    rerender(<CaseScopeBand {...props} kept onKeep={onKeep} onRelease={onRelease} />);
-    expect(screen.getByTestId('case-scope-band')).toHaveAttribute('data-tone', 'info');
-    fireEvent.click(screen.getByRole('switch'));
-    expect(onRelease).toHaveBeenCalled();
-  });
-
-  it('hides for the case and stays hidden', () => {
-    const { unmount } = render(<CaseScopeBand {...props} kept={false} />);
+  it('hides for this case until the tab is closed', () => {
+    const { unmount } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Hide this' }));
     expect(screen.queryByTestId('case-scope-band')).toBeNull();
     unmount();
-    render(<CaseScopeBand {...props} kept={false} />);
+    mount();
     expect(screen.queryByTestId('case-scope-band')).toBeNull();
-  });
-
-  it('a refusal shows even when hidden', () => {
-    sessionStorage.setItem('tamtree.case-band.hidden.c1', '1');
-    render(<CaseScopeBand {...props} kept={false} error="Could not save" />);
-    expect(screen.getByTestId('case-scope-band')).toHaveTextContent('Could not save');
   });
 });

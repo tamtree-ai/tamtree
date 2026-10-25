@@ -77,13 +77,21 @@ async function openStep(page: Page, label: string) {
   await expect(page.getByTestId('step-workbench')).toBeVisible();
 }
 
-async function newCase(page: Page, name: string, payload: object) {
-  await page.getByTestId('test-with-trigger').click();
-  await page.getByRole('menuitem', { name: /New test case/ }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-  await page.getByLabel('Input (JSON)').fill(JSON.stringify(payload));
-  await page.getByRole('button', { name: 'Save test case' }).click();
-  await expect(page.getByTestId('test-with-trigger')).toContainText(name);
+/** A test case is made where test cases are managed — the Evals side, here
+ *  its API — and the editor opened on it (`?case=`), which is test case mode
+ *  (evals-only test data). Picking it from Test with is B10's.
+ *
+ *  Call it *instead of* opening the editor, not after: a second load of the
+ *  editor finds the first tab's edit lock (version clarity C2) not yet freed
+ *  and opens read-only, with no Test step — B6 flaked on exactly that. */
+async function newCase(page: Page, flowId: string, name: string, payload: object) {
+  const created = await page.request.post(`/api/flows/${flowId}/test-cases`, {
+    headers: STUDIO,
+    data: { name, fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: payload }] } } },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  await page.goto(`/flows/${flowId}/edit?case=${(await created.json()).id}`);
+  await expect(page.getByTestId('tests-menu')).toContainText(name);
 }
 
 /** Saving opens "Saved …" with the suggested checks; keep them. */
@@ -119,9 +127,28 @@ async function saveRunAsCase(page: Page, flowId: string, runId: string, name: st
   await page.getByLabel('Test case name').fill(name);
   await page.getByRole('button', { name: 'Save test case' }).click();
   await keepChecks(page, shotName);
-  // A viewed run is read-only, so the bench's Run all (which runs the draft)
-  // is not offered there: go back to the draft to run the flow's tests.
+  // Back to the draft, whose Tests menu reaches the suite.
   await page.goto(`/flows/${flowId}/edit`);
+}
+
+/** Run the flow's tests from its suite in Evals — the editor's Tests menu only
+ *  picks a case — then come back and open the menu, which shows the results. */
+async function runAllInEvals(page: Page, allPass = false) {
+  const editorUrl = page.url();
+  await page.getByTestId('tests-menu').click();
+  await page.getByTestId('manage-tests').click();
+  await page.waitForURL(/\/evals\//);
+  await page.getByRole('button', { name: 'Run all tests' }).click();
+  // The run lands in Runs with its score once it settles.
+  const scored = page
+    .getByRole('region', { name: /^Runs/ })
+    .getByRole('button', { name: allPass ? /· Draft .* 100%$/ : /· Draft .* \d+%$/ });
+  await expect(scored.first()).toBeVisible({ timeout: 90_000 });
+  await page.goto(editorUrl);
+  await page.getByTestId('tests-menu').click();
+  const strip = page.getByTestId('case-strip');
+  await expect(strip).toBeVisible();
+  return strip;
 }
 
 async function testStep(page: Page) {
@@ -134,9 +161,7 @@ test('B6: case, test step, pin, carry, run, save the run as a case, run all', as
   await login(page);
   const stamp = Date.now();
   const flowId = await createFlow(page, `bench B6 ${stamp}`, "{{ $json['greeting'] }} ({{ $json['score'] }})");
-  await page.goto(`/flows/${flowId}/edit`);
-
-  await newCase(page, 'Ada', { name: 'Ada' });
+  await newCase(page, flowId, 'Ada', { name: 'Ada' });
   await shot(page, 'b6-1-case');
 
   await openStep(page, 'seed');
@@ -159,12 +184,8 @@ test('B6: case, test step, pin, carry, run, save the run as a case, run all', as
 
   const runId = await runFlow(page, flowId, { name: 'Ada' });
   await saveRunAsCase(page, flowId, runId, 'Ada, whole flow', 'b6-5-suggested-checks');
-  // Run all lives in the toolbar's Tests menu (workbench redesign L1).
-  await openStep(page, 'label');
-  await page.getByTestId('tests-menu').click();
-  await expect(page.getByTestId('case-strip')).toBeVisible();
-  await page.getByTestId('run-all').click();
-  await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
+  // The suite runs from Evals; the toolbar's Tests menu shows the results.
+  await expect(await runAllInEvals(page)).toContainText('Passed');
   await shot(page, 'b6-6-run-all');
 });
 
@@ -228,10 +249,7 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
     .toContain("$json['greeting'] }}!");
   const fixedRun = await runFlow(page, flowId, { name: 'Grace' });
   await saveRunAsCase(page, flowId, fixedRun, 'Grace, after the fix', 'b7-4-suggested-checks');
-  await openStep(page, 'label');
-  await page.getByTestId('tests-menu').click();
-  await page.getByTestId('run-all').click();
-  await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
+  await expect(await runAllInEvals(page)).toContainText('Passed');
   await shot(page, 'b7-5-run-all');
 });
 
@@ -250,17 +268,14 @@ test('B9: install a template with tests, open on its first case, run all green',
   await page.getByRole('link', { name: /Open .invoice-reminders. on the canvas/ }).click();
   await page.waitForURL(/\/flows\/[^/]+\/edit\?case=/);
 
-  await expect(page.getByTestId('test-with-trigger')).toContainText('Overdue invoice sends a reminder');
+  await expect(page.getByTestId('tests-menu')).toContainText('Overdue invoice sends a reminder');
   await shot(page, 'b9-2-test-with');
 
   // The send step dry-runs in a test, and its Sent record is what the checks read.
-  await openStep(page, 'send_reminder');
-  await page.getByTestId('tests-menu').click();
-  const strip = page.getByTestId('case-strip');
+  const strip = await runAllInEvals(page, true);
   await expect(strip).toContainText('Customer has no email');
-  await page.getByTestId('run-all').click();
-  await expect(strip.getByText('✓')).toHaveCount(3, { timeout: 90_000 });
-  await expect(strip).not.toContainText('✗');
+  await expect(strip.getByText('Passed', { exact: true })).toHaveCount(3);
+  await expect(strip).not.toContainText('Failed');
   await shot(page, 'b9-3-run-all');
 });
 
@@ -304,13 +319,17 @@ test('B10: a case keeps the settings it ran with, and says when it no longer fit
   expect((await refused.json()).error.code).toBe('case_incompatible');
 
   await page.goto(`/flows/${flowId}/edit`);
-  await page.getByTestId('test-with-trigger').click();
-  await page.getByRole('menuitem', { name: /Ada, as it ran/ }).click();
+  await page.getByTestId('tests-menu').click();
+  await page.getByTestId('case-chip').filter({ hasText: 'Ada, as it ran' }).click();
   const notice = page.getByRole('dialog', { name: /doesn’t fit the workflow/ });
   await expect(notice).toContainText('no step label any more');
   await shot(page, 'b10-2-doesnt-fit');
-  await notice.getByRole('button', { name: 'Apply all fixes' }).click();
-  await expect(notice).toBeHidden();
+  // Fixed where test cases are managed: the Evals page, opened on the case.
+  await notice.getByRole('button', { name: 'Fix in Evals' }).click();
+  const editor = page.getByTestId('flow-case-editor');
+  await editor.getByRole('button', { name: 'Remove this step from the test case' }).click();
+  await page.getByRole('button', { name: 'Save test case' }).click();
+  await expect(editor).toBeHidden();
 
   await expect.poll(async () => (await suites()).find((c: { id: string }) => c.id === saved.id).issues).toEqual([]);
   const planned = await page.request.post(`/api/flows/${flowId}/run-plan`, { headers: STUDIO, data: { case_id: saved.id } });

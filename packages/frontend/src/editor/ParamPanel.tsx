@@ -111,7 +111,6 @@ import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
-import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
@@ -138,8 +137,6 @@ import type {
   NodeSettings,
   ParamField,
   PinnedData,
-  PinnedItem,
-  TestDataSource,
   VariableSpec,
 } from './types';
 
@@ -1629,10 +1626,6 @@ export interface ParamPanelProps {
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
-  /** Writes this node's pinned items, `null` to clear, with where they came
-   *  from — what the trigger's Test data card saves. Omitted by callers that
-   *  cannot persist an edit, and then the card is a read-only display. */
-  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1749,7 +1742,6 @@ export function ParamPanel({
   upstreamSteps = [],
   runId,
   pinnedData,
-  onPinnedChange,
   onChange,
   onInput,
   onCommit,
@@ -2754,21 +2746,6 @@ export function ParamPanel({
           />
           </InRunBannerSlot>
 
-          {/* Beside the banner because it is about the same run, and above the
-              fields because a pinned step is not running the prompt you are
-              about to edit. Triggers are excluded: their pin is the run's
-              *input*, and `DataStrip` below already owns it. */}
-          {!isTrigger && !inWorkbench && (
-            <PinnedOutputStrip
-              nodeId={instance.id}
-              pinnedItems={pinnedData?.[instance.id]}
-              runId={runId}
-              runState={runState}
-              callsModel={hasModelPicker}
-              onPinnedChange={onPinnedChange}
-            />
-          )}
-
           {/* B2 — what the Composer would change here. Above the fields it is
               about, and above the input card: a proposal is a question being
               asked *now*, and a question under the answer is a question nobody
@@ -2799,8 +2776,8 @@ export function ParamPanel({
                 }
               }
               onSchemaChange={(next) => onChange('input_schema', next)}
-              /* O14: the test data is the Test with selection's, not a pin. */
-              readOnly={!onPinnedChange}
+              /* O14: the test data is the Test with selection's, read-only
+                 here — edited on the Evals page. */
               flowId={flowId}
               nodeId={instance.id}
               nodeType={manifest.name}

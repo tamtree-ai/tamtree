@@ -85,7 +85,6 @@ import {
 import type { PinnedData, PinnedItem } from '../types';
 import type { InboundSource } from './MergeInputsCard';
 import type { UpstreamRef } from '../upstream-ref';
-import { effectiveSelection, useDefaultCase } from '../use-default-case';
 import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
@@ -156,8 +155,6 @@ export interface StepWorkbenchProps {
   onMoveTo?: (nodeId: string) => void;
   /** 4.4: put an attempt's config back on the step, as one undo entry. */
   onRestoreConfig?: (params: Record<string, unknown>) => void;
-  /** 5.1: write the draft's pin for this step (no test case selected). */
-  onPinChange?: (items: PinnedItem[] | null) => void;
   /** 3.4: the edges landing on this step, by input port, for a join. */
   inboundSources?: InboundSource[];
   /** 6.1: edited since the open run; a step feeding it was. */
@@ -171,8 +168,6 @@ export interface StepWorkbenchProps {
   /** A trigger starts the flow: nothing flows into it, so its Input pane
    *  starts collapsed rather than taking a third of the drawer to say so. */
   isTrigger?: boolean;
-  /** For Test with's "Generate from the trigger's schema". */
-  triggerSchema?: Record<string, unknown> | null;
   /** Close the drawer: the header bar's ×, beside the run controls. */
   onClose?: () => void;
   /** UX1 H2: the bar's breadcrumb, `Workflows / <flow> / <step>`. */
@@ -207,7 +202,6 @@ export function StepWorkbench({
   rail,
   onMoveTo,
   onRestoreConfig,
-  onPinChange,
   changedSinceRun = false,
   inputStale = false,
   onRefreshInput,
@@ -215,7 +209,6 @@ export function StepWorkbench({
   variables,
   onEditVariables,
   isTrigger = false,
-  triggerSchema: triggerSchemaProp,
   onClose,
   flowName,
   position,
@@ -223,11 +216,6 @@ export function StepWorkbench({
   nodeType,
   showTestsMenu = false,
 }: StepWorkbenchProps) {
-  const triggerSchema = useMemo(
-    () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
-    // The draft's schema, read once per step opened.
-    [triggerSchemaProp, nodeId],
-  );
   const [storedLayout, setLayout] = useState<PaneLayout>(readPaneLayout);
   // A step with nothing wired in has no input to show: its Input pane starts
   // as a spine, opened only on request and never written to the remembered
@@ -260,9 +248,7 @@ export function StepWorkbench({
     return () => window.removeEventListener('keydown', onKey);
   }, [toggle]);
 
-  const { selection: chosen } = useTestWith();
-  // 6.2 (D12): nothing chosen means the flow's Default case, when it has one.
-  const selection = effectiveSelection(chosen, useDefaultCase(flowId));
+  const { selection } = useTestWith();
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
   const testWithLabel =
@@ -551,16 +537,16 @@ export function StepWorkbench({
         <div className="flex shrink-0 items-center gap-2">
           {flowId !== undefined && (
             <>
-              {/* H3: the drawer names the test case once — this chip — and
-                  the "Separate settings" switch lives in its menu. */}
-              <TestWithMenu
-                flowId={flowId}
-                triggerSchema={triggerSchema}
-                hasPins={Object.values(pinnedData ?? {}).some((items) => (items?.length ?? 0) > 0)}
-                variant="chip"
-                scope={caseScope}
-              />
-              {showTestsMenu && <TestsMenu flowId={flowId} getDefinition={getDefinition} />}
+              {/* One test control in view. With the flow bar hidden its Tests
+                  menu comes here, and names the case itself (the scope band
+                  says when the case keeps its own settings for this step).
+                  Otherwise H3's chip names the case, and says in its menu when
+                  the case keeps its own settings (read-only: edited in Evals). */}
+              {showTestsMenu ? (
+                <TestsMenu flowId={flowId} />
+              ) : (
+                <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
+              )}
               <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
                 flowId={flowId}
@@ -590,11 +576,6 @@ export function StepWorkbench({
     <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
-    {caseScope?.error && (
-      <p className={`pointer-events-auto mb-2 rounded-lg border ${noticeBox('error')} px-3 py-1.5 text-sm text-danger-ink`} role="alert">
-        {caseScope.error}
-      </p>
-    )}
     {testError && (
       <p className={`pointer-events-auto mb-2 rounded-lg border ${noticeBox('error')} px-3 py-1.5 text-sm text-danger-ink`}>
         {testError}
@@ -676,8 +657,6 @@ export function StepWorkbench({
                     selection={selection}
                     attempt={shown}
                     ports={output.ports}
-                    draftPin={pinnedData?.[nodeId]}
-                    onDraftPinChange={onPinChange}
                   />
                   </div>
                   <AgentActions
@@ -729,16 +708,6 @@ export function StepWorkbench({
     </InsertTargetProvider>
     </FlowDataContext.Provider>
   );
-}
-
-/** The trigger's declared input schema, from the draft — what Test with's
- *  "Generate from the trigger's schema" builds a payload from. */
-function draftTriggerSchema(definition: unknown): Record<string, unknown> | null {
-  const nodes = (definition as { nodes?: Array<{ params?: Record<string, unknown> }> } | undefined)?.nodes;
-  const schema = nodes?.find(
-    (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
-  )?.params?.input_schema;
-  return (schema as Record<string, unknown> | undefined) ?? null;
 }
 
 /** A trigger's test data as the Output pane reads it: what it hands on. */

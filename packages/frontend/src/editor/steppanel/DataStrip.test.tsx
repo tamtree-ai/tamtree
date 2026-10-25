@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DataStrip } from './DataStrip';
@@ -92,9 +93,9 @@ describe('DataStrip', () => {
 
     expect(screen.getByText('topic')).toBeInTheDocument();
     expect(screen.getByText('erosion')).toBeInTheDocument();
-    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+    expect(screen.getByText('No test case')).toBeInTheDocument();
     // The lifetime sentence: where it is kept, never used in production.
-    expect(screen.getByText(/saved as the Default test case/i)).toBeInTheDocument();
+    expect(screen.getByText(/no test case picked/i)).toBeInTheDocument();
   });
 
   it('clears the fixture', async () => {
@@ -273,15 +274,36 @@ describe('the source chip and the sources menu', () => {
     expect(screen.getByText(/saved in “Ada, inbound”/)).toBeInTheDocument();
   });
 
-  it('names the Default case when nothing is selected in Test with', () => {
+  /* Evals-only test data: on the trigger the strip is read-only and links to
+     the case on the Evals page. */
+  it('links a picked case to Evals instead of editing it', () => {
     render(
-      <DataStrip
-        items={[{ json: { n: 1 } }]}
-        origin={{ kind: 'case', caseName: 'Default', isDefault: true }}
-        onChange={vi.fn()}
-      />,
+      <MemoryRouter>
+        <DataStrip
+          items={[{ json: { n: 1 } }]}
+          origin={{ kind: 'case', caseName: 'happy path', editHref: '/evals/s1?case=c1' }}
+        />
+      </MemoryRouter>,
     );
-    expect(screen.getByText('Default test case')).toBeInTheDocument();
+    expect(screen.getByText('Test case “happy path”')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit in Evals' })).toHaveAttribute('href', '/evals/s1?case=c1');
+    expect(screen.queryByRole('button', { name: /Change|Clear|Add sample data/ })).not.toBeInTheDocument();
+  });
+
+  it('says a run with no case picked has no data, and keeps the Fields builder', () => {
+    render(
+      <MemoryRouter>
+        <DataStrip
+          origin={{ kind: 'none', editHref: '/evals/s1' }}
+          schemaField={{ label: 'Fields', description: null, required: false, value: null }}
+          onSchemaChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/no test case picked starts with no data/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage tests in Evals' })).toHaveAttribute('href', '/evals/s1');
+    expect(screen.getAllByText('Fields').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Add sample data/ })).not.toBeInTheDocument();
   });
 
   it('offers "catch a real one" only where there is a real sender', async () => {

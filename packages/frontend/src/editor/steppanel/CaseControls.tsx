@@ -2,10 +2,10 @@
  * Step Workbench 5.1/5.2 (D12, Q5): the Output pane's case controls.
  *
  * - **Pin output** — the one control for reusing an output, so an expensive
- *   LLM or tool call is not repeated while testing. With a test case
- *   selected it writes that case's `fixture.mocks`; without one it writes the
- *   draft's pin (moved into a Default case by 6.2). Shows what the pin saves
- *   and, once pinned, a **Pinned** chip with Unpin.
+ *   LLM or tool call is not repeated while testing. Only in test case mode: it
+ *   writes the picked case's `fixture.mocks` (evals-only test data — there are
+ *   no draft pins). Shows what the pin saves and, once pinned, a **Pinned**
+ *   chip with Unpin.
  *
  * Saving a test case is not here: a test case tests the whole flow, so it is
  * saved from a run (flow-test-management R3/R5).
@@ -33,7 +33,6 @@ import {
   updateEvalCase,
 } from '../../lib/evals';
 import { flowSuitesKey } from '../TestWithMenu';
-import type { PinnedItem } from '../types';
 import type { TestWithSelection } from '../use-test-with';
 import type { Attempt } from './attempts';
 
@@ -47,9 +46,6 @@ export interface CaseControlsProps {
   attempt?: Attempt;
   /** The output on screen, by port. */
   ports: Ports;
-  /** The draft's pin for this step (no case selected). */
-  draftPin?: PinnedItem[];
-  onDraftPinChange?: (items: PinnedItem[] | null) => void;
 }
 
 function firstPort(ports: Ports): { port: string; items: Array<Record<string, unknown>> } {
@@ -65,8 +61,6 @@ export function CaseControls({
   selection,
   attempt,
   ports,
-  draftPin,
-  onDraftPinChange,
 }: CaseControlsProps) {
   const queryClient = useQueryClient();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
@@ -78,23 +72,20 @@ export function CaseControls({
 
   // -- Pin output (D12) ------------------------------------------------------
   const caseMock = selectedCase?.fixture?.mocks?.[nodeId];
-  const pinned = selectedCase ? Boolean(caseMock) : Boolean(draftPin?.length);
+  const pinned = Boolean(caseMock);
   const [editing, setEditing] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
 
   const writePin = useMutation({
     mutationFn: async (next: { port: string; items: Array<Record<string, unknown>> } | null) => {
-      if (selectedCase?.fixture) {
-        const mocks = { ...(selectedCase.fixture.mocks ?? {}) };
-        if (next) mocks[nodeId] = next;
-        else delete mocks[nodeId];
-        await updateEvalCase(selectedCase.suite_id, selectedCase.id, {
-          fixture: { ...selectedCase.fixture, mocks },
-        });
-        await refresh();
-        return;
-      }
-      onDraftPinChange?.(next ? (next.items as unknown as PinnedItem[]) : null);
+      if (!selectedCase?.fixture) return;
+      const mocks = { ...(selectedCase.fixture.mocks ?? {}) };
+      if (next) mocks[nodeId] = next;
+      else delete mocks[nodeId];
+      await updateEvalCase(selectedCase.suite_id, selectedCase.id, {
+        fixture: { ...selectedCase.fixture, mocks },
+      });
+      await refresh();
     },
     onError: (error: unknown) =>
       setPinError(error instanceof Error ? error.message : 'Could not pin the output'),
@@ -144,6 +135,10 @@ export function CaseControls({
 
   const hasOutput = Object.keys(ports).length > 0;
 
+  // Outside test case mode there is nothing to pin into: a pin is a mock of
+  // the picked case, and test data is otherwise managed on the Evals page.
+  if (!selectedCase) return null;
+
   return (
     <div className="flex flex-col gap-2" data-testid="case-controls">
       <div className="flex items-center gap-1">
@@ -154,7 +149,7 @@ export function CaseControls({
               type="button"
               className="ml-1 underline"
               onClick={() =>
-                setEditing(JSON.stringify(caseMock?.items ?? draftPin ?? [], null, 2))
+                setEditing(JSON.stringify(caseMock?.items ?? [], null, 2))
               }
             >
               Edit

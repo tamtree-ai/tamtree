@@ -8,8 +8,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
-  Braces,
-  ChevronDown,
   CircleHelp,
   Download,
   FileCode2,
@@ -25,7 +23,6 @@ import {
   Settings,
   Share2,
   Sun,
-  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunDrawerMode } from '../editor/rundrawer/drawer-layout';
@@ -90,13 +87,9 @@ import { SaveRunAsCaseDialog } from '../editor/SaveRunAsCase';
 import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
-import { useTriggerTestData } from '../editor/use-trigger-test-data';
-import { TestWithMenu } from '../editor/TestWithMenu';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
-  DEFAULT_CASE_NAME,
-  type FlowSuites,
   flowSuitesKey,
   getFlowSuites,
   pinsToDefaultCase,
@@ -1064,20 +1057,14 @@ export function FlowEditorPage() {
     mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
       const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
       let runOptions = typeof target === 'object' ? target.options : undefined;
-      // O14: the run starts from the Test with selection, the one source of
-      // test data. A case (the chosen one, else the Default case) brings its
-      // trigger items and its mocks; a chosen past run brings its recorded
-      // trigger payload.
+      // The run starts from the Test with selection: a picked case (test case
+      // mode) brings its trigger items and its mocks; a past run being edited
+      // brings its recorded trigger payload. Nothing picked is a run with no
+      // test data — test data lives in test cases, managed on the Evals page
+      // (evals-only test data, which retired O14's Default-case fallback).
       const selection = testWithRef.current;
-      if (!runOptions?.caseId && !runOptions?.sourceRunId) {
-        if (selection.kind === 'case') {
-          runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
-        } else if (selection.kind === 'none') {
-          const defaultCase = queryClient
-            .getQueryData<FlowSuites>(flowSuitesKey(id))
-            ?.own?.cases.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
-          if (defaultCase) runOptions = { ...(runOptions ?? {}), caseId: defaultCase.id };
-        }
+      if (!runOptions?.caseId && !runOptions?.sourceRunId && selection.kind === 'case') {
+        runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
       }
       const explicitCase = Boolean(runOptions?.caseId);
       // Test the draft as it stands: persist the canvas state first (§6.2). A
@@ -1092,14 +1079,12 @@ export function FlowEditorPage() {
           }),
         );
       }
-      /* The payload is the trigger's fixture, read off the draft that was just
-         saved. It travels as the request's `input` — the same channel the API,
-         the CLI, the webhook ingress and the poller already use — so a test run
-         and a real one reach the first step by one path. */
+      /* A past run's payload travels as the request's `input` — the same
+         channel the API, the CLI, the webhook ingress and the poller already
+         use — so a test run and a real one reach the first step by one path. */
       const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
       // A test case brings its own trigger items (4.1). A chosen run's payload
-      // is its trigger's recorded output. A trigger pin not yet moved into the
-      // Default case (6.2) is the input only when neither applies.
+      // is its trigger's recorded output. Otherwise there is no input.
       let input: Record<string, unknown> | undefined;
       if (!explicitCase && selection.kind === 'run' && !runOptions?.sourceRunId && fixture) {
         const recorded = await queryClient
@@ -1110,8 +1095,6 @@ export function FlowEditorPage() {
           })
           .catch(() => undefined);
         input = testRunInput(recorded?.ports?.['main'] as PinnedItem[] | undefined);
-      } else if (!explicitCase) {
-        input = testRunInput(fixture?.items);
       }
       const started = await startTestRun(id, startNodeId, input, runOptions);
       return { started, definitionAtRun };
@@ -1190,24 +1173,15 @@ export function FlowEditorPage() {
     if (!flow?.definition) return null;
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
-  /* O14: what the trigger starts a test with is the Test with selection's —
-     the selected case, else the Default case, else a selected run's payload. */
-  const triggerTestData = useTriggerTestData(
-    id,
-    triggerFixture(editorDefinition, manifests)?.nodeId,
-  );
   // Read at run time, from the router rather than `window.location`.
   const { selection: testWith, clear: clearTestWith } = useTestWith();
-  /* The canvas mode strip names a chosen case, and the bar needs to know
-     whether a Default case exists (it is what a plain run uses). The same query
-     Test with makes, so it is one request between them. */
+  /* The canvas mode strip names a chosen case. The same query Test with makes,
+     so it is one request between them. */
   const flowSuites = useQuery({
     queryKey: flowSuitesKey(id),
     queryFn: () => getFlowSuites(id),
+    enabled: testWith.kind === 'case' || viewingVersion,
   });
-  const hasDefaultCase = Boolean(
-    flowSuites.data?.own?.cases.some((testCase) => testCase.name === DEFAULT_CASE_NAME),
-  );
   /* D2b: "Run tests on vN" from the viewed version's band — the flow's own
      cases, on that version, like the history row's (B7). The toast leads to the
      results rather than holding the band open on a run that takes a while. */
@@ -1327,12 +1301,6 @@ export function FlowEditorPage() {
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
-  /* What the next run will actually start with, read from the trigger's
-     fixture. The run control states it rather than hiding it behind a menu: a
-     6px dot answered "is a payload set?" only for whoever had already learned
-     what the dot meant, and answered "which payload, from where?" never. */
-  const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
-  const hasTestData = triggerTestData.items.length > 0 || (fixture?.items.length ?? 0) > 0;
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -1429,12 +1397,6 @@ export function FlowEditorPage() {
      while the canvas stays painted, so the drawer header cannot be the only
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
-  // Not a hook: this sits after the page's early returns.
-  const triggerSchema =
-    (flowQuery.data?.definition?.nodes.find(
-      (node) => typeof node.params?.input_schema === 'object' && node.params.input_schema !== null,
-    )?.params.input_schema as Record<string, unknown> | undefined) ?? null;
-
   /* W1: a test case is saved from what a run produced, so from a finished
      run only — and not for a crew, which has no whole-flow test cases. */
   const canSaveViewedRunAsCase =
@@ -1537,10 +1499,10 @@ export function FlowEditorPage() {
           read as editable (V2). */}
       {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
         <>
-          <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
-          {/* Workbench redesign L1: the flow's suite and Run all, which used
-              to be a band inside the step drawer. */}
-          <TestsMenu flowId={id} getDefinition={() => draft.current ?? flowQuery.data?.definition} />
+          {/* One flask: the flow's tests — pick the case to test with, the last
+              results, Manage tests… (workbench redesign L1; it also took over the
+              separate "Test with" button, evals-only test data). */}
+          <TestsMenu flowId={id} />
         </>
       )}
       {(progress || pinnedRun.data || run.isError) && (
@@ -1650,7 +1612,6 @@ export function FlowEditorPage() {
           >
           <Button
             size="sm"
-            className={affordance.kind === 'test_run' ? 'rounded-r-none' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
                 ? setChatFocusSignal((signal) => signal + 1)
@@ -1668,68 +1629,6 @@ export function FlowEditorPage() {
             {affordance.label}
           </Button>
           </Tooltip>
-          {affordance.kind === 'test_run' && (
-            <Menu>
-              <Tooltip content={'Run options'}>
-                <MenuTrigger asChild>
-                  <Button
-                    size="sm"
-                    /* Deliberately not "Run options" containing the primary
-                       name: the primary half is named "Run draft", and two buttons
-                       whose accessible names both contain it is one ambiguous
-                       match for every caller that asks for the run control
-                       by name. */
-                    aria-label="Run options"
-                    className="-ml-px rounded-l-none px-1.5"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                  </Button>
-                </MenuTrigger>
-              </Tooltip>
-              <MenuContent className="min-w-[260px]">
-                {/* One home, and this is a shortcut to it rather than a second
-                    door: it selects the trigger and opens its panel, where the
-                    Test data card is. The modal this replaced was a competing
-                    surface whose value a reload threw away. */}
-                <MenuItem
-                  icon={<Braces className="h-4 w-4" />}
-                  disabled={!fixture}
-                  onSelect={() => {
-                    if (fixture) setIssueFocusNodeId(fixture.nodeId);
-                  }}
-                >
-                  <span className="flex-1">
-                    {fixture ? 'Test data…' : 'Test data — this flow has no trigger'}
-                  </span>
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          )}
-          {/* The fixture, named beside the button that will use it. Provenance
-              answerable without opening anything — which is what the 6px dot
-              was reaching for and could not say. Pressing it goes to the one
-              place the payload lives. */}
-          {/* Only when the data is the trigger's own: with a case or a run
-              chosen, Test with and the canvas mode strip already name it,
-              and a third label for it is what overflowed the bar. With
-              nothing chosen but a Default case, the run uses that case
-              (O14), which Test with names — the trigger's data would be the
-              wrong answer. */}
-          {affordance.kind === 'test_run' &&
-            hasTestData &&
-            fixture &&
-            testWith.kind === 'none' &&
-            !hasDefaultCase && (
-            <button
-              type="button"
-              onClick={() => setIssueFocusNodeId(fixture.nodeId)}
-              title="Show the test data this run will start with"
-              className="ml-2 flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-ink hover:bg-brand-soft-2"
-            >
-              <Zap className="size-3 shrink-0" aria-hidden />
-              Test data
-            </button>
-          )}
         </div>
         )}
         {/* T4.2: History, Settings and the app header's theme/Help all land

@@ -1096,15 +1096,6 @@ describe('FlowEditorPage test data', () => {
     return typeof body === 'string' ? JSON.parse(body) : undefined;
   }
 
-  /** T4.2: the test payload is reached from the run control's split button,
-   *  not a slot of its own. Radix opens on pointerdown, not click. */
-  async function openRunMenu() {
-    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Run options' }), {
-      button: 0,
-      pointerType: 'mouse',
-    });
-  }
-
   /* O14: a draft's trigger pin is not a second source. It moves into the
      Default case when the editor opens, as step pins do (6.2). */
   it('moves a pinned trigger’s data into the Default case', async () => {
@@ -1124,18 +1115,22 @@ describe('FlowEditorPage test data', () => {
     });
   });
 
-  /* O14: the Test with selection is the one source — with nothing chosen, the
-     Default case, whose trigger items the server stages. No input rides along
-     to outrank it. */
-  it('starts the run from the Default case, not a payload of its own', async () => {
+  /* Evals-only test data: test data lives in test cases. With nothing picked,
+     a run carries none — a case named "Default" is an ordinary case, used
+     only when picked. */
+  it('starts a run with no test data when no case is picked, Default case or not', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'the water cycle' });
     renderEditor();
-    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
-    await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-default' }));
+    await waitFor(() =>
+      expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(
+        expect.arrayContaining([expect.stringContaining('/test-run')]),
+      ),
+    );
+    expect(testRunBody()).toBeUndefined();
   });
 
   it('starts the run from the case chosen in Test with', async () => {
@@ -1173,16 +1168,19 @@ describe('FlowEditorPage test data', () => {
     expect(testRunBody()).toBeUndefined();
   });
 
-  /* O14: with nothing chosen, a run uses the Default case — Test with names it
-     as automatic, and the trigger's "Test data" chip, a different answer, goes. */
-  it('names the Default case as what a run uses, not the trigger’s Test data', async () => {
+  /* One test control on the toolbar: Tests ▾ took over Test with's picker. With
+     nothing picked it names no case, Default case or not. */
+  it('has one test control, naming no case when none is picked, Default case or not', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
-    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
-    expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default');
-    expect(screen.queryByRole('button', { name: /^Test data$/ })).toBeNull();
+    await screen.findByRole('button', { name: /^Run draft$/ });
+    expect(screen.queryByTestId('test-with-trigger')).not.toBeInTheDocument();
+    const tests = await screen.findByTestId('tests-menu');
+    expect(tests).not.toHaveTextContent('Default');
+    expect(screen.queryByTestId('tests-menu-picked')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
   });
 
   it('says nothing on the run control when no fixture is set', async () => {
@@ -1193,18 +1191,13 @@ describe('FlowEditorPage test data', () => {
     expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
   });
 
-  it('the menu item is a shortcut to the trigger, and a crew has neither', async () => {
+  /* Evals-only test data: the run control has no way to set test data — the
+     Run options half, whose one item was "Test data…", is gone. */
+  it('has no Run options or Test data entry on the run control', async () => {
     stubApi(flow('pipeline'));
-    const { unmount } = renderEditor();
-
-    await openRunMenu();
-    expect(await screen.findByRole('menuitem', { name: /Test data/ })).toBeInTheDocument();
-    unmount();
-
-    stubApi(flow('crew'));
     renderEditor();
-    await screen.findByRole('button', { name: /test chat/i });
-    // A crew has no test run, so it has no split half to hang a payload on.
+
+    await screen.findByRole('button', { name: /^Run draft$/ });
     expect(screen.queryByRole('button', { name: 'Run options' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Test data/ })).not.toBeInTheDocument();
   });

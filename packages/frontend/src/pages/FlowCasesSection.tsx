@@ -12,7 +12,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, ExternalLink, FlaskConical, Pencil, Play, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import {
   Badge,
@@ -162,6 +162,27 @@ export function FlowCasesSection({
 
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
   const cases = suites.data?.own?.cases ?? [];
+
+  /* Evals-only test data: the editor's "Edit in Evals" links here with
+     `?case=<id>`, which opens that case's editor once the cases load
+     (`?case=new`, from the editor's Tests menu, opens a new one). The param is
+     dropped as it opens, so closing the editor stays closed. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedCaseId = searchParams.get('case');
+  useEffect(() => {
+    if (!linkedCaseId || !suites.data) return;
+    const linked = linkedCaseId === 'new' ? 'new' : cases.find((testCase) => testCase.id === linkedCaseId);
+    if (!linked) return;
+    setEditing(linked);
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('case');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [linkedCaseId, cases, suites.data, setSearchParams]);
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });

@@ -15,11 +15,11 @@
  * - **Data before shape.** You provide a payload; the declared field list is a
  *   by-product and never a place values are typed. It survives here as a **tab
  *   boundary** rather than a vertical one, and the `Fields` tab says so.
- * - **Test data is the Test with selection (O14).** The strip shows and edits
- *   the selected test case's trigger items — the flow's **Default** case when
- *   nothing is selected — or a selected past run's recorded payload, which a
- *   change saves as a new case. It used to be the trigger's draft pin, a
- *   second source the planner silently preferred (`use-trigger-test-data.ts`).
+ * - **Test data is the Test with selection (O14).** The strip shows the picked
+ *   test case's trigger items, or a past run's recorded payload. On the
+ *   trigger it is read-only: test cases are managed on the Evals page
+ *   (evals-only test data), so the strip links there rather than editing. The
+ *   editing sources below stay for a caller that passes `onChange`.
  * - **Never two truths.** There is one stored value; nothing can outrank
  *   anything, so no screen can show a payload a run does not use.
  * - **Every fixture states where it lives.** One chip names the case or run.
@@ -65,6 +65,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
@@ -100,29 +101,29 @@ const PIN_HINT = (
 export interface TestDataOrigin {
   kind: 'case' | 'run' | 'none';
   caseName?: string;
-  /** The Default case, in use because nothing is selected in Test with. */
-  isDefault?: boolean;
   runId?: string;
   /** A change can't edit the source and saves a new test case instead. */
   savesNewCase?: boolean;
+  /** Where the picked case is edited — its suite on the Evals page. */
+  editHref?: string;
 }
 
 /** The chip's words. */
 export function originLabel(origin: TestDataOrigin | undefined): string {
-  if (!origin || origin.kind === 'none') return 'Not saved yet';
+  if (!origin || origin.kind === 'none') return 'No test case';
   if (origin.kind === 'run') return `Run #${(origin.runId ?? '').slice(-6)}`;
-  return origin.isDefault ? 'Default test case' : `Test case “${origin.caseName ?? '…'}”`;
+  return `Test case “${origin.caseName ?? '…'}”`;
 }
 
 /** The footer's "where it is kept" half. */
 function keptLine(origin: TestDataOrigin | undefined): string {
-  if (!origin || origin.kind === 'none') return 'saved as the Default test case';
+  if (!origin || origin.kind === 'none') return 'no test case picked';
   if (origin.savesNewCase) {
     return origin.kind === 'run'
       ? `recorded by run #${(origin.runId ?? '').slice(-6)} · a change saves a new test case`
       : 'from another flow’s tests · a change saves a new test case';
   }
-  return `saved in ${origin.isDefault ? 'the Default test case' : `“${origin.caseName ?? 'this test case'}”`}`;
+  return `saved in “${origin.caseName ?? 'this test case'}”`;
 }
 
 /** The chip's words for a fixture's provenance, kept for the run panels that
@@ -408,6 +409,32 @@ export function DataStrip({
      twisty is a request nobody answers. Not collapsible at all rather than
      open-by-default: there is nothing to collapse to — the summary line would
      be the empty state, said twice. */
+  /* Read-only (the trigger, evals-only test data): what a test starts with is
+     the picked case's data, edited on the Evals page. The Fields tab's schema
+     is the workflow's, not test data, so it stays editable here. */
+  if (!has && !onChange) {
+    return (
+      <StepCard title="Test data" icon={Pin} accessory={accessory}>
+        <CompactEmpty icon={Pin}>
+          {origin?.kind === 'case'
+            ? `“${origin.caseName ?? 'This test case'}” starts with no data. `
+            : 'A run with no test case picked starts with no data. Pick one in Test with to run on its data. '}
+          {PIN_HINT}
+        </CompactEmpty>
+        <EvalsLink origin={origin} />
+        {schemaField && (
+          <SchemaBuilder
+            label={schemaField.label}
+            description={schemaField.description}
+            required={schemaField.required}
+            value={schemaField.value}
+            onChange={(next) => onSchemaChange?.(next)}
+          />
+        )}
+      </StepCard>
+    );
+  }
+
   if (!has) {
     return (
       <StepCard title="No test data yet" icon={Pin} accessory={accessory}>
@@ -426,9 +453,7 @@ export function DataStrip({
           <div className="flex items-center gap-2">
             {sourcesMenu('Add sample data')}
             <span className="text-xs text-ink-3">
-              {origin?.kind === 'none' || !origin
-                ? 'saved as the Default test case'
-                : 'or test with no data'}
+              or test with no data
             </span>
           </div>
         )}
@@ -634,6 +659,7 @@ function DataStripBody({
             </p>
           )}
 
+          {!onChange && <EvalsLink origin={origin} />}
           {onChange && (
             <div className="flex items-center gap-1.5">
               {sourcesMenu('Change')}
@@ -685,15 +711,27 @@ function DataStripBody({
   );
 }
 
+/** "Edit in Evals" for a picked case; the way to manage tests otherwise. */
+function EvalsLink({ origin }: { origin?: TestDataOrigin }) {
+  if (!origin?.editHref) return null;
+  return (
+    <p className="text-xs leading-snug text-ink-3">
+      {origin.kind === 'case' ? 'Test data is part of the test case. ' : 'Test data lives in test cases. '}
+      <Link to={origin.editHref} className="font-medium text-brand-ink hover:underline">
+        {origin.kind === 'case' ? 'Edit in Evals' : 'Manage tests in Evals'}
+      </Link>
+    </p>
+  );
+}
+
 /**
- * The trigger's strip wired to its one store (O14): the Test with selection,
- * through `useTriggerTestData`. A write goes to the selected case, the Default
- * case, or — from a past run — a new case.
+ * The trigger's strip, read from the Test with selection (O14) through
+ * `useTriggerTestData`. Read-only: test cases and their data are managed on
+ * the Evals page (evals-only test data), which the strip links to.
  */
-export function TriggerDataStrip({
-  readOnly,
-  ...props
-}: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'> & { readOnly?: boolean }) {
+export function TriggerDataStrip(
+  props: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'>,
+) {
   const data = useTriggerTestData(props.flowId, props.nodeId);
   return (
     <DataStrip
@@ -702,18 +740,9 @@ export function TriggerDataStrip({
       origin={{
         kind: data.kind,
         caseName: data.caseName,
-        isDefault: data.isDefault,
         runId: data.runId,
-        savesNewCase: data.savesNewCase,
+        editHref: data.editHref,
       }}
-      saveError={data.error}
-      onChange={
-        readOnly || !props.flowId || !props.nodeId
-          ? undefined
-          : (items) => {
-              void data.save(items).catch(() => undefined);
-            }
-      }
     />
   );
 }

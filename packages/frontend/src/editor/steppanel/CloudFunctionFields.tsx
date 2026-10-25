@@ -22,8 +22,9 @@
  * that is still empty. Never on save: the customer's cloud may be unreachable.
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { useNavigate } from 'react-router';
 
 import {
   Button,
@@ -31,9 +32,11 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '../../components/ui';
+import { ConnectionStatus } from '../../components/fields/ConnectionStatus';
 import { describeCloudFunction, listCloudFunctions } from '../../lib/cloud-functions';
 import { listCredentials, listCredentialTypes } from '../../lib/credentials';
 import { PanelField } from '../PanelField';
@@ -41,6 +44,9 @@ import { PanelField } from '../PanelField';
 /** Pages fetched for the list before it stops asking: the provider pages at 50,
  *  and a function past the 500th is still one typed name away. */
 const MAX_PAGES = 10;
+
+/** S3: a Select value that is a create path, not a connection. */
+const CREATE_PREFIX = '__create:';
 
 export interface CloudConnectionRowProps {
   /** The types this provider accepts, in the order the step prefers them. */
@@ -72,7 +78,16 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
     ? menuOrder.filter((type) => known.some((entry) => entry.type === type))
     : menuOrder;
 
+  const navigate = useNavigate();
+  const selected = items.find((item) => item.id === selectedId);
+
   const choose = (id: string) => {
+    // S3: the create paths are the list's last items, so both stay one pick
+    // away without a second line of links under the picker.
+    if (id.startsWith(CREATE_PREFIX)) {
+      navigate(`/credentials/new?type=${encodeURIComponent(id.slice(CREATE_PREFIX.length))}`);
+      return;
+    }
     const entry = items.find((item) => item.id === id);
     if (!entry) return;
     onChange(entry.type, id);
@@ -93,29 +108,31 @@ export function CloudConnectionRow({ types, menuOrder, bound, onChange }: CloudC
               {entry.name} · {kindLabel(entry.type)}
             </SelectItem>
           ))}
+          {creatable.length > 0 && items.length > 0 && <SelectSeparator />}
+          {creatable.map((type) => (
+            <SelectItem
+              key={`${CREATE_PREFIX}${type}`}
+              value={`${CREATE_PREFIX}${type}`}
+              aria-label={`Create new ${kindLabel(type)}`}
+            >
+              <span className="flex items-center gap-1.5 font-semibold text-brand-ink">
+                <Plus className="size-3.5" aria-hidden />
+                New {kindLabel(type)}
+              </span>
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
+      {selected && <ConnectionStatus credential={selected} kindLabel={kindLabel(selected.type)} />}
+      {!selected && items.length === 0 && (
+        <p className="text-sm text-ink-3">Nothing saved for this yet. Create one from the list.</p>
+      )}
       {unused.length > 0 && (
         <p className="text-xs leading-snug text-warn-ink">
           This step also has {unused.map(kindLabel).join(' and ')} set, which it does not use.
           Choosing a connection here clears it.
         </p>
       )}
-      <p className="text-sm text-ink-3">
-        {items.length === 0 && 'Nothing saved for this yet. '}
-        Create new:{' '}
-        {creatable.map((type, index) => (
-          <span key={type}>
-            {index > 0 && ' · '}
-            <Link
-              to={`/credentials/new?type=${encodeURIComponent(type)}`}
-              className="font-semibold text-brand hover:underline"
-            >
-              {kindLabel(type)}
-            </Link>
-          </span>
-        ))}
-      </p>
     </PanelField>
   );
 }

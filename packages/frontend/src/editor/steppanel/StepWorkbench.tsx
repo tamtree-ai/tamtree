@@ -67,7 +67,7 @@ import { buildExpressionCatalog, VARIABLES_GROUP_ID } from '../insertpicker/expr
 import { InsertPanel } from '../insertpicker/InsertPicker';
 import { expressionInsertStrategy } from '../insertpicker/insert-strategy';
 import { refKey } from '../pill-types';
-import { TestWithMenu } from '../TestWithMenu';
+import { type CaseScope, TestWithMenu } from '../TestWithMenu';
 import { upstreamPorts } from '../upstream-ref';
 import { useStepContracts } from '../use-step-contract';
 import type { VariableSpec } from '../types';
@@ -94,7 +94,6 @@ import { WorkbenchHeader } from './WorkbenchHeader';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
-import { CaseStrip } from './CaseStrip';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import {
@@ -178,6 +177,9 @@ export interface StepWorkbenchProps {
   flowName?: string;
   /** UX1 H2: where this step sits in execution order, for the `3 of 9` chip. */
   position?: { position: number; total: number };
+  /** UX2 H3: whose settings this step's panel edits while a case is loaded,
+   *  carried by the bar's one case chip. */
+  caseScope?: CaseScope;
 }
 
 export function StepWorkbench({
@@ -209,6 +211,7 @@ export function StepWorkbench({
   onClose,
   flowName,
   position,
+  caseScope,
 }: StepWorkbenchProps) {
   const triggerSchema = useMemo(
     () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
@@ -530,10 +533,14 @@ export function StepWorkbench({
         <div className="flex shrink-0 items-center gap-2">
           {flowId !== undefined && (
             <>
+              {/* H3: the drawer names the test case once — this chip — and
+                  the "Separate settings" switch lives in its menu. */}
               <TestWithMenu
                 flowId={flowId}
                 triggerSchema={triggerSchema}
                 hasPins={Object.values(pinnedData ?? {}).some((items) => (items?.length ?? 0) > 0)}
+                variant="chip"
+                scope={caseScope}
               />
               <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
@@ -564,6 +571,11 @@ export function StepWorkbench({
     <RunBannerSlotContext.Provider value={layout.output && !shown ? bannerSlot : null}>
     <div className="flex h-full min-h-0 w-full flex-col">
     {header}
+    {caseScope?.error && (
+      <p className={`pointer-events-auto mb-2 rounded-lg border ${noticeBox('error')} px-3 py-1.5 text-sm text-danger-ink`} role="alert">
+        {caseScope.error}
+      </p>
+    )}
     {testError && (
       <p className={`pointer-events-auto mb-2 rounded-lg border ${noticeBox('error')} px-3 py-1.5 text-sm text-danger-ink`}>
         {testError}
@@ -579,6 +591,7 @@ export function StepWorkbench({
           onToggle={() => toggle(pane)}
           grow={pane === 'settings' ? SETTINGS_GROW : 1}
           badge={badges[pane]}
+          headerState={pane === 'input' && !isFirstStep ? <InsertTargetState /> : undefined}
         >
           {pane === 'input' ? (
             <>
@@ -688,7 +701,7 @@ export function StepWorkbench({
         </Pane>
       ))}
     </div>
-    {flowId && <CaseStrip flowId={flowId} getDefinition={getDefinition} />}
+    {/* L1: the flow's Tests and Run all moved to the editor toolbar. */}
     </div>
     </RunBannerSlotContext.Provider>
     </InsertTargetProvider>
@@ -753,6 +766,7 @@ function Pane({
   badge,
   onToggle,
   grow,
+  headerState,
   children,
 }: {
   id: PaneId;
@@ -762,6 +776,8 @@ function Pane({
   badge?: string;
   onToggle: () => void;
   grow: number;
+  /** I6: a state the pane's header takes on — Input's "Inserting into …". */
+  headerState?: ReactNode;
   children: ReactNode;
 }) {
   const shortcut = id === 'input' ? '⌘1' : id === 'settings' ? '⌘2' : '⌘3';
@@ -812,6 +828,7 @@ function Pane({
               </span>
             )}
           </h3>
+          {headerState && <div className="ml-auto min-w-0">{headerState}</div>}
           <button
             type="button"
             onClick={onToggle}
@@ -1029,6 +1046,27 @@ function InputPane({
   );
 }
 
+/** I6: the Input header while a Settings field holds the caret — a click
+ *  or drop in this pane now edits that field, so the pane says so where its
+ *  name is. With nothing focused a click copies, and the header says nothing:
+ *  the rows' own titles say "copy". */
+function InsertTargetState() {
+  const target = useInsertTarget();
+  if (!target) return null;
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5 rounded-full bg-brand-soft px-2.5 py-0.5 text-sm text-brand-ink"
+      data-testid="input-insert-target"
+      title="Click or drag a field here to insert it there"
+    >
+      <MousePointerClick className="size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 truncate">
+        Inserting into <span className="font-[650]">{target.label}</span>
+      </span>
+    </span>
+  );
+}
+
 /** The Fields tab: the insert picker's list, laid flat in the pane. A click
  *  inserts into the Settings field that last held the caret (named here, so
  *  nothing lands somewhere unseen); with none yet, it copies. Rows drag too. */
@@ -1047,38 +1085,17 @@ function InputFields({
   useEffect(() => setCopied(null), [target]);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {/* Where a click lands, said in one line. With a target it is the
-          brand's wash, because a click here now edits Settings. */}
-      <p
-        className={cn(
-          'flex items-center gap-1.5 rounded-btn px-2 py-1 text-xs',
-          target ? 'bg-brand-soft text-brand-ink' : 'text-ink-3',
-        )}
-        data-testid="input-insert-target"
-      >
-        {target ? (
-          <>
-            <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">
-              Click to insert into <span className="font-[750]">{target.label}</span>
-            </span>
-          </>
-        ) : copied ? (
-          <>
-            <Check className="size-3.5 shrink-0 text-good-ink" aria-hidden />
-            <span className="min-w-0 truncate">
-              Copied <span className="font-mono text-ink-2">{copied}</span>
-            </span>
-          </>
-        ) : (
-          <>
-            <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate" title="Click into a Settings field first, then click a field here — or drag it across.">
-              Drag a field into Settings, or click to copy
-            </span>
-          </>
-        )}
-      </p>
+      {/* I6: where a click lands is the pane header's state ("Inserting
+          into …"), so the standing hint line is gone. What stays here is the
+          receipt for a click with no target: the copy. */}
+      {!target && copied && (
+        <p className="flex items-center gap-1.5 px-1 text-sm text-ink-2" role="status">
+          <Check className="size-4 shrink-0 text-good-ink" aria-hidden />
+          <span className="min-w-0 truncate">
+            Copied <span className="font-mono">{copied}</span>
+          </span>
+        </p>
+      )}
       <div
         className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-line-2 bg-surface"
         data-testid="input-fields"
@@ -1180,9 +1197,23 @@ function useInputCatalog({
       (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
     );
     if (!onEditVariables || !varsEmpty) return built;
+    // I7: the empty Variables group is one dashed card with its way out in
+    // it — "Add a variable" — rather than a sentence here and a link at the
+    // foot of the pane.
     return {
       ...built,
-      snippets: [{ id: 'declare-variable', label: 'Declare one in Flow settings', onSelect: onEditVariables }],
+      steps: built.steps.map((step) =>
+        step.id === VARIABLES_GROUP_ID
+          ? {
+              ...step,
+              emptyState: {
+                text: 'No variables in this flow yet.',
+                action: { label: 'Add a variable', onSelect: onEditVariables },
+                card: true,
+              },
+            }
+          : step,
+      ),
     };
   }, [reads, contracts, variables, onEditVariables, data, onLoadInput, loadingInput]);
   return { catalog, loading: queries.some((query) => query.isFetching && !query.isError) };

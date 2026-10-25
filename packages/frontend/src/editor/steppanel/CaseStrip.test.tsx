@@ -14,9 +14,9 @@ vi.mock('../../lib/evals', async (importActual) => ({
   getEvalRun: (...args: unknown[]) => getEvalRun(...args),
 }));
 
-const { CaseStrip, firstFailure } = await import('./CaseStrip');
+const { TestsMenu, firstFailure, suiteState } = await import('./CaseStrip');
 
-describe('CaseStrip (5.3)', () => {
+describe('TestsMenu (5.3, redesign L1)', () => {
   it('runs every case against the draft and shows each result', async () => {
     getFlowSuites.mockResolvedValue({
       own: {
@@ -40,15 +40,26 @@ describe('CaseStrip (5.3)', () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
-          <CaseStrip flowId="f1" getDefinition={() => ({ nodes: ["on screen"] })} />
+          <TestsMenu flowId="f1" getDefinition={() => ({ nodes: ["on screen"] })} />
         </MemoryRouter>
       </QueryClientProvider>,
     );
+    fireEvent.click(await screen.findByTestId('tests-menu'));
     fireEvent.click(await screen.findByTestId('run-all'));
     await waitFor(() => expect(triggerDraftEvalRun).toHaveBeenCalledWith('s1', 'f1', undefined, { nodes: ['on screen'] }));
     await waitFor(() => expect(screen.getAllByTestId('case-chip')[1]).toHaveTextContent('✗'));
     expect(screen.getAllByTestId('case-chip')[0]).toHaveTextContent('✓');
     expect(screen.getAllByTestId('case-chip')[1]).toHaveAttribute('title', "step 'send' did not run");
+    // The failure is said in words, not only in a tooltip.
+    expect(screen.getAllByTestId('case-chip')[1]).toHaveTextContent("step 'send' did not run");
+    expect(screen.getByTestId('tests-menu')).toHaveAccessibleName('Tests: 2 cases, 1 failing');
+  });
+
+  it('sums the suite up for the button’s dot', () => {
+    expect(suiteState([true, false, undefined])).toBe('failed');
+    expect(suiteState([true, true])).toBe('passed');
+    expect(suiteState([true, undefined])).toBe('none');
+    expect(suiteState([])).toBe('none');
   });
 
   it('names the first failing check', () => {

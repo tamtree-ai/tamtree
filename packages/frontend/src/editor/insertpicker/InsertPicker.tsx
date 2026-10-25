@@ -30,11 +30,11 @@
  * behind the author's back).
  */
 
-import { ChevronRight, Search, Star, X } from 'lucide-react';
+import { ChevronRight, Plus, Search, Star, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
+import { Button, Input, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
 import { NodeIcon } from '../node-icons';
@@ -264,6 +264,24 @@ function StepGroup({
           // search (`PickerBody`'s `stepsForTab`) — while searching, a step
           // with no *matching* field is dropped rather than shown empty, so
           // this is always the "genuinely nothing known" case.
+          step.emptyState?.card ? (
+            <div className="mx-3 my-2 flex flex-col items-start gap-2 rounded-md border border-dashed border-line-2 px-3 py-3 text-sm text-ink-2">
+              <span>{step.emptyState.text}</span>
+              {step.emptyState.action && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    onRequestClose();
+                    step.emptyState!.action!.onSelect();
+                  }}
+                  icon={<Plus className="size-4" aria-hidden />}
+                >
+                  {step.emptyState.action.label}
+                </Button>
+              )}
+            </div>
+          ) : (
           <PickerEmpty>
             {step.emptyState?.text ??
               `Nothing is known about ${step.name}'s output yet. Run the flow, pin some data, or describe its shape.`}
@@ -280,6 +298,7 @@ function StepGroup({
               </button>
             )}
           </PickerEmpty>
+          )
         ) : (
           fields.map((field) => {
             const row: Row = { step, field };

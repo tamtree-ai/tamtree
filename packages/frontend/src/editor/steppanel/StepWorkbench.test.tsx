@@ -252,7 +252,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       children: <ClaimingField onText={onText} />,
     });
     fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
-    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert into Prompt');
+    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('Inserting into Prompt');
     fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
     expect(onText).toHaveBeenCalledWith(expect.stringContaining('total'));
   });
@@ -385,5 +385,22 @@ describe('the workbench bar (UX1 H2)', () => {
     fireEvent.pointerDown(screen.getByTestId('rail-next'), { button: 0, pointerType: 'mouse' });
     fireEvent.click(screen.getByRole('menuitem', { name: /no_branch · false/ }));
     expect(onMoveTo).toHaveBeenCalledWith('no_branch');
+  });
+});
+
+/* Workbench redesign I7: no variables yet is one card with its way out. */
+describe('the Input pane’s Variables (UX2 I7)', () => {
+  it('offers Add a variable inside the empty Variables card', async () => {
+    const onEditVariables = vi.fn();
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      variables: [],
+      onEditVariables,
+    });
+    const fields = screen.getByTestId('input-fields');
+    expect(await within(fields).findByText('No variables in this flow yet.')).toBeInTheDocument();
+    fireEvent.click(within(fields).getByRole('button', { name: 'Add a variable' }));
+    expect(onEditVariables).toHaveBeenCalled();
   });
 });

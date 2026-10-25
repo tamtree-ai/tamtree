@@ -78,6 +78,7 @@ import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { useTriggerTestData } from '../editor/use-trigger-test-data';
 import { TestWithMenu } from '../editor/TestWithMenu';
+import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
   DEFAULT_CASE_NAME,
@@ -1173,7 +1174,12 @@ export function FlowEditorPage() {
           happened, and "Test with Run #x" beside it is what made a past run
           read as editable (V2). */}
       {flowQuery.data?.flow_type !== 'crew' && !viewing && (
-        <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+        <>
+          <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+          {/* Workbench redesign L1: the flow's suite and Run all, which used
+              to be a band inside the step drawer. */}
+          <TestsMenu flowId={id} getDefinition={() => draft.current ?? flowQuery.data?.definition} />
+        </>
       )}
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip

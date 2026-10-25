@@ -176,3 +176,61 @@ describe('TestWithMenu (4.1)', () => {
     );
   });
 });
+
+/* Workbench redesign H3: the drawer's one test-case chip carries the step's
+   case scope — "Separate settings for this test" — in its menu. */
+describe('TestWithMenu as the case chip (H3)', () => {
+  beforeEach(() => {
+    getFlowSuites.mockReset();
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
+        cases: [{ id: 'c1', name: 'Default', input: {}, last: null, source: 'manual' }],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+  });
+
+  function renderChip(scope: Partial<import('./TestWithMenu').CaseScope> = {}) {
+    const onKeep = vi.fn();
+    const onRelease = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+          <TestWithMenu
+            flowId="f1"
+            variant="chip"
+            scope={{ kept: false, onKeep, onRelease, saving: false, error: null, ...scope }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return { onKeep, onRelease };
+  }
+
+  it('names the case without a "Test with" prefix', async () => {
+    renderChip();
+    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default'));
+    expect(screen.getByTestId('test-with-trigger')).not.toHaveTextContent('Test with');
+  });
+
+  it('turns separate settings on from the menu', async () => {
+    const { onKeep } = renderChip();
+    await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default'));
+    openMenu();
+    const toggle = await screen.findByTestId('case-keep-toggle');
+    expect(toggle).toHaveTextContent('Edits here change only the test, never the workflow.');
+    fireEvent.click(toggle);
+    expect(onKeep).toHaveBeenCalled();
+  });
+
+  it('says on the chip when the case keeps its own settings', async () => {
+    renderChip({ kept: true });
+    await waitFor(() =>
+      expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('separate settings'),
+    );
+  });
+});

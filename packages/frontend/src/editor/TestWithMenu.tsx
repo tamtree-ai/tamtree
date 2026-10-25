@@ -20,7 +20,7 @@
  * are renamed, edited and deleted (flow-test-management T1).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, FlaskConical, ListChecks, Plus, Sparkles } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FlaskConical, ListChecks, Loader2, Plus, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
@@ -29,6 +29,7 @@ import {
   Button,
   Input,
   Menu,
+  MenuCheckboxItem,
   MenuContent,
   MenuItem,
   MenuSeparator,
@@ -60,6 +61,24 @@ export interface TestWithMenuProps {
   /** The draft has pinned data, which is what a test uses when nothing is
    *  chosen; the label says so rather than "No test data yet". */
   hasPins?: boolean;
+  /** Workbench redesign H3: `chip` is the step drawer's one test-case control —
+   *  "● Default ▾", no "Test with" prefix — and carries the step's
+   *  case scope below. The toolbar keeps the default rendering. */
+  variant?: 'toolbar' | 'chip';
+  /** H3: whose settings this step's panel edits while a case is loaded. The
+   *  "Separate settings for this test" switch that used to be a band on top
+   *  of Settings is the first item of the chip's menu. */
+  scope?: CaseScope;
+}
+
+/** test-case-configuration K9, as the case chip carries it (H3). */
+export interface CaseScope {
+  /** Whether the case keeps its own settings for this step. */
+  kept: boolean;
+  onKeep: () => void;
+  onRelease: () => void;
+  saving: boolean;
+  error: string | null;
 }
 
 export { flowSuitesKey };
@@ -88,7 +107,13 @@ function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
   return Object.keys(testCase.input ?? {}).length > 0 ? testCase.input : null;
 }
 
-export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWithMenuProps) {
+export function TestWithMenu({
+  flowId,
+  triggerSchema,
+  hasPins = false,
+  variant = 'toolbar',
+  scope,
+}: TestWithMenuProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { selection, chooseCase, clear } = useTestWith();
@@ -218,10 +243,19 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
     <>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" data-testid="test-with-trigger">
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="test-with-trigger"
+            title={variant === 'chip' ? 'The test case this step is tested with' : undefined}
+            className={cn(
+              variant === 'chip' && 'rounded-full border border-line-2',
+              variant === 'chip' && scope?.kept && 'border-brand/50 bg-brand-soft text-brand-ink hover:bg-brand-soft',
+            )}
+          >
             <FlaskConical className="h-4 w-4" aria-hidden />
-            {/* In the workbench bar the flask says it; the label goes when that bar is narrow. */}
-            <span className="text-ink-3 @max-[960px]/bar:sr-only">Test with</span>
+            {variant === 'toolbar' && <span className="text-ink-3">Test with</span>}
+            {variant === 'chip' && <span className="sr-only">Test case:</span>}
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
             {(selectedCase?.issues?.length ?? 0) > 0 && (
@@ -230,10 +264,34 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
                 aria-label={issuesBadge(selectedCase?.issues ?? [])}
               />
             )}
+            {variant === 'chip' && scope?.kept && (
+              <span className="text-xs font-[650]">· separate settings</span>
+            )}
             <ChevronDown className="h-3.5 w-3.5" aria-hidden />
           </Button>
         </MenuTrigger>
-        <MenuContent align="start" className="min-w-[18rem]">
+        <MenuContent align={variant === 'chip' ? 'end' : 'start'} className="min-w-[18rem]">
+          {scope && (
+            <>
+              <MenuCheckboxItem
+                checked={scope.kept}
+                disabled={scope.saving}
+                onCheckedChange={(on) => (on ? scope.onKeep() : scope.onRelease())}
+                data-testid="case-keep-toggle"
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex items-center gap-1.5">
+                    Separate settings for this test
+                    {scope.saving && <Loader2 className="size-3.5 animate-spin text-ink-3" aria-label="Saving" />}
+                  </span>
+                  <span className="text-xs font-normal text-ink-3">
+                    Edits here change only the test, never the workflow.
+                  </span>
+                </span>
+              </MenuCheckboxItem>
+              <MenuSeparator />
+            </>
+          )}
           {empty && (
             <p className="px-4 py-2 text-sm text-ink-3">
               No test data yet. Add a test case, or run the flow once.
@@ -241,7 +299,7 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
           )}
           {own.length > 0 && (
             <>
-              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">
+              <p className="px-4 pb-1 pt-2 text-xs font-[750] text-ink-3">
                 This flow's tests
               </p>
               {own.map((testCase) => (
@@ -265,7 +323,7 @@ export function TestWithMenu({ flowId, triggerSchema, hasPins = false }: TestWit
           )}
           {gatePayloads.length > 0 && (
             <>
-              <p className="px-4 pb-1 pt-2 text-xs font-[750] uppercase text-ink-3">
+              <p className="px-4 pb-1 pt-2 text-xs font-[750] text-ink-3">
                 Payloads from other suites
               </p>
               {gatePayloads.map(({ suite, testCase, payload }) => (

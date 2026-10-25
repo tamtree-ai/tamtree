@@ -38,6 +38,21 @@ describe('CanvasModeStrip', () => {
     expect(onDraft).toHaveBeenCalledOnce();
   });
 
+  it('says the draft is being edited, and which definition the run used (A4)', () => {
+    const { rerender } = render(
+      <CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'v2' }} />,
+    );
+    expect(screen.getByText('Editing the draft · run used v2')).toBeInTheDocument();
+    expect(screen.queryByText('Live edits')).toBeNull();
+
+    rerender(<CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'draft' }} />);
+    expect(screen.getByText('Editing the draft · run used the draft')).toBeInTheDocument();
+
+    // Before the run's record loads, nothing is claimed about what it used.
+    rerender(<CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: '' }} />);
+    expect(screen.getByText('Editing the draft')).toBeInTheDocument();
+  });
+
   it('names the test case the draft is tested with', () => {
     const onDraft = vi.fn();
     render(<CanvasModeStrip mode={{ kind: 'case', caseName: 'Ada, as it ran' }} onDraft={onDraft} />);

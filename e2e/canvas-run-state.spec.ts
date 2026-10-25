@@ -105,7 +105,7 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
   await expect(tileBox(page, 'seed')).toHaveClass(/border-brand/);
 
   // -- 3. run it ------------------------------------------------------------
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   /* The measured branch. `dropped` has no `run_steps` row at all — the engine

@@ -38,7 +38,7 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(trigger).toBeVisible();
 
   await saveFlow(page);
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- 1. the tree is the run, from the wire's own rows -----------------------

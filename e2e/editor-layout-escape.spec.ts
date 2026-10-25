@@ -107,7 +107,7 @@ test('one Esc dismisses one layer, and Reset layout gives every dock back', asyn
   await expect(tile(page, 'tally')).toBeVisible();
 
   // A run, so the drawer exists as a layer to escape from.
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   const drawer = page.getByRole('region', { name: 'Run' });
   await expect(drawer).toBeVisible({ timeout: 60_000 });
 

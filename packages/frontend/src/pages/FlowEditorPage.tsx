@@ -59,7 +59,8 @@ import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
-import { PublishControls } from '../editor/PublishControls';
+import { diffDefinitions } from '../editor/diff';
+import { draftChangeCount, PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
   conversionEligibility,
@@ -107,6 +108,7 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getFlowVersion,
   getNodeOutput,
   getRun,
   getRunDefinition,
@@ -516,6 +518,15 @@ export function FlowEditorPage() {
     staleTime: 5 * 60_000,
   });
   const latestRunId = latestRun.data?.items[0]?.id ?? null;
+  /* A1: the live version's definition, so the chip can say how far the draft
+     has moved from it. Versions are immutable, so one fetch per version. */
+  const liveVersionNumber = flowQuery.data?.published_version ?? 0;
+  const liveVersion = useQuery({
+    queryKey: ['flow-version', id, liveVersionNumber],
+    queryFn: () => getFlowVersion(id, liveVersionNumber),
+    enabled: !viewing && liveVersionNumber > 0,
+    staleTime: Infinity,
+  });
   /* `?history=1` opens the version history on arrival — the run detail page's
      "Which version ran" tile links here, and the dialog has no other address.
      A search param rather than router state, for the same reason `?node=` is
@@ -1180,6 +1191,18 @@ export function FlowEditorPage() {
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
 
+  /* A1: changed steps + connections between the live version and the draft.
+     A plain computation (this is past the loading returns): the draft is a ref
+     and edits don't re-render the page, so the count is as fresh as the last
+     render — a save landing (`savedAt`, the refreshed flow) is one, so between
+     keystroke and autosave it can trail by a debounce. */
+  const draftForCount =
+    draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
+  const changeCount =
+    liveVersion.data && draftForCount
+      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
+      : null;
+
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
   const viewedVersionLabel = viewedDefinition.data
@@ -1191,7 +1214,17 @@ export function FlowEditorPage() {
   const canvasMode: CanvasMode = viewing
     ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
     : editorRun.mode === 'edit' && editorRun.runId
-      ? { kind: 'run-data', runLabel: `Run #${shortRunId(editorRun.runId)}` }
+      ? {
+          kind: 'run-data',
+          runLabel: `Run #${shortRunId(editorRun.runId)}`,
+          /* A4: what the run executed, off its own record (the definition
+             query only loads while viewing). */
+          version: pinnedRun.data
+            ? pinnedRun.data.flow_version > 0
+              ? `v${pinnedRun.data.flow_version}`
+              : 'draft'
+            : '',
+        }
       : testWith.kind === 'case'
         ? {
             kind: 'case',
@@ -1311,6 +1344,7 @@ export function FlowEditorPage() {
           }
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
+          changeCount={changeCount}
         />
         )}
         {/* T4.2: the run control is a split button, and the test payload is its
@@ -1320,6 +1354,15 @@ export function FlowEditorPage() {
             button and no menu. */}
         {!viewing && (
         <div className="flex shrink-0 items-center">
+          <Tooltip
+            content={
+              affordance.kind !== 'test_run'
+                ? affordance.label
+                : flow!.published_version > 0
+                  ? `Runs the draft, not the live v${flow!.published_version}`
+                  : 'Runs the draft'
+            }
+          >
           <Button
             size="sm"
             className={affordance.kind === 'test_run' ? 'rounded-r-none' : undefined}
@@ -1339,6 +1382,7 @@ export function FlowEditorPage() {
           >
             {affordance.label}
           </Button>
+          </Tooltip>
           {affordance.kind === 'test_run' && (
             <Menu>
               <Tooltip content={'Run options'}>
@@ -1346,7 +1390,7 @@ export function FlowEditorPage() {
                   <Button
                     size="sm"
                     /* Deliberately not "Run options" containing the primary
-                       name: the primary half is named "Run", and two buttons
+                       name: the primary half is named "Run draft", and two buttons
                        whose accessible names both contain it is one ambiguous
                        match for every caller that asks for the run control
                        by name. */

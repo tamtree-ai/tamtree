@@ -1,7 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { PublishControls, publishStateChip, type PublishControlsProps } from './PublishControls';
+import { diffDefinitions, type FlowGraph } from './diff';
+import {
+  draftChangeCount,
+  PublishControls,
+  publishStateChip,
+  type PublishControlsProps,
+} from './PublishControls';
+
 
 function mount(overrides: Partial<PublishControlsProps> = {}) {
   const props: PublishControlsProps = {
@@ -32,16 +39,27 @@ describe('PublishControls', () => {
   it('shows Draft and keeps the Active toggle disabled before the first publish', () => {
     mount();
     // The state is on the trigger itself, readable without opening anything.
-    expect(screen.getByRole('button', { name: /Workflow state: Draft/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Workflow state: Draft · not published/ }),
+    ).toBeInTheDocument();
     openMenu();
     expect(screen.getByRole('switch', { name: 'Active' })).toBeDisabled();
   });
 
   it('shows the published version and enables the toggle after publish', () => {
     mount({ publishedVersion: 3 });
-    expect(screen.getByRole('button', { name: /Workflow state: v3/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Workflow state: Draft · v3 live/ })).toBeInTheDocument();
     openMenu();
     expect(screen.getByRole('switch', { name: 'Active' })).toBeEnabled();
+  });
+
+  it('counts the draft’s changes against the live version on the trigger (A1)', () => {
+    mount({ publishedVersion: 2, changeCount: 3 });
+    const trigger = screen.getByRole('button', {
+      name: /Workflow state: Draft · 3 changes · v2 live/,
+    });
+    // The count is its own segment, so a narrow toolbar can drop it first.
+    expect(within(trigger).getByText('· 3 changes')).toHaveClass('max-lg:hidden');
   });
 
   it('publishes on click', () => {
@@ -107,8 +125,51 @@ describe('publishStateChip', () => {
     expect(publishStateChip(4, 'blocked').text).toBe('Gate blocked');
   });
 
-  it('falls back to the version, then to Draft', () => {
-    expect(publishStateChip(4, 'idle').text).toBe('v4');
-    expect(publishStateChip(0, 'idle').text).toBe('Draft');
+  it('names the draft first and the live version second', () => {
+    expect(publishStateChip(4, 'idle').text).toBe('Draft · v4 live');
+    expect(publishStateChip(4, 'idle', 0).text).toBe('Draft · v4 live');
+    expect(publishStateChip(4, 'idle', 1).text).toBe('Draft · 1 change · v4 live');
+    expect(publishStateChip(4, 'idle', 5).text).toBe('Draft · 5 changes · v4 live');
+    expect(publishStateChip(0, 'idle').text).toBe('Draft · not published');
+  });
+
+  it('keeps the gate states ahead of the change count', () => {
+    expect(publishStateChip(4, 'pending_gate', 3).text).toBe('Gate running…');
+    expect(publishStateChip(4, 'blocked', 3).text).toBe('Gate blocked');
+  });
+});
+
+describe('draftChangeCount', () => {
+  const live: FlowGraph = {
+    nodes: [
+      { id: 'start', type: 'tamtree.manual_trigger', params: {} },
+      { id: 'greet', type: 'tamtree.set', params: { fields: { greeting: 'hello' } } },
+      { id: 'bye', type: 'tamtree.set', params: {} },
+    ],
+    connections: [
+      { from_node: 'start', from_port: 'main', to_node: 'greet', to_port: 'main' },
+      { from_node: 'greet', from_port: 'main', to_node: 'bye', to_port: 'main' },
+    ],
+  } as FlowGraph;
+
+  it('is zero for an untouched draft', () => {
+    expect(draftChangeCount(diffDefinitions(live, live))).toBe(0);
+  });
+
+  it('counts changed steps plus changed connections', () => {
+    const draft = {
+      // `greet` edited, `bye` removed, `shout` added …
+      nodes: [
+        live.nodes[0],
+        { ...live.nodes[1], params: { fields: { greeting: 'hi' } } },
+        { id: 'shout', type: 'tamtree.set', params: {} },
+      ],
+      // … one connection gone with `bye`, one added to `shout`.
+      connections: [
+        live.connections[0],
+        { from_node: 'greet', from_port: 'main', to_node: 'shout', to_port: 'main' },
+      ],
+    } as FlowGraph;
+    expect(draftChangeCount(diffDefinitions(live, draft))).toBe(5);
   });
 });

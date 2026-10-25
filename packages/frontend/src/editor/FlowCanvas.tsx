@@ -4156,7 +4156,7 @@ function FlowCanvasInner({
       actions.push({
         id: 'test-run',
         group: 'Actions',
-        label: 'Run',
+        label: 'Run draft',
         disabledReason: runPending ? 'a run is already in flight' : null,
         run: onTestRun,
       });

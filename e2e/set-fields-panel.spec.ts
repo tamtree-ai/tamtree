@@ -120,7 +120,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
 
   // Run once so the Code step has real observed output — an unrun step's
   // contract is legitimately empty, which is not the case worth looking at.
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await page.waitForTimeout(9000);
   await page.screenshot({ path: `${SHOT}/10b-after-run.png` });
 

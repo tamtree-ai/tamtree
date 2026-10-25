@@ -49,7 +49,7 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await page.waitForURL('**/flows/*/edit');
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
   // A pipeline offers Run, not a crew's Test chat.
-  await expect(page.getByRole('button', { name: /^Run$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run draft', exact: true })).toBeVisible();
 
   // Two clicks: Settings → Change to AI crew.
   await page.getByRole('button', { name: 'Settings' }).click();
@@ -60,14 +60,14 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await expect(page.locator('.react-flow__node', { hasText: 'Agent' })).toBeVisible();
   await expect(page.getByText('AI crew').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Run$/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run draft', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Test chat/i })).toBeVisible();
 
   // Now trivial the other way: switch back to a pipeline.
   await page.getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: /Change to step-by-step/ }).click();
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Run$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run draft', exact: true })).toBeVisible();
 });
 
 test('a published pipeline composes into a crew, editor→editor, with a toast', async ({

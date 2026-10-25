@@ -111,7 +111,7 @@ test('an If step shows its condition and, after a run, where the items went', as
   await expect(branches.getByText(/Run the flow to see/)).toBeVisible();
 
   // -- run it ---------------------------------------------------------------
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- after: the real numbers, including the branch nobody took ------------

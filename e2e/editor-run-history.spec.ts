@@ -161,7 +161,7 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   await expect(listRegion.getByText('Press Run — every execution of this workflow lands here.')).toBeVisible();
 
   // -- 2. press Run: the drawer lands on that run, and the URL names it -----
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText(/^Failed at "boom"$/)).toBeVisible({ timeout: 60_000 });
 
   const runA = pinnedRun(page);

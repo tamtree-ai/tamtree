@@ -181,7 +181,7 @@ test.describe('Set Fields panel — browser verification', () => {
     await page.getByLabel(/name 1/i).first().fill('greeting');
     await page.waitForTimeout(200);
 
-    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByRole('button', { name: 'Run draft', exact: true }).click();
     // Poll for the run to actually finish rather than a fixed sleep — a run
     // that is still queued/running reports nothing known for every upstream
     // step, so the picker below would open with nothing to drag. The run

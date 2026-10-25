@@ -8,7 +8,8 @@
  *
  * - **Publish** stays the primary half — it is the verb, and burying a verb in
  *   a menu is how a toolbar diet turns into a usability regression.
- * - The **▾ half is labelled with the state** ("Draft", "v3", "Gate running…")
+ * - The **▾ half is labelled with the state** ("Draft · 2 changes · v3 live",
+ *   "Draft · not published", "Gate running…")
  *   rather than a bare chevron. The plan's cluster put the version inside the
  *   menu; that trades a glanceable answer to "is this live?" for one click, and
  *   the chip is the single most-read thing in this bar. Labelling the trigger
@@ -25,6 +26,7 @@ import { ChevronDown, History, Upload } from 'lucide-react';
 
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
 import { cn } from '../lib/utils';
+import type { FlowDiff } from './diff';
 
 export interface PublishControlsProps {
   publishedVersion: number;
@@ -42,19 +44,55 @@ export interface PublishControlsProps {
    *  dialog-opening action about published versions, which is what this cluster
    *  is for. Omitted by callers that have no history dialog. */
   onOpenHistory?: () => void;
+  /** A1: changed steps + connections between the live version and the draft
+   *  (`draftChangeCount`); `null` while unknown. */
+  changeCount?: number | null;
+}
+
+/** How far the draft has moved from the live version: changed steps plus
+ *  changed connections, from `diffDefinitions(active, draft)`. */
+export function draftChangeCount(diff: FlowDiff): number {
+  return (
+    diff.nodesAdded.length +
+    diff.nodesRemoved.length +
+    diff.nodesChanged.length +
+    diff.connectionsAdded.length +
+    diff.connectionsRemoved.length
+  );
+}
+
+export interface PublishStateChip {
+  /** The whole label, for the accessible name and the menu header. */
+  text: string;
+  className: string;
+  title: string;
+  /** The `N changes` segment on its own, so the trigger can drop it first when
+   *  the toolbar is narrow; `null` when there is nothing to count. */
+  count: string | null;
+  /** What follows the count (`· v3 live`), or `null` for a single-word state. */
+  tail: string | null;
 }
 
 /** The state half's copy and tone. Exported so the wording is testable without
- *  rendering a Radix menu. */
+ *  rendering a Radix menu.
+ *
+ *  The canvas is always the draft, so the chip says so first and names the live
+ *  version second — a bare `v2` on an editable canvas read as "you are editing
+ *  v2", which no editor write path ever does. `changeCount` is `null` while the
+ *  live version's definition is loading; the count is then left out rather than
+ *  guessed. */
 export function publishStateChip(
   publishedVersion: number,
   publishStatus: 'idle' | 'pending_gate' | 'blocked',
-): { text: string; className: string; title: string } {
+  changeCount: number | null = null,
+): PublishStateChip {
   if (publishStatus === 'pending_gate') {
     return {
       text: 'Gate running…',
       className: 'text-warn-ink',
       title: 'A promotion gate is running its eval suites before this version publishes',
+      count: null,
+      tail: null,
     };
   }
   if (publishStatus === 'blocked') {
@@ -62,19 +100,35 @@ export function publishStateChip(
       text: 'Gate blocked',
       className: 'text-danger-ink',
       title: 'The last publish did not meet its eval-gate threshold and was not activated',
+      count: null,
+      tail: null,
     };
   }
   if (publishedVersion > 0) {
+    const live = `v${publishedVersion} live`;
+    const count =
+      changeCount && changeCount > 0
+        ? `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`
+        : null;
     return {
-      text: `v${publishedVersion}`,
+      text: count ? `Draft · ${count} · ${live}` : `Draft · ${live}`,
       className: 'text-brand-ink',
-      title: `Version ${publishedVersion} is published`,
+      title:
+        changeCount === 0
+          ? `You are editing the draft. It matches version ${publishedVersion}, which is live`
+          : count
+            ? `You are editing the draft: ${count} since version ${publishedVersion}, which is live. Publish to make them live`
+            : `You are editing the draft. Version ${publishedVersion} is live`,
+      count,
+      tail: `· ${live}`,
     };
   }
   return {
-    text: 'Draft',
+    text: 'Draft · not published',
     className: 'text-ink-3',
     title: 'Not published yet — publish to turn this workflow on',
+    count: null,
+    tail: '· not published',
   };
 }
 
@@ -88,11 +142,12 @@ export function PublishControls({
   onPublish,
   onToggleActive,
   onOpenHistory,
+  changeCount = null,
 }: PublishControlsProps) {
   const published = publishedVersion > 0;
   const gating = publishStatus === 'pending_gate';
   const lintBlocked = Boolean(publishBlockedReason);
-  const chip = publishStateChip(publishedVersion, publishStatus);
+  const chip = publishStateChip(publishedVersion, publishStatus, changeCount);
 
   return (
     /* The two halves are one control, so they share an outline and meet with a
@@ -120,7 +175,17 @@ export function PublishControls({
               aria-label={`Workflow state: ${chip.text}. Open publish options`}
               className="-ml-px rounded-l-none px-2 font-semibold"
             >
-              <span className={chip.className}>{chip.text}</span>
+              {chip.tail === null ? (
+                <span className={chip.className}>{chip.text}</span>
+              ) : (
+                /* The count is the first thing a narrow toolbar drops: "is
+                   this the draft, and what is live" still fits. */
+                <span className={cn('whitespace-nowrap', chip.className)}>
+                  Draft
+                  {chip.count && <span className="max-lg:hidden"> · {chip.count}</span>}{' '}
+                  <span className="font-medium text-ink-3">{chip.tail}</span>
+                </span>
+              )}
               {/* Live is state, not decoration: a workflow that is on says so
                   without the menu being opened. */}
               {isActive && (

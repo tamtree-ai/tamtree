@@ -6,7 +6,7 @@ describe('runAffordance', () => {
   it('gives a pipeline a Run control', () => {
     const affordance = runAffordance('pipeline');
     expect(affordance.kind).toBe('test_run');
-    expect(affordance.label).toBe('Run');
+    expect(affordance.label).toBe('Run draft');
     expect(affordance.enabled).toBe(true);
   });
 

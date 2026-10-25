@@ -19,8 +19,9 @@ export type CanvasMode =
   | { kind: 'draft' }
   /** `?run=<id>` — the run's own definition, read-only. */
   | { kind: 'run-view'; runLabel: string; version: string }
-  /** `?run=<id>&mode=edit` — the draft, on the run's data. */
-  | { kind: 'run-data'; runLabel: string }
+  /** `?run=<id>&mode=edit` — the draft, on the run's data. `version` is what
+   *  the run executed (`v2`, `draft`), or `''` while unknown. */
+  | { kind: 'run-data'; runLabel: string; version: string }
   /** `?case=<id>` — the draft, on a test case's data. */
   | { kind: 'case'; caseName: string };
 
@@ -85,7 +86,14 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
         ? {
             Icon: Eye,
             title: `Testing with ${mode.runLabel}’s data`,
-            badges: ['Live edits'],
+            /* A4: the canvas is the draft, and the run may have used another
+               definition — say both, so an edit here is never mistaken for an
+               edit to the version that ran. */
+            badges: [
+              mode.version
+                ? `Editing the draft · run used ${mode.version === 'draft' ? 'the draft' : mode.version}`
+                : 'Editing the draft',
+            ],
           }
         : {
             Icon: FlaskConical,

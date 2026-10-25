@@ -551,10 +551,21 @@ export function FlowEditorPage() {
       clearTimeout(autosaveTimer.current);
       autosaveTimer.current = null;
     }
-    draft.current = null;
-    draftFlowId.current = null;
-    seededRef.current = false;
-    void queryClient.invalidateQueries({ queryKey: ['flow', id] }).then(() => setLockEpoch((epoch) => epoch + 1));
+    const forget = () => {
+      draft.current = null;
+      draftFlowId.current = null;
+      seededRef.current = false;
+    };
+    forget();
+    void queryClient.invalidateQueries({ queryKey: ['flow', id] }).then(() => {
+      /* Again, at the remount: the old canvas got its draft callbacks back the
+         moment the lock did, and re-emits what it was showing while the
+         refetch is in flight. Seeding the new canvas from that would put the
+         stale draft back — and its next autosave would overwrite whatever the
+         other editor saved (found by the two-tab e2e). */
+      forget();
+      setLockEpoch((epoch) => epoch + 1);
+    });
   }, [queryClient, id]);
   const editLock = useEditLock(id, {
     enabled: !viewing && canWrite && Boolean(flowQuery.data),

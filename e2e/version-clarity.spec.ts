@@ -112,8 +112,9 @@ test('the editor names the draft, the live version, and what each run executed',
   await page.getByRole('button', { name: 'Show run drawer' }).click();
   const list = page.getByRole('table', { name: 'Runs of this workflow' });
   await expect(list.getByRole('columnheader', { name: 'Version' })).toBeVisible();
-  await expect(list.getByRole('row').filter({ hasText: 'Draft' })).toHaveCount(1);
-  await expect(list.getByRole('row').filter({ hasText: /\bv1\b/ })).toHaveCount(1);
+  // Cells, not row text: a row's text runs its cells together ("#c375fev1Today").
+  await expect(list.getByRole('cell', { name: 'Draft', exact: true })).toHaveCount(1);
+  await expect(list.getByRole('cell', { name: 'v1', exact: true })).toHaveCount(1);
 
   // -- A4: the draft on v1's data says it is the draft -----------------------
   await page.goto(`/flows/${flowId}/edit?run=${v1Run}&mode=edit`);
@@ -124,8 +125,8 @@ test('the editor names the draft, the live version, and what each run executed',
   // -- A3: and so does `/runs` ----------------------------------------------
   await page.goto('/runs');
   const rows = page.getByRole('row').filter({ hasText: name });
-  await expect(rows.filter({ hasText: /\bv1\b/ })).toHaveCount(1);
-  await expect(rows.filter({ hasText: 'Draft' })).toHaveCount(1);
+  await expect(rows.getByRole('cell', { name: 'v1', exact: true })).toHaveCount(1);
+  await expect(rows.getByRole('cell', { name: 'Draft', exact: true })).toHaveCount(1);
 });
 
 /* Batch B: act on a chosen version without publishing it. Restore to draft and
@@ -245,7 +246,7 @@ test('a second tab is read-only while the first edits, and takes over when it le
   await pageB.goto(`/flows/${flowId}/edit`);
   const band = pageB.getByTestId('edit-lock-band');
   await expect(band).toContainText('is editing · read-only');
-  await expect(pageB.getByRole('button', { name: 'Publish' })).toBeDisabled();
+  await expect(pageB.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
 
   // A's last change lands (over the API here), then A leaves.
   await pageA.request.put(`/api/flows/${flowId}`, {

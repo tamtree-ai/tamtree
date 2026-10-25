@@ -48,7 +48,7 @@ export { Identifier } from './identifier';
 export { IdentityTile } from './identity-tile';
 export type { IdentityTileProps } from './identity-tile';
 export { Input, fieldClass } from './input';
-export { Label } from './label';
+export { Label, LabelDefaultVariant } from './label';
 export type { LabelProps } from './label';
 export { LIST_PAGE_FRAME } from './list-layout';
 export { ListToolbar } from './list-toolbar';

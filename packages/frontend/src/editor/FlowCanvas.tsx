@@ -265,7 +265,7 @@ import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunList } from './rundrawer/useRunList';
 import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
-import { stepOrder } from './steppanel/step-order';
+import { stepNeighbours, stepOrder } from './steppanel/step-order';
 import { upstreamIds } from './upstream-steps';
 import { isSideEffecting } from './types';
 import type {
@@ -633,6 +633,8 @@ export interface EditorSidePanelProps {
   onDeclareVariable?: (spec: VariableSpec) => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
+  /** UX1 H2: the flow's name, for the workbench bar's breadcrumb. */
+  flowName?: string;
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
   /** C8: the step a run is executing, when it is not the selected one. */
@@ -1188,6 +1190,7 @@ export function EditorSidePanel({
   onEditVariables,
   onDeclareVariable,
   stepOrderIds,
+  flowName,
   onSelectStep,
   otherRunningStep,
   onStopAndRun,
@@ -1534,6 +1537,8 @@ export function EditorSidePanel({
                   onEditVariables={onEditVariables}
                   isTrigger={selected?.data.manifest?.kind === 'trigger'}
                   onClose={() => setInspectorOpen(false)}
+                  flowName={belongsToFlow ?? flowName}
+                  position={stepNeighbours(selectedId, stepOrderIds ?? [])}
                 >
                   {inspector}
                 </StepWorkbench>
@@ -7324,6 +7329,7 @@ function FlowCanvasInner({
            sent everyone before. */
         onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
+        flowName={flowName}
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}

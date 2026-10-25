@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Label } from '../components/ui';
 import { cn } from '../lib/utils';
+import { usePanelScale } from './steppanel/panel-scale';
 
 /** A labelled field block — micro label, control, optional one-line hint. */
 export function PanelField({
@@ -20,6 +21,8 @@ export function PanelField({
   className?: string;
   children: ReactNode;
 }) {
+  // The workbench reads as a form: help at 13px, never 11px grey on grey (V1).
+  const hintSize = usePanelScale() === 'workbench' ? 'text-sm' : 'text-xs';
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
       <Label htmlFor={htmlFor}>
@@ -27,7 +30,7 @@ export function PanelField({
         {required && <span className="ml-0.5 text-danger-ink">*</span>}
       </Label>
       {children}
-      {hint && <p className="text-xs leading-snug text-ink-3">{hint}</p>}
+      {hint && <p className={cn(hintSize, 'leading-snug text-ink-3')}>{hint}</p>}
     </div>
   );
 }

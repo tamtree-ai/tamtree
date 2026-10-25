@@ -24,6 +24,7 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
 import type { CardSummary } from './card-inventory';
+import { usePanelScale } from './panel-scale';
 
 /** The panel's advisory tones.
  *
@@ -156,6 +157,21 @@ export function StepCard({
   flush,
   children,
 }: StepCardProps) {
+  const scale = usePanelScale();
+  if (scale === 'workbench') {
+    return (
+      <FlatSection
+        title={title}
+        description={description}
+        accessory={accessory}
+        collapsible={collapsible}
+        defaultOpen={defaultOpen}
+        className={className}
+      >
+        {children}
+      </FlatSection>
+    );
+  }
   const frame = 'rounded-md border border-line-2 bg-surface';
 
   if (collapsible) {
@@ -189,6 +205,68 @@ export function StepCard({
         <CardHead title={title} icon={icon} description={description} accessory={accessory} />
       </div>
       <div className={cn(BODY_CLASS, !flush && 'px-3 py-3')}>{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Workbench redesign S1: the same card, drawn as a flat section — a bold
+ * 16px sentence-case title, its one line of description, and a divider above
+ * it instead of a frame around it. One level of grouping: a section never
+ * draws a box, so a field group inside it is never a card inside a card.
+ *
+ * The icon tile is dropped here, not hidden: at 16px the title carries the
+ * section on its own, and a 22px tile beside every heading is the inner chrome
+ * the redesign removes. A collapsible section keeps `<details>`, for the same
+ * keyboard and find-in-page reasons as the card.
+ */
+function FlatSection({
+  title,
+  description,
+  accessory,
+  collapsible,
+  defaultOpen,
+  className,
+  children,
+}: Pick<
+  StepCardProps,
+  'title' | 'description' | 'accessory' | 'collapsible' | 'defaultOpen' | 'className' | 'children'
+>) {
+  const frame = 'border-t border-line pt-5 first:border-t-0 first:pt-0';
+  const head = (
+    <>
+      <span className="min-w-0 flex-1">
+        <span className="block text-lg font-semibold text-ink">{title}</span>
+        {description && (
+          <span className="mt-1 block text-sm leading-snug text-ink-3">{description}</span>
+        )}
+      </span>
+      {accessory && <span className="shrink-0">{accessory}</span>}
+    </>
+  );
+  if (collapsible) {
+    return (
+      <details open={defaultOpen} className={cn('group', frame, className)}>
+        <summary
+          className={cn(
+            'flex cursor-pointer list-none items-center gap-2 rounded-sm',
+            '[&::-webkit-details-marker]:hidden',
+          )}
+        >
+          {head}
+          <ChevronDown
+            aria-hidden
+            className="size-4 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
+          />
+        </summary>
+        <div className={cn(BODY_CLASS, 'pt-4')}>{children}</div>
+      </details>
+    );
+  }
+  return (
+    <section className={cn(frame, className)}>
+      <div className="mb-4 flex items-center gap-2">{head}</div>
+      <div className={BODY_CLASS}>{children}</div>
     </section>
   );
 }

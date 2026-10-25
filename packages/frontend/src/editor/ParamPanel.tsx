@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
-import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
+import { CountChip, Label, LabelDefaultVariant, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
@@ -114,6 +114,7 @@ import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
+import { PanelScaleContext } from './steppanel/panel-scale';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeSettingsSection } from './NodeSettingsSection';
@@ -2589,6 +2590,8 @@ export function ParamPanel({
     ));
 
   return (
+    <PanelScaleContext.Provider value={inWorkbench ? 'workbench' : 'panel'}>
+    <LabelDefaultVariant.Provider value={inWorkbench ? 'field' : 'micro'}>
     <StepPanelShell>
       <StepPanelHeader
         tile={tile}
@@ -2619,6 +2622,15 @@ export function ParamPanel({
         }
         readOnly={readOnly}
         hideIdleStatus={inWorkbench}
+        // UX1 H1/H5: the workbench titles the step by what it does, and keeps
+        // duplicate and delete in the header's ⋯ menu rather than the footer.
+        description={
+          isCodeNode
+            ? `Runs your ${values.language === 'javascript' ? 'JavaScript' : 'Python'} in a sandbox`
+            : undefined
+        }
+        onDuplicate={inWorkbench ? onDuplicate : undefined}
+        onDelete={inWorkbench ? onDelete : undefined}
       />
 
       {readOnly && (
@@ -2649,7 +2661,11 @@ export function ParamPanel({
             // width worth enforcing, so the fields simply take it. The caps this
             // carried were for the expanded panel, which could be most of a
             // monitor wide.
-            '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+            // V2: the workbench's middle pane gets a 24px gutter and more air
+            // between its flat sections; the docked inspector keeps its 16px.
+            inWorkbench
+              ? '@container/params flex w-full flex-1 flex-col gap-5 overflow-y-auto p-6'
+              : '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
           )}
         >
           {/* C8 — the run banner comes first, because a run is what interrupts
@@ -3008,8 +3024,9 @@ export function ParamPanel({
         upstreamName={upstreamNames[0] ?? null}
         runState={runState}
         onScopeHover={onRunScopeHover}
-        onDuplicate={onDuplicate}
-        onDelete={onDelete}
+        onDuplicate={inWorkbench ? undefined : onDuplicate}
+        onDelete={inWorkbench ? undefined : onDelete}
+        requiredNote={inWorkbench ? manifest.params.some((field) => field.required) : undefined}
         readOnly={readOnly}
       />
       {isCloudFunction && cloudCall.dialog}
@@ -3042,5 +3059,7 @@ export function ParamPanel({
         />
       )}
     </StepPanelShell>
+    </LabelDefaultVariant.Provider>
+    </PanelScaleContext.Provider>
   );
 }

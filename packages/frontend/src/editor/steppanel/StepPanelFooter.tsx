@@ -54,6 +54,11 @@ export interface StepPanelFooterProps {
   onScopeHover?: (active: boolean) => void;
   onDuplicate?: () => void;
   onDelete?: () => void;
+  /** UX1 S6: say once, in the footer, what the red `*` beside a label means,
+   *  instead of leaving every author to work it out. `true` when the step has a
+   *  required field to mark. Only the workbench passes it, and passing it at
+   *  all (even `false`) keeps an action-less footer for the scope line. */
+  requiredNote?: boolean;
   readOnly?: boolean;
 }
 
@@ -79,10 +84,9 @@ export function StepPanelFooter({
   onScopeHover,
   onDuplicate,
   onDelete,
+  requiredNote,
   readOnly,
 }: StepPanelFooterProps) {
-  if (!onRunFrom && !onDuplicate && !onDelete) return null;
-
   const last = lastRunLine(runState);
   const scope =
     downstreamCount == null
@@ -105,13 +109,27 @@ export function StepPanelFooter({
     </p>
   );
 
+  // In the workbench the actions live in the header's ⋯ menu, so its footer
+  // stays for what it says rather than for buttons: the scope, the input and
+  // the required-field legend. The workbench is the caller that passes
+  // `requiredNote` at all; anyone else with no actions gets no footer, as before.
+  const hasActions = Boolean(onRunFrom || onDuplicate || onDelete);
+  if (!hasActions && (requiredNote === undefined || (!meta && !requiredNote))) return null;
+
+  const legend = requiredNote && (
+    <p className="shrink-0 text-sm text-ink-3">
+      Fields marked <span className="font-semibold text-danger-ink">*</span> are required
+    </p>
+  );
+
   // With no Run button (the workbench runs from its header), the footer is
   // housekeeping: one quiet line, the scope on the left and the two icon verbs
   // on the right, instead of 38px boxes and a red square under the form.
   if (!onRunFrom) {
     return (
       <footer className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
-        <div className="min-w-0 flex-1">{meta}</div>
+        {legend}
+        <div className={cn('min-w-0 flex-1', legend && 'flex justify-end text-right')}>{meta}</div>
         {onDuplicate && (
           <Button
             variant="icon"

@@ -43,7 +43,15 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, noticeBox, noticeInk } from '../../components/ui';
+import {
+  Button,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  noticeBox,
+  noticeInk,
+} from '../../components/ui';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import {
@@ -166,6 +174,10 @@ export interface StepWorkbenchProps {
   triggerSchema?: Record<string, unknown> | null;
   /** Close the drawer: the header bar's ×, beside the run controls. */
   onClose?: () => void;
+  /** UX1 H2: the bar's breadcrumb, `Workflows / <flow> / <step>`. */
+  flowName?: string;
+  /** UX1 H2: where this step sits in execution order, for the `3 of 9` chip. */
+  position?: { position: number; total: number };
 }
 
 export function StepWorkbench({
@@ -195,6 +207,8 @@ export function StepWorkbench({
   isTrigger = false,
   triggerSchema: triggerSchemaProp,
   onClose,
+  flowName,
+  position,
 }: StepWorkbenchProps) {
   const triggerSchema = useMemo(
     () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
@@ -480,16 +494,16 @@ export function StepWorkbench({
   }, [rail, onMoveTo, moveTo]);
 
   const railShown = Boolean(rail && onMoveTo && (rail.previous.length > 0 || rail.next.length > 0));
-  const stepTitle = railShown ? (
+  const stepTitle = (
     <RailBar
       flowId={flowId}
+      flowName={flowName}
       current={stepName ?? nodeId}
-      rail={rail!}
+      rail={railShown ? rail : undefined}
+      position={position}
       latestStatus={attempts[0]?.result.status}
       onMove={moveTo}
     />
-  ) : (
-    <p className="truncate text-sm font-[750] text-ink">{stepName ?? nodeId}</p>
   );
   // One bar: where you are on the flow, what data the test uses, the run
   // controls and the way out. The rail used to be a second bar under this
@@ -787,8 +801,10 @@ function Pane({
       )}
     >
       {side && (
-        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line-2 pl-3 pr-1.5">
-          <h3 className="flex min-w-0 items-center gap-2 text-sm font-[750] text-ink">
+        // V1: a pane title reads as a title (16px/600), not as one more 13px
+        // label in a drawer full of them.
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line-2 pl-4 pr-2">
+          <h3 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">
             {PANE_LABEL[id]}
             {badge && (
               <span className="truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[600] text-ink-3" data-testid={`pane-badge-${id}`}>
@@ -801,13 +817,13 @@ function Pane({
             onClick={onToggle}
             title={`Collapse ${PANE_LABEL[id]} (${shortcut})`}
             aria-label={`Collapse ${PANE_LABEL[id]}`}
-            className="flex size-7 items-center justify-center rounded-btn text-ink-3 hover:bg-surface-2 hover:text-ink"
+            className="touch-target flex size-[30px] items-center justify-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink"
           >
             <CloseIcon className="size-4" aria-hidden />
           </button>
         </header>
       )}
-      <div className={cn('@container/pane min-h-0 flex-1', side && 'overflow-auto p-3')}>{children}</div>
+      <div className={cn('@container/pane min-h-0 flex-1', side && 'overflow-auto p-4')}>{children}</div>
     </section>
   );
 }
@@ -1605,55 +1621,141 @@ function DeltaLine({ delta }: { delta: ShapeDelta }) {
 }
 
 /** 4.3: ◂ previous · current · next ▸. A branch or join is a choice by port. */
+/** UX1 H2: one side of the rail as a real 30px chevron button in `ink-2`,
+ *  the neighbour named on hover and to a screen reader. A join or a branch has
+ *  several neighbours on a side; the chevron then opens a menu of them, so
+ *  every one stays a click away. An end of the flow keeps a disabled chevron,
+ *  so the pair holds its width and the position chip does not slide. */
+function RailChevron({
+  flowId,
+  direction,
+  steps,
+  onMove,
+}: {
+  flowId?: string;
+  direction: 'previous' | 'next';
+  steps: RailStep[];
+  onMove: (target: RailStep, direction: 'previous' | 'next') => void;
+}) {
+  const Icon = direction === 'previous' ? ChevronLeft : ChevronRight;
+  const word = direction === 'previous' ? 'Previous' : 'Next';
+  const shortcut = `⌥${direction === 'previous' ? '[' : ']'}`;
+  const chevron =
+    'touch-target relative flex h-[30px] min-w-[30px] shrink-0 items-center justify-center gap-0.5 rounded-btn border border-line-2 px-1 text-ink-2 hover:border-line-strong hover:text-ink disabled:pointer-events-none disabled:opacity-40';
+  const label = (step: RailStep) => (step.port !== 'main' ? `${step.id} · ${step.port}` : step.id);
+  const ready = (step: RailStep) => direction === 'next' && carriedInput(flowId, step.id) !== undefined;
+
+  if (steps.length === 0) {
+    return (
+      <button type="button" disabled aria-label={`No ${direction} step`} className={chevron}>
+        <Icon className="size-4" aria-hidden />
+      </button>
+    );
+  }
+  if (steps.length === 1) {
+    const step = steps[0];
+    return (
+      <button
+        type="button"
+        onClick={() => onMove(step, direction)}
+        aria-label={`${word} step, ${label(step)}${ready(step) ? ', input ready' : ''}`}
+        title={`${word} step: ${label(step)} (${shortcut})`}
+        className={chevron}
+        data-testid={`rail-${direction}`}
+      >
+        <Icon className="size-4" aria-hidden />
+        {ready(step) && (
+          <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-good" aria-hidden />
+        )}
+      </button>
+    );
+  }
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${word} steps: ${steps.map(label).join(', ')}`}
+          title={`${word} steps (${shortcut} goes to ${label(steps[0])})`}
+          className={chevron}
+          data-testid={`rail-${direction}`}
+        >
+          {direction === 'previous' && <Icon className="size-4" aria-hidden />}
+          <span className="text-xs font-[650] tabular-nums">{steps.length}</span>
+          {direction === 'next' && <Icon className="size-4" aria-hidden />}
+        </button>
+      </MenuTrigger>
+      <MenuContent align="start">
+        {steps.map((step) => (
+          <MenuItem key={`${step.id}:${step.port}`} onSelect={() => onMove(step, direction)}>
+            {label(step)}
+            {ready(step) && (
+              <Check className="ml-auto size-3.5 text-good-ink" aria-label="input ready" />
+            )}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/** UX1 H2: the bar's left side — the rail's chevrons with the step's position
+ *  in the flow between them, then where you are: `Workflows / <flow> / <step>`,
+ *  with the latest attempt's pass or fail beside the step. Moving forward along
+ *  the rail still carries the newest attempt as the next step's input (4.3). */
 function RailBar({
   flowId,
+  flowName,
   current,
   rail,
+  position,
   latestStatus,
   onMove,
 }: {
   flowId?: string;
+  flowName?: string;
   current: string;
-  rail: Rail;
+  rail?: Rail;
+  position?: { position: number; total: number };
   latestStatus?: string;
   onMove: (target: RailStep, direction: 'previous' | 'next') => void;
 }) {
-  const side = (direction: 'previous' | 'next') => {
-    const steps = rail[direction];
-    if (steps.length === 0) return null;
-    return (
-      <span className="flex shrink-0 items-center gap-1">
-        {steps.map((step) => {
-          const ready = direction === 'next' && carriedInput(flowId, step.id) !== undefined;
-          return (
-            <button
-              key={`${step.id}:${step.port}`}
-              type="button"
-              onClick={() => onMove(step, direction)}
-              title={`${direction === 'previous' ? 'Previous' : 'Next'} step (⌥${direction === 'previous' ? '[' : ']'})`}
-              className="max-w-[16ch] truncate whitespace-nowrap rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650] text-ink-2 hover:border-line-strong hover:text-ink"
-              data-testid={`rail-${direction}`}
-            >
-              {direction === 'previous' && <ChevronLeft className="-ml-1 inline size-3.5 align-[-2px]" aria-hidden />}
-              {step.id}
-              {step.port !== 'main' && <span className="text-ink-3"> · {step.port}</span>}
-              {ready && <Check className="ml-0.5 inline size-3.5 align-[-2px] text-good-ink" aria-label="input ready" />}
-              {direction === 'next' && <ChevronRight className="-mr-1 inline size-3.5 align-[-2px]" aria-hidden />}
-            </button>
-          );
-        })}
-      </span>
-    );
-  };
+  const showPosition = position && position.total > 1 && position.position > 0;
   return (
-    <nav aria-label="Step rail" className="flex min-w-0 items-center gap-2">
-      {side('previous')}
-      <span className="min-w-0 truncate text-sm font-[750] text-ink" title={current}>
-        {current}
-        {latestStatus === 'succeeded' && <CircleCheck className="ml-1 inline size-4 align-[-3px] text-good-ink" aria-label="passed" />}
-        {latestStatus === 'failed' && <CircleX className="ml-1 inline size-4 align-[-3px] text-danger-ink" aria-label="failed" />}
-      </span>
-      {side('next')}
+    <nav aria-label="Step rail" className="flex min-w-0 items-center gap-1.5">
+      {rail && <RailChevron flowId={flowId} direction="previous" steps={rail.previous} onMove={onMove} />}
+      {showPosition && (
+        <span
+          className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-[650] tabular-nums text-ink-2"
+          title={`Step ${position.position} of ${position.total} in the order the flow runs`}
+          data-testid="step-position"
+        >
+          {position.position} of {position.total}
+        </span>
+      )}
+      {rail && <RailChevron flowId={flowId} direction="next" steps={rail.next} onMove={onMove} />}
+      {(rail || showPosition) && <span className="mx-1 h-5 w-px shrink-0 bg-line-2" aria-hidden />}
+      <p className="flex min-w-0 items-center gap-1 text-sm" data-testid="step-breadcrumb">
+        <span className="hidden shrink-0 text-ink-3 @min-[720px]/bar:inline">Workflows</span>
+        <span className="hidden shrink-0 text-ink-3 @min-[720px]/bar:inline" aria-hidden>/</span>
+        {flowName && (
+          <>
+            <span className="min-w-0 max-w-[24ch] truncate text-ink-3" title={flowName}>
+              {flowName}
+            </span>
+            <span className="shrink-0 text-ink-3" aria-hidden>/</span>
+          </>
+        )}
+        <span className="min-w-0 truncate font-[650] text-ink" title={current}>
+          {current}
+        </span>
+        {latestStatus === 'succeeded' && (
+          <CircleCheck className="size-4 shrink-0 text-good-ink" aria-label="passed" />
+        )}
+        {latestStatus === 'failed' && (
+          <CircleX className="size-4 shrink-0 text-danger-ink" aria-label="failed" />
+        )}
+      </p>
     </nav>
   );
 }

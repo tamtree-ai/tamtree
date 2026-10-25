@@ -337,3 +337,53 @@ describe('StepWorkbench: a past output only next to the config that made it (run
   });
 });
 
+
+/* Workbench redesign UX1 H2: the bar's chevrons, position and breadcrumb. */
+describe('the workbench bar (UX1 H2)', () => {
+  beforeEach(async () => {
+    clearAttempts();
+    (await import('./step-rail')).clearCarriedInputs();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('shows where the step is: position in the flow and a breadcrumb', () => {
+    renderBench({
+      flowName: 'Blog ideas',
+      position: { position: 3, total: 9 },
+      rail: { previous: [{ id: 'topic', port: 'main' }], next: [{ id: 'premise', port: 'main' }] },
+      onMoveTo: vi.fn(),
+    });
+    expect(screen.getByTestId('step-position')).toHaveTextContent('3 of 9');
+    expect(screen.getByTestId('step-breadcrumb')).toHaveTextContent('Blog ideas/send');
+  });
+
+  it('names each neighbour on its chevron and moves to it', () => {
+    const onMoveTo = vi.fn();
+    renderBench({
+      rail: { previous: [{ id: 'topic', port: 'main' }], next: [] },
+      onMoveTo,
+    });
+    const rail = screen.getByRole('navigation', { name: 'Step rail' });
+    fireEvent.click(within(rail).getByRole('button', { name: /Previous step, topic/ }));
+    expect(onMoveTo).toHaveBeenCalledWith('topic');
+    expect(within(rail).getByRole('button', { name: 'No next step' })).toBeDisabled();
+  });
+
+  it('puts several neighbours on one side behind a menu', () => {
+    const onMoveTo = vi.fn();
+    renderBench({
+      rail: {
+        previous: [],
+        next: [
+          { id: 'yes_branch', port: 'true' },
+          { id: 'no_branch', port: 'false' },
+        ],
+      },
+      onMoveTo,
+    });
+    fireEvent.pointerDown(screen.getByTestId('rail-next'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(screen.getByRole('menuitem', { name: /no_branch · false/ }));
+    expect(onMoveTo).toHaveBeenCalledWith('no_branch');
+  });
+});

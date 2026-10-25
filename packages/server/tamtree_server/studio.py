@@ -2017,6 +2017,40 @@ async def rollback_flow_version(
     return _flow_out(row)
 
 
+@studio_flows_router.post("/flows/{flow_id}/versions/{version}/restore")
+async def restore_flow_version(
+    flow_id: str, version: int, body: DraftRestoreIn, ctx: WorkspaceDep, deps: DepsDep
+) -> StudioFlowOut:
+    """Restore to draft (version clarity B1): copy version N's definition into
+    the draft and **publish nothing** — the live version and the triggers stay
+    as they are until the author publishes. Unlike rollback (which republishes)
+    any version is a valid source, gate-failed ones included: restoring a
+    blocked version to fix it is the point. It is a draft edit, so it records a
+    `restore` revision (the draft it replaces stays in Draft history) and a
+    code-managed flow needs the B4 override. Only this flow's draft is written:
+    the drafts of the children it runs are left as they are."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = (
+            await conn.execute(
+                text("SELECT v.definition" + _VERSION_FROM + " AND v.version = :ver"),
+                {"fid": flow_id, "ws": ctx.workspace_id, "ver": version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
+    return await _restore_draft(
+        flow_id,
+        FlowDefinition.model_validate(row.definition),
+        body,
+        ctx,
+        deps,
+        restored_from=None,
+        action="flow.version_restore",
+        metadata={"version": version},
+    )
+
+
 # -- draft history ---------------------------------------------------------------
 
 _DRAFT_COLUMNS = (
@@ -2139,7 +2173,16 @@ async def restore_draft_revision(
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         _, definition = await _fetch_draft_revision(conn, ctx, flow_id, revision_id)
-    return await _restore_draft(flow_id, revision_id, definition, body, ctx, deps)
+    return await _restore_draft(
+        flow_id,
+        definition,
+        body,
+        ctx,
+        deps,
+        restored_from=revision_id,
+        action="flow.draft_restore",
+        metadata={"revision_id": revision_id},
+    )
 
 
 @studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore-step")
@@ -2188,17 +2231,31 @@ async def restore_draft_step(
             draft.nodes_in_order = compute_execution_order(draft, manifests)
         except FlowValidationError as error:
             raise FlowValidationApiError(error.issues) from error
-    return await _restore_draft(flow_id, revision_id, draft, body, ctx, deps)
+    return await _restore_draft(
+        flow_id,
+        draft,
+        body,
+        ctx,
+        deps,
+        restored_from=revision_id,
+        action="flow.draft_restore",
+        metadata={"revision_id": revision_id},
+    )
 
 
 async def _restore_draft(
     flow_id: str,
-    revision_id: str,
     definition: FlowDefinition,
     body: DraftRestoreIn,
     ctx: WorkspaceContext,
     deps: V1Deps,
+    *,
+    restored_from: str | None,
+    action: str,
+    metadata: dict[str, Any],
 ) -> StudioFlowOut:
+    """Write `definition` into the draft as a `restore` revision — a hand edit,
+    so it passes the save path's checks — and audit it. Never publishes."""
     await validate_definition_for_workspace(
         definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
     )
@@ -2206,15 +2263,15 @@ async def _restore_draft(
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         await _guard_draft_write(conn, current, definition, body.override_managed, deps)
         await _write_draft(
-            conn, ctx, deps, flow_id, definition, source="restore", restored_from=revision_id
+            conn, ctx, deps, flow_id, definition, source="restore", restored_from=restored_from
         )
         await record_audit(
             conn,
             ctx,
-            action="flow.draft_restore",
+            action=action,
             target_type="flow",
             target_id=flow_id,
-            metadata={"revision_id": revision_id},
+            metadata=metadata,
         )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)

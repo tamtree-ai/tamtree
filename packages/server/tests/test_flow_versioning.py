@@ -9,6 +9,7 @@ The tamtree-system client is faked (dispatch recorded, not run) — the
 promotion machinery itself is covered by `test_promotion_gateway.py` and the
 engine's `test_promotion_workflow.py`."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any, cast
@@ -358,6 +359,119 @@ async def test_gated_rollback_stages_candidate_through_gate(
     assert rolled.json()["publish_status"] == "pending_gate"
     assert len(system_client.started) == 1
     assert system_client.started[0]["arg"].candidate_version == 3
+
+
+# -- restore to draft (version clarity B1) -------------------------------------
+
+
+async def _audit_actions(admin_engine: AsyncEngine, flow_id: str) -> list[str]:
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        return [
+            row.action
+            for row in await conn.execute(
+                text(
+                    "SELECT action FROM audit_log WHERE workspace_id = :ws"
+                    " AND target_id = :fid ORDER BY created_at"
+                ),
+                {"ws": ws, "fid": flow_id},
+            )
+        ]
+
+
+async def test_restore_copies_a_version_into_the_draft_and_publishes_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, system_client: FakeSystemClient
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1 = hello
+    await _save_draft(api, flow_id, DRAFT_B)
+    await _publish(api, flow_id)  # v2 = goodbye (active)
+    await _save_draft(api, flow_id, _definition("work in progress"))
+
+    restored = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert restored.status_code == 200, restored.text
+    body = restored.json()
+    assert _greeting(body["definition"]) == "hello"
+    # Nothing published: v2 is still live, and no version row was staged.
+    assert body["published_version"] == 2
+    assert body["publish_status"] == "idle"
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [v["version"] for v in listed] == [2, 1]
+    assert system_client.started == []
+
+    # A draft edit like any other: a `restore` revision, and the draft it
+    # replaced is still in Draft history.
+    drafts = (await api.get(f"/api/flows/{flow_id}/drafts")).json()["items"]
+    assert drafts[0]["source"] == "restore"
+    held = [
+        _greeting((await api.get(f"/api/flows/{flow_id}/drafts/{d['id']}")).json()["definition"])
+        for d in drafts
+    ]
+    assert "work in progress" in held
+
+    assert (await _audit_actions(admin_engine, flow_id)).count("flow.version_restore") == 1
+
+
+async def test_restore_accepts_a_gate_failed_version_and_404s_a_missing_one(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1, active
+
+    # Restoring a blocked version to fix it is the point — unlike rollback.
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 2, CAST(:definition AS jsonb), 'blocked')"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": ws,
+                "fid": flow_id,
+                "definition": json.dumps(DRAFT_B),
+            },
+        )
+    blocked = await api.post(f"/api/flows/{flow_id}/versions/2/restore", json={}, headers=CSRF)
+    assert blocked.status_code == 200, blocked.text
+    assert _greeting(blocked.json()["definition"]) == "goodbye"
+    assert blocked.json()["published_version"] == 1
+
+    # The live version is a valid source too: it is how "discard the draft" works.
+    live = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert live.status_code == 200, live.text
+    assert _greeting(live.json()["definition"]) == "hello"
+
+    missing = await api.post(f"/api/flows/{flow_id}/versions/9/restore", json={}, headers=CSRF)
+    assert missing.status_code == 404
+
+
+async def test_restore_into_a_code_managed_flow_needs_the_override(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1 = hello
+    await _save_draft(api, flow_id, DRAFT_B)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET managed_by = 'code' WHERE id = :id"), {"id": flow_id}
+        )
+
+    refused = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "managed_by_code"
+    flow = (await api.get(f"/api/flows/{flow_id}")).json()
+    assert _greeting(flow["definition"]) == "goodbye"
+
+    forced = await api.post(
+        f"/api/flows/{flow_id}/versions/1/restore",
+        json={"override_managed": True},
+        headers=CSRF,
+    )
+    assert forced.status_code == 200, forced.text
+    assert _greeting(forced.json()["definition"]) == "hello"
 
 
 # -- /v1 draft/publish semantics (P9.1) ----------------------------------------

@@ -327,6 +327,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
+    # Version clarity B1: restore a version into the draft (no publish) — a
+    # draft edit, so the same footing as the draft-history restores.
+    ("POST", "/api/flows/{flow_id}/versions/{version}/restore"): _EDITOR,
     # Draft history: everyone who can see the flow sees its revisions (settled
     # 2026-10-23); a restore is a draft edit.
     ("GET", "/api/flows/{flow_id}/drafts"): _VIEWER,

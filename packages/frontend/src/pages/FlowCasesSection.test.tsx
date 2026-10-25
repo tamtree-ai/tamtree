@@ -145,12 +145,12 @@ function stubApi() {
   return fetchMock;
 }
 
-function mount() {
+function mount(url = '/evals/s1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/evals/s1']}>
+        <MemoryRouter initialEntries={[url]}>
           <Routes>
             <Route path="/evals" element={<p>Evaluations listing</p>} />
             <Route path="/evals/:id" element={<EvalSuiteDetailPage />} />
@@ -231,6 +231,14 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     const detail = await within(rows[0]).findByTestId('case-last-run');
     expect(within(detail).getByText("expected 'succeeded', got 'failed'")).toBeTruthy();
     expect(within(detail).getByLabelText('failed')).toBeTruthy();
+  });
+
+  /* Evals-only test data: the editor's "Edit in Evals" lands on the case. */
+  it('opens the case named by ?case= in its editor', async () => {
+    stubApi();
+    mount('/evals/s1?case=c1');
+    const editor = await screen.findByTestId('flow-case-editor');
+    expect(within(editor).getByLabelText('Input (JSON)')).toHaveValue('{\n  "email": "ada@example.com"\n}');
   });
 
   it('edits a case: input, a step setting, and a check on the final output', async () => {

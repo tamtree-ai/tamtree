@@ -320,8 +320,6 @@ export const pinsToDefaultCase = (
   },
 ) => api<EvalCase>(`/api/flows/${flowId}/test-cases/default-from-pins`, { method: 'POST', body });
 
-export const DEFAULT_CASE_NAME = 'Default';
-
 /** The query key every flow-tests surface shares. */
 export const flowSuitesKey = (flowId: string) => ['flow-suites', flowId] as const;
 

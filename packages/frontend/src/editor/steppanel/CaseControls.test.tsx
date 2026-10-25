@@ -87,12 +87,13 @@ describe('CaseControls (5.1/5.2)', () => {
     });
   });
 
-  it('pins into the draft when no case is selected', async () => {
-    const onDraftPinChange = vi.fn();
-    renderControls({ selection: { kind: 'none' }, onDraftPinChange });
-    fireEvent.pointerDown(screen.getByTestId('pin-output'), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: "This attempt's output" }));
-    await waitFor(() => expect(onDraftPinChange).toHaveBeenCalledWith(RESULT.ports.main));
+  /* Evals-only test data: a pin is a mock of the picked case; there are no
+     draft pins, so outside test case mode there is nothing to pin into. */
+  it('offers no Pin output when no case is picked', async () => {
+    renderControls({ selection: { kind: 'none' } });
+    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
+    expect(screen.queryByTestId('pin-output')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('case-controls')).not.toBeInTheDocument();
   });
 
   it('offers no Save as test case: a test case tests the whole flow (R3)', async () => {

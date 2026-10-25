@@ -1,27 +1,29 @@
 /**
- * Step Workbench 4.1 (D7, Q1): **Test with** — the editor's one data source.
+ * Step Workbench 4.1 (D7, Q1): **Test with** — which test case the editor runs.
  *
- * Whatever is chosen here is what the workbench shows, what Test step runs
- * on, where Continue from here starts, and what Run all runs. Sections:
+ * Picking a case puts the editor in test case mode: it is what the workbench
+ * shows, what Test step runs on, where Continue from here starts, and what Run
+ * draft runs. Nothing picked is a run with no test data.
  *
- * - **This flow's tests**, each with its last result (a pass/fail dot).
- * - Not past runs (run view modes, 2026-10-23): a run's data reaches the draft
- *   by saving the run as a test case, or by *Edit the draft with this data*
- *   while viewing it. A run picked here read as "open this run" and landed
- *   on the editable draft instead.
- * - **Payloads from other suites** — a gate suite is run-only here (O5), but
- *   its payloads can be *copied* into a new case of this flow.
- * - **+ New**: opens the same case editor as the Evals page (input,
- *   configuration, expected, stubs), empty or seeded with a payload generated
- *   from the trigger's schema (labelled *synthetic*) or copied from a gate suite.
+ * **A picker, not an editor (evals-only test data).** Test cases and their data
+ * are created and edited on the Evals page only. This menu lists the flow's own
+ * tests, each with its last result (a pass/fail dot), and **Manage tests…**
+ * opens the flow's suite there. It used to also make cases (New, Generate from
+ * the schema, Generate edge cases, copy from another suite) and fix them in
+ * place; with test data settable in several places nobody could tell what a
+ * run started with.
  *
- * A fresh flow with nothing to choose opens on "No test data yet".
+ * Not past runs (run view modes, 2026-10-23): a run's data reaches the draft
+ * by saving the run as a test case, or by *Edit the draft with this data*
+ * while viewing it.
  *
- * **Manage tests…** opens the flow's own suite on its Evals page, where cases
- * are renamed, edited and deleted (flow-test-management T1).
+ * Workbench redesign H3: the `chip` variant is the step drawer's one test-case
+ * control, and carries the step's case scope (K9) — read-only here: whether
+ * the case keeps its own settings for the step, and a link to edit them in
+ * Evals.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, FlaskConical, ListChecks, Loader2, Plus, Sparkles } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ChevronDown, FlaskConical, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
@@ -29,7 +31,6 @@ import { useNavigate } from 'react-router';
 import {
   Button,
   Menu,
-  MenuCheckboxItem,
   MenuContent,
   MenuItem,
   MenuSeparator,
@@ -37,47 +38,29 @@ import {
   Modal,
 } from '../components/ui';
 import { CaseIssuesNotice } from '../components/evals/CaseIssuesNotice';
-import { fixAll, issuesBadge } from '../lib/case-issues';
-import { type CaseSeed, FlowCaseEditor } from '../pages/FlowCaseEditor';
-import {
-  DEFAULT_CASE_NAME,
-  type FlowCase,
-  createFlowCase,
-  flowSuitesKey,
-  getFlowSuites,
-  updateEvalCase,
-} from '../lib/evals';
+import { issuesBadge } from '../lib/case-issues';
+import { type FlowCase, flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { cn } from '../lib/utils';
-import { edgeCases } from './edge-cases';
-import { exampleFromSchema } from './schema-example';
 import { shortRunId } from './use-editor-run';
 import { useTestWith } from './use-test-with';
 
 export interface TestWithMenuProps {
   flowId: string;
-  /** The trigger's declared input schema, for "Generate from the trigger's schema". */
-  triggerSchema?: Record<string, unknown> | null;
-  /** The draft has pinned data, which is what a test uses when nothing is
-   *  chosen; the label says so rather than "No test data yet". */
-  hasPins?: boolean;
   /** Workbench redesign H3: `chip` is the step drawer's one test-case control —
-   *  "● Default ▾", no "Test with" prefix — and carries the step's
-   *  case scope below. The toolbar keeps the default rendering. */
+   *  "● Ada ▾", no "Test with" prefix — and carries the step's case scope. The
+   *  toolbar keeps the default rendering. */
   variant?: 'toolbar' | 'chip';
-  /** H3: whose settings this step's panel edits while a case is loaded. The
-   *  "Separate settings for this test" switch that used to be a band on top
-   *  of Settings is the first item of the chip's menu. */
+  /** H3, K9: whether the picked case keeps its own settings for this step. */
   scope?: CaseScope;
 }
 
-/** test-case-configuration K9, as the case chip carries it (H3). */
+/** test-case-configuration K9, as the case chip carries it (H3) — read-only
+ *  (evals-only test data): the case's settings are edited on the Evals page. */
 export interface CaseScope {
   /** Whether the case keeps its own settings for this step. */
   kept: boolean;
-  onKeep: () => void;
-  onRelease: () => void;
-  saving: boolean;
-  error: string | null;
+  /** The Evals page, opened on the case. */
+  editHref: string;
 }
 
 export { flowSuitesKey };
@@ -95,115 +78,38 @@ function CaseDot({ testCase }: { testCase: FlowCase }) {
   );
 }
 
-/** A payload as a case input: a conversation case's `input`, or the trigger
- *  items of a workflow case. */
-function payloadOf(testCase: FlowCase): Record<string, unknown> | null {
-  const items = testCase.fixture?.trigger?.items;
-  if (items && items.length > 0) {
-    const first = items[0] as { json?: Record<string, unknown> };
-    return first.json ?? null;
-  }
-  return Object.keys(testCase.input ?? {}).length > 0 ? testCase.input : null;
-}
+/** Where a case is edited: its suite on the Evals page, opened on the case. */
+export const caseEditHref = (testCase: FlowCase) => `/evals/${testCase.suite_id}?case=${testCase.id}`;
 
-export function TestWithMenu({
-  flowId,
-  triggerSchema,
-  hasPins = false,
-  variant = 'toolbar',
-  scope,
-}: TestWithMenuProps) {
-  const queryClient = useQueryClient();
+export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMenuProps) {
   const navigate = useNavigate();
   const { selection, chooseCase, clear } = useTestWith();
   const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
-  // A new case opens the same editor as the Evals page, seeded with the
-  // generated or copied payload.
-  const [draft, setDraft] = useState<CaseSeed | null>(null);
-  // test-case-configuration K7: a chosen case that no longer fits the
-  // workflow says so at once, with its fixes, rather than failing on Run.
+  // test-case-configuration K7: a picked case that no longer fits the
+  // workflow says so at once, rather than failing on Run. It is fixed on the
+  // Evals page, like every other change to a case.
   const [unfit, setUnfit] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-
-  // 9.2: edge cases from the payload in use (the Default or chosen case's
-  // trigger items), else from the trigger's schema.
-  const generate = useMutation({
-    mutationFn: async (base: Record<string, unknown>) => {
-      for (const variant of edgeCases(base)) {
-        await createFlowCase(flowId, {
-          name: variant.name,
-          source: 'synthetic',
-          fixture: {
-            v: 1,
-            scope: { kind: 'flow' },
-            trigger: { items: [{ json: variant.payload }] },
-          },
-        });
-      }
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) }),
-  });
 
   const own = suites.data?.own?.cases ?? [];
   const ownSuiteId = suites.data?.own?.suite.id;
-  const gatePayloads = (suites.data?.gates ?? [])
-    .filter((suite) => suite.run_only)
-    .flatMap((suite) =>
-      suite.cases
-        .map((testCase) => ({ suite: suite.suite.name, testCase, payload: payloadOf(testCase) }))
-        .filter((entry) => entry.payload !== null),
-    );
   const empty = own.length === 0;
   const unfitCase = own.find((testCase) => testCase.id === unfit);
-  const editingCase = own.find((testCase) => testCase.id === editing);
-
-  const fixCase = useMutation({
-    mutationFn: async (testCase: FlowCase) => {
-      if (!testCase.fixture) return;
-      await updateEvalCase(testCase.suite_id, testCase.id, {
-        fixture: fixAll(testCase.fixture, testCase.issues ?? []),
-      });
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
-      setUnfit(null);
-    },
-  });
 
   const choose = (testCase: FlowCase) => {
     chooseCase(testCase.id);
     if ((testCase.issues?.length ?? 0) > 0) setUnfit(testCase.id);
   };
 
-  const defaultCase = own.find((testCase) => testCase.name === DEFAULT_CASE_NAME);
   const selectedCase =
-    selection.kind === 'case'
-      ? own.find((testCase) => testCase.id === selection.caseId)
-      : selection.kind === 'none'
-        ? defaultCase
-        : undefined;
+    selection.kind === 'case' ? own.find((testCase) => testCase.id === selection.caseId) : undefined;
   const label =
-    selection.kind === 'case' || selectedCase
+    selection.kind === 'case'
       ? (selectedCase?.name || 'Test case')
       : selection.kind === 'run'
         ? `Run #${shortRunId(selection.runId)}`
-        : hasPins
-          ? 'Pinned data'
-          : empty
-            ? 'No test data yet'
-            : 'Choose test data';
-  /* O14: nothing chosen still runs on the Default case. The label names it,
-     and "auto" says nobody picked it — it is what Run falls back to. */
-  const automatic = selection.kind === 'none' && Boolean(defaultCase);
-
-  const openDraft = (synthetic: boolean, payload?: unknown) =>
-    setDraft({
-      name: synthetic ? 'Generated from the trigger schema' : '',
-      payload: synthetic
-        ? exampleFromSchema((triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0])
-        : payload,
-      synthetic,
-    });
+        : empty
+          ? 'No test cases yet'
+          : 'No test case';
 
   return (
     <>
@@ -213,13 +119,7 @@ export function TestWithMenu({
             variant="ghost"
             size="sm"
             data-testid="test-with-trigger"
-            title={
-              automatic
-                ? 'Nothing is chosen, so runs use the Default test case. Choose another case to test with it.'
-                : variant === 'chip'
-                  ? 'The test case this step is tested with'
-                  : undefined
-            }
+            title={variant === 'chip' ? 'The test case this step is tested with' : undefined}
             className={cn(
               variant === 'chip' && 'rounded-full border border-line-2',
               variant === 'chip' && scope?.kept && 'border-brand/50 bg-brand-soft text-brand-ink hover:bg-brand-soft',
@@ -230,14 +130,6 @@ export function TestWithMenu({
             {variant === 'chip' && <span className="sr-only">Test case:</span>}
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
-            {automatic && (
-              <span
-                className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-3"
-                data-testid="test-with-auto"
-              >
-                auto
-              </span>
-            )}
             {(selectedCase?.issues?.length ?? 0) > 0 && (
               <AlertTriangle
                 className="h-3.5 w-3.5 text-danger-ink"
@@ -251,30 +143,22 @@ export function TestWithMenu({
           </Button>
         </MenuTrigger>
         <MenuContent align={variant === 'chip' ? 'end' : 'start'} className="min-w-[18rem]">
-          {scope && (
+          {scope?.kept && (
             <>
-              <MenuCheckboxItem
-                checked={scope.kept}
-                disabled={scope.saving}
-                onCheckedChange={(on) => (on ? scope.onKeep() : scope.onRelease())}
-                data-testid="case-keep-toggle"
-              >
+              <MenuItem onSelect={() => navigate(scope.editHref)} data-testid="case-settings-in-evals">
                 <span className="flex min-w-0 flex-col">
-                  <span className="flex items-center gap-1.5">
-                    Separate settings for this test
-                    {scope.saving && <Loader2 className="size-3.5 animate-spin text-ink-3" aria-label="Saving" />}
-                  </span>
+                  <span>This test has its own settings for this step</span>
                   <span className="text-xs font-normal text-ink-3">
-                    Edits here change only the test, never the workflow.
+                    Not the ones in the panel. Edit them in Evals.
                   </span>
                 </span>
-              </MenuCheckboxItem>
+              </MenuItem>
               <MenuSeparator />
             </>
           )}
           {empty && (
             <p className="px-4 py-2 text-sm text-ink-3">
-              No test data yet. Add a test case, or run the flow once.
+              No test cases yet. Add them on the Evals page, or save a run as a test case.
             </p>
           )}
           {own.length > 0 && (
@@ -286,9 +170,6 @@ export function TestWithMenu({
                 <MenuItem key={testCase.id} onSelect={() => choose(testCase)}>
                   <CaseDot testCase={testCase} />
                   <span className="truncate">{testCase.name || 'Untitled case'}</span>
-                  {testCase.id === defaultCase?.id && (
-                    <span className="ml-auto shrink-0 text-xs text-ink-3">used when none is chosen</span>
-                  )}
                   {testCase.source === 'synthetic' && (
                     <span className="ml-auto text-xs text-ink-3">synthetic</span>
                   )}
@@ -301,49 +182,8 @@ export function TestWithMenu({
                   )}
                 </MenuItem>
               ))}
-              <MenuSeparator />
             </>
           )}
-          {gatePayloads.length > 0 && (
-            <>
-              <p className="px-4 pb-1 pt-2 text-xs font-[750] text-ink-3">
-                Payloads from other suites
-              </p>
-              {gatePayloads.map(({ suite, testCase, payload }) => (
-                <MenuItem
-                  key={`${suite}:${testCase.id}`}
-                  onSelect={() => openDraft(false, payload)}
-                  title="Copy this payload into a new test case of this flow"
-                >
-                  <span className="truncate">
-                    {testCase.name || 'Case'} · <span className="text-ink-3">{suite}</span>
-                  </span>
-                  <span className="ml-auto text-xs text-ink-3">copy</span>
-                </MenuItem>
-              ))}
-              <MenuSeparator />
-            </>
-          )}
-          <MenuItem icon={<Plus className="h-4 w-4" />} onSelect={() => openDraft(false)}>
-            New test case…
-          </MenuItem>
-          <MenuItem icon={<Sparkles className="h-4 w-4" />} onSelect={() => openDraft(true)}>
-            Generate from the trigger's schema
-          </MenuItem>
-          <MenuItem
-            icon={<Sparkles className="h-4 w-4" />}
-            disabled={generate.isPending}
-            onSelect={() => {
-              const base =
-                (selectedCase && payloadOf(selectedCase)) ??
-                (exampleFromSchema(
-                  (triggerSchema ?? { type: 'object' }) as Parameters<typeof exampleFromSchema>[0],
-                ) as Record<string, unknown>);
-              generate.mutate(base ?? {});
-            }}
-          >
-            Generate edge cases (empty, missing, null, unicode, long)
-          </MenuItem>
           {selection.kind !== 'none' && (
             <>
               <MenuSeparator />
@@ -380,53 +220,18 @@ export function TestWithMenu({
             isOpen
             onClose={() => setUnfit(null)}
             title={`“${unfitCase.name || 'Test case'}” doesn’t fit the workflow`}
-            description="Fix it before testing with it: Run won’t start with this test case until then."
+            description="Fix it on the Evals page before testing with it: Run won’t start with this test case until then."
             footer={
               <div className="flex items-center justify-end gap-2">
                 <Button variant="ghost" onClick={() => setUnfit(null)}>
                   Close
                 </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(unfitCase.id);
-                    setUnfit(null);
-                  }}
-                >
-                  Fix in test case
-                </Button>
-                <Button
-                  onClick={() => fixCase.mutate(unfitCase)}
-                  disabled={fixCase.isPending || !(unfitCase.issues ?? []).every((issue) => issue.fix)}
-                >
-                  Apply all fixes
-                </Button>
+                <Button onClick={() => navigate(caseEditHref(unfitCase))}>Fix in Evals</Button>
               </div>
             }
           >
             <CaseIssuesNotice issues={unfitCase.issues ?? []} />
           </Modal>,
-          document.body,
-        )}
-      {editingCase &&
-        ownSuiteId &&
-        createPortal(
-          <FlowCaseEditor
-            flowId={flowId}
-            suiteId={ownSuiteId}
-            testCase={editingCase}
-            onClose={() => setEditing(null)}
-          />,
-          document.body,
-        )}
-      {draft &&
-        createPortal(
-          <FlowCaseEditor
-            flowId={flowId}
-            seed={draft}
-            onClose={() => setDraft(null)}
-            onSaved={(saved) => chooseCase(saved.id)}
-          />,
           document.body,
         )}
     </>

@@ -62,6 +62,13 @@ async function shot(page: Page, name: string) {
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/${name}.png` });
 }
 
+/** The Input pane's groups start shut (insertpicker autoCollapse); open
+ *  every one so a field can be clicked. The insert target outlives the blur. */
+async function openInputGroups(page: Page) {
+  const shut = page.getByTestId('input-fields').locator('[role="group"] > button[aria-expanded="false"]');
+  while ((await shut.count()) > 0) await shut.first().click();
+}
+
 async function openStep(page: Page, label: string) {
   const rail = page.getByRole('navigation', { name: 'Step rail' }).getByRole('button', { name: new RegExp(label) });
   if (await rail.count()) {
@@ -126,6 +133,7 @@ test('workbench UX shots', async ({ page }) => {
   await field.click();
   await page.waitForTimeout(300);
   await shot(page, '07-last-focused');
+  await openInputGroups(page);
   await page.getByTestId('input-fields').getByTitle(/full_name/).first().click();
   await page.waitForTimeout(300);
   await shot(page, '08-last-inserted');
@@ -202,6 +210,7 @@ test('pinned trigger into code', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
+  await openInputGroups(page);
   await page.getByTestId('input-fields').getByTitle(/number1/).first().click();
   await page.waitForTimeout(500);
   await shot(page, 'p4-code-inserted');

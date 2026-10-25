@@ -201,8 +201,13 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
   await shot(page, 'b7-1-failed');
 
   // Fix: the Settings pane is ParamPanel; set the field to a valid expression.
-  const field = page.getByTestId('step-workbench').getByRole('textbox').filter({ hasText: 'missing' }).first();
-  await field.click();
+  // The value is a pill editor ("Input · missing.deep"). Click its empty end,
+  // not the pill: the pill is an atomic, unselectable chip, and a click on it
+  // focuses the editor without a caret, so ⌘A selects the page instead.
+  const field = page.getByTestId('step-workbench').getByLabel('Field value 1');
+  const box = (await field.boundingBox())!;
+  await field.click({ position: { x: box.width - 6, y: box.height / 2 } });
+  await expect(field).toBeFocused();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type("{{ $json['greeting'] }}!");
   await page.keyboard.press('Tab');

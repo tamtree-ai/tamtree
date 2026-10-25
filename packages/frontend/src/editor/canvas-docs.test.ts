@@ -220,3 +220,48 @@ describe('selectedChildContext', () => {
     expect(context.definition.variables).toEqual([{ name: 'renamed', type: 'string' }]);
   });
 });
+
+/* Version clarity C4: a child someone else is editing is read-only in this
+   canvas — every edit path into a document goes through `withDocEdit`. */
+describe('a document someone else is editing', () => {
+  const locked = () =>
+    buildRegistry(
+      [
+        { flowId: 'flow-1', definition: parent, open: true },
+        { flowId: 'child-1', definition: child, open: true, lockedBy: 'Alice' },
+      ],
+      EMPTY_REGISTRY,
+    );
+
+  it('refuses edits into it, and leaves the others editable', () => {
+    const registry = locked();
+    expect(registry.get('child-1')?.lockedBy).toBe('Alice');
+    expect(withDocEdit(registry, 'child-1', definition('edited'))).toBe(registry);
+    expect(withDocEdit(registry, 'flow-1', definition('edited')).get('flow-1')?.dirty).toBe(true);
+  });
+
+  it('follows the lock as it changes hands, keeping the canvas draft', () => {
+    const before = seed();
+    const edited = withDocEdit(before, 'child-1', definition('mine'));
+    const lockedNow = buildRegistry(
+      [
+        { flowId: 'flow-1', definition: parent, open: true },
+        { flowId: 'child-1', definition: child, open: true, lockedBy: 'Alice' },
+      ],
+      edited,
+    );
+    expect(lockedNow.get('child-1')?.lockedBy).toBe('Alice');
+    expect(lockedNow.get('child-1')?.definition).toBe(edited.get('child-1')?.definition);
+    const freed = buildRegistry(
+      [
+        { flowId: 'flow-1', definition: parent, open: true },
+        { flowId: 'child-1', definition: child, open: true, lockedBy: null },
+      ],
+      lockedNow,
+    );
+    expect(freed.get('child-1')?.lockedBy).toBeNull();
+    // Unchanged lock: the same registry, so nothing downstream re-renders.
+    expect(buildRegistry([{ flowId: 'flow-1', definition: parent, open: true }, { flowId: 'child-1', definition: child, open: true, lockedBy: null }], freed)).toBe(freed);
+  });
+});
+

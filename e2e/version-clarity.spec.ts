@@ -217,3 +217,89 @@ test('test cases run on a chosen version, and each result names it', async ({ pa
   await page.getByRole('button', { name: 'Run all tests' }).click();
   await expect(page.getByText(/· Draft$/)).toBeVisible({ timeout: 90_000 });
 });
+
+/* Batch C: one editor at a time (C2), and the stale-save backstop (C3). Two
+   browser contexts are two tabs — two edit sessions, even for one person. */
+test('a second tab is read-only while the first edits, and takes over when it leaves', async ({
+  browser,
+}) => {
+  const a = await browser.newContext();
+  const b = await browser.newContext();
+  const pageA = await a.newPage();
+  const pageB = await b.newPage();
+  await login(pageA);
+  await login(pageB);
+  const stamp = Date.now();
+  const created = await pageA.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `edit lock e2e ${stamp}`, definition: definition('hello') },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id as string;
+  await pageA.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO }); // v1
+
+  await pageA.goto(`/flows/${flowId}/edit`);
+  await expect(pageA.locator('.react-flow')).toBeVisible();
+  await expect(pageA.getByTestId('edit-lock-band')).toHaveCount(0);
+
+  await pageB.goto(`/flows/${flowId}/edit`);
+  const band = pageB.getByTestId('edit-lock-band');
+  await expect(band).toContainText('is editing · read-only');
+  await expect(pageB.getByRole('button', { name: 'Publish' })).toBeDisabled();
+
+  // A's last change lands (over the API here), then A leaves.
+  await pageA.request.put(`/api/flows/${flowId}`, {
+    headers: STUDIO,
+    data: { definition: definition('changed by a') },
+  });
+  await pageA.close();
+
+  // B frees up by itself within a renewal, on the latest draft.
+  await expect(band).toBeHidden({ timeout: 45_000 });
+  await expect(
+    pageB.getByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
+  ).toBeVisible();
+  await a.close();
+  await b.close();
+});
+
+test('a save over a draft someone else changed asks first, then overwrites', async ({ page }) => {
+  await login(page);
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `stale draft e2e ${Date.now()}`, definition: definition('mine') },
+  });
+  const flowId = (await created.json()).id as string;
+  // A first save, so the draft has a revision the editor can name as its base.
+  await page.request.put(`/api/flows/${flowId}`, {
+    headers: STUDIO,
+    data: { definition: definition('mine') },
+  });
+
+  await page.goto(`/flows/${flowId}/edit`);
+  await expect(page.locator('.react-flow')).toBeVisible();
+  // Someone without an editor tab writes the draft: an API save with a key,
+  // which records its own `api` revision.
+  const key = await page.request.post('/api/keys', {
+    headers: STUDIO,
+    data: { name: `stale-draft-${Date.now()}`, scopes: ['write:flows'] },
+  });
+  expect(key.ok(), await key.text()).toBeTruthy();
+  const sneaked = await page.request.put(`/v1/flows/${flowId}`, {
+    headers: { Authorization: `Bearer ${(await key.json()).key}` },
+    data: { definition: definition('theirs') },
+  });
+  expect(sneaked.ok(), await sneaked.text()).toBeTruthy();
+
+  await page.keyboard.press('ControlOrMeta+s');
+  const band = page.getByTestId('stale-draft-band');
+  await expect(band).toContainText('your changes aren’t saved yet');
+  await band.getByRole('button', { name: 'Overwrite' }).click();
+  await expect(band).toBeHidden();
+  const greeting = async () =>
+    ((await (await page.request.get(`/api/flows/${flowId}`)).json()).definition.nodes as {
+      id: string;
+      params: { fields: { greeting: string } };
+    }[]).find((n) => n.id === 'greet')?.params.fields.greeting;
+  await expect.poll(greeting).toBe('mine');
+});

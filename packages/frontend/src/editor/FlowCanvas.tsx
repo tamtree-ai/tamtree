@@ -4653,6 +4653,9 @@ function FlowCanvasInner({
     queries: expandedChildren.map((entry) => ({
       queryKey: ['flow', entry.childId],
       queryFn: () => getFlow(entry.childId),
+      /* C4: an open frame keeps up with who holds the child's edit lock — the
+         renewal cadence. The registry keeps this canvas's draft regardless. */
+      refetchInterval: 20_000,
     })),
     combine: (results) => results.map((result) => result.data),
   });
@@ -4695,11 +4698,17 @@ function FlowCanvasInner({
   const docSources = useMemo(
     () => [
       { flowId, definition, open: true },
-      ...expandedChildren.map((entry, index) => ({
-        flowId: entry.childId,
-        definition: childFlows[index]?.definition,
-        open: true,
-      })),
+      ...expandedChildren.map((entry, index) => {
+        const lock = childFlows[index]?.edit_lock;
+        return {
+          flowId: entry.childId,
+          definition: childFlows[index]?.definition,
+          open: true,
+          /* Someone else's live lock: this frame is theirs to edit for now. */
+          lockedBy:
+            lock && !lock.held && !lock.stale && lock.holder ? lock.holder.name || 'Someone' : null,
+        };
+      }),
     ],
     [flowId, definition, expandedChildren, childFlows],
   );
@@ -4773,6 +4782,7 @@ function FlowCanvasInner({
           steps: number;
           unpublishedChanges: boolean;
           dirty: boolean;
+          lockedBy: string | null;
         }
       | { kind: 'refused'; reason: SubflowRefusal }
     >();
@@ -4823,6 +4833,7 @@ function FlowCanvasInner({
            of its published version — this one is about the browser being ahead
            of the server. */
         dirty: docRegistry.get(entry.childId)?.dirty ?? false,
+        lockedBy: docRegistry.get(entry.childId)?.lockedBy ?? null,
       });
       projected.push(...(projection.nodes as DisplayNode[]));
       projectedEdges.push(...projection.edges);
@@ -5193,6 +5204,7 @@ function FlowCanvasInner({
                   steps: frame.steps,
                   unpublishedChanges: frame.unpublishedChanges,
                   dirty: frame.dirty,
+                  lockedBy: frame.lockedBy,
                   closing,
                   onCollapse: () => toggleExpanded(node.id),
                 },

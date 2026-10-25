@@ -145,6 +145,19 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
           {subflow.steps} {subflow.steps === 1 ? 'step' : 'steps'}
         </span>
 
+        {/* C4: one editor at a time, per workflow. A child someone else is
+            editing is read-only in this frame — the rest of the canvas isn't. */}
+        {subflow.lockedBy && (
+          <span
+            role="status"
+            data-testid="subflow-locked"
+            title={`${subflow.lockedBy} is editing ${subflow.childName}. Its steps are read-only here until they stop.`}
+            className="shrink-0 rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
+          >
+            {subflow.lockedBy} is editing · read-only
+          </span>
+        )}
+
         {/* The preview is the child's draft; the engine runs its published
             version. The chip is the only place that difference is visible, and
             it is worth saying out loud rather than showing a preview that

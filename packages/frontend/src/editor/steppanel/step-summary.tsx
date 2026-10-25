@@ -108,7 +108,7 @@ const TEMPLATES: Record<string, Template> = {
     if (!sheet) return null;
     const limit = typeof params.limit === 'number' ? params.limit : 100;
     return [
-      limit > 0 ? `Finds up to ${limit} rows in ` : 'Finds every row in ',
+      limit === 1 ? 'Finds the first row in ' : limit > 0 ? `Finds up to ${limit} rows in ` : 'Finds every row in ',
       sheet,
       ...conditions(params),
       '. Nothing is changed.',

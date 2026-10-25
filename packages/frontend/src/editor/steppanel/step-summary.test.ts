@@ -28,6 +28,12 @@ describe('stepSummary (redesign S5)', () => {
     ).toBe('Finds every row in Leads where Status is empty or Owner is Ada. Nothing is changed.');
   });
 
+  it('counts a single row as one', () => {
+    expect(say('tamtree.records_find', { location: { sheet: 'Sheet1' }, limit: 1 })).toBe(
+      'Finds the first row in Sheet1. Nothing is changed.',
+    );
+  });
+
   it('says nothing it cannot say truly yet', () => {
     expect(say('tamtree.records_find', { location: {} })).toBeNull();
     expect(say('tamtree.http_request', {})).toBeNull();

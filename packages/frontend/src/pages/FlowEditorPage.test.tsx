@@ -138,6 +138,9 @@ function stubApi(
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
         return json(refusal.body, refusal.status);
       if (url.endsWith('/api/flows/flow-1')) return json(current);
+      const restored = /\/api\/flows\/flow-1\/versions\/(\d+)\/restore$/.exec(url);
+      if (restored && init?.method === 'POST')
+        return json({ ...current, definition: versions[Number(restored[1])] ?? current.definition });
       const version = /\/api\/flows\/flow-1\/versions\/(\d+)$/.exec(url);
       if (version && versions[Number(version[1])])
         return json({
@@ -424,6 +427,39 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     expect(
       await screen.findByRole('button', { name: /Workflow state: Draft · 2 changes · v1 live/ }),
     ).toBeInTheDocument();
+  });
+
+  it('discards the draft back to the live version, after a confirm, publishing nothing (B3)', async () => {
+    const current = published();
+    const draft = current.definition as FlowDefinition;
+    const v1 = {
+      ...draft,
+      nodes: [...draft.nodes, node('step_1', 'tamtree.set')],
+      nodes_in_order: ['root_1', 'step_1'],
+    } as FlowDefinition;
+    stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
+    renderEditor();
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
+      { button: 0, pointerType: 'mouse' },
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard draft (reset to v1)…' }));
+    expect(screen.getByText(/Nothing is published\. Your current draft is kept in Draft history/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([input, init]) =>
+            String(input).endsWith('/api/flows/flow-1/versions/1/restore') && init?.method === 'POST',
+        ),
+      ).toBe(true),
+    );
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/publish')),
+    ).toBe(false);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Discard changes' })).not.toBeInTheDocument(),
+    );
   });
 
   it('says an unpublished flow is not published', async () => {

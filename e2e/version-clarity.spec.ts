@@ -127,3 +127,54 @@ test('the editor names the draft, the live version, and what each run executed',
   await expect(rows.filter({ hasText: /\bv1\b/ })).toHaveCount(1);
   await expect(rows.filter({ hasText: 'Draft' })).toHaveCount(1);
 });
+
+/* Batch B: act on a chosen version without publishing it. Restore to draft and
+   Discard draft both write only the draft — v2 stays live throughout. (B4's
+   "Start from vN" needs a /v1 run; its strip is covered in vitest.) */
+test('a version goes back into the draft without being published', async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `version restore e2e ${stamp}`, definition: definition('hello') },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id as string;
+  await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO }); // v1 = hello
+  await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('bye') } });
+  await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO }); // v2 = bye, live
+  await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('wip') } });
+
+  const chip = (text: RegExp) => page.getByRole('button', { name: text });
+  const greeting = async () =>
+    ((await (await page.request.get(`/api/flows/${flowId}`)).json()).definition.nodes as {
+      id: string;
+      params: { fields: { greeting: string } };
+    }[]).find((n) => n.id === 'greet')?.params.fields.greeting;
+
+  // -- B2: Version history → Restore to draft (v1), v2 stays live ------------
+  await page.goto(`/flows/${flowId}/edit`);
+  await expect(chip(/Workflow state: Draft · 1 change · v2 live/)).toBeVisible();
+  await chip(/Open publish options/).click();
+  await page.getByRole('menuitem', { name: 'Version history…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  const v1Row = dialog.locator('div.border-b', { has: page.getByRole('button', { name: /^v1/ }) });
+  await v1Row.getByRole('button', { name: 'Restore to draft' }).click();
+  await expect(v1Row).toContainText('Your current draft is kept in Draft history');
+  await v1Row.getByRole('button', { name: 'Restore to draft' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(greeting).toBe('hello');
+  await expect(chip(/Workflow state: Draft · 1 change · v2 live/)).toBeVisible();
+  const flow = await (await page.request.get(`/api/flows/${flowId}`)).json();
+  expect(flow.published_version).toBe(2);
+
+  // -- B3: chip menu → Discard draft resets to v2 ----------------------------
+  await chip(/Open publish options/).click();
+  await page.getByRole('menuitem', { name: 'Discard draft (reset to v2)…' }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect.poll(greeting).toBe('bye');
+  await expect(chip(/Workflow state: Draft · v2 live/)).toBeVisible();
+  const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
+  expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
+});

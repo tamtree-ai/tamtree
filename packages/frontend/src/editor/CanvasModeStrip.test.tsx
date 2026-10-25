@@ -53,6 +53,31 @@ describe('CanvasModeStrip', () => {
     expect(screen.getByText('Editing the draft')).toBeInTheDocument();
   });
 
+  it('says how many steps differ from the run, and offers its version (B4)', () => {
+    const onShowDifferences = vi.fn();
+    const onStartFromVersion = vi.fn();
+    render(
+      <CanvasModeStrip
+        mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'v2', stepsDiffer: 3 }}
+        onShowDifferences={onShowDifferences}
+        onStartFromVersion={onStartFromVersion}
+      />,
+    );
+    expect(screen.getByText('3 steps differ')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show differences' }));
+    expect(onShowDifferences).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Start from v2 instead' }));
+    expect(onStartFromVersion).toHaveBeenCalledOnce();
+  });
+
+  it('says nothing about differences when the draft matches the run', () => {
+    render(
+      <CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'v2', stepsDiffer: 0 }} />,
+    );
+    expect(screen.queryByText(/differ/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start from/ })).toBeNull();
+  });
+
   it('names the test case the draft is tested with', () => {
     const onDraft = vi.fn();
     render(<CanvasModeStrip mode={{ kind: 'case', caseName: 'Ada, as it ran' }} onDraft={onDraft} />);

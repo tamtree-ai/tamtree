@@ -21,7 +21,13 @@ export type CanvasMode =
   | { kind: 'run-view'; runLabel: string; version: string }
   /** `?run=<id>&mode=edit` — the draft, on the run's data. `version` is what
    *  the run executed (`v2`, `draft`), or `''` while unknown. */
-  | { kind: 'run-data'; runLabel: string; version: string }
+  | {
+      kind: 'run-data';
+      runLabel: string;
+      version: string;
+      /** B4: steps added, removed or changed since the run; `null` while unknown. */
+      stepsDiffer?: number | null;
+    }
   /** `?case=<id>` — the draft, on a test case's data. */
   | { kind: 'case'; caseName: string };
 
@@ -32,6 +38,10 @@ export interface CanvasModeActions {
   onViewAsRan?: () => void;
   /** To the plain draft: drops the run or case. */
   onDraft?: () => void;
+  /** B4: list what the draft changed since the run. */
+  onShowDifferences?: () => void;
+  /** B4: replace the draft with the version the run used, staying on its data. */
+  onStartFromVersion?: () => void;
 }
 
 /* Each mode wears its own band (tokens: index.css, Canvas modes). Viewing a
@@ -131,6 +141,37 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
           </span>
         ))}
       </div>
+      {mode.kind === 'run-data' && Boolean(mode.stepsDiffer) && (
+        <div className="hidden shrink-0 items-center gap-1 text-xs font-[650] md:flex">
+          <span>
+            {mode.stepsDiffer} {mode.stepsDiffer === 1 ? 'step differs' : 'steps differ'}
+          </span>
+          {actions.onShowDifferences && (
+            <>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                onClick={actions.onShowDifferences}
+                className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
+              >
+                Show differences
+              </button>
+            </>
+          )}
+          {actions.onStartFromVersion && (
+            <>
+              <span aria-hidden>·</span>
+              <button
+                type="button"
+                onClick={actions.onStartFromVersion}
+                className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
+              >
+                Start from {mode.version} instead
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {views.length > 0 && (
         <div
           className={cn('flex shrink-0 gap-0.5 rounded-btn border p-0.5', tone.group)}

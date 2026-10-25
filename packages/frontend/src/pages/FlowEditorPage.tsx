@@ -37,6 +37,7 @@ import { PublishTemplateModal } from '../components/templates/PublishTemplateMod
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
   Button,
+  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
@@ -60,6 +61,7 @@ import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { diffDefinitions } from '../editor/diff';
+import { DiffList } from '../editor/DiffList';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
@@ -116,6 +118,7 @@ import {
   publishFlow,
   restoreDraftRevision,
   restoreDraftStep,
+  restoreFlowVersion,
   startTestRun,
   type TestRunOptions,
   updateFlow,
@@ -527,6 +530,16 @@ export function FlowEditorPage() {
     enabled: !viewing && liveVersionNumber > 0,
     staleTime: Infinity,
   });
+  /* B4: on a run's data, what that run executed — so the strip can say how far
+     the draft has moved from it. The same key the view mode reads, so flipping
+     between the two faces of a run is one fetch. */
+  const runDataDefinition = useQuery({
+    queryKey: ['run-definition', editorRun.runId],
+    queryFn: () => getRunDefinition(editorRun.runId as string),
+    enabled: editorRun.mode === 'edit' && Boolean(editorRun.runId),
+    staleTime: Infinity,
+    retry: false,
+  });
   /* `?history=1` opens the version history on arrival — the run detail page's
      "Which version ran" tile links here, and the dialog has no other address.
      A search param rather than router state, for the same reason `?node=` is
@@ -537,6 +550,12 @@ export function FlowEditorPage() {
     () => new URLSearchParams(location.search).get('history') === '1',
   );
   const [historyTab, setHistoryTab] = useState<HistoryTab>('published');
+  /* B3/B4: a version waiting on its confirm before it replaces the draft —
+     the live one (Discard draft) or the one a run used (Start from vN). */
+  const [restoreAsk, setRestoreAsk] = useState<{ version: number; kind: 'discard' | 'run' } | null>(
+    null,
+  );
+  const [runDiffOpen, setRunDiffOpen] = useState(false);
   const openDraftHistory = useCallback(() => {
     setHistoryTab('drafts');
     setHistoryOpen(true);
@@ -722,6 +741,17 @@ export function FlowEditorPage() {
     },
     [applyRestore, id],
   );
+  /* Version clarity B2–B4: a published version into the draft, publishing
+     nothing — through the same flush-write-⌘Z path as a draft restore. */
+  const onRestoreVersion = useCallback(
+    (version: number) =>
+      applyRestore((override) => restoreFlowVersion(id, version, override)),
+    [applyRestore, id],
+  );
+  const restoreVersion = useMutation({
+    mutationFn: onRestoreVersion,
+    onSuccess: () => setRestoreAsk(null),
+  });
   const onRestoreStep = useCallback(
     (revisionId: string, nodeId: string) =>
       applyRestore((override) => restoreDraftStep(id, revisionId, nodeId, override)),
@@ -1203,6 +1233,19 @@ export function FlowEditorPage() {
       ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
       : null;
 
+  /* B4: on a run's data, how far the draft has moved from what the run
+     executed (steps only — "N steps differ"), and which version it was, when
+     it was one (a draft run's snapshot has no version to start from). */
+  const runDiff =
+    editorRun.mode === 'edit' && runDataDefinition.data && draftForCount
+      ? diffDefinitions(runDataDefinition.data.definition, draftForCount)
+      : null;
+  const runStepsDiffer = runDiff
+    ? runDiff.nodesAdded.length + runDiff.nodesRemoved.length + runDiff.nodesChanged.length
+    : null;
+  const runVersion =
+    runDataDefinition.data?.source === 'version' ? runDataDefinition.data.flow_version : null;
+
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
   const viewedVersionLabel = viewedDefinition.data
@@ -1224,6 +1267,7 @@ export function FlowEditorPage() {
               ? `v${pinnedRun.data.flow_version}`
               : 'draft'
             : '',
+          stepsDiffer: runStepsDiffer,
         }
       : testWith.kind === 'case'
         ? {
@@ -1345,6 +1389,7 @@ export function FlowEditorPage() {
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
           changeCount={changeCount}
+          onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
         />
         )}
         {/* T4.2: the run control is a split button, and the test payload is its
@@ -1613,6 +1658,12 @@ export function FlowEditorPage() {
         onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
         onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
         onDraft={clearTestWith}
+        onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
+        onStartFromVersion={
+          runVersion !== null && runStepsDiffer
+            ? () => setRestoreAsk({ version: runVersion, kind: 'run' })
+            : undefined
+        }
       />
       <div className="relative min-h-0 flex-1">
         <CanvasModeFrame mode={canvasMode} />
@@ -1777,7 +1828,49 @@ export function FlowEditorPage() {
           initialTab={historyTab}
           onRestoreDraft={onRestoreDraft}
           managedByCode={isManagedByCode}
+          onRestoreVersion={onRestoreVersion}
+          draftHasChanges={changeCount !== 0}
+          hasChildren={flow!.sub_workflow_ids.length > 0}
         />
+      )}
+      {/* B3/B4: one confirm for both ways a version replaces the draft from
+          outside the history dialog. Nothing is published either way. */}
+      <ConfirmDialog
+        isOpen={restoreAsk !== null}
+        onClose={() => {
+          setRestoreAsk(null);
+          restoreVersion.reset();
+        }}
+        onConfirm={() => restoreAsk && restoreVersion.mutate(restoreAsk.version)}
+        title={
+          restoreAsk?.kind === 'discard'
+            ? 'Discard the draft’s changes?'
+            : `Start from v${restoreAsk?.version ?? ''} instead?`
+        }
+        description={
+          <>
+            The draft is replaced with v{restoreAsk?.version}
+            {restoreAsk?.kind === 'discard' ? ', the live version' : ', the version this run used'}.
+            Nothing is published. Your current draft is kept in Draft history
+            {flow!.sub_workflow_ids.length > 0 ? '; child workflows keep their own drafts' : ''}.
+          </>
+        }
+        confirmLabel={restoreAsk?.kind === 'discard' ? 'Discard changes' : `Start from v${restoreAsk?.version ?? ''}`}
+        isConfirming={restoreVersion.isPending}
+        error={restoreVersion.error ? 'Couldn’t restore that version into the draft — try again.' : null}
+      />
+      {runDiffOpen && runDiff && (
+        <Modal
+          isOpen
+          onClose={() => setRunDiffOpen(false)}
+          title="Differences from the run"
+          description={`What the draft changed since ${
+            runVersion !== null ? `v${runVersion}` : 'the draft'
+          } ran this. Steps removed since the run are listed too.`}
+          maxWidth={520}
+        >
+          <DiffList diff={runDiff} />
+        </Modal>
       )}
       {exportOpen && (
         <ExportWorkflowDialog

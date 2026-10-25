@@ -517,6 +517,16 @@ export const getRunDefinition = (runId: string) =>
 export const rollbackFlowVersion = (id: string, version: number) =>
   api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
 
+/** Version clarity B1: copy version N into the draft and publish nothing — the
+ *  live version and the triggers stay as they are. Any version is a valid
+ *  source, gate-failed ones included. A draft edit, so the replaced draft stays
+ *  in Draft history and a code-managed flow needs the override. */
+export const restoreFlowVersion = (id: string, version: number, overrideManaged = false) =>
+  api<StudioFlow>(`/api/flows/${id}/versions/${version}/restore`, {
+    method: 'POST',
+    body: { override_managed: overrideManaged },
+  });
+
 /** Draft history: what wrote a revision. `baseline` is the draft a flow had
  *  before its first recorded write. */
 export type DraftSource =

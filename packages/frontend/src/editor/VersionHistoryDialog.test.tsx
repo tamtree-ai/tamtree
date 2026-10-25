@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../lib/api';
@@ -100,11 +100,14 @@ describe('VersionHistoryDialog', () => {
     expect(await screen.findByText(/Removed step “Send email”/)).toBeInTheDocument();
   });
 
-  it('rolls back and fires onRolledBack + onClose', async () => {
+  it('republishes and fires onRolledBack + onClose', async () => {
     vi.mocked(flows.rollbackFlowVersion).mockResolvedValue({} as flows.StudioFlow);
     const props = setup();
-    fireEvent.click(await screen.findByText('Roll back to this version'));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    // Only an older published version can be republished — not the live one.
+    expect(await screen.findAllByRole('button', { name: /^Republish v/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
+    expect(screen.getByText('Republish v1 through its gate?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
     await waitFor(() => expect(flows.rollbackFlowVersion).toHaveBeenCalledWith('flow-1', 1));
     await waitFor(() => expect(props.onRolledBack).toHaveBeenCalledTimes(1));
     expect(props.onClose).toHaveBeenCalledTimes(1);
@@ -115,9 +118,55 @@ describe('VersionHistoryDialog', () => {
       new ApiError(409, { code: 'conflict', message: 'not published' }),
     );
     const props = setup();
-    fireEvent.click(await screen.findByText('Roll back to this version'));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByText(/isn’t the last one that passed its gate/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Republish v1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Republish v1' }));
+    expect(await screen.findByText(/never passed its gate/)).toBeInTheDocument();
     expect(props.onRolledBack).not.toHaveBeenCalled();
+  });
+
+  /* Version clarity B2: Restore to draft publishes nothing, and any version is
+     a source — the live one, and a gate-failed one (to fix it). */
+  it('offers Restore to draft on every version, gate-failed included', async () => {
+    vi.mocked(flows.listFlowVersions).mockResolvedValue({
+      items: [{ ...versions[0], version: 3, status: 'blocked', active: false }, ...versions],
+    });
+    const onRestoreVersion = vi.fn().mockResolvedValue(undefined);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(flows.getFlowVersion).mockResolvedValue({ ...versions[1], definition: V1_DEF });
+    render(
+      <QueryClientProvider client={client}>
+        <VersionHistoryDialog
+          flowId="flow-1"
+          currentDraft={null}
+          onClose={vi.fn()}
+          onRolledBack={vi.fn()}
+          onRestoreVersion={onRestoreVersion}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findAllByRole('button', { name: 'Restore to draft' })).toHaveLength(3);
+    // Republish keeps the published-only rule: not v3 (blocked), not v2 (live).
+    expect(screen.queryByRole('button', { name: 'Republish v3' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Republish v2' })).toBeNull();
+  });
+
+  it('restores a version into the draft after a confirm that says what is kept', async () => {
+    const onRestoreVersion = vi.fn().mockResolvedValue(undefined);
+    const props = setup({ onRestoreVersion, draftHasChanges: true, hasChildren: true });
+    const [, v1Restore] = await screen.findAllByRole('button', { name: 'Restore to draft' });
+    fireEvent.click(v1Restore);
+    const ask = screen.getByText(
+      'Replace the draft with v1? Nothing is published. Your current draft is kept in Draft history. Child workflows keep their own drafts.',
+    );
+    fireEvent.click(within(ask.parentElement!).getByRole('button', { name: 'Restore to draft' }));
+    await waitFor(() => expect(onRestoreVersion).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
+    expect(flows.rollbackFlowVersion).not.toHaveBeenCalled();
+  });
+
+  it('offers no Restore when the caller cannot write the draft', async () => {
+    setup();
+    await screen.findByRole('button', { name: /^v2/ });
+    expect(screen.queryByRole('button', { name: 'Restore to draft' })).toBeNull();
   });
 });

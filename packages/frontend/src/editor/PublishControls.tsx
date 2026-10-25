@@ -22,7 +22,7 @@
  * published version), so the toggle stays disabled until the first publish.
  */
 
-import { ChevronDown, History, Upload } from 'lucide-react';
+import { ChevronDown, History, RotateCcw, Upload } from 'lucide-react';
 
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -47,6 +47,9 @@ export interface PublishControlsProps {
   /** A1: changed steps + connections between the live version and the draft
    *  (`draftChangeCount`); `null` while unknown. */
   changeCount?: number | null;
+  /** B3: reset the draft to the live version (a restore of it, no publish).
+   *  Offered only once published, and not while the draft matches it. */
+  onDiscardDraft?: () => void;
 }
 
 /** How far the draft has moved from the live version: changed steps plus
@@ -143,11 +146,15 @@ export function PublishControls({
   onToggleActive,
   onOpenHistory,
   changeCount = null,
+  onDiscardDraft,
 }: PublishControlsProps) {
   const published = publishedVersion > 0;
   const gating = publishStatus === 'pending_gate';
   const lintBlocked = Boolean(publishBlockedReason);
   const chip = publishStateChip(publishedVersion, publishStatus, changeCount);
+  /* Nothing to discard when the draft is the live version; an unknown count
+     (still loading) still offers it — the confirm says what it does. */
+  const canDiscard = Boolean(onDiscardDraft) && published && changeCount !== 0;
 
   return (
     /* The two halves are one control, so they share an outline and meet with a
@@ -223,13 +230,20 @@ export function PublishControls({
               aria-label="Active"
             />
           </label>
+          {(onOpenHistory || canDiscard) && <MenuSeparator />}
           {onOpenHistory && (
-            <>
-              <MenuSeparator />
-              <MenuItem icon={<History className="h-4 w-4" />} onSelect={() => onOpenHistory()}>
-                Version history…
-              </MenuItem>
-            </>
+            <MenuItem icon={<History className="h-4 w-4" />} onSelect={() => onOpenHistory()}>
+              Version history…
+            </MenuItem>
+          )}
+          {canDiscard && (
+            <MenuItem
+              icon={<RotateCcw className="h-4 w-4" />}
+              disabled={gating}
+              onSelect={() => onDiscardDraft?.()}
+            >
+              Discard draft (reset to v{publishedVersion})…
+            </MenuItem>
           )}
         </MenuContent>
       </Menu>

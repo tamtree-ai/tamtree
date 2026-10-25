@@ -6,9 +6,15 @@
  * Lists every published/gating version newest-first; selecting one shows a
  * plain-language structural diff (via `diffDefinitions`) against the currently
  * active version by default, with a compare-base picker (other versions or the
- * unsaved draft). Rolling back to an older *published* version republishes it
- * through the promotion gate — so on success the caller refetches the flow and
- * resumes `publish-status` polling exactly as after a Publish click.
+ * unsaved draft). Two ways to act on a version (version clarity B2):
+ *
+ * - **Restore to draft** copies it into the draft and publishes nothing. Any
+ *   version, gate-failed ones included — restoring a blocked version to fix it
+ *   is the point. The page does the write (`onRestoreVersion`), because it owns
+ *   the unsaved edits that have to be flushed first and the ⌘Z entry after.
+ * - **Republish vN** (was "Roll back") republishes an older *published* version
+ *   through the promotion gate — so on success the caller refetches the flow and
+ *   resumes `publish-status` polling exactly as after a Publish click.
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -42,6 +48,13 @@ export interface VersionHistoryDialogProps {
   onRestoreDraft?: (revisionId: string) => Promise<void>;
   /** A code-managed flow: the restore confirm says the next push overwrites it. */
   managedByCode?: boolean;
+  /** B2: put version N into the draft without publishing. Absent: no Restore. */
+  onRestoreVersion?: (version: number) => Promise<void>;
+  /** B2: the draft has changes the live version doesn't — the restore confirm
+   *  says they are kept in Draft history. */
+  draftHasChanges?: boolean;
+  /** B2: the flow runs child flows; a restore leaves their drafts alone. */
+  hasChildren?: boolean;
 }
 
 export type HistoryTab = 'published' | 'drafts';
@@ -114,6 +127,9 @@ export function VersionHistoryDialog({
   initialTab = 'published',
   onRestoreDraft,
   managedByCode,
+  onRestoreVersion,
+  draftHasChanges = false,
+  hasChildren = false,
 }: VersionHistoryDialogProps) {
   const [tab, setTab] = useState<HistoryTab>(onRestoreDraft ? initialTab : 'published');
   const versionsQuery = useQuery({
@@ -125,7 +141,11 @@ export function VersionHistoryDialog({
 
   const [selected, setSelected] = useState<number | null>(null);
   const [base, setBase] = useState<CompareBase | null>(null);
-  const [confirming, setConfirming] = useState<number | null>(null);
+  /* Which row is asking for a confirm, and for which of its two actions. */
+  const [confirming, setConfirming] = useState<{
+    version: number;
+    action: 'restore' | 'republish';
+  } | null>(null);
 
   // Default: newest version selected, diffed against the live version.
   const selectedVersion = selected ?? versions[0]?.version ?? null;
@@ -139,13 +159,21 @@ export function VersionHistoryDialog({
     },
   });
 
+  const restore = useMutation({
+    mutationFn: (version: number) => (onRestoreVersion as (v: number) => Promise<void>)(version),
+    onSuccess: () => onClose(),
+  });
+
   const rollbackError = rollback.error;
   const friendlyRollbackError =
     rollbackError instanceof ApiError && rollbackError.status === 409
-      ? 'That version can’t be rolled back to — it isn’t the last one that passed its gate. Pick another published version.'
+      ? 'That version can’t be republished — it is already live, or it never passed its gate. Pick another published version, or restore it to the draft instead.'
       : rollbackError
-        ? 'Couldn’t roll back — try again.'
-        : null;
+        ? 'Couldn’t republish — try again.'
+        : restore.error
+          ? 'Couldn’t restore that version into the draft — try again.'
+          : null;
+  const busy = rollback.isPending || restore.isPending;
 
   return (
     <Modal
@@ -155,7 +183,7 @@ export function VersionHistoryDialog({
       description={
         tab === 'drafts'
           ? 'Every saved draft from the last 90 days. Restore one to take a change back — your current draft stays in history.'
-          : 'Every published version, and what changed between them. Roll back to republish an older one through its gate.'
+          : 'Every published version, and what changed between them. Restore one into the draft to work from it, or republish an older one through its gate.'
       }
       maxWidth={640}
       bodyClassName="p-0"
@@ -196,6 +224,8 @@ export function VersionHistoryDialog({
               const chip = statusChip(version);
               const isSelected = version.version === selectedVersion;
               const canRollBack = version.status === 'published' && !version.active;
+              const canRestore = Boolean(onRestoreVersion);
+              const asking = confirming?.version === version.version ? confirming.action : null;
               return (
                 <div
                   key={version.version}
@@ -237,37 +267,73 @@ export function VersionHistoryDialog({
                       </span>
                     )}
                   </button>
-                  {canRollBack && (
+                  {(canRestore || canRollBack) && (
                     <div className="px-4 pb-3">
-                      {confirming === version.version ? (
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm text-ink-3">Republish v{version.version}?</span>
-                          <span className="ml-auto" />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setConfirming(null)}
-                            disabled={rollback.isPending}
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => rollback.mutate(version.version)}
-                            disabled={rollback.isPending}
-                          >
-                            {rollback.isPending ? 'Rolling back…' : 'Confirm'}
-                          </Button>
+                      {asking ? (
+                        <div className="flex flex-col gap-2">
+                          <p className="text-sm text-ink-2">
+                            {asking === 'restore' ? (
+                              <>
+                                Replace the draft with v{version.version}? Nothing is published.
+                                {draftHasChanges && ' Your current draft is kept in Draft history.'}
+                                {hasChildren && ' Child workflows keep their own drafts.'}
+                              </>
+                            ) : (
+                              <>Republish v{version.version} through its gate?</>
+                            )}
+                          </p>
+                          <div className="flex items-center justify-end gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setConfirming(null)}
+                              disabled={busy}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                asking === 'restore'
+                                  ? restore.mutate(version.version)
+                                  : rollback.mutate(version.version)
+                              }
+                              disabled={busy}
+                            >
+                              {asking === 'restore'
+                                ? restore.isPending
+                                  ? 'Restoring…'
+                                  : 'Restore to draft'
+                                : rollback.isPending
+                                  ? 'Republishing…'
+                                  : `Republish v${version.version}`}
+                            </Button>
+                          </div>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          className="text-sm font-medium text-brand-ink hover:underline"
-                          onClick={() => setConfirming(version.version)}
-                        >
-                          Roll back to this version
-                        </button>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {canRestore && (
+                            <button
+                              type="button"
+                              className="text-sm font-medium text-brand-ink hover:underline"
+                              onClick={() => setConfirming({ version: version.version, action: 'restore' })}
+                            >
+                              Restore to draft
+                            </button>
+                          )}
+                          {canRollBack && (
+                            <button
+                              type="button"
+                              className="text-sm font-medium text-brand-ink hover:underline"
+                              onClick={() =>
+                                setConfirming({ version: version.version, action: 'republish' })
+                              }
+                            >
+                              Republish v{version.version}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

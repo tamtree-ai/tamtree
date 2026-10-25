@@ -112,6 +112,37 @@ describe('PublishControls', () => {
     expect(onOpenHistory).toHaveBeenCalledTimes(1);
   });
 
+  it('offers Discard draft once published and the draft has changes (B3)', () => {
+    const onDiscardDraft = vi.fn();
+    mount({ publishedVersion: 2, changeCount: 1, onDiscardDraft });
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard draft (reset to v2)…' }));
+    expect(onDiscardDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Discard draft with nothing to discard, or nothing to reset to', () => {
+    const onDiscardDraft = vi.fn();
+    const { unmount } = render(
+      <PublishControls
+        publishedVersion={2}
+        isActive={false}
+        publishPending={false}
+        togglePending={false}
+        onPublish={vi.fn()}
+        onToggleActive={vi.fn()}
+        changeCount={0}
+        onDiscardDraft={onDiscardDraft}
+      />,
+    );
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Discard draft/ })).toBeNull();
+    unmount();
+
+    mount({ publishedVersion: 0, onDiscardDraft });
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: /Discard draft/ })).toBeNull();
+  });
+
   it('omits version history for a caller that has none', () => {
     mount();
     openMenu();

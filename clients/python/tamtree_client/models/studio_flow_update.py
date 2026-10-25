@@ -17,12 +17,14 @@ T = TypeVar("T", bound="StudioFlowUpdate")
 class StudioFlowUpdate:
     """
     Attributes:
+        base_revision_id (Union[None, Unset, str]):
         definition (Union['FlowDefinition', None, Unset]):
         description (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
         override_managed (Union[Unset, bool]):  Default: False.
     """
 
+    base_revision_id: Union[None, Unset, str] = UNSET
     definition: Union["FlowDefinition", None, Unset] = UNSET
     description: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
@@ -31,6 +33,12 @@ class StudioFlowUpdate:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.flow_definition import FlowDefinition
+
+        base_revision_id: Union[None, Unset, str]
+        if isinstance(self.base_revision_id, Unset):
+            base_revision_id = UNSET
+        else:
+            base_revision_id = self.base_revision_id
 
         definition: Union[None, Unset, dict[str, Any]]
         if isinstance(self.definition, Unset):
@@ -57,6 +65,8 @@ class StudioFlowUpdate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if base_revision_id is not UNSET:
+            field_dict["base_revision_id"] = base_revision_id
         if definition is not UNSET:
             field_dict["definition"] = definition
         if description is not UNSET:
@@ -73,6 +83,15 @@ class StudioFlowUpdate:
         from ..models.flow_definition import FlowDefinition
 
         d = dict(src_dict)
+
+        def _parse_base_revision_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        base_revision_id = _parse_base_revision_id(d.pop("base_revision_id", UNSET))
 
         def _parse_definition(data: object) -> Union["FlowDefinition", None, Unset]:
             if data is None:
@@ -112,6 +131,7 @@ class StudioFlowUpdate:
         override_managed = d.pop("override_managed", UNSET)
 
         studio_flow_update = cls(
+            base_revision_id=base_revision_id,
             definition=definition,
             description=description,
             name=name,

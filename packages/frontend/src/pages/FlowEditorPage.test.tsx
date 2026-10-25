@@ -116,6 +116,8 @@ function stubApi(
   others: StudioFlow[] = [],
   /** B1: the runs the drawer's list view shows. */
   runs?: { runs?: unknown[] },
+  /** A1: published versions' stored definitions, by version number. */
+  versions: Record<number, FlowDefinition> = {},
 ) {
   vi.stubGlobal(
     'fetch',
@@ -136,6 +138,21 @@ function stubApi(
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
         return json(refusal.body, refusal.status);
       if (url.endsWith('/api/flows/flow-1')) return json(current);
+      const restored = /\/api\/flows\/flow-1\/versions\/(\d+)\/restore$/.exec(url);
+      if (restored && init?.method === 'POST')
+        return json({ ...current, definition: versions[Number(restored[1])] ?? current.definition });
+      const version = /\/api\/flows\/flow-1\/versions\/(\d+)$/.exec(url);
+      if (version && versions[Number(version[1])])
+        return json({
+          version: Number(version[1]),
+          status: 'published',
+          eval_score: null,
+          published_by: null,
+          published_at: '2026-07-18T00:00:00Z',
+          created_at: '2026-07-18T00:00:00Z',
+          active: true,
+          definition: versions[Number(version[1])],
+        });
       if (url.endsWith('/api/flows/flow-1/publish') && init?.method === 'POST')
         return json({ ...current, published_version: current.published_version + 1 });
       // A2: the run the click starts. `?run=` is written from this id, so the
@@ -277,7 +294,7 @@ describe('FlowEditorPage focus mode', () => {
   it('lands in focus mode, with the toolbar floating instead of docked', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     expect(dockedBar()).toBeNull();
   });
 
@@ -288,7 +305,7 @@ describe('FlowEditorPage focus mode', () => {
     stubApi(flow('pipeline'));
     renderEditor();
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Run$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Run draft$/ })).toBeInTheDocument();
     expect(screen.getByTestId('save-status')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Workflows/ })).toBeInTheDocument();
   });
@@ -296,7 +313,7 @@ describe('FlowEditorPage focus mode', () => {
   it('restores the docked toolbar from the overflow menu, and remembers it', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
@@ -309,14 +326,14 @@ describe('FlowEditorPage focus mode', () => {
     unmount();
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     expect(dockedBar()).not.toBeNull();
   });
 
   it('remembers the choice per flow, not for the whole editor', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
       pointerType: 'mouse',
@@ -339,7 +356,7 @@ describe('FlowEditorPage focus mode', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     expect(dockedBar()).toBeNull();
   });
 });
@@ -348,7 +365,7 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
   it('a pipeline offers Run', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    expect(await screen.findByRole('button', { name: /^Run$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Run draft$/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /test chat/i })).not.toBeInTheDocument();
   });
 
@@ -356,7 +373,7 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     stubApi(flow('crew'));
     renderEditor();
     expect(await screen.findByRole('button', { name: /test chat/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Run$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Run draft$/ })).not.toBeInTheDocument();
   });
 
   it('Test chat focuses the crew chat input', async () => {
@@ -374,6 +391,201 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+/* Version clarity A1/A2: the canvas is always the draft, so the toolbar says
+   so — the chip names the draft first and the live version second, and the
+   run control is named for what it runs. */
+describe('FlowEditorPage version clarity (A1/A2)', () => {
+  function published(): StudioFlow {
+    return { ...flow('pipeline'), published_version: 1 };
+  }
+
+  it('says the draft matches the live version when nothing has changed', async () => {
+    const current = published();
+    stubApi(current, undefined, undefined, [], undefined, { 1: current.definition as FlowDefinition });
+    renderEditor();
+    expect(
+      await screen.findByRole('button', { name: /Workflow state: v1 live · no changes/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ changes?\b/)).toBeNull();
+  });
+
+  it('counts how far the draft has moved from the live version', async () => {
+    const current = published();
+    const draft = current.definition as FlowDefinition;
+    // v1 had one more step, wired to the trigger: one step and one connection.
+    const v1 = {
+      ...draft,
+      nodes: [...draft.nodes, node('step_1', 'tamtree.set')],
+      connections: [{ from_node: 'root_1', from_port: 'main', to_node: 'step_1', to_port: 'main' }],
+      nodes_in_order: ['root_1', 'step_1'],
+    } as FlowDefinition;
+    stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
+    renderEditor();
+    expect(
+      await screen.findByRole('button', { name: /Workflow state: Draft · 2 changes · v1 live/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('discards the draft back to the live version, after a confirm, publishing nothing (B3)', async () => {
+    const current = published();
+    const draft = current.definition as FlowDefinition;
+    const v1 = {
+      ...draft,
+      nodes: [...draft.nodes, node('step_1', 'tamtree.set')],
+      nodes_in_order: ['root_1', 'step_1'],
+    } as FlowDefinition;
+    stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
+    renderEditor();
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
+      { button: 0, pointerType: 'mouse' },
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard draft (reset to v1)…' }));
+    expect(screen.getByText(/Nothing is published\. Your current draft is kept in Draft history/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([input, init]) =>
+            String(input).endsWith('/api/flows/flow-1/versions/1/restore') && init?.method === 'POST',
+        ),
+      ).toBe(true),
+    );
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/publish')),
+    ).toBe(false);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Discard changes' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('says an unpublished flow is not published', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    expect(
+      await screen.findByRole('button', { name: /Workflow state: Draft · not published/ }),
+    ).toBeInTheDocument();
+  });
+});
+
+/* Version clarity C2b: one editor at a time. While another tab holds the
+   flow's edit lock the canvas is read-only and says who; a draft write the
+   server refuses with 423 turns it read-only the same way. */
+describe('FlowEditorPage edit lock (C2b)', () => {
+  const alice = (stale = false) => ({
+    held: false,
+    holder: { user_id: 'u2', name: 'Alice' },
+    acquired_at: '2026-10-25T10:00:00Z',
+    renewed_at: '2026-10-25T10:00:00Z',
+    stale,
+  });
+  /** Answer the lock routes with `lock`, everything else as `stubApi` does. */
+  function serveLock(lock: unknown) {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      /\/edit-lock(\/take-over)?$/.test(String(input))
+        ? Promise.resolve(
+            new Response(JSON.stringify(lock), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        : base(input, init),
+    );
+  }
+
+  it('is read-only while someone else is editing, and names them', async () => {
+    stubApi(flow('pipeline'));
+    serveLock(alice());
+    renderEditor();
+    const band = await screen.findByTestId('edit-lock-band');
+    expect(band).toHaveTextContent('Alice is editing · read-only');
+    // Not stale, and this viewer isn't an admin: nothing to take over yet.
+    expect(screen.getByRole('button', { name: 'Take over editing' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Run draft$/ })).toBeDisabled();
+    // Every draft write from this tab carries its session, so the server can tell.
+    const acquire = vi
+      .mocked(fetch)
+      .mock.calls.find(([input]) => String(input).endsWith('/api/flows/flow-1/edit-lock'));
+    expect((acquire?.[1]?.headers as Record<string, string>)['X-Tamtree-Edit-Session']).toBeTruthy();
+  });
+
+  it('offers Take over once the holder has stopped, and edits again after it', async () => {
+    stubApi(flow('pipeline'));
+    serveLock(alice(true));
+    renderEditor();
+    const takeOver = await screen.findByRole('button', { name: 'Take over editing' });
+    expect(takeOver).toBeEnabled();
+    serveLock({ ...alice(), held: true, holder: { user_id: 'u1', name: 'Me' } });
+    fireEvent.click(takeOver);
+    await waitFor(() => expect(screen.queryByTestId('edit-lock-band')).not.toBeInTheDocument());
+    expect(
+      vi.mocked(fetch).mock.calls.some(
+        ([input, init]) => String(input).endsWith('/edit-lock/take-over') && init?.method === 'POST',
+      ),
+    ).toBe(true);
+  });
+
+  it('goes read-only when a save is refused because someone else took the lock', async () => {
+    stubApi(flow('pipeline'), {
+      status: 423,
+      body: {
+        error: {
+          code: 'locked',
+          message: 'Alice is editing this workflow',
+          detail: { locked_by: { user_id: 'u2', name: 'Alice' }, renewed_at: '2026-10-25T10:00:00Z', stale: false },
+        },
+      },
+    });
+    renderEditor();
+    await pressSave();
+    expect(await screen.findByTestId('edit-lock-band')).toHaveTextContent('Alice is editing');
+  });
+});
+
+/* Version clarity C3: the stale-save backstop. A save names the draft
+   revision it started from; one refused 409 `stale_draft` (a push, an import,
+   an API save landed since) asks the author before anything is overwritten. */
+describe('FlowEditorPage stale draft (C3)', () => {
+  const puts = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([input, init]) => String(input).endsWith('/api/flows/flow-1') && init?.method === 'PUT',
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+
+  it('names the revision the canvas started from on every save', async () => {
+    stubApi({ ...flow('pipeline'), draft_revision_id: 'rev-1' });
+    renderEditor();
+    await pressSave();
+    await waitFor(() => expect(puts().length).toBeGreaterThan(0));
+    expect(puts()[0].base_revision_id).toBe('rev-1');
+  });
+
+  it('asks before overwriting a draft someone else changed, and overwrites on request', async () => {
+    stubApi({ ...flow('pipeline'), draft_revision_id: 'rev-1' }, {
+      status: 409,
+      body: {
+        error: {
+          code: 'stale_draft',
+          message: 'the draft changed since you opened it',
+          detail: { revision_id: 'rev-9', source: 'push', changed_by: null, changed_at: '2026-10-25T10:00:00Z' },
+        },
+      },
+    });
+    renderEditor();
+    await pressSave();
+    const band = await screen.findByTestId('stale-draft-band');
+    expect(band).toHaveTextContent('Pushed from code');
+    expect(band).toHaveTextContent('your changes aren’t saved yet');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }));
+    await waitFor(() => expect(puts().at(-1)?.base_revision_id).toBe('rev-9'));
   });
 });
 
@@ -419,7 +631,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
   it('opens in build mode, showing no run at all', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit');
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     // No substitute run: the flow's most recent execution is not silently
     // adopted, so there is nothing here claiming to be what you are looking at.
     expect(search()).toBe('');
@@ -534,7 +746,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     /* Not `?node=`: an open step's drawer carries its own run controls and
        the floating Run pill steps aside (Step Workbench W7). */
     renderAt('/flows/flow-1/edit?from=share');
-    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
     // In edit mode: the run is of the draft on screen (run view modes, V1).
     await waitFor(() => expect(search()).toBe('?from=share&run=run-7&mode=edit'));
   });
@@ -919,9 +1131,9 @@ describe('FlowEditorPage test data', () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'the water cycle' });
     renderEditor();
-    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
+    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
     await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-default' }));
   });
@@ -942,7 +1154,7 @@ describe('FlowEditorPage test data', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
     await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-7' }));
   });
@@ -951,7 +1163,7 @@ describe('FlowEditorPage test data', () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
     await waitFor(() =>
       expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(
@@ -961,19 +1173,23 @@ describe('FlowEditorPage test data', () => {
     expect(testRunBody()).toBeUndefined();
   });
 
-  it('names the fixture on the run control, rather than marking it with a dot', async () => {
+  /* O14: with nothing chosen, a run uses the Default case — Test with names it
+     as automatic, and the trigger's "Test data" chip, a different answer, goes. */
+  it('names the Default case as what a run uses, not the trigger’s Test data', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
-    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
+    expect(await screen.findByTestId('test-with-auto')).toBeInTheDocument();
+    expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('Default');
+    expect(screen.queryByRole('button', { name: /^Test data$/ })).toBeNull();
   });
 
   it('says nothing on the run control when no fixture is set', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
   });
 
@@ -1007,7 +1223,9 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+    // C1: the last step before a publish is the optional "What changed?".
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
   });
 
   it('publishes immediately when the judge model is real', async () => {
@@ -1019,7 +1237,9 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     renderEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+    // C1: the last step before a publish is the optional "What changed?".
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
   });
 
   it('confirms before publishing when a mandatory policy depends on an unusable judge', async () => {
@@ -1035,7 +1255,30 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText('v1')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
-    await waitFor(() => expect(screen.getByText('v1')).toBeInTheDocument());
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
+  });
+
+  it('asks what changed and keeps the answer on the version (C1)', async () => {
+    stubApi(flow('pipeline'), undefined, { judgeProfile: 'gpt-4o', models: [], policies: [] });
+    renderEditor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('What changed?')).toBeInTheDocument();
+    // Nothing is published until the author says so.
+    expect(
+      vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/publish')),
+    ).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'What changed' }), {
+      target: { value: 'Retry the payment twice' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish now' }));
+    await waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(([input]) => String(input).endsWith('/api/flows/flow-1/publish'));
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call![1]?.body))).toEqual({ note: 'Retry the payment twice' });
+    });
   });
 
   it('canceling the confirm dialog publishes nothing', async () => {
@@ -1318,7 +1561,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('debounce-autosaves an edit, and the receipt says so', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     addStep('Set fields');
     expect(putCalls()).toHaveLength(0); // not yet — still inside the debounce
@@ -1335,7 +1578,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('edits inside the debounce window coalesce into one save', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     addStep('Set fields');
     addStep('Set fields');
@@ -1354,7 +1597,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('a code-managed flow never autosaves — Save is the only path in', async () => {
     stubApi(codeManaged('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     addStep('Set fields');
     await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_DEBOUNCE_MS + 500));
@@ -1369,7 +1612,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
     stubApi(flow('pipeline'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderEditorWithFlowsRoute();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     addStep('Set fields');
     const backLink = () => screen.getByRole('link', { name: /Workflows/ });
@@ -1388,7 +1631,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
     stubApi(flow('pipeline'));
     const confirm = vi.spyOn(window, 'confirm');
     renderEditorWithFlowsRoute();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
 
     fireEvent.click(screen.getByRole('link', { name: /Workflows/ }));
     await waitFor(() => expect(screen.getByText('Workflows list')).toBeTruthy());
@@ -1399,7 +1642,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('warns on tab close only while there is unsaved work', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run$/ });
+    await screen.findByRole('button', { name: /^Run draft$/ });
     const addSpy = vi.spyOn(window, 'addEventListener');
     const removeSpy = vi.spyOn(window, 'removeEventListener');
 

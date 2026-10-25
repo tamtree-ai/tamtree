@@ -98,7 +98,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
 
   // -- run once so Set Fields' output is available to Insert data -------------
   await saveFlow(page);
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- insert: clear the condition, drop Set Fields' greeting in as a pill ----
@@ -157,6 +157,6 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
 
   // -- and the ƒx-authored expression still executes end-to-end ----------------
   await saveFlow(page);
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 });

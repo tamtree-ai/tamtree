@@ -72,6 +72,7 @@ import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
+import { NextRunsCard } from './steppanel/NextRunsCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
 import { claimCardFields, planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
@@ -2679,6 +2680,10 @@ export function ParamPanel({
               flowId={flowId}
               nodeId={instance.id}
               nodeType={manifest.name}
+              /* D1b: every declarative trigger registers as polling. */
+              canSample={
+                manifest.name === 'tamtree.poll_trigger' || manifest.tier === 'declarative'
+              }
               onUseFields={(next) => onChange('input_schema', next)}
               runId={runId}
               runState={runState}
@@ -2723,6 +2728,17 @@ export function ParamPanel({
                   nodeId={instance.id}
                   outputs={manifest.outputs ?? []}
                   runId={runId}
+                />
+              );
+            }
+            if (spec.extra === 'next-runs') {
+              return (
+                <NextRunsCard
+                  key={`${instance.id}:next-runs`}
+                  title={spec.title}
+                  flowId={flowId}
+                  cron={typeof values.cron === 'string' ? values.cron : ''}
+                  timezone={typeof values.timezone === 'string' && values.timezone ? values.timezone : null}
                 />
               );
             }

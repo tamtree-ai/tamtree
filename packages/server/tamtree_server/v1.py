@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -371,6 +371,9 @@ class FlowCreate(BaseModel):
 class FlowUpdate(BaseModel):
     name: str | None = None
     definition: FlowDefinition | None = None
+    #: Version clarity C3 (additive): the draft revision this edit started
+    #: from. Sent: refused 409 `stale_draft` when the draft changed since.
+    base_revision_id: str | None = None
 
 
 class FlowOut(BaseModel):
@@ -381,6 +384,13 @@ class FlowOut(BaseModel):
     task_queue: str
     created_at: datetime
     updated_at: datetime
+
+
+class FlowPublishIn(BaseModel):
+    """Optional body of `POST /flows/{id}/publish` (version clarity C1,
+    additive): what changed in this version, kept on it."""
+
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class FlowPublishOut(BaseModel):
@@ -1246,6 +1256,19 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
                     f"a workflow named {body.name!r} already exists in this workspace",
                 ) from error
         if body.definition is not None:
+            from tamtree_server.draft_history import check_draft_base, record_draft_revision
+
+            if "base_revision_id" in body.model_fields_set:
+                await check_draft_base(conn, flow_id, body.base_revision_id)
+            # C3: an API save is a draft write like any other — Draft history
+            # keeps the draft it replaces (ADR 0016), under its own source.
+            await record_draft_revision(
+                conn,
+                workspace_id=deps.workspace_id,
+                flow_id=flow_id,
+                definition=body.definition.model_dump(mode="json", by_alias=True),
+                source="api",
+            )
             await conn.execute(
                 text(
                     "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
@@ -1263,7 +1286,12 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
 
 
 @router.post("/flows/{flow_id}/publish", dependencies=[scope("write:flows")])
-async def publish_flow_v1(flow_id: str, deps: DepsDep, context: V1AuthDep) -> FlowPublishOut:
+async def publish_flow_v1(
+    flow_id: str,
+    deps: DepsDep,
+    context: V1AuthDep,
+    body: Annotated[FlowPublishIn | None, Body()] = None,
+) -> FlowPublishOut:
     """Publish the draft as an immutable new version through the promotion
     gate (P9.1, shared core with the studio publish). `published` means the
     version is live; `pending_gate` means its gate evals are running — poll
@@ -1280,6 +1308,7 @@ async def publish_flow_v1(flow_id: str, deps: DepsDep, context: V1AuthDep) -> Fl
             temporal=deps.temporal,
             workspace_id=deps.workspace_id,
             flow_id=flow_id,
+            note=body.note if body else None,
         )
         # SEC-H1 flow.publish, same action name as the studio row (the
         # carried P9.1 note: /v1 publish was the one unaudited publish path).

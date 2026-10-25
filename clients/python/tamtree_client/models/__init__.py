@@ -160,6 +160,8 @@ from .draft_revision_out import DraftRevisionOut
 from .draft_revision_out_source import DraftRevisionOutSource
 from .draft_revision_out_summary import DraftRevisionOutSummary
 from .draft_revision_page import DraftRevisionPage
+from .edit_lock_holder import EditLockHolder
+from .edit_lock_out import EditLockOut
 from .editor_insights import EditorInsights
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
@@ -218,6 +220,7 @@ from .flow_definition_pinned_data import FlowDefinitionPinnedData
 from .flow_organization_put import FlowOrganizationPut
 from .flow_out import FlowOut
 from .flow_page import FlowPage
+from .flow_publish_in import FlowPublishIn
 from .flow_publish_out import FlowPublishOut
 from .flow_publish_out_status import FlowPublishOutStatus
 from .flow_ref import FlowRef
@@ -465,6 +468,9 @@ from .policy_update import PolicyUpdate
 from .policy_update_enforcement_type_0 import PolicyUpdateEnforcementType0
 from .policy_version_out import PolicyVersionOut
 from .policy_version_page import PolicyVersionPage
+from .poll_sample_out import PollSampleOut
+from .poll_sample_out_items_item import PollSampleOutItemsItem
+from .poll_sample_out_run_items_item import PollSampleOutRunItemsItem
 from .prep_in import PrepIn
 from .preset_out import PresetOut
 from .preset_out_options_item import PresetOutOptionsItem
@@ -540,6 +546,8 @@ from .scaffold_family_out import ScaffoldFamilyOut
 from .scaffold_family_page import ScaffoldFamilyPage
 from .scaffold_tier_out import ScaffoldTierOut
 from .scan_finding_out import ScanFindingOut
+from .schedule_preview_in import SchedulePreviewIn
+from .schedule_preview_out import SchedulePreviewOut
 from .schema_drift import SchemaDrift
 from .schema_drift_kind import SchemaDriftKind
 from .schema_gen_in import SchemaGenIn
@@ -697,7 +705,10 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .version_delete_in import VersionDeleteIn
+from .version_delete_out import VersionDeleteOut
 from .version_out import VersionOut
+from .version_refusal_out import VersionRefusalOut
 from .webhook_capture_out import WebhookCaptureOut
 from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
@@ -881,6 +892,8 @@ __all__ = (
     "DraftRevisionOutSource",
     "DraftRevisionOutSummary",
     "DraftRevisionPage",
+    "EditLockHolder",
+    "EditLockOut",
     "EditorInsights",
     "EgressPolicyBody",
     "EgressPolicyOut",
@@ -939,6 +952,7 @@ __all__ = (
     "FlowOrganizationPut",
     "FlowOut",
     "FlowPage",
+    "FlowPublishIn",
     "FlowPublishOut",
     "FlowPublishOutStatus",
     "FlowRef",
@@ -1186,6 +1200,9 @@ __all__ = (
     "PolicyUpdateEnforcementType0",
     "PolicyVersionOut",
     "PolicyVersionPage",
+    "PollSampleOut",
+    "PollSampleOutItemsItem",
+    "PollSampleOutRunItemsItem",
     "PrepIn",
     "PresetOut",
     "PresetOutOptionsItem",
@@ -1261,6 +1278,8 @@ __all__ = (
     "ScaffoldFamilyPage",
     "ScaffoldTierOut",
     "ScanFindingOut",
+    "SchedulePreviewIn",
+    "SchedulePreviewOut",
     "SchemaDrift",
     "SchemaDriftKind",
     "SchemaGenIn",
@@ -1416,7 +1435,10 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "VersionDeleteIn",
+    "VersionDeleteOut",
     "VersionOut",
+    "VersionRefusalOut",
     "WebhookCaptureOut",
     "WidgetCancelIn",
     "WidgetConfigOut",

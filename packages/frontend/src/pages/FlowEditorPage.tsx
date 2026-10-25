@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RunDrawerMode } from '../editor/rundrawer/drawer-layout';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { ExportWorkflowDialog } from '../components/templates/ExportWorkflowDialog';
@@ -37,6 +37,7 @@ import { PublishTemplateModal } from '../components/templates/PublishTemplateMod
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
   Button,
+  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
@@ -46,6 +47,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Textarea,
   useToast,
   Tooltip,
 } from '../components/ui';
@@ -59,7 +61,13 @@ import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
-import { PublishControls } from '../editor/PublishControls';
+import { diffDefinitions } from '../editor/diff';
+import { DiffList } from '../editor/DiffList';
+import { EditLockBand } from '../editor/EditLockBand';
+import { StaleDraftBand } from '../editor/StaleDraftBand';
+import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
+import { useSession } from '../lib/session';
+import { draftChangeCount, PublishControls } from '../editor/PublishControls';
 import { VersionHistoryDialog, type HistoryTab } from '../editor/VersionHistoryDialog';
 import {
   conversionEligibility,
@@ -85,7 +93,9 @@ import {
   flowSuitesKey,
   getFlowSuites,
   pinsToDefaultCase,
+  triggerEvalRunOn,
 } from '../lib/evals';
+import { isDialogOpen } from '../lib/dialog-stack';
 import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
 import { CanvasModeFrame, CanvasModeStrip, type CanvasMode } from '../editor/CanvasModeStrip';
 import type {
@@ -107,6 +117,7 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getFlowVersion,
   getNodeOutput,
   getRun,
   getRunDefinition,
@@ -114,6 +125,7 @@ import {
   publishFlow,
   restoreDraftRevision,
   restoreDraftStep,
+  restoreFlowVersion,
   startTestRun,
   type TestRunOptions,
   updateFlow,
@@ -324,6 +336,22 @@ export function FlowEditorPage() {
   /* The canvas owns the live graph; the latest serializable definition is
      kept here (ref, not state — no re-render per drag) for save/run. */
   const draft = useRef<FlowDefinition | null>(null);
+  /* C3: the draft revision the canvas content started from — set when the
+     canvas seeds, and moved only by this tab's own writes, never by a
+     background refetch (that would hide exactly the change it guards
+     against). `undefined`: the server didn't say, so nothing is sent. */
+  const baseRevisionRef = useRef<string | null | undefined>(undefined);
+  const flowDataRef = useRef<StudioFlow | undefined>(undefined);
+  flowDataRef.current = flowQuery.data;
+  /* C3: a save was refused because someone else wrote the draft since. */
+  const [staleDraft, setStaleDraft] = useState<{
+    revisionId: string | null;
+    changedBy: string | null;
+    changedAt: string | null;
+    source: string | null;
+  } | null>(null);
+  const staleRef = useRef(false);
+  staleRef.current = staleDraft !== null;
   /* Which flow `draft.current` is a draft *of*. The page is not remounted on
      editor→editor navigation, so the ref can outlive its flow; anything that
      hands the draft back to a remounting canvas (leaving a viewed run, V2)
@@ -358,6 +386,9 @@ export function FlowEditorPage() {
     if (!seededRef.current) {
       seededRef.current = true;
       persistedDefinitionRef.current = definition;
+      const seededFrom = flowDataRef.current;
+      baseRevisionRef.current =
+        seededFrom && 'draft_revision_id' in seededFrom ? (seededFrom.draft_revision_id ?? null) : undefined;
       setDirty(false);
       return;
     }
@@ -372,7 +403,9 @@ export function FlowEditorPage() {
     /* A code-managed flow never autosaves — the override is a deliberate,
        confirmed act (B4), not something a debounce may do on the author's
        behalf. It still leaves via the manual Save button and its dialog. */
-    if (!changed || !AUTOSAVE_ENABLED || isManagedByCodeRef.current) return;
+    /* C3: while a stale save waits on the author's choice, autosave holds off —
+       every attempt would be refused the same way. */
+    if (!changed || !AUTOSAVE_ENABLED || isManagedByCodeRef.current || staleRef.current) return;
     const fire = () => {
       if (savePendingRef.current) {
         // A save from a moment ago is still in flight; try again shortly
@@ -456,6 +489,16 @@ export function FlowEditorPage() {
            banner still finds its structured issues; which flow it was about
            travels alongside rather than wrapped around it. */
         setRefusedChild(child.name);
+        /* C2b: a child someone else is editing refuses this tab (423). That is
+           the child's lock, not this canvas's — say so as a refusal rather
+           than turning the whole parent read-only. */
+        const childLock = lockFromRefusal(error);
+        if (childLock) {
+          throw new ApiError(409, {
+            code: 'child_locked',
+            message: `${childLock.holder?.name || 'Someone'} is editing “${child.name}” — its changes here weren’t saved.`,
+          });
+        }
         throw error;
       }
     }
@@ -497,6 +540,99 @@ export function FlowEditorPage() {
   }, [runIsUnknown, editorRun.runId]);
   const unknownRun = runIsUnknown || (editorRun.runId !== null && unknownRunId === editorRun.runId);
   const viewing = editorRun.mode === 'view' && !unknownRun;
+  /* Version clarity D2b: `?version=N` opens that version on the canvas,
+     read-only, and leaves the draft alone — the run view's treatment, for a
+     version rather than a run. A viewed run wins over it. Viewing takes no edit
+     lock. Same query key as the history's diff view: one fetch, immutable. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const versionParam = Number(searchParams.get('version'));
+  const viewedVersionNumber =
+    !viewing && Number.isInteger(versionParam) && versionParam > 0 ? versionParam : null;
+  const viewedVersion = useQuery({
+    queryKey: ['flow-version', id, viewedVersionNumber],
+    queryFn: () => getFlowVersion(id, viewedVersionNumber as number),
+    enabled: viewedVersionNumber !== null,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const viewingVersion = viewedVersionNumber !== null && !viewedVersion.isError;
+  /* Either way, the canvas is not the draft: nothing on it may write the draft. */
+  const readOnlyView = viewing || viewingVersion;
+  const exitVersionView = useCallback(() => {
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete('version');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+  const openVersionView = useCallback(
+    (version: number) => {
+      setSearchParams((params) => {
+        const next = new URLSearchParams(params);
+        next.delete('run');
+        next.delete('mode');
+        next.set('version', String(version));
+        return next;
+      });
+    },
+    [setSearchParams],
+  );
+  /* A link to a version this flow doesn't have: say so and show the draft. */
+  useEffect(() => {
+    if (viewedVersion.isError && viewedVersionNumber !== null) {
+      toast(`This workflow has no v${viewedVersionNumber} — showing the draft.`, 'error');
+      exitVersionView();
+    }
+  }, [viewedVersion.isError, viewedVersionNumber, toast, exitVersionView]);
+  /* Escape returns to the draft — last, after the canvas's own chain (its
+     `document` listener runs first and marks what it handled) and never under
+     an open dialog. */
+  useEffect(() => {
+    if (!viewingVersion) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isDialogOpen()) return;
+      exitVersionView();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewingVersion, exitVersionView]);
+  /* C2b: one editor at a time. Only an editable canvas takes the edit lock —
+     a viewed run is read-only anyway, and a viewer never edits. While someone
+     else holds it the canvas is read-only; when it comes back, the canvas
+     remounts on the latest draft (`lockEpoch`), which is whatever they saved. */
+  const session = useSession();
+  const canWrite = session.data ? session.data.role !== 'viewer' : false;
+  const isWorkspaceAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const [lockEpoch, setLockEpoch] = useState(0);
+  const onLockRegained = useCallback(() => {
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+    }
+    const forget = () => {
+      draft.current = null;
+      draftFlowId.current = null;
+      seededRef.current = false;
+    };
+    forget();
+    void queryClient.invalidateQueries({ queryKey: ['flow', id] }).then(() => {
+      /* Again, at the remount: the old canvas got its draft callbacks back the
+         moment the lock did, and re-emits what it was showing while the
+         refetch is in flight. Seeding the new canvas from that would put the
+         stale draft back — and its next autosave would overwrite whatever the
+         other editor saved (found by the two-tab e2e). */
+      forget();
+      setLockEpoch((epoch) => epoch + 1);
+    });
+  }, [queryClient, id]);
+  const editLock = useEditLock(id, {
+    enabled: !readOnlyView && canWrite && Boolean(flowQuery.data),
+    onRegained: onLockRegained,
+  });
+  const lockedOut = editLock.readOnly;
   const drawerMode = useRef<RunDrawerMode | undefined>(undefined);
   const rememberDrawerMode = useCallback((mode: RunDrawerMode) => {
     drawerMode.current = mode;
@@ -516,6 +652,25 @@ export function FlowEditorPage() {
     staleTime: 5 * 60_000,
   });
   const latestRunId = latestRun.data?.items[0]?.id ?? null;
+  /* A1: the live version's definition, so the chip can say how far the draft
+     has moved from it. Versions are immutable, so one fetch per version. */
+  const liveVersionNumber = flowQuery.data?.published_version ?? 0;
+  const liveVersion = useQuery({
+    queryKey: ['flow-version', id, liveVersionNumber],
+    queryFn: () => getFlowVersion(id, liveVersionNumber),
+    enabled: !viewing && liveVersionNumber > 0,
+    staleTime: Infinity,
+  });
+  /* B4: on a run's data, what that run executed — so the strip can say how far
+     the draft has moved from it. The same key the view mode reads, so flipping
+     between the two faces of a run is one fetch. */
+  const runDataDefinition = useQuery({
+    queryKey: ['run-definition', editorRun.runId],
+    queryFn: () => getRunDefinition(editorRun.runId as string),
+    enabled: editorRun.mode === 'edit' && Boolean(editorRun.runId),
+    staleTime: Infinity,
+    retry: false,
+  });
   /* `?history=1` opens the version history on arrival — the run detail page's
      "Which version ran" tile links here, and the dialog has no other address.
      A search param rather than router state, for the same reason `?node=` is
@@ -526,6 +681,15 @@ export function FlowEditorPage() {
     () => new URLSearchParams(location.search).get('history') === '1',
   );
   const [historyTab, setHistoryTab] = useState<HistoryTab>('published');
+  /* B3/B4: a version waiting on its confirm before it replaces the draft —
+     the live one (Discard draft) or the one a run used (Start from vN). */
+  const [restoreAsk, setRestoreAsk] = useState<{
+    version: number;
+    kind: 'discard' | 'run' | 'view';
+  } | null>(
+    null,
+  );
+  const [runDiffOpen, setRunDiffOpen] = useState(false);
   const openDraftHistory = useCallback(() => {
     setHistoryTab('drafts');
     setHistoryOpen(true);
@@ -556,6 +720,38 @@ export function FlowEditorPage() {
      than read off `save.error` so dismissing it sticks — and so a *successful*
      retry clears it, which is the only other way it should ever go away. */
   const [refusal, setRefusal] = useState<unknown>(null);
+  /* C2b: a draft write refused with 423 means another tab holds the lock now —
+     the canvas goes read-only and names them, instead of showing an error. */
+  const markLockLost = editLock.markLost;
+  const onWriteError = useCallback(
+    (error: unknown) => {
+      if (error instanceof ApiError && error.status === 409 && error.code === 'stale_draft') {
+        if (autosaveTimer.current) {
+          clearTimeout(autosaveTimer.current);
+          autosaveTimer.current = null;
+        }
+        const detail = (error.detail ?? {}) as Record<string, string | null | undefined>;
+        setStaleDraft({
+          revisionId: detail.revision_id ?? null,
+          changedBy: detail.changed_by ?? null,
+          changedAt: detail.changed_at ?? null,
+          source: detail.source ?? null,
+        });
+        return;
+      }
+      const lock = lockFromRefusal(error);
+      if (lock) {
+        if (autosaveTimer.current) {
+          clearTimeout(autosaveTimer.current);
+          autosaveTimer.current = null;
+        }
+        markLockLost(lock);
+        return;
+      }
+      setRefusal(error);
+    },
+    [markLockLost],
+  );
   /** Which *child* flow a refused save was about, when it was not the parent. */
   const [refusedChild, setRefusedChild] = useState<string | null>(null);
   /* The node an issue row asked the canvas to select. Separate from the `?node=`
@@ -654,21 +850,37 @@ export function FlowEditorPage() {
     setDirty(JSON.stringify(draft.current) !== JSON.stringify(sent));
   }, []);
 
+  /* C3: what a definition save names as the revision it started from, and
+     taking the newest one from this tab's own write. */
+  const baseFor = useCallback(
+    (): { base_revision_id?: string | null } =>
+      baseRevisionRef.current === undefined ? {} : { base_revision_id: baseRevisionRef.current },
+    [],
+  );
+  const adoptBase = useCallback((flow: StudioFlow) => {
+    if ('draft_revision_id' in flow) baseRevisionRef.current = flow.draft_revision_id ?? null;
+  }, []);
+
   const save = useMutation({
     mutationFn: async (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
-      const flow = await updateFlow(id, definition ? { definition, override_managed: override } : {});
+      const flow = await updateFlow(
+        id,
+        definition ? { definition, override_managed: override, ...baseFor() } : {},
+      );
+      adoptBase(flow);
       // Only once the parent is durable — see `saveChildren`.
       await saveChildren();
       return { flow, definition: definition ?? null };
     },
     onSuccess: ({ flow, definition }) => {
       setRefusal(null);
+      setStaleDraft(null);
       setSavedAt(Date.now());
       markPersisted(definition);
       onFlowChanged(flow);
     },
-    onError: setRefusal,
+    onError: onWriteError,
   });
   saveMutateRef.current = save.mutate;
   savePendingRef.current = save.isPending;
@@ -691,6 +903,8 @@ export function FlowEditorPage() {
       }
       if (dirty && !isManagedByCode) await save.mutateAsync(false);
       const flow = await write(isManagedByCode);
+      adoptBase(flow);
+      setStaleDraft(null);
       if (!flow.definition) return;
       draft.current = flow.definition;
       markPersisted(flow.definition);
@@ -702,7 +916,7 @@ export function FlowEditorPage() {
         nonce: (current?.nonce ?? 0) + 1,
       }));
     },
-    [dirty, isManagedByCode, save, markPersisted, onFlowChanged, queryClient, id],
+    [dirty, isManagedByCode, save, markPersisted, onFlowChanged, queryClient, id, adoptBase],
   );
   const onRestoreDraft = useCallback(
     async (revisionId: string) => {
@@ -711,6 +925,17 @@ export function FlowEditorPage() {
     },
     [applyRestore, id],
   );
+  /* Version clarity B2–B4: a published version into the draft, publishing
+     nothing — through the same flush-write-⌘Z path as a draft restore. */
+  const onRestoreVersion = useCallback(
+    (version: number) =>
+      applyRestore((override) => restoreFlowVersion(id, version, override)),
+    [applyRestore, id],
+  );
+  const restoreVersion = useMutation({
+    mutationFn: onRestoreVersion,
+    onSuccess: () => setRestoreAsk(null),
+  });
   const onRestoreStep = useCallback(
     (revisionId: string, nodeId: string) =>
       applyRestore((override) => restoreDraftStep(id, revisionId, nodeId, override)),
@@ -730,11 +955,11 @@ export function FlowEditorPage() {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 's') return;
       event.preventDefault();
-      if (!viewing && !save.isPending) onSave();
+      if (!readOnlyView && !save.isPending) onSave();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onSave, viewing, save.isPending]);
+  }, [onSave, readOnlyView, save.isPending]);
 
   const onSaveSettings = useCallback(
     (settings: FlowSettings, variables: VariableSpec[]) => {
@@ -768,16 +993,24 @@ export function FlowEditorPage() {
     [flowQuery.data, onSaveSettings],
   );
 
+  /* C1: Publish asks "What changed?" last, after any warning has been
+     answered; the answer rides on a ref so every path into `publish` sends it. */
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [publishNote, setPublishNote] = useState('');
+  const publishNoteRef = useRef('');
   const publish = useMutation({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
       // publish of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtPublish = draft.current;
       if (definitionAtPublish) {
-        await updateFlow(id, {
-          definition: definitionAtPublish,
-          override_managed: flowQuery.data?.managed_by === 'code',
-        });
+        adoptBase(
+          await updateFlow(id, {
+            definition: definitionAtPublish,
+            override_managed: flowQuery.data?.managed_by === 'code',
+            ...baseFor(),
+          }),
+        );
       }
       /* Children are persisted too, but **publishing stays the parent's own
          action** — a child is published from its own editor. That is a real
@@ -785,14 +1018,16 @@ export function FlowEditorPage() {
          while the engine runs its *published* version, which is what the frame
          header's `Draft` chip is there to say. */
       await saveChildren();
-      return { flow: await publishFlow(id), definitionAtPublish };
+      return { flow: await publishFlow(id, publishNoteRef.current), definitionAtPublish };
     },
     onSuccess: ({ flow, definitionAtPublish }) => {
       setRefusal(null);
+      setPublishNote('');
+      publishNoteRef.current = '';
       markPersisted(definitionAtPublish);
       onFlowChanged(flow);
     },
-    onError: setRefusal,
+    onError: onWriteError,
   });
 
   const toggleActive = useMutation({
@@ -842,10 +1077,13 @@ export function FlowEditorPage() {
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
       if (definitionAtRun) {
-        await updateFlow(id, {
-          definition: definitionAtRun,
-          override_managed: flowQuery.data?.managed_by === 'code',
-        });
+        adoptBase(
+          await updateFlow(id, {
+            definition: definitionAtRun,
+            override_managed: flowQuery.data?.managed_by === 'code',
+            ...baseFor(),
+          }),
+        );
       }
       /* The payload is the trigger's fixture, read off the draft that was just
          saved. It travels as the request's `input` — the same channel the API,
@@ -914,7 +1152,7 @@ export function FlowEditorPage() {
        about. */
     mutationFn: (runId: string) => cancelRun(runId),
     onSuccess: () => setRefusal(null),
-    onError: setRefusal,
+    onError: onWriteError,
   });
   /* The acknowledgement outlives the request: a cancel returns long before the
      worker winds the run down, and a button that flips back to "Stop" in that
@@ -953,12 +1191,28 @@ export function FlowEditorPage() {
   );
   // Read at run time, from the router rather than `window.location`.
   const { selection: testWith, clear: clearTestWith } = useTestWith();
-  /* The canvas mode strip names a chosen case. The same query Test with makes,
-     so it is one request between them. */
+  /* The canvas mode strip names a chosen case, and the bar needs to know
+     whether a Default case exists (it is what a plain run uses). The same query
+     Test with makes, so it is one request between them. */
   const flowSuites = useQuery({
     queryKey: flowSuitesKey(id),
     queryFn: () => getFlowSuites(id),
-    enabled: testWith.kind === 'case',
+  });
+  const hasDefaultCase = Boolean(
+    flowSuites.data?.own?.cases.some((testCase) => testCase.name === DEFAULT_CASE_NAME),
+  );
+  /* D2b: "Run tests on vN" from the viewed version's band — the flow's own
+     cases, on that version, like the history row's (B7). The toast leads to the
+     results rather than holding the band open on a run that takes a while. */
+  const ownSuite =
+    flowSuites.data?.own && flowSuites.data.own.cases.length > 0 ? flowSuites.data.own.suite : null;
+  const runVersionTests = useMutation({
+    mutationFn: (version: number) => triggerEvalRunOn(ownSuite!.id, id, version),
+    onSuccess: (_run, version) =>
+      toast(`Running the test cases on v${version}.`, 'success', {
+        action: { label: 'View results', onClick: () => navigate(`/evals/${ownSuite!.id}`) },
+      }),
+    onError: () => toast('Couldn’t start the tests — try again.', 'error'),
   });
   const testWithRef = useRef(testWith);
   testWithRef.current = testWith;
@@ -975,9 +1229,10 @@ export function FlowEditorPage() {
         ...starterDefinitionFor(next, manifests),
         ...(base?.settings ? { settings: base.settings } : {}),
       };
-      return updateFlow(id, { definition });
+      return updateFlow(id, { definition, ...baseFor() });
     },
     onSuccess: (updated) => {
+      adoptBase(updated);
       draft.current = null;
       // The canvas re-mounts on the new flow_type (keyed below), so its next
       // emission is a fresh mount echo — let `onDefinitionChange` reseed the
@@ -1082,8 +1337,9 @@ export function FlowEditorPage() {
      §6.7 undeclared-write error is the first that is not, and a pipeline with
      no crew in it being told to fix its crew is worse than saying less. */
   const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
-  const publishBlockedReason =
-    blockingLint(lintIssues).length > 0
+  const publishBlockedReason = lockedOut
+    ? 'Someone else is editing this workflow — it is read-only for you'
+    : blockingLint(lintIssues).length > 0
       ? 'Fix the problems on the canvas before publishing'
       : null;
   /* T4.3: what the server said when it refused the last save or publish. The
@@ -1180,6 +1436,31 @@ export function FlowEditorPage() {
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
 
+  /* A1: changed steps + connections between the live version and the draft.
+     A plain computation (this is past the loading returns): the draft is a ref
+     and edits don't re-render the page, so the count is as fresh as the last
+     render — a save landing (`savedAt`, the refreshed flow) is one, so between
+     keystroke and autosave it can trail by a debounce. */
+  const draftForCount =
+    draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
+  const changeCount =
+    liveVersion.data?.definition && draftForCount
+      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
+      : null;
+
+  /* B4: on a run's data, how far the draft has moved from what the run
+     executed (steps only — "N steps differ"), and which version it was, when
+     it was one (a draft run's snapshot has no version to start from). */
+  const runDiff =
+    editorRun.mode === 'edit' && runDataDefinition.data && draftForCount
+      ? diffDefinitions(runDataDefinition.data.definition, draftForCount)
+      : null;
+  const runStepsDiffer = runDiff
+    ? runDiff.nodesAdded.length + runDiff.nodesRemoved.length + runDiff.nodesChanged.length
+    : null;
+  const runVersion =
+    runDataDefinition.data?.source === 'version' ? runDataDefinition.data.flow_version : null;
+
   /* V2: what the chip says the viewed run ran — a published version by number,
      else the draft as it was snapshotted. Unknown until the definition loads. */
   const viewedVersionLabel = viewedDefinition.data
@@ -1188,10 +1469,29 @@ export function FlowEditorPage() {
       : 'draft'
     : '';
   /* Which canvas this is, said on the canvas (`CanvasModeStrip`). */
-  const canvasMode: CanvasMode = viewing
+  const viewedVersionData = viewedVersion.data;
+  const canvasMode: CanvasMode = viewingVersion
+    ? {
+        kind: 'version-view',
+        version: viewedVersionNumber as number,
+        publishedAt: viewedVersionData?.published_at ?? null,
+        publishedBy: viewedVersionData?.published_by_name ?? null,
+      }
+    : viewing
     ? { kind: 'run-view', runLabel: `Run #${shortRunId(editorRun.runId as string)}`, version: viewedVersionLabel }
     : editorRun.mode === 'edit' && editorRun.runId
-      ? { kind: 'run-data', runLabel: `Run #${shortRunId(editorRun.runId)}` }
+      ? {
+          kind: 'run-data',
+          runLabel: `Run #${shortRunId(editorRun.runId)}`,
+          /* A4: what the run executed, off its own record (the definition
+             query only loads while viewing). */
+          version: pinnedRun.data
+            ? pinnedRun.data.flow_version > 0
+              ? `v${pinnedRun.data.flow_version}`
+              : 'draft'
+            : '',
+          stepsDiffer: runStepsDiffer,
+        }
       : testWith.kind === 'case'
         ? {
             kind: 'case',
@@ -1205,7 +1505,11 @@ export function FlowEditorPage() {
      viewing: the draft as edited when there is one for *this* flow — leaving a
      viewed run remounts the canvas, and seeding it from the server would throw
      away unsaved edits — else what the server holds. */
-  const canvasDefinition: FlowDefinition | null = viewing
+  const canvasDefinition: FlowDefinition | null = viewingVersion
+    ? viewedVersionData
+      ? { ...viewedVersionData.definition, flow_type: flow!.flow_type }
+      : null
+    : viewing
     ? viewedDefinition.data
       ? { ...viewedDefinition.data.definition, flow_type: flow!.flow_type }
       : null
@@ -1215,7 +1519,8 @@ export function FlowEditorPage() {
   /* V2: a callback that writes the draft, or starts a run from it, is withheld
      while a run is viewed. The canvas refuses edits too (`readOnly`); this is
      the half that guarantees the run's graph never reaches the draft. */
-  const draftOnly = <T,>(callback: T | undefined): T | undefined => (viewing ? undefined : callback);
+  const draftOnly = <T,>(callback: T | undefined): T | undefined =>
+    readOnlyView || lockedOut ? undefined : callback;
 
   const runCluster = (
     <>
@@ -1223,7 +1528,7 @@ export function FlowEditorPage() {
       {/* Not while viewing a run: there is nothing to test on a run that already
           happened, and "Test with Run #x" beside it is what made a past run
           read as editable (V2). */}
-      {flowQuery.data?.flow_type !== 'crew' && !viewing && (
+      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
         <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
       )}
       {(progress || pinnedRun.data || run.isError) && (
@@ -1272,7 +1577,7 @@ export function FlowEditorPage() {
       {/* Viewing a run, the bar keeps only what acts on the run: Save as test
           case. Saved, Publish and Run all act on the draft, which is not what
           is on screen; the canvas mode strip's Exit is the way back to it. */}
-      {!viewing && (
+      {!readOnlyView && (
         <SaveStatus
           state={saveState}
           savedAt={savedAt}
@@ -1294,7 +1599,7 @@ export function FlowEditorPage() {
             Save as test case
           </Button>
         )}
-        {!viewing && (
+        {!readOnlyView && (
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -1307,10 +1612,12 @@ export function FlowEditorPage() {
               ? setConfirmDryRunOpen(true)
               : mandatoryDependsOnUnusableJudge
                 ? setConfirmPublishOpen(true)
-                : publish.mutate()
+                : setNoteOpen(true)
           }
           onToggleActive={(next) => void onToggleActive(next)}
           onOpenHistory={() => setHistoryOpen(true)}
+          changeCount={changeCount}
+          onDiscardDraft={() => setRestoreAsk({ version: flow!.published_version, kind: 'discard' })}
         />
         )}
         {/* T4.2: the run control is a split button, and the test payload is its
@@ -1318,8 +1625,17 @@ export function FlowEditorPage() {
             modifies the run beside it — a setting on an action, which is what a
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
-        {!viewing && (
+        {!readOnlyView && (
         <div className="flex shrink-0 items-center">
+          <Tooltip
+            content={
+              affordance.kind !== 'test_run'
+                ? affordance.label
+                : flow!.published_version > 0
+                  ? `Runs the draft, not the live v${flow!.published_version}`
+                  : 'Runs the draft'
+            }
+          >
           <Button
             size="sm"
             className={affordance.kind === 'test_run' ? 'rounded-r-none' : undefined}
@@ -1328,7 +1644,7 @@ export function FlowEditorPage() {
                 ? setChatFocusSignal((signal) => signal + 1)
                 : run.mutate(undefined)
             }
-            disabled={!affordance.enabled}
+            disabled={!affordance.enabled || lockedOut}
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
@@ -1339,6 +1655,7 @@ export function FlowEditorPage() {
           >
             {affordance.label}
           </Button>
+          </Tooltip>
           {affordance.kind === 'test_run' && (
             <Menu>
               <Tooltip content={'Run options'}>
@@ -1346,7 +1663,7 @@ export function FlowEditorPage() {
                   <Button
                     size="sm"
                     /* Deliberately not "Run options" containing the primary
-                       name: the primary half is named "Run", and two buttons
+                       name: the primary half is named "Run draft", and two buttons
                        whose accessible names both contain it is one ambiguous
                        match for every caller that asks for the run control
                        by name. */
@@ -1382,8 +1699,15 @@ export function FlowEditorPage() {
               place the payload lives. */}
           {/* Only when the data is the trigger's own: with a case or a run
               chosen, Test with and the canvas mode strip already name it,
-              and a third label for it is what overflowed the bar. */}
-          {affordance.kind === 'test_run' && hasTestData && fixture && testWith.kind === 'none' && (
+              and a third label for it is what overflowed the bar. With
+              nothing chosen but a Default case, the run uses that case
+              (O14), which Test with names — the trigger's data would be the
+              wrong answer. */}
+          {affordance.kind === 'test_run' &&
+            hasTestData &&
+            fixture &&
+            testWith.kind === 'none' &&
+            !hasDefaultCase && (
             <button
               type="button"
               onClick={() => setIssueFocusNodeId(fixture.nodeId)}
@@ -1568,13 +1892,60 @@ export function FlowEditorPage() {
         mode={canvasMode}
         onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
         onViewAsRan={editorRun.mode === 'edit' && editorRun.runId ? () => editorRun.setMode('view') : undefined}
-        onDraft={clearTestWith}
+        onDraft={viewingVersion ? exitVersionView : clearTestWith}
+        onRestoreToDraft={
+          viewingVersion && canWrite
+            ? () => setRestoreAsk({ version: viewedVersionNumber as number, kind: 'view' })
+            : undefined
+        }
+        onRunTestsOnVersion={
+          viewingVersion &&
+          ownSuite &&
+          (viewedVersionData?.status === 'published' || viewedVersionData?.status === 'archived')
+            ? () => runVersionTests.mutate(viewedVersionNumber as number)
+            : undefined
+        }
+        onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
+        onStartFromVersion={
+          runVersion !== null && runStepsDiffer
+            ? () => setRestoreAsk({ version: runVersion, kind: 'run' })
+            : undefined
+        }
       />
+      {staleDraft && !lockedOut && !readOnlyView && (
+        <StaleDraftBand
+          changedBy={staleDraft.changedBy}
+          changedAt={staleDraft.changedAt}
+          source={staleDraft.source}
+          overwriting={save.isPending}
+          onReview={openDraftHistory}
+          onLoadLatest={() => {
+            setStaleDraft(null);
+            onLockRegained();
+          }}
+          onOverwrite={() => {
+            baseRevisionRef.current = staleDraft.revisionId;
+            setStaleDraft(null);
+            save.mutate(isManagedByCode);
+          }}
+        />
+      )}
+      {lockedOut && editLock.state.kind === 'locked' && (
+        <EditLockBand
+          lock={editLock.state.lock}
+          canTakeOver={editLock.state.lock.stale || isWorkspaceAdmin}
+          takingOver={editLock.takingOver}
+          error={editLock.takeOverError}
+          onTakeOver={() => void editLock.takeOver()}
+        />
+      )}
       <div className="relative min-h-0 flex-1">
         <CanvasModeFrame mode={canvasMode} />
         {/* V2: a viewed run whose definition is gone (or still loading) has no
             canvas to draw — its results are shown without one, never refused. */}
-        {canvasDefinition === null ? (
+        {canvasDefinition === null && viewingVersion ? (
+          <p className="p-6 text-sm text-ink-3">Loading v{viewedVersionNumber}…</p>
+        ) : canvasDefinition === null ? (
           <ViewedRunWithoutCanvas
             runId={editorRun.runId as string}
             loading={viewedDefinition.isPending}
@@ -1589,11 +1960,17 @@ export function FlowEditorPage() {
                into a child flow was a new tab. A remount is also the right reset
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
-            key={viewing ? `view:${editorRun.runId}` : `${flow!.flow_type}:${id}`}
+            key={
+              viewing
+                ? `view:${editorRun.runId}`
+                : viewingVersion
+                  ? `version:${viewedVersionNumber}`
+                  : `${flow!.flow_type}:${id}:${lockEpoch}`
+            }
             /* Leaving a viewed run remounts the canvas (the key above); the run
                drawer comes back as it was — on the list, with its filters —
                rather than folding to its resting state. */
-            initialDrawerMode={viewing ? undefined : drawerMode.current}
+            initialDrawerMode={readOnlyView ? undefined : drawerMode.current}
             onDrawerModeChange={rememberDrawerMode}
             flowId={id}
             flowName={flow!.name}
@@ -1601,10 +1978,11 @@ export function FlowEditorPage() {
             savedChildren={savedChildren}
             restoredDraft={draftOnly(restoredDraft ?? undefined)}
             onRestoreStep={draftOnly(onRestoreStep)}
+            onViewVersion={readOnlyView ? undefined : openVersionView}
             publishedVersion={flow!.published_version}
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
-            readOnly={viewing}
+            readOnly={readOnlyView || lockedOut}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because
@@ -1733,7 +2111,77 @@ export function FlowEditorPage() {
           initialTab={historyTab}
           onRestoreDraft={onRestoreDraft}
           managedByCode={isManagedByCode}
+          onRestoreVersion={onRestoreVersion}
+          draftHasChanges={changeCount !== 0}
+          hasChildren={flow!.sub_workflow_ids.length > 0}
+          canDelete={canWrite}
+          onViewVersion={(version) => {
+            setHistoryOpen(false);
+            setHistoryTab('published');
+            openVersionView(version);
+          }}
         />
+      )}
+      {/* B3/B4: one confirm for both ways a version replaces the draft from
+          outside the history dialog. Nothing is published either way. */}
+      <ConfirmDialog
+        isOpen={restoreAsk !== null}
+        onClose={() => {
+          setRestoreAsk(null);
+          restoreVersion.reset();
+        }}
+        onConfirm={() =>
+          restoreAsk &&
+          restoreVersion.mutate(restoreAsk.version, {
+            /* D2b: restored from the viewed version — the draft is now it, so
+               show the draft. */
+            onSuccess: () => {
+              if (restoreAsk.kind === 'view') exitVersionView();
+            },
+          })
+        }
+        title={
+          restoreAsk?.kind === 'discard'
+            ? 'Discard the draft’s changes?'
+            : restoreAsk?.kind === 'view'
+              ? `Restore v${restoreAsk.version} to the draft?`
+              : `Start from v${restoreAsk?.version ?? ''} instead?`
+        }
+        description={
+          <>
+            The draft is replaced with v{restoreAsk?.version}
+            {restoreAsk?.kind === 'discard'
+              ? ', the live version'
+              : restoreAsk?.kind === 'view'
+                ? ''
+                : ', the version this run used'}
+            .
+            Nothing is published. Your current draft is kept in Draft history
+            {flow!.sub_workflow_ids.length > 0 ? '; child workflows keep their own drafts' : ''}.
+          </>
+        }
+        confirmLabel={
+          restoreAsk?.kind === 'discard'
+            ? 'Discard changes'
+            : restoreAsk?.kind === 'view'
+              ? 'Restore to draft'
+              : `Start from v${restoreAsk?.version ?? ''}`
+        }
+        isConfirming={restoreVersion.isPending}
+        error={restoreVersion.error ? 'Couldn’t restore that version into the draft — try again.' : null}
+      />
+      {runDiffOpen && runDiff && (
+        <Modal
+          isOpen
+          onClose={() => setRunDiffOpen(false)}
+          title="Differences from the run"
+          description={`What the draft changed since ${
+            runVersion !== null ? `v${runVersion}` : 'the draft'
+          } ran this. Steps removed since the run are listed too.`}
+          maxWidth={520}
+        >
+          <DiffList diff={runDiff} />
+        </Modal>
       )}
       {exportOpen && (
         <ExportWorkflowDialog
@@ -1834,7 +2282,7 @@ export function FlowEditorPage() {
               onClick={() => {
                 setConfirmDryRunOpen(false);
                 if (mandatoryDependsOnUnusableJudge) setConfirmPublishOpen(true);
-                else publish.mutate();
+                else setNoteOpen(true);
               }}
             >
               Publish anyway
@@ -1857,7 +2305,7 @@ export function FlowEditorPage() {
               size="sm"
               onClick={() => {
                 setConfirmPublishOpen(false);
-                publish.mutate();
+                setNoteOpen(true);
               }}
             >
               Publish anyway
@@ -1865,6 +2313,39 @@ export function FlowEditorPage() {
           </>
         }
       />
+      <Modal
+        isOpen={noteOpen}
+        onClose={() => setNoteOpen(false)}
+        title="What changed?"
+        description="Optional. Kept on the new version, so its history says why it exists."
+        maxWidth={460}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setNoteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setNoteOpen(false);
+                publishNoteRef.current = publishNote;
+                publish.mutate();
+              }}
+            >
+              Publish now
+            </Button>
+          </>
+        }
+      >
+        <Textarea
+          aria-label="What changed"
+          rows={3}
+          maxLength={2000}
+          value={publishNote}
+          onChange={(event) => setPublishNote(event.target.value)}
+          placeholder="e.g. Retries the payment step twice before giving up"
+        />
+      </Modal>
       {/* A7/D6 — the same question `/runs/:id` asks, in the same words. The
           editor's Stop now reaches runs this session did not start, and
           cancelling someone else's run on a single unguarded click is not the

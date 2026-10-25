@@ -42,6 +42,10 @@ export interface CanvasDoc {
   /** Edited since the last successful save. Drives the dirty dot on the tile
    *  and the save fan-out. */
   readonly dirty: boolean;
+  /** Version clarity C2b/C4: someone else holds this document's edit lock —
+   *  their name. Edits into it are refused (`withDocEdit`), so a child being
+   *  edited in another tab is read-only in this frame, not the whole canvas. */
+  readonly lockedBy?: string | null;
 }
 
 /** Keyed by flow id. The parent is in here too; it is not special. */
@@ -60,6 +64,8 @@ export interface DocSource {
   /** Whether this document's frame is currently open. A clean document whose
    *  frame has closed is evicted; a dirty one is kept — see below. */
   readonly open: boolean;
+  /** Who else holds this document's edit lock, from its fetched record. */
+  readonly lockedBy?: string | null;
 }
 
 /**
@@ -82,8 +88,13 @@ export function buildRegistry(sources: readonly DocSource[], previous: DocRegist
   for (const source of sources) {
     const existing = previous.get(source.flowId);
     if (existing) {
-      // Rule 1 and rule 3: the canvas's draft stands, and its object with it.
-      next.set(source.flowId, existing);
+      /* Rule 1 and rule 3: the canvas's draft stands, and its object with it —
+         unless who holds the document's lock changed, which is news. */
+      const lockedBy = source.lockedBy ?? null;
+      next.set(
+        source.flowId,
+        (existing.lockedBy ?? null) === lockedBy ? existing : { ...existing, lockedBy },
+      );
       continue;
     }
     if (!source.definition) continue; // still loading — nothing to edit yet
@@ -91,6 +102,7 @@ export function buildRegistry(sources: readonly DocSource[], previous: DocRegist
       flowId: source.flowId,
       definition: source.definition,
       dirty: false,
+      ...(source.lockedBy ? { lockedBy: source.lockedBy } : {}),
     });
   }
   /* Rule 2: anything the caller no longer lists is gone *unless* it is dirty.
@@ -120,6 +132,9 @@ export function withDocEdit(
 ): DocRegistry {
   const existing = registry.get(flowId);
   if (existing && existing.definition === next) return registry;
+  /* C4: one editor at a time, per document. Every edit path into a child goes
+     through here, so this one gate covers them all. */
+  if (existing?.lockedBy) return registry;
   const updated = new Map(registry);
   updated.set(flowId, { flowId, definition: next, dirty: true });
   return updated;

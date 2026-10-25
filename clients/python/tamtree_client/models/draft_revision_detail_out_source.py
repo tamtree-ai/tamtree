@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class DraftRevisionDetailOutSource(str, Enum):
+    API = "api"
     BASELINE = "baseline"
     EDITOR = "editor"
     IMPORT = "import"

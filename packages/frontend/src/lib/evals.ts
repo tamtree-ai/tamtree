@@ -187,6 +187,8 @@ export interface CaseLastResult {
   passed: boolean;
   detail: string | null;
   first_failure: string | null;
+  /** B7: what the verdict ran on — a published version, or 0 for the draft. */
+  flow_version: number;
 }
 
 export interface FlowCase extends EvalCase {
@@ -276,6 +278,29 @@ export const triggerDraftEvalRun = (
       ...(definition ? { definition } : {}),
     },
   });
+
+/** Version clarity B6/B7: what an eval run runs — the draft, whatever is live,
+ *  or a chosen published version (by number). */
+export type EvalTarget = 'draft' | 'live' | number;
+
+/** Run a suite (optionally some of its cases) against `target`. Only a draft
+ *  run takes `definition` — the editor's, so an edit not yet autosaved runs. */
+export const triggerEvalRunOn = (
+  suiteId: string,
+  flowId: string,
+  target: EvalTarget,
+  options: { caseIds?: string[]; definition?: unknown } = {},
+) =>
+  target === 'draft'
+    ? triggerDraftEvalRun(suiteId, flowId, options.caseIds, options.definition)
+    : api<EvalRun>(`/api/eval-suites/${suiteId}/run`, {
+        method: 'POST',
+        body: {
+          flow_id: flowId,
+          ...(typeof target === 'number' ? { flow_version: target } : {}),
+          ...(options.caseIds ? { case_ids: options.caseIds } : {}),
+        },
+      });
 
 /** 5.2: Save as test case from a run, into the flow's own suite. */
 export const saveFlowCaseFromRun = (

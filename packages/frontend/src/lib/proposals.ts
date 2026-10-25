@@ -5,6 +5,7 @@
  */
 
 import { api } from './api';
+import { editSessionHeaders } from './edit-session';
 
 export interface ChangeProposal {
   id: string;
@@ -44,8 +45,14 @@ export const listProposals = (filters: { status?: string; flow_id?: string } = {
   return api<{ items: ChangeProposal[] }>(`/api/change-proposals${query ? `?${query}` : ''}`);
 };
 
+/** A draft write: it carries this tab's edit session, and is refused (423)
+ *  while another tab holds the flow's edit lock (C2a). */
 export const applyProposal = (id: string, force = false) =>
-  api<ChangeProposal>(`/api/change-proposals/${id}/apply`, { method: 'POST', body: { force } });
+  api<ChangeProposal>(`/api/change-proposals/${id}/apply`, {
+    method: 'POST',
+    body: { force },
+    headers: editSessionHeaders(),
+  });
 
 export const dismissProposal = (id: string) =>
   api<ChangeProposal>(`/api/change-proposals/${id}/dismiss`, { method: 'POST' });

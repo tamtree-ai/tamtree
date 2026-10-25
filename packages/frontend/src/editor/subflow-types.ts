@@ -26,6 +26,9 @@ export interface SubflowGroupData extends TamtreeNodeData {
      *  ahead of its published version — this is the browser being ahead of the
      *  server, and only Save clears it. */
     readonly dirty: boolean;
+    /** C4: someone else holds the child's edit lock (their name) — the frame
+     *  is read-only here; edits into it are refused. */
+    readonly lockedBy?: string | null;
     /** The frame is shutting: its box is already animating down to a tile's
      *  size and its contents should get out of the way, but it has not been
      *  swapped back into a tile yet. Collapsing used to do all of that in one

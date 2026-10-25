@@ -225,7 +225,7 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
   await openFlow(page);
   await tile(page, 'beta').click();
 
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   /* The run's items are the drawer's, not the panel's: the panel used to draw
@@ -263,7 +263,7 @@ test('the Input card inserts into the field it named', async ({ page }) => {
 
   // A run first: the card shows what the upstream step actually sent, so it
   // needs an upstream step that has actually sent something.
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
 
   await tile(page, 'beta').click();
   // The step panel, not the Composer — both are `aside`.

@@ -33,6 +33,8 @@ from tamtree_server.evals_api import (
     _eval_run_out,
     _require_suite,
     _suite_out,
+    eval_target_version,
+    require_one_target,
 )
 from tamtree_server.evals_api import _tx as _eval_tx
 from tamtree_server.v1 import ApiError, DepsDep, check_budget, scope
@@ -59,6 +61,7 @@ async def trigger_eval_run_v1(suite_id: str, body: EvalRunCreate, deps: DepsDep)
     case fans out as a child run through the tamtree-system ``EvalRunWorkflow``,
     exactly as the studio trigger does. Poll ``GET …/runs/{eval_run_id}`` for the
     verdict."""
+    require_one_target(body)
     if deps.temporal_system is None:
         raise ApiError(500, "internal", "temporal is unavailable")
     eval_run_id = str(uuid7())
@@ -84,8 +87,13 @@ async def trigger_eval_run_v1(suite_id: str, body: EvalRunCreate, deps: DepsDep)
         ).first()
         if flow is None:
             raise ApiError(404, "not_found", f"flow {body.flow_id} not found")
-        if flow.version is None:
+        if body.flow_version is not None:
+            # B6: a chosen published version (additive; the live one otherwise).
+            version = await eval_target_version(conn, body.flow_id, body.flow_version)
+        elif flow.version is None:
             raise ApiError(409, "conflict", f"flow {body.flow_id} has no published version")
+        else:
+            version = int(flow.version)
         await check_budget(conn, deps.workspace_id)  # P4.9: eval runs spend real tokens
         row = (
             await conn.execute(
@@ -99,7 +107,7 @@ async def trigger_eval_run_v1(suite_id: str, body: EvalRunCreate, deps: DepsDep)
                     "ws": deps.workspace_id,
                     "suite_id": suite_id,
                     "flow_id": body.flow_id,
-                    "version": int(flow.version),
+                    "version": version,
                 },
             )
         ).first()

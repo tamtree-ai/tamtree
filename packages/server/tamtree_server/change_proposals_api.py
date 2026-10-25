@@ -21,9 +21,9 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -33,6 +33,7 @@ from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.draft_history import record_draft_revision
+from tamtree_server.edit_lock import SESSION_HEADER, check_edit_lock
 from tamtree_server.v1 import (
     ApiError,
     DepsDep,
@@ -330,7 +331,11 @@ async def _fetch(conn: AsyncConnection, proposal_id: str) -> Any:
 
 @change_proposals_router.post("/{proposal_id}/apply")
 async def apply_proposal(
-    proposal_id: str, body: ApplyProposal, ctx: WorkspaceDep, deps: DepsDep
+    proposal_id: str,
+    body: ApplyProposal,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: Annotated[str | None, Header(alias=SESSION_HEADER, max_length=100)] = None,
 ) -> ChangeProposalOut:
     """Write the proposed value into the flow's draft and mark the proposal
     applied. The draft still has to go through `POST /api/flows/{id}/publish`
@@ -346,6 +351,14 @@ async def apply_proposal(
                 "these instructions live on the referenced agent — apply the edit on the"
                 " agent page, then dismiss this proposal",
             )
+        # C2a: applying is a draft write, made as the applying tab's session —
+        # the lock holder's, or refused (settled 2026-10-25, `03-edit-lock.md`).
+        await check_edit_lock(
+            conn,
+            str(row.flow_id),
+            edit_session,
+            ctx.principal.removeprefix("user:") if ctx.principal.startswith("user:") else None,
+        )
         definition = await _load_draft(conn, str(row.flow_id))
         node = _resolve_node(definition, str(row.node_id), deps)
         member_name = str(row.member_name) if row.member_name else None

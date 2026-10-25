@@ -9,6 +9,7 @@ The tamtree-system client is faked (dispatch recorded, not run) — the
 promotion machinery itself is covered by `test_promotion_gateway.py` and the
 engine's `test_promotion_workflow.py`."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any, cast
@@ -76,11 +77,17 @@ def system_client() -> FakeSystemClient:
 
 
 @pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
 def ws_app(
     engine_role_engine: AsyncEngine,
     app_engine: AsyncEngine,
     registry: PluginRegistry,
     system_client: FakeSystemClient,
+    object_store: InMemoryObjectStore,
 ) -> FastAPI:
     # The studio control plane runs under the engine role; auth under app.
     return create_app(
@@ -88,7 +95,7 @@ def ws_app(
             db=engine_role_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
-            object_store=InMemoryObjectStore(),
+            object_store=object_store,
             temporal_system=cast(TemporalClient, system_client),
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="p91-test-secret-0123456789abcdef"),
@@ -360,6 +367,163 @@ async def test_gated_rollback_stages_candidate_through_gate(
     assert system_client.started[0]["arg"].candidate_version == 3
 
 
+# -- restore to draft (version clarity B1) -------------------------------------
+
+
+async def _audit_actions(admin_engine: AsyncEngine, flow_id: str) -> list[str]:
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        return [
+            row.action
+            for row in await conn.execute(
+                text(
+                    "SELECT action FROM audit_log WHERE workspace_id = :ws"
+                    " AND target_id = :fid ORDER BY created_at"
+                ),
+                {"ws": ws, "fid": flow_id},
+            )
+        ]
+
+
+async def test_restore_copies_a_version_into_the_draft_and_publishes_nothing(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, system_client: FakeSystemClient
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1 = hello
+    await _save_draft(api, flow_id, DRAFT_B)
+    await _publish(api, flow_id)  # v2 = goodbye (active)
+    await _save_draft(api, flow_id, _definition("work in progress"))
+
+    restored = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert restored.status_code == 200, restored.text
+    body = restored.json()
+    assert _greeting(body["definition"]) == "hello"
+    # Nothing published: v2 is still live, and no version row was staged.
+    assert body["published_version"] == 2
+    assert body["publish_status"] == "idle"
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [v["version"] for v in listed] == [2, 1]
+    assert system_client.started == []
+
+    # A draft edit like any other: a `restore` revision, and the draft it
+    # replaced is still in Draft history.
+    drafts = (await api.get(f"/api/flows/{flow_id}/drafts")).json()["items"]
+    assert drafts[0]["source"] == "restore"
+    held = [
+        _greeting((await api.get(f"/api/flows/{flow_id}/drafts/{d['id']}")).json()["definition"])
+        for d in drafts
+    ]
+    assert "work in progress" in held
+
+    assert (await _audit_actions(admin_engine, flow_id)).count("flow.version_restore") == 1
+
+
+async def test_restore_accepts_a_gate_failed_version_and_404s_a_missing_one(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1, active
+
+    # Restoring a blocked version to fix it is the point — unlike rollback.
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 2, CAST(:definition AS jsonb), 'blocked')"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ws": ws,
+                "fid": flow_id,
+                "definition": json.dumps(DRAFT_B),
+            },
+        )
+    blocked = await api.post(f"/api/flows/{flow_id}/versions/2/restore", json={}, headers=CSRF)
+    assert blocked.status_code == 200, blocked.text
+    assert _greeting(blocked.json()["definition"]) == "goodbye"
+    assert blocked.json()["published_version"] == 1
+
+    # The live version is a valid source too: it is how "discard the draft" works.
+    live = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert live.status_code == 200, live.text
+    assert _greeting(live.json()["definition"]) == "hello"
+
+    missing = await api.post(f"/api/flows/{flow_id}/versions/9/restore", json={}, headers=CSRF)
+    assert missing.status_code == 404
+
+
+async def test_restore_into_a_code_managed_flow_needs_the_override(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    await _publish(api, flow_id)  # v1 = hello
+    await _save_draft(api, flow_id, DRAFT_B)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE flows SET managed_by = 'code' WHERE id = :id"), {"id": flow_id}
+        )
+
+    refused = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "managed_by_code"
+    flow = (await api.get(f"/api/flows/{flow_id}")).json()
+    assert _greeting(flow["definition"]) == "goodbye"
+
+    forced = await api.post(
+        f"/api/flows/{flow_id}/versions/1/restore",
+        json={"override_managed": True},
+        headers=CSRF,
+    )
+    assert forced.status_code == 200, forced.text
+    assert _greeting(forced.json()["definition"]) == "hello"
+
+
+# -- publish notes (version clarity C1) ----------------------------------------
+
+
+async def test_publish_keeps_what_changed_on_the_version(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _create_flow(api, DRAFT_A)
+    noted = await api.post(
+        f"/api/flows/{flow_id}/publish", json={"note": "  First cut  "}, headers=CSRF
+    )
+    assert noted.status_code == 200, noted.text
+    await _save_draft(api, flow_id, DRAFT_B)
+    await _publish(api, flow_id)  # no body: still a publish, no note
+    await _save_draft(api, flow_id, _definition("again"))
+    blank = await api.post(f"/api/flows/{flow_id}/publish", json={"note": "  "}, headers=CSRF)
+    assert blank.status_code == 200, blank.text
+
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [(v["version"], v["note"]) for v in listed] == [
+        (3, None),
+        (2, None),
+        (1, "First cut"),
+    ]
+    detail = (await api.get(f"/api/flows/{flow_id}/versions/1")).json()
+    assert detail["note"] == "First cut"
+
+    too_long = await api.post(
+        f"/api/flows/{flow_id}/publish", json={"note": "x" * 2001}, headers=CSRF
+    )
+    assert too_long.status_code == 422
+
+    # Part of what was published: as immutable as the definition.
+    async with admin_engine.connect() as conn:
+        with pytest.raises(DBAPIError, match="immutable"):
+            await conn.execute(
+                text(
+                    "UPDATE flow_versions SET note = 'rewritten'"
+                    " WHERE flow_id = :fid AND version = 1"
+                ),
+                {"fid": flow_id},
+            )
+            await conn.commit()
+
+
 # -- /v1 draft/publish semantics (P9.1) ----------------------------------------
 
 
@@ -416,8 +580,319 @@ async def test_v1_put_saves_draft_only_and_publish_promotes(
         ).scalar_one()
     assert count == 1  # PUT created no version row
     assert _greeting(draft) == "goodbye"
+    # C3: but it did record a draft revision — an API save is undoable too.
+    async with admin_engine.begin() as conn:
+        sources = [
+            row.source
+            for row in await conn.execute(
+                text("SELECT source FROM flow_draft_revisions WHERE flow_id = :fid"),
+                {"fid": flow_id},
+            )
+        ]
+    assert "api" in sources
 
     published = await v1_api.post(f"/v1/flows/{flow_id}/publish")
     assert published.status_code == 200, published.text
     assert published.json() == {"version": 2, "status": "published"}
     assert (await v1_api.get(f"/v1/flows/{flow_id}")).json()["version"] == 2
+
+
+async def test_v1_publish_takes_an_optional_note(
+    v1_api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """C1 on `/v1`: additive — a body with `note` is kept on the version, and
+    the bodyless publish above still works."""
+    created = await v1_api.post("/v1/flows", json={"name": "noted", "definition": DRAFT_A})
+    flow_id = created.json()["id"]
+    await v1_api.put(f"/v1/flows/{flow_id}", json={"definition": DRAFT_B})
+    published = await v1_api.post(
+        f"/v1/flows/{flow_id}/publish", json={"note": "Say goodbye instead"}
+    )
+    assert published.status_code == 200, published.text
+    assert published.json()["version"] == 2
+    async with admin_engine.begin() as conn:
+        note = (
+            await conn.execute(
+                text("SELECT note FROM flow_versions WHERE flow_id = :fid AND version = 2"),
+                {"fid": flow_id},
+            )
+        ).scalar_one()
+    assert note == "Say goodbye instead"
+
+
+async def test_version_history_pages_filters_and_pins_live_and_latest(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Version clarity D2: a paged history keeps the live and the newest
+    version on top whatever the filter, and pages the rest by version."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    for n in range(5):  # v1..v5, alternating drafts; v5 is live
+        await _save_draft(api, flow_id, DRAFT_B if n % 2 else DRAFT_A)
+        await _publish(api, flow_id)
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:id, :ws, :fid, 6, CAST(:definition AS jsonb), 'blocked')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "fid": flow_id, "definition": json.dumps(DRAFT_B)},
+        )
+    base = f"/api/flows/{flow_id}/versions"
+
+    def numbers(rows: list[dict[str, Any]]) -> list[int]:
+        return [row["version"] for row in rows]
+
+    first = (await api.get(base, params={"status": "published", "limit": 2})).json()
+    assert numbers(first["pinned"]) == [6, 5]  # latest (gate failed) and live
+    assert numbers(first["items"]) == [4, 3]  # neither pinned row repeats
+    assert first["next_before"] == 3
+    second = (await api.get(base, params={"status": "published", "limit": 2, "before": 3})).json()
+    assert numbers(second["items"]) == [2, 1] and second["next_before"] is None
+
+    failed = (await api.get(base, params={"status": "gate_failed", "limit": 20})).json()
+    assert numbers(failed["pinned"]) == [6, 5] and failed["items"] == []
+
+    # Unpaged: every version, nothing pinned — what the pickers have always had.
+    everything = (await api.get(base)).json()
+    assert numbers(everything["items"]) == [6, 5, 4, 3, 2, 1]
+    assert everything["pinned"] == [] and everything["next_before"] is None
+
+    bad = await api.get(base, params={"status": "deleted"})
+    assert bad.status_code == 422
+
+
+# -- version clarity D3a: delete versions with their runs ----------------------
+
+
+async def _published_flow(api: httpx.AsyncClient, count: int) -> str:
+    """A flow with v1..v{count} published; the last is live."""
+    flow_id = await _create_flow(api, DRAFT_A)
+    for n in range(count):
+        await _save_draft(api, flow_id, DRAFT_B if n % 2 else DRAFT_A)
+        await _publish(api, flow_id)
+    return flow_id
+
+
+async def _add_run(
+    admin_engine: AsyncEngine, ws: str, flow_id: str, version: int, status: str = "succeeded"
+) -> str:
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
+                " VALUES (:id, :ws, :fid, :v, :status, 'schedule')"
+            ),
+            {"id": run_id, "ws": ws, "fid": flow_id, "v": version, "status": status},
+        )
+    return run_id
+
+
+async def _add_eval_run(
+    admin_engine: AsyncEngine, ws: str, flow_id: str, version: int, status: str
+) -> None:
+    async with admin_engine.begin() as conn:
+        suite = (
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_suites (workspace_id, name) VALUES (:ws, :name) RETURNING id"
+                ),
+                {"ws": ws, "name": f"suite {uuid.uuid4().hex[:8]}"},
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO eval_runs (workspace_id, suite_id, flow_id, flow_version, status)"
+                " VALUES (:ws, :suite, :fid, :v, :status)"
+            ),
+            {"ws": ws, "suite": suite, "fid": flow_id, "v": version, "status": status},
+        )
+
+
+async def _count(admin_engine: AsyncEngine, sql: str, **params: Any) -> int:
+    async with admin_engine.connect() as conn:
+        return int((await conn.execute(text(sql), params)).scalar_one())
+
+
+async def test_deleting_versions_refuses_each_one_that_must_stay(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    # v1..v6 published (v6 live), then v7 gate-failed above it as the newest.
+    flow_id = await _published_flow(api, 6)
+    ws = await _workspace_id(admin_engine, flow_id)
+    async with admin_engine.begin() as conn:
+        for version, status in ((7, "blocked"),):
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions"
+                    " (id, workspace_id, flow_id, version, definition, status)"
+                    " VALUES (:id, :ws, :fid, :v, CAST(:definition AS jsonb), :status)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "ws": ws,
+                    "fid": flow_id,
+                    "v": version,
+                    "definition": json.dumps(DRAFT_B),
+                    "status": status,
+                },
+            )
+    await _add_eval_run(admin_engine, ws, flow_id, 2, "running")
+    await _add_run(admin_engine, ws, flow_id, 3, "awaiting_human")
+    await _add_eval_run(admin_engine, ws, flow_id, 4, "succeeded")  # finished: no refusal
+
+    resp = await api.post(
+        f"/api/flows/{flow_id}/versions/delete",
+        json={"versions": [1, 2, 3, 4, 6, 7, 9], "preview": True},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["preview"] is True
+    assert sorted(body["deleted"]) == [1, 4]
+    reasons = {row["version"]: row["reason"] for row in body["refused"]}
+    assert reasons == {
+        9: "there is no v9",
+        7: "it is the newest version, so its number stays taken",
+        6: "it is live",
+        3: "a run of it hasn't finished",
+        2: "a test run on it is still running",
+    }
+    assert body["eval_runs"] == 1  # v4's finished one would go with it
+    # A preview deleted nothing.
+    assert (
+        await _count(
+            admin_engine, "SELECT count(*) FROM flow_versions WHERE flow_id = :f", f=flow_id
+        )
+        == 7
+    )
+
+
+async def test_deleting_versions_takes_their_runs_completely_and_never_reuses_a_number(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await _published_flow(api, 3)  # v3 live
+    ws = await _workspace_id(admin_engine, flow_id)
+    run_old = await _add_run(admin_engine, ws, flow_id, 1)
+    run_kept = await _add_run(admin_engine, ws, flow_id, 3)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                " VALUES (:ws, :run, 1, 'run_started', '{}'::jsonb)"
+            ),
+            {"ws": ws, "run": run_old},
+        )
+        asset = str(uuid.uuid4())
+        await conn.execute(
+            text(
+                "INSERT INTO assets (id, workspace_id, name, kind, mime_type, size_bytes,"
+                " storage_key, content_hash, created_by_run_id)"
+                " VALUES (:id, :ws, 'clip', 'image', 'image/png', 3, :key, 'h', :run)"
+            ),
+            {"id": asset, "ws": ws, "key": f"ws/{ws}/assets/{asset}", "run": run_old},
+        )
+    await _add_eval_run(admin_engine, ws, flow_id, 1, "succeeded")
+    payload_key = f"ws/{ws}/runs/{run_old}/output.json"
+    kept_key = f"ws/{ws}/runs/{run_kept}/output.json"
+    asset_key = f"ws/{ws}/assets/{asset}/content"
+    for key in (payload_key, kept_key, asset_key):
+        await object_store.put_json(key, {"x": 1})
+
+    resp = await api.post(
+        f"/api/flows/{flow_id}/versions/delete", json={"versions": [1]}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deleted"] == [1] and resp.json()["runs"] == 1
+
+    # No orphan run, event, asset or eval run; the other version's run stays.
+    for sql in (
+        "SELECT count(*) FROM runs WHERE id = :r",
+        "SELECT count(*) FROM run_events WHERE run_id = :r",
+        "SELECT count(*) FROM assets WHERE created_by_run_id = :r",
+    ):
+        assert await _count(admin_engine, sql, r=run_old) == 0, sql
+    assert await _count(admin_engine, "SELECT count(*) FROM runs WHERE id = :r", r=run_kept) == 1
+    # … and no orphan blob: the run's payloads and its asset's bytes are gone.
+    assert await object_store.get_json(payload_key) is None
+    assert await object_store.get_json(asset_key) is None
+    assert await object_store.get_json(kept_key) == {"x": 1}
+    assert (
+        await _count(
+            admin_engine,
+            "SELECT count(*) FROM eval_runs WHERE flow_id = :f AND flow_version = 1",
+            f=flow_id,
+        )
+        == 0
+    )
+    listed = (await api.get(f"/api/flows/{flow_id}/versions")).json()["items"]
+    assert [row["version"] for row in listed] == [3, 2]
+
+    # Audited by the handler, once, with what went.
+    async with admin_engine.connect() as conn:
+        audits = (
+            await conn.execute(
+                text(
+                    "SELECT metadata FROM audit_log WHERE target_id = :f"
+                    " AND action = 'flow.versions_delete'"
+                ),
+                {"f": flow_id},
+            )
+        ).all()
+    assert len(audits) == 1
+    assert audits[0].metadata["versions"] == [1] and audits[0].metadata["runs"] == 1
+
+    # The next publish is v4, never a freed number.
+    await _save_draft(api, flow_id, DRAFT_A)
+    assert (await _publish(api, flow_id))["published_version"] == 4
+
+
+@pytest.fixture
+async def app_role_api(
+    app_engine: AsyncEngine, registry: PluginRegistry, system_client: FakeSystemClient
+) -> AsyncIterator[httpx.AsyncClient]:
+    """The API as deployed: requests on the non-owner `tamtree_app` role
+    (`runtime_database_url`), not the engine role this file's `ws_app` uses."""
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+            temporal_system=cast(TemporalClient, system_client),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p91-test-secret-0123456789abcdef"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "App Role",
+                "email": f"versions-app-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def test_deleting_versions_works_on_the_deployed_app_role(
+    app_role_api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """D3a under `tamtree_app`: the role it runs as in deployment needs DELETE
+    on `flow_versions` (migration 1792600000) — the engine-role tests above
+    could not see that it was missing."""
+    flow_id = await _published_flow(app_role_api, 3)
+    ws = await _workspace_id(admin_engine, flow_id)
+    await _add_run(admin_engine, ws, flow_id, 1)
+    await _add_eval_run(admin_engine, ws, flow_id, 1, "succeeded")
+    resp = await app_role_api.post(
+        f"/api/flows/{flow_id}/versions/delete", json={"versions": [1]}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deleted"] == [1] and resp.json()["runs"] == 1

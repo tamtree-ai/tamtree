@@ -17,16 +17,24 @@ T = TypeVar("T", bound="FlowUpdate")
 class FlowUpdate:
     """
     Attributes:
+        base_revision_id (Union[None, Unset, str]):
         definition (Union['FlowDefinition', None, Unset]):
         name (Union[None, Unset, str]):
     """
 
+    base_revision_id: Union[None, Unset, str] = UNSET
     definition: Union["FlowDefinition", None, Unset] = UNSET
     name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.flow_definition import FlowDefinition
+
+        base_revision_id: Union[None, Unset, str]
+        if isinstance(self.base_revision_id, Unset):
+            base_revision_id = UNSET
+        else:
+            base_revision_id = self.base_revision_id
 
         definition: Union[None, Unset, dict[str, Any]]
         if isinstance(self.definition, Unset):
@@ -45,6 +53,8 @@ class FlowUpdate:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if base_revision_id is not UNSET:
+            field_dict["base_revision_id"] = base_revision_id
         if definition is not UNSET:
             field_dict["definition"] = definition
         if name is not UNSET:
@@ -57,6 +67,15 @@ class FlowUpdate:
         from ..models.flow_definition import FlowDefinition
 
         d = dict(src_dict)
+
+        def _parse_base_revision_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        base_revision_id = _parse_base_revision_id(d.pop("base_revision_id", UNSET))
 
         def _parse_definition(data: object) -> Union["FlowDefinition", None, Unset]:
             if data is None:
@@ -85,6 +104,7 @@ class FlowUpdate:
         name = _parse_name(d.pop("name", UNSET))
 
         flow_update = cls(
+            base_revision_id=base_revision_id,
             definition=definition,
             name=name,
         )

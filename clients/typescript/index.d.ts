@@ -1957,6 +1957,11 @@ export interface components {
             eval_run_id: string;
             /** First Failure */
             first_failure?: string | null;
+            /**
+             * Flow Version
+             * @default 0
+             */
+            flow_version: number;
             /** Passed */
             passed: boolean;
         };
@@ -3165,7 +3170,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline" | "api";
             /**
              * Summary
              * @default {}
@@ -3203,7 +3208,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline" | "api";
             /**
              * Summary
              * @default {}
@@ -3228,6 +3233,34 @@ export interface components {
              * @default []
              */
             published: components["schemas"]["DraftPublishMarkerOut"][];
+        };
+        /** EditLockHolder */
+        EditLockHolder: {
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * EditLockOut
+         * @description Version clarity C2a: who holds a flow's edit lock. `held` says whether
+         *     the *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads
+         *     the `X-Tamtree-Edit-Session` header when one is sent). `stale` means the
+         *     holder stopped renewing: anyone may take over.
+         */
+        EditLockOut: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /** Held */
+            held: boolean;
+            holder?: components["schemas"]["EditLockHolder"] | null;
+            /** Renewed At */
+            renewed_at?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
         };
         /** EditorInsights */
         EditorInsights: {
@@ -3448,6 +3481,8 @@ export interface components {
             draft: boolean;
             /** Flow Id */
             flow_id: string;
+            /** Flow Version */
+            flow_version?: number | null;
         };
         /** EvalRunDetail */
         EvalRunDetail: {
@@ -3869,6 +3904,15 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * FlowPublishIn
+         * @description Optional body of `POST /flows/{id}/publish` (version clarity C1,
+         *     additive): what changed in this version, kept on it.
+         */
+        FlowPublishIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /**
          * FlowPublishOut
          * @description `POST /flows/{id}/publish` (P9.1): the candidate version staged and
          *     whether it went live inline (`published`) or is running its promotion
@@ -3977,6 +4021,8 @@ export interface components {
         };
         /** FlowUpdate */
         FlowUpdate: {
+            /** Base Revision Id */
+            base_revision_id?: string | null;
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Name */
             name?: string | null;
@@ -3996,6 +4042,8 @@ export interface components {
             definition: components["schemas"]["FlowDefinition"];
             /** Eval Score */
             eval_score?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Published At
              * Format: date-time
@@ -4028,6 +4076,8 @@ export interface components {
             created_at: string;
             /** Eval Score */
             eval_score?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Published At
              * Format: date-time
@@ -4049,6 +4099,10 @@ export interface components {
         FlowVersionPage: {
             /** Items */
             items: components["schemas"]["FlowVersionOut"][];
+            /** Next Before */
+            next_before?: number | null;
+            /** Pinned */
+            pinned?: components["schemas"]["FlowVersionOut"][];
         };
         /** FolderIn */
         FolderIn: {
@@ -6546,6 +6600,31 @@ export interface components {
             items: components["schemas"]["PolicyVersionOut"][];
         };
         /**
+         * PollSampleOut
+         * @description What "Fetch sample now" found at the trigger's source, on the draft.
+         */
+        PollSampleOut: {
+            /** Error */
+            error?: string | null;
+            /** Filter Error */
+            filter_error?: string | null;
+            /**
+             * Filtered Count
+             * @default 0
+             */
+            filtered_count: number;
+            /** Items */
+            items: {
+                [key: string]: unknown;
+            }[];
+            /** Run Items */
+            run_items: {
+                [key: string]: unknown;
+            }[];
+            /** Total */
+            total: number;
+        };
+        /**
          * PrepIn
          * @description P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between
          *     parse and chunk. Every field defaulted, so `{}` means "prepare nothing" —
@@ -7378,6 +7457,24 @@ export interface components {
             severity: string;
         };
         /**
+         * SchedulePreviewIn
+         * @description The schedule trigger's cron and timezone as they are on screen — the
+         *     draft's, unsaved edits included.
+         */
+        SchedulePreviewIn: {
+            /** Cron */
+            cron: string;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** SchedulePreviewOut */
+        SchedulePreviewOut: {
+            /** Next Runs */
+            next_runs: string[];
+            /** Timezone */
+            timezone: string;
+        };
+        /**
          * SchemaDrift
          * @description One way the last run disagreed with what the step promised.
          *
@@ -8127,6 +8224,9 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            /** Draft Revision Id */
+            draft_revision_id?: string | null;
+            edit_lock?: components["schemas"]["EditLockOut"] | null;
             /** Flow Type */
             flow_type: string;
             /** Folder Id */
@@ -8179,6 +8279,8 @@ export interface components {
         };
         /** StudioFlowUpdate */
         StudioFlowUpdate: {
+            /** Base Revision Id */
+            base_revision_id?: string | null;
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Description */
             description?: string | null;
@@ -9244,6 +9346,42 @@ export interface components {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
         };
+        /**
+         * VersionDeleteIn
+         * @description Version clarity D3a: which versions to delete, with their runs.
+         */
+        VersionDeleteIn: {
+            /**
+             * Preview
+             * @default false
+             */
+            preview: boolean;
+            /** Versions */
+            versions: number[];
+        };
+        /** VersionDeleteOut */
+        VersionDeleteOut: {
+            /** Deleted */
+            deleted: number[];
+            /**
+             * Eval Runs
+             * @default 0
+             */
+            eval_runs: number;
+            /** First Run At */
+            first_run_at?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /**
+             * Preview
+             * @default false
+             */
+            preview: boolean;
+            /** Refused */
+            refused: components["schemas"]["VersionRefusalOut"][];
+            /** Runs */
+            runs: number;
+        };
         /** VersionOut */
         VersionOut: {
             /** Built At */
@@ -9271,6 +9409,13 @@ export interface components {
             status: string;
             /** Status Reason */
             status_reason?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** VersionRefusalOut */
+        VersionRefusalOut: {
+            /** Reason */
+            reason: string;
             /** Version */
             version: number;
         };
@@ -10225,7 +10370,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FlowPublishIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

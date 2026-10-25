@@ -134,7 +134,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
 
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // the toggle is what got saved

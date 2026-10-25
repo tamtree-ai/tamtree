@@ -19,6 +19,7 @@ import { Button, Input, Modal, Textarea } from '../components/ui';
 import type { NodeInstance, NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
 import {
+  type EvalCase,
   type FlowCase,
   createFlowCase,
   flowSuitesKey,
@@ -72,19 +73,51 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-export interface FlowCaseEditorProps {
-  flowId: string;
-  suiteId: string;
-  /** The case to edit; absent for a new one. */
-  testCase?: FlowCase;
-  onClose: () => void;
+/** What a new case starts from — the editor's Test with menu seeds it with a
+ *  generated or copied payload. */
+export interface CaseSeed {
+  name?: string;
+  payload?: unknown;
+  /** Generated, not captured from a real event; saved as `synthetic`. */
+  synthetic?: boolean;
 }
 
-export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseEditorProps) {
+export interface FlowCaseEditorProps {
+  flowId: string;
+  /** The suite the edited case lives in; defaults to the case's own. */
+  suiteId?: string;
+  /** The case to edit; absent for a new one. */
+  testCase?: FlowCase;
+  /** A new case's starting name and input. */
+  seed?: CaseSeed;
+  onClose: () => void;
+  /** Called with the saved case, before `onClose`. */
+  onSaved?: (saved: EvalCase) => void;
+}
+
+function seededForm(seed?: CaseSeed): CaseForm {
+  const form = emptyForm();
+  if (!seed) return form;
+  return {
+    ...form,
+    name: seed.name ?? '',
+    payload: seed.payload === undefined ? form.payload : JSON.stringify(seed.payload, null, 2),
+  };
+}
+
+export function FlowCaseEditor({
+  flowId,
+  suiteId,
+  testCase,
+  seed,
+  onClose,
+  onSaved,
+}: FlowCaseEditorProps) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<CaseForm>(() =>
-    testCase ? formFromCase(testCase) : emptyForm(),
+    testCase ? formFromCase(testCase) : seededForm(seed),
   );
+  const synthetic = !testCase && seed?.synthetic === true;
   const [error, setError] = useState<string | null>(null);
   const flow = useQuery({ queryKey: ['flow', flowId], queryFn: () => getFlow(flowId) });
   const nodes: NodeInstance[] = flow.data?.definition?.nodes ?? [];
@@ -133,7 +166,7 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
       const result = caseFromForm(form, testCase?.fixture, stepTypes);
       if (!result.ok) throw new Error(result.error);
       if (testCase) {
-        return updateEvalCase(suiteId, testCase.id, {
+        return updateEvalCase(suiteId ?? testCase.suite_id, testCase.id, {
           name: result.name,
           fixture: result.fixture,
           assertions: result.assertions,
@@ -141,14 +174,15 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
       }
       return createFlowCase(flowId, {
         name: result.name,
-        source: 'manual',
+        source: synthetic ? 'synthetic' : 'manual',
         fixture: result.fixture,
         assertions: result.assertions,
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
       await queryClient.invalidateQueries({ queryKey: ['eval-suites'] });
+      onSaved?.(saved);
       onClose();
     },
     onError: (failure: unknown) =>
@@ -160,7 +194,7 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
       isOpen
       onClose={onClose}
       maxWidth={860}
-      title={testCase ? `Edit test case` : 'New test case'}
+      title={testCase ? `Edit test case` : synthetic ? 'New synthetic test case' : 'New test case'}
       description="Run the whole flow with this input and configuration, and check what it produces."
       footer={
         <div className="flex items-center justify-end gap-2">
@@ -199,6 +233,9 @@ export function FlowCaseEditor({ flowId, suiteId, testCase, onClose }: FlowCaseE
             value={form.payload}
             onChange={(event) => update({ payload: event.target.value })}
           />
+          {synthetic && (
+            <p className="mt-1 text-xs text-ink-3">Synthetic: generated, not captured from a real event.</p>
+          )}
         </section>
 
         <section>

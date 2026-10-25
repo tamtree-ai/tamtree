@@ -30,7 +30,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_kernel import uuid7
 
-DraftSource = Literal["editor", "restore", "rollback", "proposal", "push", "import", "baseline"]
+DraftSource = Literal[
+    "editor", "restore", "rollback", "proposal", "push", "import", "baseline", "api"
+]
 
 CHECKPOINT_WINDOW = timedelta(minutes=5)
 KEEP_ALL = timedelta(days=30)
@@ -293,3 +295,47 @@ async def prune_draft_revisions(conn: AsyncConnection, workspace_id: str, flow_i
 
 def _json(value: Any) -> str:
     return json.dumps(value)
+
+
+# -- the stale-save backstop (version clarity C3) ---------------------------------
+
+
+async def check_draft_base(
+    conn: AsyncConnection, flow_id: str, base_revision_id: str | None
+) -> None:
+    """409 `stale_draft` when `base_revision_id` — the draft revision a writer
+    started from — is not the flow's newest. `None` means "I saw no
+    revisions". Catches the writers the edit lock can't: a push, an import, an
+    API save, or a tab that lost the lock, all record a revision of their own.
+
+    One person's consecutive editor saves update their checkpoint in place
+    (same id), so this never fires between a tab and itself. Takes the flow row
+    `FOR UPDATE` first, the same lock the write's `record_draft_revision`
+    takes, so the check and the write it guards cannot be split."""
+    await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
+    newest = (
+        await conn.execute(
+            text(
+                "SELECT d.id, d.source, d.updated_at, u.display_name"
+                " FROM flow_draft_revisions d LEFT JOIN users u ON u.id = d.author_id"
+                " WHERE d.flow_id = :fid ORDER BY d.id DESC LIMIT 1"
+            ),
+            {"fid": flow_id},
+        )
+    ).first()
+    newest_id = str(newest.id) if newest is not None else None
+    if newest_id == base_revision_id:
+        return
+    from tamtree_server.v1 import ApiError  # v1 imports this module
+
+    raise ApiError(
+        409,
+        "stale_draft",
+        "the draft changed since you opened it — review the change, or overwrite it",
+        detail={
+            "revision_id": newest_id,
+            "source": newest.source if newest is not None else None,
+            "changed_by": newest.display_name if newest is not None else None,
+            "changed_at": newest.updated_at.isoformat() if newest is not None else None,
+        },
+    )

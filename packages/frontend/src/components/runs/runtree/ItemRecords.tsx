@@ -78,6 +78,16 @@ export interface ItemRecordsProps {
   /** What clicking a field does, for the row's tooltip and the list's hint —
    *  e.g. "Insert into your code". Only read when `onInsertField` is set. */
   insertLabel?: string;
+  /** Workbench redesign O4: fields not drawn as rows — `_record`, which the
+   *  header's badge already says in words and the JSON view shows whole. */
+  hideFields?: readonly string[];
+  /** O4: what an item's header says beyond its number — a title ("Record")
+   *  and a badge ("Sheet1 · Row 2"). Null keeps "Item N". */
+  describeItem?: (item: PinnedItem) => { title?: string; badge?: string | null } | null;
+  /** O4: the workbench's reading — sentence-case item headers and a
+   *  Field / Value header over the rows. Everywhere else keeps the
+   *  micro-label strip. */
+  variant?: 'default' | 'workbench';
 }
 
 export function ItemRecords({
@@ -88,9 +98,12 @@ export function ItemRecords({
   startIndex = 1,
   onInsertField,
   insertLabel = 'Insert',
+  hideFields,
+  describeItem,
+  variant = 'default',
 }: ItemRecordsProps) {
   const shown = items.slice(0, max);
-  const fields = unionColumns(shown);
+  const fields = unionColumns(shown).filter((field) => !hideFields?.includes(field));
 
   if (shown.length === 0) {
     return <p className="text-sm text-ink-3">There are no items to show.</p>;
@@ -115,6 +128,8 @@ export function ItemRecords({
             number={startIndex + index}
             onInsertField={onInsertField && ((field) => onInsertField(field, index))}
             insertLabel={insertLabel}
+            about={describeItem?.(item) ?? null}
+            variant={variant}
           />
         ))}
       </div>
@@ -143,21 +158,53 @@ function ItemRecord({
   number,
   onInsertField,
   insertLabel,
+  about,
+  variant,
 }: {
   item: PinnedItem;
   fields: readonly string[];
   number: number;
   onInsertField?: (field: string) => void;
   insertLabel: string;
+  about: { title?: string; badge?: string | null } | null;
+  variant: 'default' | 'workbench';
 }) {
+  const title = `${about?.title ?? 'Item'} ${number}`;
   return (
     <section
-      aria-label={`Item ${number}`}
+      aria-label={title}
       className="overflow-hidden rounded-btn border border-line"
     >
-      <header className="border-b border-line bg-nested px-3 py-1 text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
-        Item {number}
-      </header>
+      {variant === 'workbench' ? (
+        <header className="flex items-center gap-2 border-b border-line bg-nested px-3 py-1.5">
+          <span className="text-sm font-semibold text-ink">{title}</span>
+          {about?.badge && (
+            <span
+              className="truncate rounded-full bg-surface-2 px-2 py-0.5 text-xs font-[650] text-ink-2"
+              data-testid="record-location"
+            >
+              {about.badge}
+            </span>
+          )}
+        </header>
+      ) : (
+        <header className="border-b border-line bg-nested px-3 py-1 text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
+          {title}
+        </header>
+      )}
+      {variant === 'workbench' && (
+        /* The two columns named, so a first-time reader knows the left is
+           the field and the right is what this item holds in it. Only where
+           the record is wide enough to draw two columns at all. */
+        <div
+          className="hidden border-b border-line px-3 py-1 text-sm font-semibold text-ink-3 @[320px]/record:grid @[320px]/record:grid-cols-[auto_minmax(0,8rem)_minmax(0,1fr)] @[320px]/record:gap-x-2"
+          aria-hidden
+        >
+          <span className="w-4" />
+          <span>Field</span>
+          <span>Value</span>
+        </div>
+      )}
       <ul className="divide-y divide-line">
         {fields.map((field) => (
           <FieldRow

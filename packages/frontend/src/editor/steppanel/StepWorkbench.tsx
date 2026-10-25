@@ -96,6 +96,7 @@ import { CaseControls } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
+import { RECORD_KEY, recordLocation, resultPhrase } from './result-phrase';
 import {
   type Rail,
   type RailStep,
@@ -180,6 +181,8 @@ export interface StepWorkbenchProps {
   /** UX2 H3: whose settings this step's panel edits while a case is loaded,
    *  carried by the bar's one case chip. */
   caseScope?: CaseScope;
+  /** UX3 O1: the step's node type, for its result in its own words. */
+  nodeType?: string;
 }
 
 export function StepWorkbench({
@@ -212,6 +215,7 @@ export function StepWorkbench({
   flowName,
   position,
   caseScope,
+  nodeType,
 }: StepWorkbenchProps) {
   const triggerSchema = useMemo(
     () => triggerSchemaProp ?? draftTriggerSchema(getDefinition?.()),
@@ -642,6 +646,7 @@ export function StepWorkbench({
             <>
             <div ref={setBannerSlot} className="mb-2 empty:hidden" data-testid="run-banner-slot" />
             <OutputPane
+              nodeType={nodeType}
               withheld={withheldOutput}
               changedSinceRun={changedSinceRun && !shown}
               delta={shapeDelta(input.items, output.ports.main ?? [])}
@@ -1365,7 +1370,9 @@ const OUTPUT_TAB_ICON = { output: Rows3, sent: Send, logs: ScrollText, compare: 
 type ItemsView = 'records' | 'table' | 'json';
 const ITEMS_VIEW_KEY = 'tamtree.workbench.items-view';
 const ITEMS_VIEWS: ReadonlyArray<{ value: ItemsView; label: string; Icon: LucideIcon }> = [
-  { value: 'records', label: 'Records', Icon: Rows3 },
+  // O3: the stored value stays `records` (the remembered pick survives); the
+  // reader sees "Details", which is what the view is — one item's fields.
+  { value: 'records', label: 'Details', Icon: Rows3 },
   { value: 'table', label: 'Table', Icon: Table2 },
   { value: 'json', label: 'JSON', Icon: Braces },
 ];
@@ -1379,24 +1386,31 @@ function readItemsView(): ItemsView {
   }
 }
 
+/** O3/I2: the same labelled segmented control as Input's Fields · Records ·
+ *  JSON — a filled active segment in a recessed tray — rather than three
+ *  unlabelled icons. */
 function ItemsViewSwitch({ value, onChange }: { value: ItemsView; onChange: (view: ItemsView) => void }) {
   return (
-    <div role="group" aria-label="Show items as" className="inline-flex shrink-0 gap-0.5 rounded-btn border border-line-2 p-0.5" data-testid="items-view">
+    <div
+      role="group"
+      aria-label="Show items as"
+      className="inline-flex shrink-0 gap-0.5 rounded-btn border border-line-2 bg-surface-2 p-0.5 text-xs"
+      data-testid="items-view"
+    >
       {ITEMS_VIEWS.map(({ value: view, label, Icon }) => (
         <button
           key={view}
           type="button"
           aria-pressed={view === value}
           aria-label={label}
-          title={label}
           onClick={() => onChange(view)}
           className={cn(
-            'flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs font-[650]',
-            view === value ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:text-ink',
+            'flex h-7 items-center gap-1.5 rounded-sm px-2 font-[650] transition-colors',
+            view === value ? 'bg-surface text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
           )}
         >
-          <Icon className="size-3.5" aria-hidden />
-          <span className="@max-[360px]/pane:sr-only">{label}</span>
+          <Icon className={cn('size-3.5 shrink-0', view === value && 'text-brand-ink')} aria-hidden />
+          {label}
         </button>
       ))}
     </div>
@@ -1414,6 +1428,7 @@ interface AttemptNav {
 }
 
 function OutputPane({
+  nodeType,
   state,
   hasRun,
   attempt,
@@ -1427,6 +1442,7 @@ function OutputPane({
   sourceLabel,
   withheld,
 }: {
+  nodeType?: string;
   state: OutputState;
   hasRun: boolean;
   attempt: AttemptNav | null;
@@ -1495,9 +1511,12 @@ function OutputPane({
   const ports = Object.entries(state.ports);
   const count = ports.reduce((sum, [, items]) => sum + items.length, 0);
   const dryRun = Boolean(state.sent && state.sent.dry_run);
+  // O1: a success is said in the step's own words — "1 record found" — and
+  // the count leaves the meta line, since the pill now carries it.
+  const succeeded = state.status === 'succeeded';
   const status =
-    state.status === 'succeeded'
-      ? { text: 'Succeeded', tone: 'bg-good-soft text-good-ink', Icon: CircleCheck }
+    succeeded
+      ? { text: resultPhrase(nodeType, count, dryRun), tone: 'bg-good-soft text-good-ink', Icon: CircleCheck }
       : state.status === 'failed'
         ? { text: 'Failed', tone: 'bg-danger-soft text-danger-ink', Icon: CircleX }
         : state.status === 'needs_run'
@@ -1511,13 +1530,14 @@ function OutputPane({
         {status.text && (
           <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-[750]', status.tone)}>
             {status.Icon && <status.Icon className="size-3.5" aria-hidden />}
+            {succeeded && <span className="sr-only">Succeeded: </span>}
             {status.text}
           </span>
         )}
         <span className="text-xs text-ink-3">
           {[
             dryRun ? 'Dry run' : null,
-            `${count} item${count === 1 ? '' : 's'}`,
+            succeeded ? null : `${count} item${count === 1 ? '' : 's'}`,
             state.durationMs != null ? `${state.durationMs} ms` : null,
             state.costUsd != null ? `$${state.costUsd.toFixed(4)}` : null,
           ]
@@ -1597,7 +1617,18 @@ function OutputPane({
               ) : view === 'json' ? (
                 <JsonView value={items.map((item) => item.json)} testId="output-json" />
               ) : (
-                <ItemRecords items={items as PinnedItem[]} label={`Output on ${port}`} />
+                <ItemRecords
+                  items={items as PinnedItem[]}
+                  label={`Output on ${port}`}
+                  variant="workbench"
+                  // O4: a record's `_record` is its location badge, not a
+                  // field; JSON still shows it whole.
+                  hideFields={items.some((item) => recordLocation(item as PinnedItem)) ? [RECORD_KEY] : undefined}
+                  describeItem={(item) => {
+                    const badge = recordLocation(item);
+                    return badge ? { title: 'Record', badge } : null;
+                  }}
+                />
               )}
             </div>
           ))
@@ -1629,24 +1660,52 @@ function OutputPane({
   );
 }
 
-/** 8.2: how the step reshapes its items, with field names set as code. */
-/** WB-3: what the step did to the fields, as three chips — new, kept,
- *  removed — with the names on hover rather than in a sentence. */
+/** Names past this many collapse into "+N more" (O5). */
+const DELTA_NAMES_SHOWN = 6;
+
+/** 8.2 / WB-3 / redesign O5: what the step did to the fields, by name —
+ *  `+Row +Title` in green, `−topic` in red. Names are what a reader checks
+ *  ("did Status come through?"); the counts, and what was kept, are in the
+ *  tooltip. `_record` is the record's location, not a field anyone wrote. */
 function DeltaLine({ delta }: { delta: ShapeDelta }) {
-  const chip = (count: number, word: string, names: string[], tone: string, sign: string) => (
-    <span
-      className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-[650]', count > 0 ? tone : 'bg-surface-2 text-ink-3')}
-      title={names.length > 0 ? names.join(', ') : undefined}
-    >
-      {sign}
-      {count} {word}
-    </span>
-  );
+  const added = delta.added.filter((name) => name !== RECORD_KEY);
+  const dropped = delta.dropped.filter((name) => name !== RECORD_KEY);
+  const summary = [
+    `${added.length} new`,
+    `${delta.passed.length} kept${delta.passed.length > 0 ? ` (${delta.passed.join(', ')})` : ''}`,
+    `${dropped.length} removed`,
+  ].join(' · ');
+  const names = [
+    ...added.map((name) => ({ name, sign: '+', tone: 'bg-good-soft text-good-ink' })),
+    ...dropped.map((name) => ({ name, sign: '−', tone: 'bg-danger-soft text-danger-ink' })),
+  ];
+  const shown = names.slice(0, DELTA_NAMES_SHOWN);
+  const more = names.length - shown.length;
   return (
-    <p className="flex flex-wrap items-center gap-1" data-testid="shape-delta" aria-label="Fields compared with the input">
-      {chip(delta.added.length, 'new', delta.added, 'bg-good-soft text-good-ink', '+')}
-      {chip(delta.passed.length, 'kept', delta.passed, 'bg-surface-2 text-ink-2', '')}
-      {chip(delta.dropped.length, 'removed', delta.dropped, 'bg-danger-soft text-danger-ink', '−')}
+    <p
+      className="flex min-w-0 flex-wrap items-center gap-1"
+      data-testid="shape-delta"
+      aria-label={`Fields compared with the input: ${summary}`}
+      title={summary}
+    >
+      {names.length === 0 ? (
+        <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-[650] text-ink-3">
+          Same fields as the input
+        </span>
+      ) : (
+        shown.map(({ name, sign, tone }) => (
+          <span
+            key={`${sign}${name}`}
+            className={cn('inline-flex max-w-[16ch] items-center rounded-full px-2 py-0.5 font-mono text-xs font-[650]', tone)}
+          >
+            <span className="truncate">
+              {sign}
+              {name}
+            </span>
+          </span>
+        ))
+      )}
+      {more > 0 && <span className="text-xs font-[650] text-ink-3">+{more} more</span>}
     </p>
   );
 }

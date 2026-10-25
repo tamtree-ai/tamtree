@@ -86,3 +86,35 @@ describe('ItemRecords — insertable when asked (B3 Phase 3)', () => {
     expect(onInsertField).toHaveBeenCalledWith('total', 1);
   });
 });
+
+/* Workbench redesign O4: the workbench's reading of a record. */
+describe('ItemRecords in the workbench', () => {
+  const record = {
+    json: {
+      Title: 'Game Theory',
+      _record: { source: 'google_sheets', location: { sheet: 'Sheet1' }, hint: 2 },
+    },
+  };
+
+  it('badges the location and leaves the envelope out of the rows', () => {
+    render(
+      <ItemRecords
+        items={[record]}
+        label="Output"
+        variant="workbench"
+        hideFields={['_record']}
+        describeItem={() => ({ title: 'Record', badge: 'Sheet1 · Row 2' })}
+      />,
+    );
+    expect(screen.getByRole('region', { name: 'Record 1' })).toBeInTheDocument();
+    expect(screen.getByTestId('record-location')).toHaveTextContent('Sheet1 · Row 2');
+    expect(screen.getByText('Title')).toBeInTheDocument();
+    expect(screen.queryByText('_record')).toBeNull();
+  });
+
+  it('keeps the micro-label strip everywhere else', () => {
+    render(<ItemRecords items={[record]} label="Output" />);
+    expect(screen.getByText('Item 1').className).toContain('uppercase');
+    expect(screen.getByText('_record')).toBeInTheDocument();
+  });
+});

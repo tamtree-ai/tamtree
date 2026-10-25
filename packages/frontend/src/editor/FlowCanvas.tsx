@@ -1544,6 +1544,7 @@ export function EditorSidePanel({
                   onClose={() => setInspectorOpen(false)}
                   flowName={belongsToFlow ?? flowName}
                   caseScope={caseScope}
+                  nodeType={selected?.data.manifest?.name}
                   position={stepNeighbours(selectedId, stepOrderIds ?? [])}
                 >
                   {inspector}

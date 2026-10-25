@@ -100,13 +100,20 @@ test('workbench UX shots', async ({ page }) => {
   });
   expect(created.status(), await created.text()).toBe(201);
   const flowId = (await created.json()).id;
+  // Test cases are made on the Evals side (here its API) and picked in Test
+  // with, which puts the editor in test case mode (evals-only test data).
+  const testCase = await page.request.post(`/api/flows/${flowId}/test-cases`, {
+    headers: STUDIO,
+    data: {
+      name: 'Ada, inbound',
+      fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: PAYLOAD }] } },
+    },
+  });
+  expect(testCase.status(), await testCase.text()).toBe(201);
   await page.goto(`/flows/${flowId}/edit`);
 
   await page.getByTestId('test-with-trigger').click();
-  await page.getByRole('menuitem', { name: /New test case/ }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Ada, inbound');
-  await page.getByLabel('Input (JSON)').fill(JSON.stringify(PAYLOAD));
-  await page.getByRole('button', { name: 'Save test case' }).click();
+  await page.getByRole('menuitem', { name: /Ada, inbound/ }).click();
   await expect(page.getByTestId('test-with-trigger')).toContainText('Ada');
   await shot(page, '01-canvas');
 
@@ -188,7 +195,6 @@ test('pinned trigger into code', async ({ page }) => {
     ],
     connections: [{ from_node: 'manual_trigger_1', to_node: 'code_1' }],
     nodes_in_order: ['manual_trigger_1', 'code_1'],
-    pinned_data: { manual_trigger_1: [{ json: { number1: 5, number2: 7 } }] },
   };
   const created = await page.request.post('/api/flows', {
     headers: STUDIO,
@@ -196,7 +202,16 @@ test('pinned trigger into code', async ({ page }) => {
   });
   expect(created.status(), await created.text()).toBe(201);
   const flowId = (await created.json()).id;
-  await page.goto(`/flows/${flowId}/edit`);
+  // The trigger's data is a test case's, opened in test case mode.
+  const testCase = await page.request.post(`/api/flows/${flowId}/test-cases`, {
+    headers: STUDIO,
+    data: {
+      name: 'Numbers',
+      fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: { number1: 5, number2: 7 } }] } },
+    },
+  });
+  expect(testCase.status(), await testCase.text()).toBe(201);
+  await page.goto(`/flows/${flowId}/edit?case=${(await testCase.json()).id}`);
   await openStep(page, 'manual_trigger_1');
   await shot(page, 'p1-trigger-open');
   await page.getByTestId('test-step').click();

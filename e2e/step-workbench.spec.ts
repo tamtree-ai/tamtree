@@ -77,12 +77,20 @@ async function openStep(page: Page, label: string) {
   await expect(page.getByTestId('step-workbench')).toBeVisible();
 }
 
-async function newCase(page: Page, name: string, payload: object) {
-  await page.getByTestId('test-with-trigger').click();
-  await page.getByRole('menuitem', { name: /New test case/ }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-  await page.getByLabel('Input (JSON)').fill(JSON.stringify(payload));
-  await page.getByRole('button', { name: 'Save test case' }).click();
+/** A test case is made where test cases are managed — the Evals side, here
+ *  its API — and the editor opened on it (`?case=`), which is test case mode
+ *  (evals-only test data). Picking it from Test with is B10's.
+ *
+ *  Call it *instead of* opening the editor, not after: a second load of the
+ *  editor finds the first tab's edit lock (version clarity C2) not yet freed
+ *  and opens read-only, with no Test step — B6 flaked on exactly that. */
+async function newCase(page: Page, flowId: string, name: string, payload: object) {
+  const created = await page.request.post(`/api/flows/${flowId}/test-cases`, {
+    headers: STUDIO,
+    data: { name, fixture: { v: 1, scope: { kind: 'flow' }, trigger: { items: [{ json: payload }] } } },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  await page.goto(`/flows/${flowId}/edit?case=${(await created.json()).id}`);
   await expect(page.getByTestId('test-with-trigger')).toContainText(name);
 }
 
@@ -134,9 +142,7 @@ test('B6: case, test step, pin, carry, run, save the run as a case, run all', as
   await login(page);
   const stamp = Date.now();
   const flowId = await createFlow(page, `bench B6 ${stamp}`, "{{ $json['greeting'] }} ({{ $json['score'] }})");
-  await page.goto(`/flows/${flowId}/edit`);
-
-  await newCase(page, 'Ada', { name: 'Ada' });
+  await newCase(page, flowId, 'Ada', { name: 'Ada' });
   await shot(page, 'b6-1-case');
 
   await openStep(page, 'seed');
@@ -309,8 +315,12 @@ test('B10: a case keeps the settings it ran with, and says when it no longer fit
   const notice = page.getByRole('dialog', { name: /doesn’t fit the workflow/ });
   await expect(notice).toContainText('no step label any more');
   await shot(page, 'b10-2-doesnt-fit');
-  await notice.getByRole('button', { name: 'Apply all fixes' }).click();
-  await expect(notice).toBeHidden();
+  // Fixed where test cases are managed: the Evals page, opened on the case.
+  await notice.getByRole('button', { name: 'Fix in Evals' }).click();
+  const editor = page.getByTestId('flow-case-editor');
+  await editor.getByRole('button', { name: 'Remove this step from the test case' }).click();
+  await page.getByRole('button', { name: 'Save test case' }).click();
+  await expect(editor).toBeHidden();
 
   await expect.poll(async () => (await suites()).find((c: { id: string }) => c.id === saved.id).issues).toEqual([]);
   const planned = await page.request.post(`/api/flows/${flowId}/run-plan`, { headers: STUDIO, data: { case_id: saved.id } });

@@ -2104,6 +2104,7 @@ export function FlowEditorPage() {
           onRestoreVersion={onRestoreVersion}
           draftHasChanges={changeCount !== 0}
           hasChildren={flow!.sub_workflow_ids.length > 0}
+          canDelete={canWrite}
           onViewVersion={(version) => {
             setHistoryOpen(false);
             setHistoryTab('published');

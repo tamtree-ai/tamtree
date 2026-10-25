@@ -10,6 +10,7 @@ import * as evals from '../lib/evals';
 import { MemoryRouter } from 'react-router';
 
 vi.mock('../lib/flows', () => ({
+  deleteFlowVersions: vi.fn(),
   listFlowVersionPage: vi.fn(),
   getFlowVersion: vi.fn(),
   rollbackFlowVersion: vi.fn(),
@@ -276,5 +277,71 @@ describe('VersionHistoryDialog', () => {
     expect(views).toHaveLength(2);
     fireEvent.click(views[1]);
     expect(onViewVersion).toHaveBeenCalledWith(1);
+  });
+
+  /* D3b: delete versions with their runs — ticked, or everything before vN —
+     behind a confirm that shows the server's preview. */
+  it('deletes ticked versions after a confirm that names the runs and what is kept', async () => {
+    const three = [
+      { ...versions[0], version: 3 },
+      { ...versions[1], version: 2, note: null },
+      versions[1],
+    ] as flows.FlowVersion[];
+    vi.mocked(flows.listFlowVersionPage).mockResolvedValueOnce(page(three));
+    vi.mocked(flows.deleteFlowVersions).mockImplementation((_id, numbers, preview) =>
+      Promise.resolve({
+        deleted: numbers.filter((n) => n !== 3),
+        refused: numbers.includes(3) ? [{ version: 3, reason: 'it is live' }] : [],
+        runs: 12,
+        first_run_at: '2026-10-03T10:00:00Z',
+        last_run_at: '2026-10-20T10:00:00Z',
+        eval_runs: 1,
+        preview: Boolean(preview),
+      }),
+    );
+    setup({ canDelete: true });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select v1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select v2' }));
+    // The pinned live row has no checkbox: it can't be deleted.
+    expect(screen.queryByRole('checkbox', { name: 'Select v3' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+
+    const summary = await screen.findByTestId('version-delete-summary');
+    expect(summary).toHaveTextContent('12 runs');
+    expect(summary).toHaveTextContent('1 test run');
+    expect(screen.getByRole('link', { name: 'View runs' })).toHaveAttribute(
+      'href',
+      '/runs?flow=flow-1',
+    );
+    expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [1, 2], true);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [1, 2]));
+    expect(await screen.findByText('Deleted v1 and v2 and 12 runs.')).toBeInTheDocument();
+  });
+
+  it('offers to delete every version before one, and lists what stays and why', async () => {
+    vi.mocked(flows.deleteFlowVersions).mockResolvedValue({
+      deleted: [],
+      refused: [{ version: 1, reason: 'it is the newest published version' }],
+      runs: 0,
+      first_run_at: null,
+      last_run_at: null,
+      eval_runs: 0,
+      preview: true,
+    });
+    setup({ canDelete: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete versions before v2' }));
+    expect(await screen.findByText('Nothing here can be deleted')).toBeInTheDocument();
+    expect(screen.getByTestId('version-delete-summary')).toHaveTextContent(
+      'v1, it is the newest published version',
+    );
+    expect(flows.deleteFlowVersions).toHaveBeenCalledWith('flow-1', [1], true);
+  });
+
+  it('offers no deleting to someone who cannot write', async () => {
+    setup();
+    await screen.findByRole('button', { name: /^v2/ });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Delete versions before/ })).toBeNull();
   });
 });

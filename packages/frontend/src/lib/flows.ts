@@ -569,6 +569,29 @@ export const listFlowVersionPage = (
   return api<FlowVersionPage>(`/api/flows/${id}/versions?${query.toString()}`);
 };
 
+/** Version clarity D3a: what deleting versions does (server `VersionDeleteOut`).
+ *  `deleted` is what went — or, on a preview, what would. */
+export interface VersionDeleteResult {
+  deleted: number[];
+  /** Kept, each with why: "it is live". */
+  refused: { version: number; reason: string }[];
+  /** The runs those versions made, which go with them. */
+  runs: number;
+  first_run_at: string | null;
+  last_run_at: string | null;
+  /** Finished eval and gate runs on those versions, which go too. */
+  eval_runs: number;
+  preview: boolean;
+}
+
+/** Delete versions together with their runs. `preview` deletes nothing and
+ *  says what would happen — the confirm's numbers. */
+export const deleteFlowVersions = (id: string, versions: number[], preview = false) =>
+  api<VersionDeleteResult>(`/api/flows/${id}/versions/delete`, {
+    method: 'POST',
+    body: { versions, preview },
+  });
+
 /** One version's stored definition (by version number), for the diff view. */
 export const getFlowVersion = (id: string, version: number) =>
   api<FlowVersionDetail>(`/api/flows/${id}/versions/${version}`);

@@ -354,3 +354,56 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   await expect.poll(greeting).toBe('hello');
   expect((await flow()).published_version).toBe(1);
 });
+
+/* D3: versions go with their runs. Publish v1–v3, each with a run through
+   the public API; delete v1 and v2 from Version history; their runs are gone,
+   v3 is live and its run intact, and the next publish is v4. */
+test('deleting old versions takes their runs and leaves the live one intact', async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `version delete e2e ${stamp}`, definition: definition('one') },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id as string;
+  const key = await page.request.post('/api/keys', {
+    headers: STUDIO,
+    data: { name: `version-delete-${stamp}`, scopes: ['run:flow', 'read:runs'] },
+  });
+  const auth = { Authorization: `Bearer ${(await key.json()).key}` };
+
+  const runs: string[] = [];
+  for (const greeting of ['one', 'two', 'three']) {
+    await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition(greeting) } });
+    await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO });
+    await page.request.post(`/api/flows/${flowId}/activate`, { headers: STUDIO });
+    const started = await page.request.post(`/v1/flows/${flowId}/run`, { headers: auth, data: {} });
+    expect(started.ok(), await started.text()).toBeTruthy();
+    runs.push((await started.json()).run.id as string);
+    await settled(page.request, runs.at(-1)!);
+  }
+
+  await page.goto(`/flows/${flowId}/edit`);
+  await page.getByRole('button', { name: /Open publish options/ }).click();
+  await page.getByRole('menuitem', { name: 'Version history…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Version history' });
+  await dialog.getByRole('button', { name: 'Delete versions before v3' }).first().click();
+  const confirm = page.getByRole('dialog', { name: 'Delete v1 and v2?' });
+  await expect(confirm.getByTestId('version-delete-summary')).toContainText('2 runs');
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog.getByText('Deleted v1 and v2 and 2 runs.')).toBeVisible();
+
+  for (const gone of runs.slice(0, 2)) {
+    expect((await page.request.get(`/api/runs/${gone}`)).status()).toBe(404);
+  }
+  expect((await page.request.get(`/api/runs/${runs[2]}`)).ok()).toBeTruthy();
+  const flow = await (await page.request.get(`/api/flows/${flowId}`)).json();
+  expect(flow.published_version).toBe(3);
+  const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
+  expect(versions.map((v: { version: number }) => v.version)).toEqual([3]);
+
+  await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('four') } });
+  const published = await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO });
+  expect((await published.json()).published_version).toBe(4);
+});

@@ -20,15 +20,16 @@
  *   resumes `publish-status` polling exactly as after a Publish click.
  */
 
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Label, Modal, SegmentedTabs, fieldClass } from '../components/ui';
+import { Button, ConfirmDialog, Label, Modal, SegmentedTabs, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { TERMINAL_EVAL_RUN } from '../lib/eval-card';
 import { flowSuitesKey, getEvalRun, getFlowSuites, triggerEvalRunOn } from '../lib/evals';
 import {
+  deleteFlowVersions,
   getFlowVersion,
   listFlowVersionPage,
   rollbackFlowVersion,
@@ -64,11 +65,28 @@ export interface VersionHistoryDialogProps {
   hasChildren?: boolean;
   /** D2b: open version N on the canvas, read-only. Absent: no View. */
   onViewVersion?: (version: number) => void;
+  /** D3b: the caller may delete versions (with their runs). */
+  canDelete?: boolean;
 }
 
 export type HistoryTab = 'published' | 'drafts';
 
 type CompareBase = number | 'draft';
+
+/** "v1, v2 and v4" — or a count, past a handful. */
+function versionsPhrase(numbers: number[]): string {
+  const names = [...numbers].sort((a, b) => a - b).map((n) => `v${n}`);
+  if (names.length > 5) return `${names.length} versions`;
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/** "3 Oct – 20 Oct", or one date when the runs share a day. */
+function datesPhrase(first: string | null, last: string | null): string {
+  const day = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  if (!first || !last) return '';
+  return day(first) === day(last) ? day(first) : `${day(first)} – ${day(last)}`;
+}
 
 /** D2: the filter's words, and what an empty list says under each. */
 const FILTERS: { value: VersionFilter; label: string; none: string }[] = [
@@ -178,6 +196,7 @@ export function VersionHistoryDialog({
   draftHasChanges = false,
   hasChildren = false,
   onViewVersion,
+  canDelete = false,
 }: VersionHistoryDialogProps) {
   const [tab, setTab] = useState<HistoryTab>(onRestoreDraft ? initialTab : 'published');
   /* D2: paged and filtered, with the live and the newest version pinned on
@@ -251,7 +270,39 @@ export function VersionHistoryDialog({
           : null;
   const busy = rollback.isPending || restore.isPending;
 
-  const renderRow = (version: FlowVersion) => {
+  /* D3b: delete versions with their runs. Ticked rows, or "everything before
+     vN"; either way the server judges each version (D3a) and the confirm
+     shows its preview — the runs that go, and what is kept and why. */
+  const queryClient = useQueryClient();
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const [deleteAsk, setDeleteAsk] = useState<number[] | null>(null);
+  const [deletedNote, setDeletedNote] = useState<string | null>(null);
+  const deletePreview = useQuery({
+    queryKey: ['version-delete-preview', flowId, deleteAsk],
+    queryFn: () => deleteFlowVersions(flowId, deleteAsk as number[], true),
+    enabled: deleteAsk !== null,
+    staleTime: 0,
+  });
+  const removeVersions = useMutation({
+    mutationFn: (numbers: number[]) => deleteFlowVersions(flowId, numbers),
+    onSuccess: (result) => {
+      setDeleteAsk(null);
+      setTicked(new Set());
+      if (selected !== null && result.deleted.includes(selected)) setSelected(null);
+      setDeletedNote(
+        `Deleted ${versionsPhrase(result.deleted)}${
+          result.runs ? ` and ${result.runs === 1 ? '1 run' : `${result.runs} runs`}` : ''
+        }.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['flow-versions', flowId] });
+    },
+  });
+  const preview = deletePreview.data;
+  /* A number that was never there (a "before vN" range over deleted ones) is
+     not news; only real refusals are listed as kept. */
+  const kept = preview?.refused.filter((row) => !row.reason.startsWith('there is no')) ?? [];
+
+  const renderRow = (version: FlowVersion, selectable = false) => {
     const chip = statusChip(version);
     const isSelected = version.version === selectedVersion;
     const canRollBack = version.status === 'published' && !version.active;
@@ -265,48 +316,64 @@ export function VersionHistoryDialog({
           isSelected && 'bg-surface-2',
         )}
       >
-        <button
-          type="button"
-          className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
-          onClick={() => {
-            setSelected(version.version);
-            setConfirming(null);
-          }}
-        >
-          <span className="min-w-0 grow">
-            <span className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-ink">
-                v{version.version}
-              </span>
-              <span
-                className={cn(
-                  'rounded-full px-2 py-0.5 text-xs font-semibold',
-                  chip.className,
+        <div className="flex items-center">
+          {canDelete && selectable && (
+            <input
+              type="checkbox"
+              className="ml-4 shrink-0"
+              aria-label={`Select v${version.version}`}
+              checked={ticked.has(version.version)}
+              onChange={(event) => {
+                const next = new Set(ticked);
+                if (event.target.checked) next.add(version.version);
+                else next.delete(version.version);
+                setTicked(next);
+              }}
+            />
+          )}
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-4 py-3 text-left hover:bg-surface-2"
+            onClick={() => {
+              setSelected(version.version);
+              setConfirming(null);
+            }}
+          >
+            <span className="min-w-0 grow">
+              <span className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-ink">
+                  v{version.version}
+                </span>
+                <span
+                  className={cn(
+                    'rounded-full px-2 py-0.5 text-xs font-semibold',
+                    chip.className,
+                  )}
+                >
+                  {chip.text}
+                </span>
+                {version.version === newest && !version.active && (
+                  <span className="text-xs font-semibold text-ink-3">Latest</span>
                 )}
-              >
-                {chip.text}
               </span>
-              {version.version === newest && !version.active && (
-                <span className="text-xs font-semibold text-ink-3">Latest</span>
+              <span className="mt-0.5 block text-sm text-ink-3">
+                {formatTimestamp(version.published_at)}
+                {version.published_by_name && <> · by {version.published_by_name}</>}
+              </span>
+              {/* C1: why this version exists, in the publisher's words. */}
+              {version.note && (
+                <span className="mt-0.5 block text-sm text-ink-2" data-testid="version-note">
+                  {version.note}
+                </span>
               )}
             </span>
-            <span className="mt-0.5 block text-sm text-ink-3">
-              {formatTimestamp(version.published_at)}
-              {version.published_by_name && <> · by {version.published_by_name}</>}
-            </span>
-            {/* C1: why this version exists, in the publisher's words. */}
-            {version.note && (
-              <span className="mt-0.5 block text-sm text-ink-2" data-testid="version-note">
-                {version.note}
+            {version.eval_score != null && (
+              <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
+                {Math.round(version.eval_score * 100)}%
               </span>
             )}
-          </span>
-          {version.eval_score != null && (
-            <span className="shrink-0 tabular-nums text-sm font-semibold text-ink-2">
-              {Math.round(version.eval_score * 100)}%
-            </span>
-          )}
-        </button>
+          </button>
+        </div>
         {testing?.version === version.version && ownSuite && (
           <TestRunLine
             version={version.version}
@@ -314,7 +381,7 @@ export function VersionHistoryDialog({
             detail={testRun.data ?? null}
           />
         )}
-        {(onViewVersion || canRestore || canRollBack || (ownSuite && canTest(version))) && (
+        {(onViewVersion || canRestore || canRollBack || canDelete || (ownSuite && canTest(version))) && (
           <div className="px-4 pb-3">
             {asking ? (
               <div className="flex flex-col gap-2">
@@ -399,6 +466,17 @@ export function VersionHistoryDialog({
                     Republish v{version.version}
                   </button>
                 )}
+                {canDelete && version.version > 1 && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-danger-ink hover:underline"
+                    onClick={() =>
+                      setDeleteAsk(Array.from({ length: version.version - 1 }, (_, i) => i + 1))
+                    }
+                  >
+                    Delete versions before v{version.version}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -452,7 +530,7 @@ export function VersionHistoryDialog({
                 No published versions yet. Publish this workflow to start its history.
               </p>
             )}
-            {pinned.map(renderRow)}
+            {pinned.map((version) => renderRow(version))}
             {!versionsQuery.isLoading && versions.length > 0 && (
               <div className="border-b border-line px-4 py-2">
                 <SegmentedTabs
@@ -463,11 +541,27 @@ export function VersionHistoryDialog({
                 />
               </div>
             )}
-            {listed.map(renderRow)}
+            {listed.map((version) => renderRow(version, true))}
             {!versionsQuery.isLoading && versions.length > 0 && listed.length === 0 && (
               <p className="px-4 py-4 text-sm text-ink-3">
                 {FILTERS.find((option) => option.value === filter)?.none}
               </p>
+            )}
+            {deletedNote && (
+              <p className="px-4 py-3 text-sm text-good-ink" role="status">
+                {deletedNote}
+              </p>
+            )}
+            {ticked.size > 0 && (
+              <div className="sticky bottom-0 flex items-center gap-2 border-t border-line bg-surface px-4 py-2">
+                <span className="grow text-sm text-ink-2">{ticked.size} selected</span>
+                <Button variant="ghost" size="sm" onClick={() => setTicked(new Set())}>
+                  Clear
+                </Button>
+                <Button variant="danger" size="sm" onClick={() => setDeleteAsk([...ticked])}>
+                  Delete…
+                </Button>
+              </div>
             )}
             {versionsQuery.hasNextPage && (
               <div className="px-4 py-3">
@@ -529,6 +623,74 @@ export function VersionHistoryDialog({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={deleteAsk !== null}
+        onClose={() => {
+          setDeleteAsk(null);
+          removeVersions.reset();
+        }}
+        onConfirm={() =>
+          preview && preview.deleted.length > 0
+            ? removeVersions.mutate(preview.deleted)
+            : setDeleteAsk(null)
+        }
+        danger={Boolean(preview && preview.deleted.length > 0)}
+        title={
+          !preview
+            ? 'Delete versions?'
+            : preview.deleted.length > 0
+              ? `Delete ${versionsPhrase(preview.deleted)}?`
+              : 'Nothing here can be deleted'
+        }
+        confirmLabel={preview && preview.deleted.length > 0 ? 'Delete' : 'OK'}
+        isConfirming={removeVersions.isPending || deletePreview.isPending}
+        error={
+          removeVersions.error || deletePreview.error
+            ? 'Couldn’t delete those versions — try again.'
+            : null
+        }
+        description={
+          !preview ? (
+            'Checking what would go…'
+          ) : (
+            <span className="flex flex-col gap-2" data-testid="version-delete-summary">
+              {preview.deleted.length > 0 && (
+                <span>
+                  {preview.runs > 0 ? (
+                    <>
+                      Their {preview.runs === 1 ? 'run' : `${preview.runs} runs`} (
+                      {datesPhrase(preview.first_run_at, preview.last_run_at)}) go too
+                      {preview.eval_runs > 0 &&
+                        `, with ${preview.eval_runs === 1 ? '1 test run' : `${preview.eval_runs} test runs`}`}
+                      .{' '}
+                      <Link
+                        to={`/runs?flow=${flowId}`}
+                        className="font-medium text-brand-ink hover:underline"
+                      >
+                        View runs
+                      </Link>
+                    </>
+                  ) : (
+                    'They made no runs.'
+                  )}{' '}
+                  This can’t be undone, and their numbers are not used again.
+                </span>
+              )}
+              {kept.length > 0 && (
+                <span>
+                  Kept:{' '}
+                  {kept.map((row, index) => (
+                    <span key={row.version}>
+                      {index > 0 && '; '}v{row.version}, {row.reason}
+                    </span>
+                  ))}
+                  .
+                </span>
+              )}
+            </span>
+          )
+        }
+      />
     </Modal>
   );
 }

@@ -3170,7 +3170,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline" | "api";
             /**
              * Summary
              * @default {}
@@ -3208,7 +3208,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline";
+            source: "editor" | "restore" | "rollback" | "proposal" | "push" | "import" | "baseline" | "api";
             /**
              * Summary
              * @default {}
@@ -4021,6 +4021,8 @@ export interface components {
         };
         /** FlowUpdate */
         FlowUpdate: {
+            /** Base Revision Id */
+            base_revision_id?: string | null;
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Name */
             name?: string | null;
@@ -8175,6 +8177,8 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            /** Draft Revision Id */
+            draft_revision_id?: string | null;
             edit_lock?: components["schemas"]["EditLockOut"] | null;
             /** Flow Type */
             flow_type: string;
@@ -8228,6 +8232,8 @@ export interface components {
         };
         /** StudioFlowUpdate */
         StudioFlowUpdate: {
+            /** Base Revision Id */
+            base_revision_id?: string | null;
             definition?: components["schemas"]["FlowDefinition"] | null;
             /** Description */
             description?: string | null;

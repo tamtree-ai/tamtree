@@ -39,6 +39,7 @@ class StudioFlowOut:
             published_version (int):
             updated_at (datetime.datetime):
             description (Union[None, Unset, str]):
+            draft_revision_id (Union[None, Unset, str]):
             edit_lock (Union['EditLockOut', None, Unset]):
             folder_id (Union[None, Unset, str]):
             has_subworkflow_trigger (Union[Unset, bool]):  Default: False.
@@ -59,6 +60,7 @@ class StudioFlowOut:
     published_version: int
     updated_at: datetime.datetime
     description: Union[None, Unset, str] = UNSET
+    draft_revision_id: Union[None, Unset, str] = UNSET
     edit_lock: Union["EditLockOut", None, Unset] = UNSET
     folder_id: Union[None, Unset, str] = UNSET
     has_subworkflow_trigger: Union[Unset, bool] = False
@@ -99,6 +101,12 @@ class StudioFlowOut:
             description = UNSET
         else:
             description = self.description
+
+        draft_revision_id: Union[None, Unset, str]
+        if isinstance(self.draft_revision_id, Unset):
+            draft_revision_id = UNSET
+        else:
+            draft_revision_id = self.draft_revision_id
 
         edit_lock: Union[None, Unset, dict[str, Any]]
         if isinstance(self.edit_lock, Unset):
@@ -165,6 +173,8 @@ class StudioFlowOut:
         )
         if description is not UNSET:
             field_dict["description"] = description
+        if draft_revision_id is not UNSET:
+            field_dict["draft_revision_id"] = draft_revision_id
         if edit_lock is not UNSET:
             field_dict["edit_lock"] = edit_lock
         if folder_id is not UNSET:
@@ -230,6 +240,15 @@ class StudioFlowOut:
             return cast(Union[None, Unset, str], data)
 
         description = _parse_description(d.pop("description", UNSET))
+
+        def _parse_draft_revision_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        draft_revision_id = _parse_draft_revision_id(d.pop("draft_revision_id", UNSET))
 
         def _parse_edit_lock(data: object) -> Union["EditLockOut", None, Unset]:
             if data is None:
@@ -316,6 +335,7 @@ class StudioFlowOut:
             published_version=published_version,
             updated_at=updated_at,
             description=description,
+            draft_revision_id=draft_revision_id,
             edit_lock=edit_lock,
             folder_id=folder_id,
             has_subworkflow_trigger=has_subworkflow_trigger,

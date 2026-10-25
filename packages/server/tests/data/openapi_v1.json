@@ -6116,7 +6116,8 @@
               "proposal",
               "push",
               "import",
-              "baseline"
+              "baseline",
+              "api"
             ],
             "title": "Source",
             "type": "string"
@@ -6196,7 +6197,8 @@
               "proposal",
               "push",
               "import",
-              "baseline"
+              "baseline",
+              "api"
             ],
             "title": "Source",
             "type": "string"
@@ -8312,6 +8314,17 @@
       },
       "FlowUpdate": {
         "properties": {
+          "base_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision Id"
+          },
           "definition": {
             "anyOf": [
               {
@@ -18607,6 +18620,17 @@
             ],
             "title": "Description"
           },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
           "edit_lock": {
             "anyOf": [
               {
@@ -18750,6 +18774,17 @@
       },
       "StudioFlowUpdate": {
         "properties": {
+          "base_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision Id"
+          },
           "definition": {
             "anyOf": [
               {

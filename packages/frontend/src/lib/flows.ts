@@ -51,6 +51,9 @@ export interface StudioFlow {
   updated_at: string;
   /** C2a: the edit lock, on `GET /api/flows/{id}` only. */
   edit_lock?: EditLock | null;
+  /** C3: the newest draft revision — what this editor's next save names as
+   *  the revision it started from (`base_revision_id`). */
+  draft_revision_id?: string | null;
 }
 
 /** One suite's contribution to a publish gate (server `GateResultOut`). */
@@ -495,6 +498,9 @@ export const updateFlow = (
     definition?: FlowDefinition;
     description?: string;
     override_managed?: boolean;
+    /** C3: the draft revision this edit started from. Sent: a definition
+     *  save is refused 409 `stale_draft` when the draft changed since. */
+    base_revision_id?: string | null;
   },
 ) =>
   /* C2b: the editor tab's session rides on every draft write, so a tab that
@@ -585,7 +591,9 @@ export type DraftSource =
   | 'proposal'
   | 'push'
   | 'import'
-  | 'baseline';
+  | 'baseline'
+  /** C3: a `/v1` PUT — an API key saved the draft. */
+  | 'api';
 
 /** `draft_history.summarize` against the revision before. Steps are node ids.
  *  Only the keys with something to say are present. */

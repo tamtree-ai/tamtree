@@ -506,7 +506,7 @@ describe('FlowEditorPage edit lock (C2b)', () => {
     // Not stale, and this viewer isn't an admin: nothing to take over yet.
     expect(screen.getByRole('button', { name: 'Take over editing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Run draft', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Run draft$/ })).toBeDisabled();
     // Every draft write from this tab carries its session, so the server can tell.
     const acquire = vi
       .mocked(fetch)
@@ -544,6 +544,48 @@ describe('FlowEditorPage edit lock (C2b)', () => {
     renderEditor();
     await pressSave();
     expect(await screen.findByTestId('edit-lock-band')).toHaveTextContent('Alice is editing');
+  });
+});
+
+/* Version clarity C3: the stale-save backstop. A save names the draft
+   revision it started from; one refused 409 `stale_draft` (a push, an import,
+   an API save landed since) asks the author before anything is overwritten. */
+describe('FlowEditorPage stale draft (C3)', () => {
+  const puts = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([input, init]) => String(input).endsWith('/api/flows/flow-1') && init?.method === 'PUT',
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+
+  it('names the revision the canvas started from on every save', async () => {
+    stubApi({ ...flow('pipeline'), draft_revision_id: 'rev-1' });
+    renderEditor();
+    await pressSave();
+    await waitFor(() => expect(puts().length).toBeGreaterThan(0));
+    expect(puts()[0].base_revision_id).toBe('rev-1');
+  });
+
+  it('asks before overwriting a draft someone else changed, and overwrites on request', async () => {
+    stubApi({ ...flow('pipeline'), draft_revision_id: 'rev-1' }, {
+      status: 409,
+      body: {
+        error: {
+          code: 'stale_draft',
+          message: 'the draft changed since you opened it',
+          detail: { revision_id: 'rev-9', source: 'push', changed_by: null, changed_at: '2026-10-25T10:00:00Z' },
+        },
+      },
+    });
+    renderEditor();
+    await pressSave();
+    const band = await screen.findByTestId('stale-draft-band');
+    expect(band).toHaveTextContent('Pushed from code');
+    expect(band).toHaveTextContent('your changes aren’t saved yet');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }));
+    await waitFor(() => expect(puts().at(-1)?.base_revision_id).toBe('rev-9'));
   });
 });
 

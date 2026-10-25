@@ -371,6 +371,9 @@ class FlowCreate(BaseModel):
 class FlowUpdate(BaseModel):
     name: str | None = None
     definition: FlowDefinition | None = None
+    #: Version clarity C3 (additive): the draft revision this edit started
+    #: from. Sent: refused 409 `stale_draft` when the draft changed since.
+    base_revision_id: str | None = None
 
 
 class FlowOut(BaseModel):
@@ -1253,6 +1256,19 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
                     f"a workflow named {body.name!r} already exists in this workspace",
                 ) from error
         if body.definition is not None:
+            from tamtree_server.draft_history import check_draft_base, record_draft_revision
+
+            if "base_revision_id" in body.model_fields_set:
+                await check_draft_base(conn, flow_id, body.base_revision_id)
+            # C3: an API save is a draft write like any other — Draft history
+            # keeps the draft it replaces (ADR 0016), under its own source.
+            await record_draft_revision(
+                conn,
+                workspace_id=deps.workspace_id,
+                flow_id=flow_id,
+                definition=body.definition.model_dump(mode="json", by_alias=True),
+                source="api",
+            )
             await conn.execute(
                 text(
                     "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"

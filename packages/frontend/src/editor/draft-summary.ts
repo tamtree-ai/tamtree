@@ -26,6 +26,7 @@ export const SOURCE_LABEL: Record<DraftSource, string> = {
   push: 'Pushed from code',
   import: 'Imported',
   baseline: 'Earliest saved draft',
+  api: 'Saved over the API',
 };
 
 function steps(ids: readonly string[]): string {

@@ -574,6 +574,16 @@ async def test_v1_put_saves_draft_only_and_publish_promotes(
         ).scalar_one()
     assert count == 1  # PUT created no version row
     assert _greeting(draft) == "goodbye"
+    # C3: but it did record a draft revision — an API save is undoable too.
+    async with admin_engine.begin() as conn:
+        sources = [
+            row.source
+            for row in await conn.execute(
+                text("SELECT source FROM flow_draft_revisions WHERE flow_id = :fid"),
+                {"fid": flow_id},
+            )
+        ]
+    assert "api" in sources
 
     published = await v1_api.post(f"/v1/flows/{flow_id}/publish")
     assert published.status_code == 200, published.text

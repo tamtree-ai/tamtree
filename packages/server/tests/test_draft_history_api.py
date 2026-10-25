@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -256,3 +257,68 @@ async def test_paging_by_cursor(api: httpx.AsyncClient) -> None:
     rest = await api.get(f"/api/flows/{flow_id}/drafts?limit=2&cursor={first['next_cursor']}")
     assert [i["source"] for i in rest.json()["items"]] == ["baseline"]
     assert rest.json()["next_cursor"] is None
+
+
+# -- the stale-save backstop (version clarity C3) ---------------------------------
+
+
+async def _put(
+    api: httpx.AsyncClient, flow_id: str, definition: dict[str, Any], **extra: Any
+) -> httpx.Response:
+    return await api.put(
+        f"/api/flows/{flow_id}", json={"definition": definition, **extra}, headers=CSRF
+    )
+
+
+async def test_a_save_from_a_stale_draft_is_refused_and_can_overwrite(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """C3: a writer the edit lock can't see — here a push — records a revision;
+    the editor's next save names the revision it started from and gets 409
+    `stale_draft`, saying who changed it; sending the newest id overwrites."""
+    flow_id = await _create_flow(api, _definition(greeting="hello"))
+    await _save(api, flow_id, _definition(greeting="one"))
+    base = (await api.get(f"/api/flows/{flow_id}")).json()["draft_revision_id"]
+    assert base
+
+    # The same person saving on: their checkpoint, so the base still holds.
+    kept = await _put(api, flow_id, _definition(greeting="two"), base_revision_id=base)
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["draft_revision_id"] == base
+
+    # A push lands in between (what `git_sync` records).
+    ws = (await api.get("/api/auth/me")).json()["workspace_id"]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_draft_revisions (id, workspace_id, flow_id, definition, source)"
+                " VALUES (CAST(:id AS uuid), :ws, :fid, CAST(:d AS jsonb), 'push')"
+            ),
+            {
+                # uuid7, so it sorts after the checkpoint as a real revision would.
+                "id": str(uuid7()),
+                "ws": ws,
+                "fid": flow_id,
+                "d": '{"nodes": [], "connections": []}',
+            },
+        )
+
+    stale = await _put(api, flow_id, _definition(greeting="three"), base_revision_id=base)
+    assert stale.status_code == 409, stale.text
+    error = stale.json()["error"]
+    assert error["code"] == "stale_draft"
+    assert error["detail"]["source"] == "push"
+    newest = error["detail"]["revision_id"]
+    assert newest != base
+
+    # Overwrite: name the newest revision.
+    forced = await _put(api, flow_id, _definition(greeting="three"), base_revision_id=newest)
+    assert forced.status_code == 200, forced.text
+    assert (await _draft(api, flow_id))["nodes"][-1]["params"]["fields"]["greeting"] == "three"
+
+    # No base sent: not checked (a client that doesn't track one).
+    assert (await _put(api, flow_id, _definition(greeting="four"))).status_code == 200
+    # A base of "no revisions", where there are some, is stale too.
+    assert (
+        await _put(api, flow_id, _definition(greeting="x"), base_revision_id=None)
+    ).status_code == 409

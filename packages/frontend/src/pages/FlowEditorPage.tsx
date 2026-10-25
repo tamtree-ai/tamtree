@@ -64,6 +64,7 @@ import { GateStatusBanner } from '../editor/GateStatusBanner';
 import { diffDefinitions } from '../editor/diff';
 import { DiffList } from '../editor/DiffList';
 import { EditLockBand } from '../editor/EditLockBand';
+import { StaleDraftBand } from '../editor/StaleDraftBand';
 import { lockFromRefusal, useEditLock } from '../editor/useEditLock';
 import { useSession } from '../lib/session';
 import { draftChangeCount, PublishControls } from '../editor/PublishControls';
@@ -333,6 +334,22 @@ export function FlowEditorPage() {
   /* The canvas owns the live graph; the latest serializable definition is
      kept here (ref, not state — no re-render per drag) for save/run. */
   const draft = useRef<FlowDefinition | null>(null);
+  /* C3: the draft revision the canvas content started from — set when the
+     canvas seeds, and moved only by this tab's own writes, never by a
+     background refetch (that would hide exactly the change it guards
+     against). `undefined`: the server didn't say, so nothing is sent. */
+  const baseRevisionRef = useRef<string | null | undefined>(undefined);
+  const flowDataRef = useRef<StudioFlow | undefined>(undefined);
+  flowDataRef.current = flowQuery.data;
+  /* C3: a save was refused because someone else wrote the draft since. */
+  const [staleDraft, setStaleDraft] = useState<{
+    revisionId: string | null;
+    changedBy: string | null;
+    changedAt: string | null;
+    source: string | null;
+  } | null>(null);
+  const staleRef = useRef(false);
+  staleRef.current = staleDraft !== null;
   /* Which flow `draft.current` is a draft *of*. The page is not remounted on
      editor→editor navigation, so the ref can outlive its flow; anything that
      hands the draft back to a remounting canvas (leaving a viewed run, V2)
@@ -367,6 +384,9 @@ export function FlowEditorPage() {
     if (!seededRef.current) {
       seededRef.current = true;
       persistedDefinitionRef.current = definition;
+      const seededFrom = flowDataRef.current;
+      baseRevisionRef.current =
+        seededFrom && 'draft_revision_id' in seededFrom ? (seededFrom.draft_revision_id ?? null) : undefined;
       setDirty(false);
       return;
     }
@@ -381,7 +401,9 @@ export function FlowEditorPage() {
     /* A code-managed flow never autosaves — the override is a deliberate,
        confirmed act (B4), not something a debounce may do on the author's
        behalf. It still leaves via the manual Save button and its dialog. */
-    if (!changed || !AUTOSAVE_ENABLED || isManagedByCodeRef.current) return;
+    /* C3: while a stale save waits on the author's choice, autosave holds off —
+       every attempt would be refused the same way. */
+    if (!changed || !AUTOSAVE_ENABLED || isManagedByCodeRef.current || staleRef.current) return;
     const fire = () => {
       if (savePendingRef.current) {
         // A save from a moment ago is still in flight; try again shortly
@@ -628,6 +650,20 @@ export function FlowEditorPage() {
   const markLockLost = editLock.markLost;
   const onWriteError = useCallback(
     (error: unknown) => {
+      if (error instanceof ApiError && error.status === 409 && error.code === 'stale_draft') {
+        if (autosaveTimer.current) {
+          clearTimeout(autosaveTimer.current);
+          autosaveTimer.current = null;
+        }
+        const detail = (error.detail ?? {}) as Record<string, string | null | undefined>;
+        setStaleDraft({
+          revisionId: detail.revision_id ?? null,
+          changedBy: detail.changed_by ?? null,
+          changedAt: detail.changed_at ?? null,
+          source: detail.source ?? null,
+        });
+        return;
+      }
       const lock = lockFromRefusal(error);
       if (lock) {
         if (autosaveTimer.current) {
@@ -739,16 +775,32 @@ export function FlowEditorPage() {
     setDirty(JSON.stringify(draft.current) !== JSON.stringify(sent));
   }, []);
 
+  /* C3: what a definition save names as the revision it started from, and
+     taking the newest one from this tab's own write. */
+  const baseFor = useCallback(
+    (): { base_revision_id?: string | null } =>
+      baseRevisionRef.current === undefined ? {} : { base_revision_id: baseRevisionRef.current },
+    [],
+  );
+  const adoptBase = useCallback((flow: StudioFlow) => {
+    if ('draft_revision_id' in flow) baseRevisionRef.current = flow.draft_revision_id ?? null;
+  }, []);
+
   const save = useMutation({
     mutationFn: async (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
-      const flow = await updateFlow(id, definition ? { definition, override_managed: override } : {});
+      const flow = await updateFlow(
+        id,
+        definition ? { definition, override_managed: override, ...baseFor() } : {},
+      );
+      adoptBase(flow);
       // Only once the parent is durable — see `saveChildren`.
       await saveChildren();
       return { flow, definition: definition ?? null };
     },
     onSuccess: ({ flow, definition }) => {
       setRefusal(null);
+      setStaleDraft(null);
       setSavedAt(Date.now());
       markPersisted(definition);
       onFlowChanged(flow);
@@ -776,6 +828,8 @@ export function FlowEditorPage() {
       }
       if (dirty && !isManagedByCode) await save.mutateAsync(false);
       const flow = await write(isManagedByCode);
+      adoptBase(flow);
+      setStaleDraft(null);
       if (!flow.definition) return;
       draft.current = flow.definition;
       markPersisted(flow.definition);
@@ -787,7 +841,7 @@ export function FlowEditorPage() {
         nonce: (current?.nonce ?? 0) + 1,
       }));
     },
-    [dirty, isManagedByCode, save, markPersisted, onFlowChanged, queryClient, id],
+    [dirty, isManagedByCode, save, markPersisted, onFlowChanged, queryClient, id, adoptBase],
   );
   const onRestoreDraft = useCallback(
     async (revisionId: string) => {
@@ -875,10 +929,13 @@ export function FlowEditorPage() {
       // publish of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtPublish = draft.current;
       if (definitionAtPublish) {
-        await updateFlow(id, {
-          definition: definitionAtPublish,
-          override_managed: flowQuery.data?.managed_by === 'code',
-        });
+        adoptBase(
+          await updateFlow(id, {
+            definition: definitionAtPublish,
+            override_managed: flowQuery.data?.managed_by === 'code',
+            ...baseFor(),
+          }),
+        );
       }
       /* Children are persisted too, but **publishing stays the parent's own
          action** — a child is published from its own editor. That is a real
@@ -945,10 +1002,13 @@ export function FlowEditorPage() {
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
       if (definitionAtRun) {
-        await updateFlow(id, {
-          definition: definitionAtRun,
-          override_managed: flowQuery.data?.managed_by === 'code',
-        });
+        adoptBase(
+          await updateFlow(id, {
+            definition: definitionAtRun,
+            override_managed: flowQuery.data?.managed_by === 'code',
+            ...baseFor(),
+          }),
+        );
       }
       /* The payload is the trigger's fixture, read off the draft that was just
          saved. It travels as the request's `input` — the same channel the API,
@@ -1078,9 +1138,10 @@ export function FlowEditorPage() {
         ...starterDefinitionFor(next, manifests),
         ...(base?.settings ? { settings: base.settings } : {}),
       };
-      return updateFlow(id, { definition });
+      return updateFlow(id, { definition, ...baseFor() });
     },
     onSuccess: (updated) => {
+      adoptBase(updated);
       draft.current = null;
       // The canvas re-mounts on the new flow_type (keyed below), so its next
       // emission is a fresh mount echo — let `onDefinitionChange` reseed the
@@ -1729,6 +1790,24 @@ export function FlowEditorPage() {
             : undefined
         }
       />
+      {staleDraft && !lockedOut && (
+        <StaleDraftBand
+          changedBy={staleDraft.changedBy}
+          changedAt={staleDraft.changedAt}
+          source={staleDraft.source}
+          overwriting={save.isPending}
+          onReview={openDraftHistory}
+          onLoadLatest={() => {
+            setStaleDraft(null);
+            onLockRegained();
+          }}
+          onOverwrite={() => {
+            baseRevisionRef.current = staleDraft.revisionId;
+            setStaleDraft(null);
+            save.mutate(isManagedByCode);
+          }}
+        />
+      )}
       {lockedOut && editLock.state.kind === 'locked' && (
         <EditLockBand
           lock={editLock.state.lock}

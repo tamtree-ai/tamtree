@@ -120,7 +120,7 @@ from tamtree_server.digests import (
     resume_digest_workflows,
     waiting_digest_keys,
 )
-from tamtree_server.draft_history import DraftSource, record_draft_revision
+from tamtree_server.draft_history import DraftSource, check_draft_base, record_draft_revision
 from tamtree_server.edit_lock import (
     SESSION_HEADER,
     EditLock,
@@ -236,6 +236,10 @@ class StudioFlowUpdate(BaseModel):
     # DP-B/B4: saving a hand-edit to a `managed_by: code` flow requires an explicit
     # override — the repo is its source of truth, so the studio confirms first.
     override_managed: bool = False
+    #: C3: the draft revision this edit started from (`draft_revision_id` as
+    #: last seen). Sent: a definition save is refused 409 `stale_draft` when
+    #: someone else has written the draft since. Omitted: not checked.
+    base_revision_id: str | None = None
 
 
 class StudioTestRunIn(BaseModel):
@@ -355,6 +359,9 @@ class StudioFlowOut(BaseModel):
     updated_at: datetime
     #: C2a: the flow's edit lock — on `GET /flows/{id}` only; `None` elsewhere.
     edit_lock: EditLockOut | None = None
+    #: C3: the newest draft revision — what an editor's next save names as its
+    #: `base_revision_id`. `None` before the flow's first recorded write.
+    draft_revision_id: str | None = None
 
 
 class GateResultOut(BaseModel):
@@ -470,7 +477,9 @@ class DraftRevisionOut(BaseModel):
     `draft_history.summarize`'s change list against the revision before."""
 
     id: str
-    source: Literal["editor", "restore", "rollback", "proposal", "push", "import", "baseline"]
+    source: Literal[
+        "editor", "restore", "rollback", "proposal", "push", "import", "baseline", "api"
+    ]
     author_id: str | None = None
     author_name: str | None = None
     summary: dict[str, Any] = {}
@@ -830,7 +839,9 @@ _FLOW_SELECT = (
     " origin.template_install_id, origin.template_package_name,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
-    "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
+    "  WHERE ft.flow_id = f.id) AS tags, f.managed_by,"
+    " (SELECT d.id FROM flow_draft_revisions d WHERE d.flow_id = f.id"
+    "  ORDER BY d.id DESC LIMIT 1) AS draft_revision_id"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
     " LEFT JOIN LATERAL ("
     "  SELECT ti.id AS template_install_id, ti.package_name AS template_package_name"
@@ -881,6 +892,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
         managed_by=row.managed_by,
+        draft_revision_id=str(row.draft_revision_id) if row.draft_revision_id else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -1246,6 +1258,9 @@ async def update_flow(
         if body.definition is not None:
             # C2a: one editor at a time — a tab that doesn't hold the lock is refused.
             await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
+            # C3: and a save from a stale draft is refused, whoever wrote since.
+            if "base_revision_id" in body.model_fields_set:
+                await check_draft_base(conn, flow_id, body.base_revision_id)
             await _guard_draft_write(conn, current, body.definition, body.override_managed, deps)
         if body.name is not None:
             try:

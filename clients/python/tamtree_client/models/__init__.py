@@ -160,6 +160,8 @@ from .draft_revision_out import DraftRevisionOut
 from .draft_revision_out_source import DraftRevisionOutSource
 from .draft_revision_out_summary import DraftRevisionOutSummary
 from .draft_revision_page import DraftRevisionPage
+from .edit_lock_holder import EditLockHolder
+from .edit_lock_out import EditLockOut
 from .editor_insights import EditorInsights
 from .egress_policy_body import EgressPolicyBody
 from .egress_policy_out import EgressPolicyOut
@@ -882,6 +884,8 @@ __all__ = (
     "DraftRevisionOutSource",
     "DraftRevisionOutSummary",
     "DraftRevisionPage",
+    "EditLockHolder",
+    "EditLockOut",
     "EditorInsights",
     "EgressPolicyBody",
     "EgressPolicyOut",

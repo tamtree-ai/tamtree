@@ -330,6 +330,11 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # Version clarity B1: restore a version into the draft (no publish) — a
     # draft edit, so the same footing as the draft-history restores.
     ("POST", "/api/flows/{flow_id}/versions/{version}/restore"): _EDITOR,
+    # Version clarity C2a: the edit lock. Only someone who may edit holds one;
+    # a viewer reads the holder off `GET /flows/{id}`.
+    ("POST", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
+    ("DELETE", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/edit-lock/take-over"): _EDITOR,
     # Draft history: everyone who can see the flow sees its revisions (settled
     # 2026-10-23); a restore is a draft edit.
     ("GET", "/api/flows/{flow_id}/drafts"): _VIEWER,

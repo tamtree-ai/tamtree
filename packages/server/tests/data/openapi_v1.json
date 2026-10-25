@@ -6257,6 +6257,83 @@
         "title": "DraftRevisionPage",
         "type": "object"
       },
+      "EditLockHolder": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "EditLockHolder",
+        "type": "object"
+      },
+      "EditLockOut": {
+        "description": "Version clarity C2a: who holds a flow's edit lock. `held` says whether\nthe *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads\nthe `X-Tamtree-Edit-Session` header when one is sent). `stale` means the\nholder stopped renewing: anyone may take over.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditLockHolder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renewed At"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "EditLockOut",
+        "type": "object"
+      },
       "EditorInsights": {
         "properties": {
           "editor_llm_cost_usd": {
@@ -18529,6 +18606,16 @@
               }
             ],
             "title": "Description"
+          },
+          "edit_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditLockOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "flow_type": {
             "title": "Flow Type",

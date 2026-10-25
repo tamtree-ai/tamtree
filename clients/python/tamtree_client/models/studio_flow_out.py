@@ -10,6 +10,7 @@ from ..models.studio_flow_out_publish_status import StudioFlowOutPublishStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.edit_lock_out import EditLockOut
     from ..models.flow_tag_out import FlowTagOut
     from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
 
@@ -38,6 +39,7 @@ class StudioFlowOut:
             published_version (int):
             updated_at (datetime.datetime):
             description (Union[None, Unset, str]):
+            edit_lock (Union['EditLockOut', None, Unset]):
             folder_id (Union[None, Unset, str]):
             has_subworkflow_trigger (Union[Unset, bool]):  Default: False.
             managed_by (Union[Literal['code'], None, Unset]):
@@ -57,6 +59,7 @@ class StudioFlowOut:
     published_version: int
     updated_at: datetime.datetime
     description: Union[None, Unset, str] = UNSET
+    edit_lock: Union["EditLockOut", None, Unset] = UNSET
     folder_id: Union[None, Unset, str] = UNSET
     has_subworkflow_trigger: Union[Unset, bool] = False
     managed_by: Union[Literal["code"], None, Unset] = UNSET
@@ -68,6 +71,7 @@ class StudioFlowOut:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.edit_lock_out import EditLockOut
         from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
 
         created_at = self.created_at.isoformat()
@@ -95,6 +99,14 @@ class StudioFlowOut:
             description = UNSET
         else:
             description = self.description
+
+        edit_lock: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.edit_lock, Unset):
+            edit_lock = UNSET
+        elif isinstance(self.edit_lock, EditLockOut):
+            edit_lock = self.edit_lock.to_dict()
+        else:
+            edit_lock = self.edit_lock
 
         folder_id: Union[None, Unset, str]
         if isinstance(self.folder_id, Unset):
@@ -153,6 +165,8 @@ class StudioFlowOut:
         )
         if description is not UNSET:
             field_dict["description"] = description
+        if edit_lock is not UNSET:
+            field_dict["edit_lock"] = edit_lock
         if folder_id is not UNSET:
             field_dict["folder_id"] = folder_id
         if has_subworkflow_trigger is not UNSET:
@@ -174,6 +188,7 @@ class StudioFlowOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.edit_lock_out import EditLockOut
         from ..models.flow_tag_out import FlowTagOut
         from ..models.studio_flow_out_definition_type_0 import StudioFlowOutDefinitionType0
 
@@ -215,6 +230,23 @@ class StudioFlowOut:
             return cast(Union[None, Unset, str], data)
 
         description = _parse_description(d.pop("description", UNSET))
+
+        def _parse_edit_lock(data: object) -> Union["EditLockOut", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                edit_lock_type_0 = EditLockOut.from_dict(data)
+
+                return edit_lock_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["EditLockOut", None, Unset], data)
+
+        edit_lock = _parse_edit_lock(d.pop("edit_lock", UNSET))
 
         def _parse_folder_id(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -284,6 +316,7 @@ class StudioFlowOut:
             published_version=published_version,
             updated_at=updated_at,
             description=description,
+            edit_lock=edit_lock,
             folder_id=folder_id,
             has_subworkflow_trigger=has_subworkflow_trigger,
             managed_by=managed_by,

@@ -3234,6 +3234,34 @@ export interface components {
              */
             published: components["schemas"]["DraftPublishMarkerOut"][];
         };
+        /** EditLockHolder */
+        EditLockHolder: {
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * EditLockOut
+         * @description Version clarity C2a: who holds a flow's edit lock. `held` says whether
+         *     the *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads
+         *     the `X-Tamtree-Edit-Session` header when one is sent). `stale` means the
+         *     holder stopped renewing: anyone may take over.
+         */
+        EditLockOut: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /** Held */
+            held: boolean;
+            holder?: components["schemas"]["EditLockHolder"] | null;
+            /** Renewed At */
+            renewed_at?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
         /** EditorInsights */
         EditorInsights: {
             /** Editor Llm Cost Usd */
@@ -8147,6 +8175,7 @@ export interface components {
             } | null;
             /** Description */
             description?: string | null;
+            edit_lock?: components["schemas"]["EditLockOut"] | null;
             /** Flow Type */
             flow_type: string;
             /** Folder Id */

@@ -38,7 +38,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Body, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
@@ -82,6 +82,7 @@ from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import role_at_least
 from tamtree_server.bench_agent import (
     ExplainIn,
     ExplainOut,
@@ -120,6 +121,15 @@ from tamtree_server.digests import (
     waiting_digest_keys,
 )
 from tamtree_server.draft_history import DraftSource, record_draft_revision
+from tamtree_server.edit_lock import (
+    SESSION_HEADER,
+    EditLock,
+    acquire_edit_lock,
+    check_edit_lock,
+    read_edit_lock,
+    release_edit_lock,
+    take_over_edit_lock,
+)
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
@@ -269,6 +279,40 @@ class FlowTagOut(BaseModel):
     name: str
 
 
+class EditLockHolder(BaseModel):
+    user_id: str
+    name: str | None = None
+
+
+class EditLockOut(BaseModel):
+    """Version clarity C2a: who holds a flow's edit lock. `held` says whether
+    the *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads
+    the `X-Tamtree-Edit-Session` header when one is sent). `stale` means the
+    holder stopped renewing: anyone may take over."""
+
+    held: bool
+    holder: EditLockHolder | None = None
+    acquired_at: datetime | None = None
+    renewed_at: datetime | None = None
+    stale: bool = False
+
+
+def _edit_lock_out(lock: EditLock | None, *, held: bool) -> EditLockOut:
+    if lock is None:
+        return EditLockOut(held=held)
+    return EditLockOut(
+        held=held,
+        holder=EditLockHolder(user_id=lock.user_id, name=lock.user_name),
+        acquired_at=lock.acquired_at,
+        renewed_at=lock.renewed_at,
+        stale=lock.stale,
+    )
+
+
+#: The editor tab's session id (C2a). Absent on writes that have no editor tab.
+EditSessionDep = Annotated[str | None, Header(alias=SESSION_HEADER, max_length=100)]
+
+
 class StudioFlowOut(BaseModel):
     """A flow as the editor sees it: the mutable draft, plus the published
     version number (0 = never published) for the eval-gate status line and
@@ -309,6 +353,8 @@ class StudioFlowOut(BaseModel):
     managed_by: Literal["code"] | None = None
     created_at: datetime
     updated_at: datetime
+    #: C2a: the flow's edit lock — on `GET /flows/{id}` only; `None` elsewhere.
+    edit_lock: EditLockOut | None = None
 
 
 class GateResultOut(BaseModel):
@@ -1117,10 +1163,19 @@ async def get_flows_rollup(
 
 
 @studio_flows_router.get("/flows/{flow_id}")
-async def get_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+async def get_flow(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> StudioFlowOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-    return _flow_out(row)
+        lock = await read_edit_lock(conn, flow_id)
+    held = (
+        lock is not None
+        and edit_session is not None
+        and lock.session_id == edit_session
+        and lock.user_id == _session_user_id(ctx)
+    )
+    return _flow_out(row).model_copy(update={"edit_lock": _edit_lock_out(lock, held=held)})
 
 
 class FlowOrganizationPut(BaseModel):
@@ -1176,7 +1231,11 @@ async def set_flow_organization(
 
 @studio_flows_router.put("/flows/{flow_id}")
 async def update_flow(
-    flow_id: str, body: StudioFlowUpdate, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    body: StudioFlowUpdate,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     if body.definition is not None:
         await validate_definition_for_workspace(
@@ -1185,6 +1244,8 @@ async def update_flow(
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         if body.definition is not None:
+            # C2a: one editor at a time — a tab that doesn't hold the lock is refused.
+            await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
             await _guard_draft_write(conn, current, body.definition, body.override_managed, deps)
         if body.name is not None:
             try:
@@ -1954,7 +2015,11 @@ async def get_flow_version(
 
 @studio_flows_router.post("/flows/{flow_id}/versions/{version}/rollback")
 async def rollback_flow_version(
-    flow_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    version: int,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Roll back = **republish an older version through the gate** (§WS7):
     copy the target version's definition into the draft and stage a *new*
@@ -1984,6 +2049,8 @@ async def rollback_flow_version(
                 f"version {version} never passed its gate; only published versions"
                 " can be rolled back to",
             )
+        # C2a: a rollback rewrites the draft, so it is the lock holder's to make.
+        await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
         await record_draft_revision(
             conn,
             workspace_id=ctx.workspace_id,
@@ -2029,7 +2096,12 @@ async def rollback_flow_version(
 
 @studio_flows_router.post("/flows/{flow_id}/versions/{version}/restore")
 async def restore_flow_version(
-    flow_id: str, version: int, body: DraftRestoreIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    version: int,
+    body: DraftRestoreIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Restore to draft (version clarity B1): copy version N's definition into
     the draft and **publish nothing** — the live version and the triggers stay
@@ -2058,7 +2130,91 @@ async def restore_flow_version(
         restored_from=None,
         action="flow.version_restore",
         metadata={"version": version},
+        edit_session=edit_session,
     )
+
+
+# -- edit lock (version clarity C2a) ---------------------------------------------
+
+
+def _require_edit_session(edit_session: str | None) -> str:
+    if not edit_session:
+        raise ApiError(422, "validation_error", f"the {SESSION_HEADER} header names the editor tab")
+    return edit_session
+
+
+def _require_user(ctx: WorkspaceContext) -> str:
+    user_id = _session_user_id(ctx)
+    if user_id is None:
+        raise ApiError(403, "forbidden", "only a signed-in person can hold an edit lock")
+    return user_id
+
+
+@studio_flows_router.post("/flows/{flow_id}/edit-lock")
+async def acquire_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> EditLockOut:
+    """Acquire or renew this tab's edit lock (every ~20 s while the author is
+    active). Held by someone else: 200 with `held: false` and the holder — the
+    editor goes read-only; it is not an error to be second."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        held, lock = await acquire_edit_lock(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            user_id=user_id,
+            session_id=session,
+        )
+    return _edit_lock_out(lock, held=held)
+
+
+@studio_flows_router.delete("/flows/{flow_id}/edit-lock", status_code=204)
+async def release_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> Response:
+    """Let go on leaving the editor (a `keepalive` fetch on `pagehide`). A
+    release from a tab that doesn't hold the lock changes nothing."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await release_edit_lock(conn, flow_id=flow_id, session_id=session, user_id=user_id)
+    return Response(status_code=204)
+
+
+@studio_flows_router.post("/flows/{flow_id}/edit-lock/take-over")
+async def take_over_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> EditLockOut:
+    """Take the lock from someone who stopped renewing it (stale), or — as an
+    admin — at any time. 409 while it is live for anyone else. Audited."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        previous, taken = await take_over_edit_lock(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            user_id=user_id,
+            session_id=session,
+            is_admin=role_at_least(ctx.role, "admin"),
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.edit_lock_takeover",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "from_user_id": previous.user_id if previous else None,
+                "was_stale": previous.stale if previous else None,
+            },
+        )
+    return _edit_lock_out(taken, held=True)
 
 
 # -- draft history ---------------------------------------------------------------
@@ -2175,7 +2331,12 @@ async def get_draft_revision(
 
 @studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore")
 async def restore_draft_revision(
-    flow_id: str, revision_id: str, body: DraftRestoreIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    revision_id: str,
+    body: DraftRestoreIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Put a revision's whole draft back. A restore is an edit like any other:
     it writes through the save path and records its own `restore` revision, so
@@ -2192,12 +2353,18 @@ async def restore_draft_revision(
         restored_from=revision_id,
         action="flow.draft_restore",
         metadata={"revision_id": revision_id},
+        edit_session=edit_session,
     )
 
 
 @studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore-step")
 async def restore_draft_step(
-    flow_id: str, revision_id: str, body: DraftRestoreStepIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    revision_id: str,
+    body: DraftRestoreStepIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Put one step back as it was in a revision: its params, settings,
     credentials and note (the canvas position stays where it is now). A step
@@ -2250,6 +2417,7 @@ async def restore_draft_step(
         restored_from=revision_id,
         action="flow.draft_restore",
         metadata={"revision_id": revision_id},
+        edit_session=edit_session,
     )
 
 
@@ -2263,6 +2431,7 @@ async def _restore_draft(
     restored_from: str | None,
     action: str,
     metadata: dict[str, Any],
+    edit_session: str | None = None,
 ) -> StudioFlowOut:
     """Write `definition` into the draft as a `restore` revision — a hand edit,
     so it passes the save path's checks — and audit it. Never publishes."""
@@ -2271,6 +2440,7 @@ async def _restore_draft(
     )
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
         await _guard_draft_write(conn, current, definition, body.override_managed, deps)
         await _write_draft(
             conn, ctx, deps, flow_id, definition, source="restore", restored_from=restored_from

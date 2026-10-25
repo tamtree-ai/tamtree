@@ -1499,10 +1499,10 @@ export function FlowEditorPage() {
           read as editable (V2). */}
       {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
         <>
-          {/* One flask: the flow's tests — pick the case to test with, Run all,
-              Manage tests… (workbench redesign L1; it also took over the
+          {/* One flask: the flow's tests — pick the case to test with, the last
+              results, Manage tests… (workbench redesign L1; it also took over the
               separate "Test with" button, evals-only test data). */}
-          <TestsMenu flowId={id} getDefinition={() => draft.current ?? flowQuery.data?.definition} />
+          <TestsMenu flowId={id} />
         </>
       )}
       {(progress || pinnedRun.data || run.isError) && (

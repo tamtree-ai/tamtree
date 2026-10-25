@@ -541,7 +541,7 @@ export function StepWorkbench({
                   says in its menu when the case keeps its own settings for
                   this step (read-only: they are edited in Evals). */}
               <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
-              {showTestsMenu && <TestsMenu flowId={flowId} getDefinition={getDefinition} />}
+              {showTestsMenu && <TestsMenu flowId={flowId} />}
               <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
                 flowId={flowId}

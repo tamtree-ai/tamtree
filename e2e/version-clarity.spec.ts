@@ -176,7 +176,7 @@ test('a version goes back into the draft without being published', async ({ page
   await page.getByRole('menuitem', { name: 'Discard draft (reset to v2)…' }).click();
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect.poll(greeting).toBe('bye');
-  await expect(chip(/Workflow state: Draft · v2 live/)).toBeVisible();
+  await expect(chip(/Workflow state: v2 live · no changes/)).toBeVisible();
   const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
   expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
 });

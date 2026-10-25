@@ -158,7 +158,7 @@ describe('publishStateChip', () => {
 
   it('names the draft first and the live version second', () => {
     expect(publishStateChip(4, 'idle').text).toBe('Draft · v4 live');
-    expect(publishStateChip(4, 'idle', 0).text).toBe('Draft · v4 live');
+    expect(publishStateChip(4, 'idle', 0).text).toBe('v4 live · no changes');
     expect(publishStateChip(4, 'idle', 1).text).toBe('Draft · 1 change · v4 live');
     expect(publishStateChip(4, 'idle', 5).text).toBe('Draft · 5 changes · v4 live');
     expect(publishStateChip(0, 'idle').text).toBe('Draft · not published');

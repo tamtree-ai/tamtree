@@ -407,9 +407,9 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     stubApi(current, undefined, undefined, [], undefined, { 1: current.definition as FlowDefinition });
     renderEditor();
     expect(
-      await screen.findByRole('button', { name: /Workflow state: Draft · v1 live/ }),
+      await screen.findByRole('button', { name: /Workflow state: v1 live · no changes/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/changes?\b/)).toBeNull();
+    expect(screen.queryByText(/\d+ changes?\b/)).toBeNull();
   });
 
   it('counts how far the draft has moved from the live version', async () => {
@@ -1221,7 +1221,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
   });
 
   it('publishes immediately when the judge model is real', async () => {
@@ -1235,7 +1235,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
   });
 
   it('confirms before publishing when a mandatory policy depends on an unusable judge', async () => {
@@ -1252,7 +1252,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Publish now' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: Draft · v1 live/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Workflow state: (Draft · )?v1 live/ })).toBeInTheDocument());
   });
 
   it('asks what changed and keeps the answer on the version (C1)', async () => {

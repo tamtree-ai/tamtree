@@ -83,7 +83,8 @@ export interface PublishStateChip {
  *  version second — a bare `v2` on an editable canvas read as "you are editing
  *  v2", which no editor write path ever does. `changeCount` is `null` while the
  *  live version's definition is loading; the count is then left out rather than
- *  guessed. */
+ *  guessed. At `0` the chip leads with the live version instead (`v2 live · no
+ *  changes`) — nothing on the canvas is unpublished. */
 export function publishStateChip(
   publishedVersion: number,
   publishStatus: 'idle' | 'pending_gate' | 'blocked',
@@ -109,6 +110,18 @@ export function publishStateChip(
   }
   if (publishedVersion > 0) {
     const live = `v${publishedVersion} live`;
+    /* A draft identical to the live version leads with the version: "Draft"
+       first read as unpublished work waiting to be discarded, when there is
+       none. */
+    if (changeCount === 0) {
+      return {
+        text: `${live} · no changes`,
+        className: 'text-ink',
+        title: `You are editing the draft. It matches version ${publishedVersion}, which is live`,
+        count: null,
+        tail: null,
+      };
+    }
     const count =
       changeCount && changeCount > 0
         ? `${changeCount} ${changeCount === 1 ? 'change' : 'changes'}`
@@ -116,12 +129,9 @@ export function publishStateChip(
     return {
       text: count ? `Draft · ${count} · ${live}` : `Draft · ${live}`,
       className: 'text-brand-ink',
-      title:
-        changeCount === 0
-          ? `You are editing the draft. It matches version ${publishedVersion}, which is live`
-          : count
-            ? `You are editing the draft: ${count} since version ${publishedVersion}, which is live. Publish to make them live`
-            : `You are editing the draft. Version ${publishedVersion} is live`,
+      title: count
+        ? `You are editing the draft: ${count} since version ${publishedVersion}, which is live. Publish to make them live`
+        : `You are editing the draft. Version ${publishedVersion} is live`,
       count,
       tail: `· ${live}`,
     };

@@ -26,8 +26,8 @@
  * testable without a clock or a mounted component.
  */
 
-import { RotateCcw, Save } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CircleCheck, CircleX, Loader2, RotateCcw, Save } from 'lucide-react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import { Button } from '../components/ui';
 
@@ -165,6 +165,57 @@ function StatusLabel({ state, label }: { state: SaveState; label: string }) {
       }
     >
       {label}
+    </span>
+  );
+}
+
+/** Workbench redesign S7: the draft's save state, for the step drawer's
+ *  footer. Provided by the editor page around the canvas, so the drawer
+ *  reads the same state the toolbar's `SaveStatus` does without threading it
+ *  through every layer between them. Absent (null), the footer says nothing. */
+export interface DraftSaveState {
+  state: SaveState;
+  /** Edited since the last save, with autosave about to run. */
+  dirty: boolean;
+  onRetry?: () => void;
+  /** A code-managed flow (or unsaved children) saves only on a press; the
+   *  toolbar owns that, and the footer stays out of it. */
+  needsPress: boolean;
+}
+
+export const DraftSaveContext = createContext<DraftSaveState | null>(null);
+
+/** S7: "✓ Changes saved" / "Saving…" / "Couldn't save · Retry", in the
+ *  footer of the step you are editing — the receipt for the edit you just
+ *  made, where you made it. */
+export function DraftSaveLine() {
+  const save = useContext(DraftSaveContext);
+  if (!save || save.needsPress) return null;
+  if (save.state === 'error') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 text-sm text-danger-ink" role="status" data-testid="draft-save">
+        <CircleX className="size-4" aria-hidden />
+        Couldn’t save
+        {save.onRetry && (
+          <button type="button" onClick={save.onRetry} className="font-semibold underline">
+            Retry
+          </button>
+        )}
+      </span>
+    );
+  }
+  if (save.state === 'saving' || save.dirty) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 text-sm text-ink-3" role="status" data-testid="draft-save">
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+        Saving…
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-sm text-ink-3" role="status" data-testid="draft-save">
+      <CircleCheck className="size-4 text-good-ink" aria-hidden />
+      Changes saved
     </span>
   );
 }

@@ -132,6 +132,42 @@ describe('the list', () => {
   });
 });
 
+describe('the linked spreadsheet (redesign S4)', () => {
+  const link = 'https://docs.google.com/spreadsheets/d/1jC966dJ6QqNVpKvo5lx/edit#gid=0';
+
+  it('shows a sheet that answered as the resource, with the link behind Change', () => {
+    wrap(
+      <RecordsListRow
+        label="List"
+        value={{ spreadsheet: link, sheet: 'Videos' }}
+        inspection={INSPECTION}
+        credentialId="sa-1"
+        onChange={() => {}}
+      />,
+    );
+    const card = screen.getByTestId('linked-spreadsheet');
+    expect(card).toHaveTextContent('Google Sheet · Videos');
+    expect(card).toHaveTextContent('docs.google.com/spreadsheets/d/1jC966dJ6Q…');
+    expect(screen.getByRole('link', { name: /Open/ })).toHaveAttribute('href', link);
+    expect(screen.queryByLabelText('Spreadsheet link')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    expect(screen.getByLabelText('Spreadsheet link')).toHaveValue(link);
+  });
+
+  it('keeps the field while the sheet refuses', () => {
+    wrap(
+      <RecordsListRow
+        label="List"
+        value={{ spreadsheet: link }}
+        inspection={{ ...INSPECTION, error: 'Share it with the service account.' }}
+        credentialId="sa-1"
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText('Spreadsheet link')).toBeInTheDocument();
+  });
+});
+
 describe('conditions', () => {
   it('adds a condition on the first column', () => {
     const onChange = vi.fn();

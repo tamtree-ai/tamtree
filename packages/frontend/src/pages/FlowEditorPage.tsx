@@ -51,7 +51,13 @@ import {
 } from '../components/ui';
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
-import { AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  AUTOSAVE_ENABLED,
+  DraftSaveContext,
+  SaveStatus,
+  type SaveState,
+} from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
@@ -1534,6 +1540,16 @@ export function FlowEditorPage() {
             loading={viewedDefinition.isPending}
           />
         ) : (
+          /* Workbench redesign S7: the step drawer's footer reads the same
+             save state the toolbar shows. */
+          <DraftSaveContext.Provider
+            value={{
+              state: saveState,
+              dirty: dirty && AUTOSAVE_ENABLED,
+              onRetry: onSave,
+              needsPress: isManagedByCode || childDraftCount > 0,
+            }}
+          >
           <FlowCanvas
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
@@ -1660,6 +1676,7 @@ export function FlowEditorPage() {
             restoreViewport={drillIn?.viewport ?? null}
             canvasOverlay={canvasOverlay}
           />
+          </DraftSaveContext.Provider>
         )}
       </div>
       {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a

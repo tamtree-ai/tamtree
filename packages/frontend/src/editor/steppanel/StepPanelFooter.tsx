@@ -23,11 +23,12 @@
  * *which* steps.
  */
 
-import { Copy, Play, Trash2 } from 'lucide-react';
+import { Copy, Play, RotateCw, Trash2 } from 'lucide-react';
 
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
+import { DraftSaveLine } from '../SaveStatus';
 import type { NodeRunState } from '../run';
 
 export interface StepPanelFooterProps {
@@ -96,8 +97,25 @@ export function StepPanelFooter({
         : `${downstreamCount} step${downstreamCount === 1 ? '' : 's'} downstream will re-run`;
 
   const meta = (scope || last || upstreamName) && (
-    <p className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-ink-3')}>
-      {scope && <span>{scope}</span>}
+    <p
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-1.5 text-ink-3',
+        // V1: 13px in the workbench (the caller that passes `requiredNote`).
+        requiredNote !== undefined ? 'justify-end text-sm' : 'text-xs',
+      )}
+    >
+      {scope && (
+        // S7: the count is also where the dim is asked for in the workbench,
+        // which has no Run button to hover: the same statement, drawn.
+        <span
+          className={cn('inline-flex items-center gap-1', onScopeHover && !onRunFrom && 'cursor-default')}
+          onMouseEnter={onRunFrom ? undefined : () => onScopeHover?.(true)}
+          onMouseLeave={onRunFrom ? undefined : () => onScopeHover?.(false)}
+        >
+          {!onRunFrom && downstreamCount ? <RotateCw className="size-3.5" aria-hidden /> : null}
+          {scope}
+        </span>
+      )}
       {scope && upstreamName && <span aria-hidden>·</span>}
       {upstreamName && (
         <span>
@@ -127,9 +145,13 @@ export function StepPanelFooter({
   // on the right, instead of 38px boxes and a red square under the form.
   if (!onRunFrom) {
     return (
-      <footer className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
+      <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface px-3 py-1.5">
+        {/* S7: the workbench footer — the save receipt and the legend on the
+            left, the consequence (what re-runs, where input comes from) on
+            the right. */}
+        {requiredNote !== undefined && <DraftSaveLine />}
         {legend}
-        <div className={cn('min-w-0 flex-1', legend && 'flex justify-end text-right')}>{meta}</div>
+        <div className={cn('min-w-0 flex-1', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
         {onDuplicate && (
           <Button
             variant="icon"

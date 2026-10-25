@@ -404,3 +404,25 @@ describe('the Input pane’s Variables (UX2 I7)', () => {
     expect(onEditVariables).toHaveBeenCalled();
   });
 });
+
+/* Workbench redesign I4: one line per field, its verbs behind ⋯. */
+describe('the Input pane’s field rows (UX4 I4)', () => {
+  it('says the type in words and keeps Copy reference behind ⋯', async () => {
+    getStepContract.mockResolvedValue({
+      node_id: 'orders', port: 'main', provenance: null, json_schema: {}, drift: [], sources: [],
+      sample_source: null, run_id: null,
+      fields: [{ name: 'total', path: 'total', expression: '["total"]', type: 'number', required: true, sample: null }],
+    });
+    renderBench({ isFirstStep: false, upstreamSteps: [{ id: 'orders', name: 'orders' } as never] });
+    const fields = screen.getByTestId('input-fields');
+    const row = (await within(fields).findByText('total')).closest('[role="option"]') as HTMLElement;
+    expect(row).toHaveTextContent('Number');
+    expect(within(row).queryByRole('button', { name: /^Save total/ })).toBeNull();
+    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More for total' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy reference/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Save this field/ })).toBeInTheDocument();
+  });
+});

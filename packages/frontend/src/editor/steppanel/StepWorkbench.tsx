@@ -463,11 +463,19 @@ export function StepWorkbench({
   const hasOutput = Boolean(runId) || Boolean(shown) || Boolean(triggerData);
   const outputCount = Object.values(output.ports).reduce((sum, items) => sum + items.length, 0);
   // The count beside each side pane's title: the same fact, said the same way.
+  // I1: a count pill beside each side pane's title ("Input 2"), with what
+  // the count is of on hover; while loading or empty, the summary's words.
+  const inputCount = input.items.length;
   const badges: Record<PaneId, string | undefined> = {
-    input: isFirstStep ? undefined : summaries.input,
+    input: isFirstStep
+      ? undefined
+      : input.isLoading || loadingInput || inputCount === 0
+        ? summaries.input
+        : String(inputCount),
     settings: undefined,
-    output: hasOutput && !output.loading ? `${outputCount} item${outputCount === 1 ? '' : 's'}` : undefined,
+    output: hasOutput && !output.loading ? String(outputCount) : undefined,
   };
+  const inputFrom = carried ? carried.from : input.source?.name;
 
   /** Move along the rail. Forward, the newest attempt rides along as the next
    *  step's input — the items it routed down that edge's port. */
@@ -596,6 +604,7 @@ export function StepWorkbench({
           grow={pane === 'settings' ? SETTINGS_GROW : 1}
           badge={badges[pane]}
           headerState={pane === 'input' && !isFirstStep ? <InsertTargetState /> : undefined}
+          source={pane === 'input' && !isFirstStep ? inputFrom : undefined}
         >
           {pane === 'input' ? (
             <>
@@ -772,6 +781,7 @@ function Pane({
   onToggle,
   grow,
   headerState,
+  source,
   children,
 }: {
   id: PaneId;
@@ -783,6 +793,8 @@ function Pane({
   grow: number;
   /** I6: a state the pane's header takes on — Input's "Inserting into …". */
   headerState?: ReactNode;
+  /** I1: where the pane's data comes from, beside its title ("from topic"). */
+  source?: string;
   children: ReactNode;
 }) {
   const shortcut = id === 'input' ? '⌘1' : id === 'settings' ? '⌘2' : '⌘3';
@@ -828,8 +840,17 @@ function Pane({
           <h3 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-ink">
             {PANE_LABEL[id]}
             {badge && (
-              <span className="truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[600] text-ink-3" data-testid={`pane-badge-${id}`}>
+              <span
+                className="truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[600] text-ink-3"
+                data-testid={`pane-badge-${id}`}
+                title={/^\d+$/.test(badge) ? `${badge} item${badge === '1' ? '' : 's'}` : undefined}
+              >
                 {badge}
+              </span>
+            )}
+            {source && (
+              <span className="min-w-0 truncate text-sm font-normal text-ink-3" data-testid={`pane-source-${id}`}>
+                from <span className="font-[650] text-ink-2">{source}</span>
               </span>
             )}
           </h3>

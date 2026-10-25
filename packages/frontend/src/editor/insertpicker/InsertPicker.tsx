@@ -30,11 +30,11 @@
  * behind the author's back).
  */
 
-import { ChevronRight, Plus, Search, Star, X } from 'lucide-react';
+import { ChevronRight, Copy, Ellipsis, MousePointerClick, Plus, Search, Star, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { Button, Input, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
+import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
 import { NodeIcon } from '../node-icons';
@@ -193,6 +193,7 @@ function StepGroup({
   pointerFine,
   onRequestClose,
   loading,
+  flat,
 }: {
   step: CatalogStep;
   fields: CatalogField[];
@@ -208,6 +209,8 @@ function StepGroup({
   pointerFine: boolean;
   onRequestClose: () => void;
   loading: boolean;
+  /** The picker laid flat in the workbench's Input pane (I4). */
+  flat?: FlatRows;
 }) {
   const tile = tileFor(step.manifest);
   return (
@@ -314,6 +317,7 @@ function StepGroup({
                 onPick={() => onPick(row, false)}
                 onToggleFavorite={() => onToggleFavorite(row)}
                 pointerFine={pointerFine}
+                flat={flat}
               />
             );
           })
@@ -339,6 +343,7 @@ function FieldRow({
   onPick,
   onToggleFavorite,
   pointerFine,
+  flat,
 }: {
   id: string;
   row: Row;
@@ -348,6 +353,7 @@ function FieldRow({
   onPick: () => void;
   onToggleFavorite: () => void;
   pointerFine: boolean;
+  flat?: FlatRows;
 }) {
   const { step, field } = row;
   const committed = commitField(step, field, strategy);
@@ -378,6 +384,18 @@ function FieldRow({
       <span aria-hidden className="fine-pointer-flex size-3 shrink-0 items-center justify-center text-ink-3">
         ⠿
       </span>
+      {flat ? (
+        <FlatFieldRow
+          field={field}
+          live={step.live}
+          spelled={spelled}
+          favorite={favorite}
+          targetLabel={flat.targetLabel}
+          onPick={onPick}
+          onToggleFavorite={onToggleFavorite}
+        />
+      ) : (
+      <>
       <button
         type="button"
         onClick={onPick}
@@ -409,7 +427,96 @@ function FieldRow({
       >
         <Star className={cn('size-3.5', favorite && 'fill-brand-ink text-brand-ink')} aria-hidden />
       </button>
+      </>
+      )}
     </div>
+  );
+}
+
+/** I4: what the flat picker needs to fill its rows' menus. */
+interface FlatRows {
+  /** The Settings field a click inserts into, when one holds the caret. */
+  targetLabel?: string;
+}
+
+/** Workbench redesign I4: one field on one line — glyph, name, the type in
+ *  words ("Text"), the value — with its verbs behind ⋯ (Save, Copy reference,
+ *  Insert into the focused field) instead of a star on every row. A saved
+ *  field still shows a filled star beside its name. The row itself still
+ *  inserts (or copies) on click and still drags. */
+function FlatFieldRow({
+  field,
+  live,
+  spelled,
+  favorite,
+  targetLabel,
+  onPick,
+  onToggleFavorite,
+}: {
+  field: CatalogField;
+  live?: boolean;
+  spelled: string;
+  favorite: boolean;
+  targetLabel?: string;
+  onPick: () => void;
+  onToggleFavorite: () => void;
+}) {
+  const type = rowType(field.type);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onPick}
+        title={targetLabel ? `Insert ${spelled} into ${targetLabel}` : `Copy ${spelled}`}
+        style={{ paddingLeft: field.depth * 16 }}
+        className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-left"
+      >
+        <TypeGlyph type={type} compact className="self-center" />
+        <span className="min-w-0 shrink truncate font-mono text-sm font-medium text-ink">{field.label}</span>
+        {favorite && (
+          <Star className="size-3.5 shrink-0 fill-brand-ink text-brand-ink" aria-label="Saved" />
+        )}
+        <span className="shrink-0 text-sm text-ink-3">{TYPE_META[type].label}</span>
+        {live && field.sample != null && field.sample !== '' && (
+          <span className="ml-auto min-w-0 max-w-[40%] truncate font-mono text-sm text-ink-3">
+            {field.sample}
+          </span>
+        )}
+      </button>
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`More for ${field.label}`}
+            className="touch-target shrink-0 rounded-sm p-1 text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Ellipsis className="size-4" aria-hidden />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          <MenuItem
+            icon={<Star className={cn('size-4', favorite && 'fill-current')} aria-hidden />}
+            onSelect={onToggleFavorite}
+          >
+            {favorite ? 'Remove from Saved' : 'Save this field'}
+          </MenuItem>
+          <MenuItem
+            icon={<Copy className="size-4" aria-hidden />}
+            onSelect={() => void navigator.clipboard?.writeText(spelled)}
+          >
+            Copy reference
+          </MenuItem>
+          <MenuItem
+            icon={<MousePointerClick className="size-4" aria-hidden />}
+            disabled={!targetLabel}
+            onSelect={onPick}
+          >
+            {targetLabel ? `Insert into ${targetLabel}` : 'Insert into a field (click one in Settings first)'}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </>
   );
 }
 
@@ -729,6 +836,7 @@ function PickerBody({
           stepsForTab.map((step) => (
             <StepGroup
               key={step.id}
+              flat={hideHeader ? { targetLabel } : undefined}
               step={step}
               fields={fieldsByStep.get(step.id) ?? []}
               expanded={isExpanded(step, (fieldsByStep.get(step.id) ?? []).length)}

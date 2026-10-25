@@ -12,7 +12,7 @@
  * names and operators are not — they are chosen from the sheet, not mapped.
  */
 import { useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
+import { ExternalLink, Plus, Sheet, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 
 import {
@@ -206,14 +206,59 @@ export function RecordsListRow({
     warn = true;
   }
 
+  // UX4 S4: a link the sheet has answered for (it listed its tabs) is shown
+  // as the resource — icon, tab, short link, Open — and the raw link field
+  // comes back behind Change. An expression, a refusal or a fresh paste stays
+  // in the field.
+  const linked =
+    Boolean(credentialId) &&
+    /^https?:\/\//.test(spreadsheet) &&
+    !inspection?.error &&
+    tabs.length > 0;
+  const [editingLink, setEditingLink] = useState(false);
+  const showField = !linked || editingLink;
+
   return (
     <PanelField label={label} required>
-      <Input
-        aria-label="Spreadsheet link"
-        placeholder="https://docs.google.com/spreadsheets/d/…"
-        value={spreadsheet}
-        onChange={(event) => onChange({ ...location, spreadsheet: event.target.value })}
-      />
+      {showField ? (
+        <Input
+          aria-label="Spreadsheet link"
+          placeholder="https://docs.google.com/spreadsheets/d/…"
+          value={spreadsheet}
+          autoFocus={editingLink}
+          onChange={(event) => onChange({ ...location, spreadsheet: event.target.value })}
+          onBlur={() => setEditingLink(false)}
+        />
+      ) : (
+        <div
+          className="flex items-center gap-3 rounded-btn border border-line-2 bg-surface px-3 py-2"
+          data-testid="linked-spreadsheet"
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-sm bg-good-soft text-good-ink" aria-hidden>
+            <Sheet className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-ink">
+              Google Sheet{sheet || inspection?.selected ? ` · ${sheet || inspection?.selected}` : ''}
+            </span>
+            <span className="block truncate text-sm text-ink-3" title={spreadsheet}>
+              {shortLink(spreadsheet)}
+            </span>
+          </span>
+          <a
+            href={spreadsheet}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-brand hover:underline"
+          >
+            Open
+            <ExternalLink className="size-3.5" aria-hidden />
+          </a>
+          <Button variant="ghost" size="sm" onClick={() => setEditingLink(true)}>
+            Change
+          </Button>
+        </div>
+      )}
       {tabs.length > 0 && (
         <Select
           value={sheet || inspection?.selected || undefined}
@@ -238,6 +283,16 @@ export function RecordsListRow({
       )}
     </PanelField>
   );
+}
+
+/** "docs.google.com/spreadsheets/d/1jC966…" — the link without its scheme,
+ *  its id cut, and nothing after it. */
+export function shortLink(url: string): string {
+  const bare = url.replace(/^https?:\/\//, '').split(/[?#]/)[0] ?? '';
+  const match = bare.match(/^(.*\/d\/)([^/]+)/);
+  if (!match) return bare;
+  const id = match[2]!;
+  return `${match[1]}${id.length > 10 ? `${id.slice(0, 10)}…` : id}`;
 }
 
 // -- A column -----------------------------------------------------------------

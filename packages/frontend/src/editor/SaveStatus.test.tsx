@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
-import { agoLabel, SaveStatus, saveStatusLabel } from './SaveStatus';
+import { agoLabel, DraftSaveContext, DraftSaveLine, SaveStatus, saveStatusLabel } from './SaveStatus';
 
 const NOW = 1_700_000_000_000;
 
@@ -99,5 +99,34 @@ describe('the pending-children count', () => {
   it('renders the count in the status slot', () => {
     render(<SaveStatus state="saved" savedAt={NOW} pendingChildren={2} />);
     expect(screen.getByText('2 sub-workflows to save')).toBeInTheDocument();
+  });
+});
+
+/* Workbench redesign S7: the step drawer footer's receipt. */
+describe('DraftSaveLine', () => {
+  const line = (value: import('./SaveStatus').DraftSaveState | null) =>
+    render(
+      <DraftSaveContext.Provider value={value}>
+        <DraftSaveLine />
+      </DraftSaveContext.Provider>,
+    );
+
+  it('says the edit is saved, saving, or not', () => {
+    const { unmount } = line({ state: 'saved', dirty: false, needsPress: false });
+    expect(screen.getByTestId('draft-save')).toHaveTextContent('Changes saved');
+    unmount();
+    const second = line({ state: 'saved', dirty: true, needsPress: false });
+    expect(screen.getByTestId('draft-save')).toHaveTextContent('Saving…');
+    second.unmount();
+    const onRetry = vi.fn();
+    line({ state: 'error', dirty: true, needsPress: false, onRetry });
+    expect(screen.getByTestId('draft-save')).toHaveTextContent('Couldn’t save');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
+  it('stays out of a flow that saves only on a press, and outside the editor', () => {
+    line({ state: 'idle', dirty: true, needsPress: true });
+    expect(screen.queryByTestId('draft-save')).toBeNull();
   });
 });

@@ -2256,6 +2256,25 @@ describe('ParamPanel in the step workbench (UX1)', () => {
     expect(footer).toHaveTextContent('Fields marked * are required');
   });
 
+  /* S2: the schema's description is a visible help line, and only if set. */
+  it('shows each param’s description as help under it', () => {
+    const described = { ...required, description: 'The tab to read, e.g. Sheet1.' } as ParamField;
+    const bare = { name: 'note2', label: 'Other', type: 'string' } as ParamField;
+    panel([described, bare], {}, [], { props: { inWorkbench: true } });
+    expect(screen.getByText('The tab to read, e.g. Sheet1.')).toBeInTheDocument();
+  });
+
+  /* S5: the summary of what the step will do. */
+  it('says what a known step type will do, above its fields', () => {
+    panel([{ name: 'url', label: 'URL', type: 'string' } as ParamField], { url: 'https://x.y', method: 'GET' }, [], {
+      name: 'tamtree.http_request',
+      props: { inWorkbench: true },
+    });
+    expect(screen.getByTestId('step-summary')).toHaveTextContent(
+      'Sends a GET request to https://x.y for each input item.',
+    );
+  });
+
   it('keeps the docked panel exactly as it was', () => {
     panel([required]);
     expect(screen.queryByTestId('step-action-title')).toBeNull();

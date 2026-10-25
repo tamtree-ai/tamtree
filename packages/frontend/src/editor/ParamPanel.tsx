@@ -114,7 +114,8 @@ import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
-import { PanelScaleContext } from './steppanel/panel-scale';
+import { PanelScaleContext, usePanelScale } from './steppanel/panel-scale';
+import { StepSummary } from './steppanel/step-summary';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeSettingsSection } from './NodeSettingsSection';
@@ -1419,9 +1420,21 @@ function revealParamField(root: HTMLElement | null, name: string): void {
     ?.focus({ preventScroll: true });
 }
 
+/** UX4 S2: the help line under a param. The curated short hint wins; in the
+ *  workbench a param without one shows its schema `description`, visible
+ *  rather than behind a hover. No description, no line — never an empty one. */
+function useFieldHelp(field: ParamField): string | null {
+  const workbench = usePanelScale() === 'workbench';
+  const short = shortFieldHint(field);
+  if (short) return short;
+  const description = field.description?.trim();
+  return workbench && description ? description : null;
+}
+
 /** One labelled field block in the panel body. */
 function FieldRow(props: FieldControlProps) {
   const { field } = props;
+  const help = useFieldHelp(field);
 
   if (field.type === 'notice') {
     return <FieldControlBody {...props} />;
@@ -1445,7 +1458,7 @@ function FieldRow(props: FieldControlProps) {
     <PanelField
       label={field.label}
       required={field.required}
-      hint={field.type === 'agent_reference' ? null : shortFieldHint(field)}
+      hint={field.type === 'agent_reference' ? null : help}
       className={field.type === 'agent_reference' ? 'gap-1' : undefined}
     >
       <div onBlur={props.onCommit} data-param-field={field.name}>
@@ -1484,8 +1497,9 @@ function SettingFieldRow(props: FieldControlProps) {
   const { field, value, onChange } = props;
   const compactSelect = field.type === 'options';
   const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
+  const help = useFieldHelp(field);
   return (
-    <CompactSettingRow label={field.label} hint={shortFieldHint(field)}>
+    <CompactSettingRow label={field.label} hint={help}>
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
@@ -2712,6 +2726,10 @@ export function ParamPanel({
               asked *now*, and a question under the answer is a question nobody
               reads. */}
           {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
+
+          {/* UX4 S5: what this step will do, in one sentence rebuilt from the
+              fields below — read-only, and above them, never instead. */}
+          {inWorkbench && <StepSummary nodeType={manifest.name} params={values} />}
 
           {/* The trigger's payload — what a test run starts with. Other steps
               used to open with an Input card of the same data; the insert

@@ -232,7 +232,7 @@ export function TestWithMenu({
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
             {automatic && (
               <span
-                className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-3"
+                className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-3"
                 data-testid="test-with-auto"
               >
                 auto

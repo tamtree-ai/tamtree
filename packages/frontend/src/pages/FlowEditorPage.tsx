@@ -1199,7 +1199,7 @@ export function FlowEditorPage() {
   const draftForCount =
     draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
   const changeCount =
-    liveVersion.data && draftForCount
+    liveVersion.data?.definition && draftForCount
       ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
       : null;
 

@@ -261,7 +261,7 @@ describe('RunListView — states', () => {
     mount(<Harness canTestRun />);
     expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
     expect(
-      screen.getByText('Press Run — every execution of this workflow lands here.'),
+      screen.getByText('Press Run draft — every execution of this workflow lands here.'),
     ).toBeInTheDocument();
   });
 

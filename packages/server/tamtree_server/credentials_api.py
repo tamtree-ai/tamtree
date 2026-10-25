@@ -6,12 +6,14 @@ Secrets never appear in list/get responses, run data, or logs. Pattern:
 """
 
 import secrets
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -314,6 +316,29 @@ async def _keep_generated_fields(
     return kept
 
 
+async def _with_workspace_bot(
+    workspace_id: str, type_: str, data: dict[str, str]
+) -> dict[str, str]:
+    """sheet-records 3b: a `google_workspace_bot` connection's email is the
+    workspace's bot, made now if this is the workspace's first. It replaces the
+    placeholder `_with_generated_fields` wrote: the address is Google's, so it
+    is only known once the bot exists."""
+    if type_ != "google_workspace_bot":
+        return data
+    from tamtree_nodes.google_identity import GoogleIdentityUnavailable, ensure_workspace_bot
+
+    try:
+        async with httpx.AsyncClient(timeout=30) as http:
+            email = await ensure_workspace_bot(
+                http, workspace_id=workspace_id, project=Settings().google_bot_project
+            )
+    except GoogleIdentityUnavailable as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    except httpx.HTTPError as error:
+        raise ApiError(502, "upstream_error", "Google could not be reached") from error
+    return {**data, "client_email": email}
+
+
 async def _refuse_own_account_role(type_: str, data: dict[str, str]) -> None:
     """D-CF10: on hosted Tamtree, an `aws_role` connection may not name a role
     in Tamtree's own AWS account. Refused at save as well as at Test and at
@@ -350,10 +375,16 @@ async def list_credential_types(deps: DepsDep) -> CredentialTypePage:
     never be where a type is silently shadowed. Each carries its *effective*
     setup — declared or derived — so the UI renders every type's steps one way
     and never infers them."""
+    # sheet-records 3b: the Google bot is only offered where the operator set
+    # up a project to make bots in; anywhere else creating one is refused.
+    offered = {
+        name: spec
+        for name, spec in merged_credential_types(deps.registry).items()
+        if name != "google_workspace_bot" or Settings().google_bot_project
+    }
     return CredentialTypePage(
         items=[
-            spec.model_copy(update={"setup": spec.effective_setup()})
-            for spec in merged_credential_types(deps.registry).values()
+            spec.model_copy(update={"setup": spec.effective_setup()}) for spec in offered.values()
         ]
     )
 
@@ -381,6 +412,7 @@ async def create_credential(
     data = _with_generated_fields(deps, body.type, _with_field_defaults(deps, body.type, body.data))
     _validate_payload(deps, body.type, data, creating=True)
     await _refuse_own_account_role(body.type, data)
+    data = await _with_workspace_bot(ctx.workspace_id, body.type, data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
@@ -638,6 +670,9 @@ async def test_credential(
         data = await provider.get(ctx.workspace_id, credential_id)
     except KeyError as error:
         raise ApiError(404, "not_found", str(error)) from error
+    if row.type == "google_workspace_bot":
+        ok, message, latency_ms = await _probe_workspace_bot(ctx.workspace_id, data)
+        return TestConnectionResult(ok=ok, message=message, latency_ms=latency_ms)
     settings = Settings()
     ok, message, latency_ms = await test_connection(
         type_=row.type,
@@ -646,6 +681,29 @@ async def test_credential(
         types=merged_credential_types(deps.registry),
     )
     return TestConnectionResult(ok=ok, message=message, latency_ms=latency_ms)
+
+
+async def _probe_workspace_bot(workspace_id: str, data: dict[str, str]) -> tuple[bool, str, int]:
+    """sheet-records 3b: the bot works when Google hands Tamtree a token as it.
+    Which sheets it can open is up to whoever shares them, so that is not
+    tested here; a step that cannot open one says whom to share it with."""
+    from tamtree_nodes.google_identity import GoogleIdentityUnavailable, bot_token
+
+    started = time.monotonic()
+    email = data.get("client_email", "")
+    try:
+        async with httpx.AsyncClient(timeout=30) as http:
+            await bot_token(
+                http,
+                email=email,
+                workspace_id=workspace_id,
+                scopes=["https://www.googleapis.com/auth/spreadsheets"],
+            )
+    except GoogleIdentityUnavailable as error:
+        return False, str(error), int((time.monotonic() - started) * 1000)
+    except httpx.HTTPError:
+        return False, "Google could not be reached", int((time.monotonic() - started) * 1000)
+    return True, f"connected as {email}", int((time.monotonic() - started) * 1000)
 
 
 def assert_response_has_no_secrets(payload: str) -> None:

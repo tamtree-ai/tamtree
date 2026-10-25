@@ -9,7 +9,7 @@ against your implementation. Bases are deliberately not collected directly
 import inspect
 import json
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import httpx
 import pytest
@@ -55,6 +55,16 @@ from tamtree_plugin_sdk.functions import (
 )
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.records import (
+    RecordConflict,
+    RecordFilter,
+    RecordMarker,
+    RecordNotFound,
+    RecordQuery,
+    RecordRef,
+    RecordSort,
+    RecordSource,
+)
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.suspension import (
     STATE_MAX_BYTES,
@@ -969,3 +979,118 @@ class CredentialSetupProviderContract:
         for step_id, choice in self.steps():
             first = await provider.render(self.make_context(), step_id, choice)
             assert await provider.render(self.make_context(), step_id, choice) == first, step_id
+
+
+# -- record sources (2.10.0) -----------------------------------------------------
+
+
+class RecordSourceContract:
+    """Conformance for `tamtree.record_sources` (sheet-records).
+
+    Override `make_source()`. Every test starts from an empty list at
+    `make_location()` and adds its rows through `append`, so the suite needs
+    nothing staged; a source over a real API overrides `make_context()` to hand
+    it a context whose HTTP is recorded, and `make_location()` to name the list
+    the recording is of.
+    """
+
+    ROWS: ClassVar[list[dict[str, Any]]] = [
+        {"Title": "Coffee", "Status": "TODO", "Order": 2},
+        {"Title": "Tea", "Status": "DONE", "Order": 1},
+        {"Title": "Cocoa", "Status": "TODO", "Order": 1},
+    ]
+
+    def make_source(self) -> RecordSource:
+        raise NotImplementedError("override make_source()")
+
+    def make_context(self) -> ExecutionContext:
+        return FakeExecutionContext()
+
+    def make_location(self) -> dict[str, Any]:
+        return {"table": "contract"}
+
+    async def _seeded(self) -> tuple[RecordSource, ExecutionContext, dict[str, Any]]:
+        source, ctx, location = self.make_source(), self.make_context(), self.make_location()
+        for row in self.ROWS:
+            await source.append(ctx, location, row)
+        return source, ctx, location
+
+    @staticmethod
+    def _todo(**extra: Any) -> RecordQuery:
+        return RecordQuery(filters=[RecordFilter(column="Status", value="TODO")], **extra)
+
+    async def test_declares_name_and_credential_types(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, RecordSource)
+        assert isinstance(source.name, str) and source.name
+        assert isinstance(source.credential_types, tuple)
+
+    async def test_schema_lists_the_columns(self) -> None:
+        source, ctx, location = await self._seeded()
+        schema = await source.schema(ctx, location)
+        assert {"Title", "Status", "Order"} <= {column.name for column in schema.columns}
+        assert schema.fingerprint, "a fingerprint is how a step notices renamed columns"
+
+    async def test_find_filters_sorts_and_limits(self) -> None:
+        source, ctx, location = await self._seeded()
+        ordered = self._todo(sort=[RecordSort(column="Order")])
+        found = await source.find(ctx, location, ordered)
+        assert [r.fields["Title"] for r in found] == ["Cocoa", "Coffee"]
+        first = await source.find(ctx, location, ordered.model_copy(update={"limit": 1}))
+        assert [r.fields["Title"] for r in first] == ["Cocoa"]
+
+    async def test_no_match_is_an_empty_list_not_an_error(self) -> None:
+        source, ctx, location = await self._seeded()
+        none = RecordQuery(filters=[RecordFilter(column="Status", value="ARCHIVED")])
+        assert await source.find(ctx, location, none) == []
+
+    async def test_update_writes_only_the_named_fields(self) -> None:
+        source, ctx, location = await self._seeded()
+        (coffee,) = await source.find(ctx, location, self._todo(limit=1))
+        updated = await source.update(ctx, coffee.ref, {"Status": "DONE"})
+        assert updated.fields["Status"] == "DONE"
+        assert updated.fields["Title"] == coffee.fields["Title"]
+
+    async def test_a_stale_expectation_is_a_conflict(self) -> None:
+        """How claiming knows another run got there first."""
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        await source.update(ctx, record.ref, {"Status": "In progress"})
+        with pytest.raises(RecordConflict):
+            await source.update(ctx, record.ref, {"Status": "x"}, expect={"Status": "TODO"})
+
+    async def test_the_marker_round_trips_and_stays_out_of_the_fields(self) -> None:
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        claim = RecordMarker(claimed_by="run_contract", claimed_at=datetime.now(UTC))
+        marked = await source.update(ctx, record.ref, {}, marker=claim)
+        assert marked.marker.id, "a marked record always has an id"
+        held = await source.find(ctx, location, RecordQuery(claimed_by="run_contract"))
+        assert [r.fields["Title"] for r in held] == [record.fields["Title"]]
+        assert set(held[0].fields) <= {"Title", "Status", "Order"}
+
+    async def test_a_marked_record_is_found_again_by_its_ref(self) -> None:
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        await source.update(ctx, record.ref, {}, marker=RecordMarker(claimed_by="run_a"))
+        (held,) = await source.find(ctx, location, RecordQuery(claimed_by="run_a"))
+        assert held.ref.id == held.marker.id
+        again = await source.update(ctx, held.ref, {"Status": "DONE"})
+        assert again.fields["Title"] == record.fields["Title"]
+
+    async def test_a_key_column_identifies_the_record(self) -> None:
+        source, ctx, location = await self._seeded()
+        (tea,) = await source.find(
+            ctx,
+            location,
+            RecordQuery(filters=[RecordFilter(column="Title", value="Tea")]),
+            key_column="Title",
+        )
+        assert (tea.ref.key_column, tea.ref.id) == ("Title", "Tea")
+        assert (await source.update(ctx, tea.ref, {"Order": 9})).fields["Title"] == "Tea"
+
+    async def test_a_ref_to_nothing_is_not_found(self) -> None:
+        source, ctx, location = await self._seeded()
+        missing = RecordRef(source=source.name, location=location, id="nope", key_column="Title")
+        with pytest.raises(RecordNotFound):
+            await source.update(ctx, missing, {"Status": "DONE"})

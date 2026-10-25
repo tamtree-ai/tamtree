@@ -22,11 +22,12 @@ import { Link } from 'react-router';
 
 import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { ParamField } from '../../editor/types';
-import { listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
+import { listCredentialTypes, listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
 import { listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
+import { ConnectionStatus } from './ConnectionStatus';
 
 /** A field is visible unless a `display_options.show` clause excludes it: for
  *  each named sibling param, the current value must be one of the listed values.
@@ -356,6 +357,7 @@ export function CredentialControl({
   label?: string;
 }) {
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const kinds = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
   const items = (credentials.data?.items ?? []).filter(
     (entry) => !credentialType || entry.type === credentialType,
   );
@@ -388,16 +390,16 @@ export function CredentialControl({
           {selected.oauth_status === 'expired' ? 'Reconnect account' : 'Connect account'}
         </button>
       )}
-      {!needsOAuth && selected?.setup_pending && (
-        <p className="text-sm text-warn-ink">
-          {selected.name}’s setup isn’t finished, so steps using it will fail.{' '}
-          <Link
-            to={`/credentials/${selected.id}/edit?step=${encodeURIComponent(selected.setup_pending)}`}
-            className="font-semibold text-brand hover:underline"
-          >
-            Finish setup
-          </Link>
-        </p>
+      {/* Workbench redesign S3: the chosen connection's state, in colour and
+          words, with the way to it — Finish setup included when that is what
+          it needs. */}
+      {selected && (
+        <ConnectionStatus
+          credential={selected}
+          kindLabel={
+            kinds.data?.items.find((entry) => entry.type === selected.type)?.display_name ?? selected.type
+          }
+        />
       )}
       <p className="text-sm text-ink-3">
         {items.length === 0 && 'Nothing saved for this yet. '}

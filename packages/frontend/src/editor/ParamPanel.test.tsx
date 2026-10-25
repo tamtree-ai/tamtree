@@ -2205,3 +2205,90 @@ describe('Cloud Function step', () => {
     }
   });
 });
+
+/* Workbench redesign UX1: the same panel, drawn at the workbench's scale. */
+describe('ParamPanel in the step workbench (UX1)', () => {
+  const required: ParamField = {
+    name: 'sheet',
+    label: 'Sheet',
+    type: 'string',
+    required: true,
+  } as ParamField;
+
+  /* H1: the title is what the step does; the id is the secondary line. */
+  it('titles the step by its action and keeps the id renameable under it', () => {
+    panel([], {}, [], { props: { inWorkbench: true, onRename: vi.fn(), nodeIds: ['demo_1'] } });
+    expect(screen.getByTestId('step-action-title')).toHaveTextContent('Demo Step');
+    expect(screen.getByRole('button', { name: /Rename this step \(currently demo_1\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy this step’s id' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Read about this step type' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/reference/node-types/#tamtreedemo'),
+    );
+  });
+
+  /* H5: duplicate and delete live behind ⋯, not in the footer. */
+  it('moves Duplicate and Delete into the ⋯ step menu', () => {
+    const onDuplicate = vi.fn();
+    const onDelete = vi.fn();
+    const { container } = panel([], {}, [], { props: { inWorkbench: true, onDuplicate, onDelete } });
+    const footer = container.querySelector('footer');
+    if (footer) expect(within(footer).queryByRole('button', { name: 'Delete step' })).toBeNull();
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for this step' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy step id/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Duplicate step/ }));
+    expect(onDuplicate).toHaveBeenCalled();
+  });
+
+  /* Row 55: read-only keeps the menu but drops the destructive items. */
+  it('hides Duplicate and Delete from the menu when read-only', () => {
+    panel([], {}, [], {
+      props: { inWorkbench: true, readOnly: true, onDuplicate: vi.fn(), onDelete: vi.fn() },
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for this step' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy step id/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Delete step/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Duplicate step/ })).toBeNull();
+  });
+
+  /* S1/V1 and S6: sentence-case labels, and one legend for the asterisk. */
+  it('labels in sentence case and explains the required marker once', () => {
+    const { container } = panel([required], {}, [], { props: { inWorkbench: true } });
+    const label = screen.getByText('Sheet', { selector: 'label, label *' });
+    expect(label.closest('label')?.className).not.toContain('uppercase');
+    const footer = container.querySelector('footer') as HTMLElement;
+    expect(footer).toHaveTextContent('Fields marked * are required');
+  });
+
+  /* S2: the schema's description is a visible help line, and only if set. */
+  it('shows each param’s description as help under it', () => {
+    const described = { ...required, description: 'The tab to read, e.g. Sheet1.' } as ParamField;
+    const bare = { name: 'note2', label: 'Other', type: 'string' } as ParamField;
+    panel([described, bare], {}, [], { props: { inWorkbench: true } });
+    expect(screen.getByText('The tab to read, e.g. Sheet1.')).toBeInTheDocument();
+  });
+
+  /* S5: the summary of what the step will do. */
+  it('says what a known step type will do, above its fields', () => {
+    panel([{ name: 'url', label: 'URL', type: 'string' } as ParamField], { url: 'https://x.y', method: 'GET' }, [], {
+      name: 'tamtree.http_request',
+      props: { inWorkbench: true },
+    });
+    expect(screen.getByTestId('step-summary')).toHaveTextContent(
+      'Sends a GET request to https://x.y for each input item.',
+    );
+  });
+
+  it('keeps the docked panel exactly as it was', () => {
+    panel([required]);
+    expect(screen.queryByTestId('step-action-title')).toBeNull();
+    expect(screen.queryByText(/Fields marked/)).toBeNull();
+  });
+});

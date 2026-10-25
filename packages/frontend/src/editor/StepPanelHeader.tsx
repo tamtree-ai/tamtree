@@ -1,13 +1,23 @@
-import { Copy, Redo2, Undo2, X } from 'lucide-react';
+import { Copy, CopyPlus, Ellipsis, Info, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { Button, Input } from '../components/ui';
+import {
+  Button,
+  Input,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '../components/ui';
+import { docsUrl } from '../lib/docs';
 import { statusWord } from '../components/runs/runtree/run-detail';
 import { runStatusTone } from '../components/runs/run-status';
 import { cn } from '../lib/utils';
 import { nodeIdProblem } from './node-rename';
 import { NodeIcon } from './node-icons';
 import { PanelIdentityBand } from './panel-identity';
+import { usePanelScale } from './steppanel/panel-scale';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
 import { PANEL_TILE_ICON_SIZE, type Tile } from './tiles';
@@ -74,11 +84,15 @@ export function StepName({
   nodeIds,
   onRename,
   disabled,
+  compact = false,
 }: {
   id: string;
   nodeIds: string[];
   onRename?: (next: string) => void;
   disabled?: boolean;
+  /** UX1 H1: the id as the workbench's secondary line — 13px mono in `ink-2`
+   *  under the action title, still renamed by clicking it and still copied. */
+  compact?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(id);
@@ -108,8 +122,12 @@ export function StepName({
     setEditing(false);
   };
 
+  const nameClass = compact
+    ? 'font-mono text-sm font-medium text-ink-2'
+    : 'text-base font-extrabold text-ink';
+
   if (!onRename || disabled) {
-    return <span className="truncate text-base font-extrabold text-ink">{id}</span>;
+    return <span className={cn('truncate', nameClass)}>{id}</span>;
   }
 
   if (editing) {
@@ -118,7 +136,7 @@ export function StepName({
         <Input
           ref={inputRef}
           aria-label="Step name"
-          className="h-9 text-base font-extrabold"
+          className={cn('h-9', compact ? 'font-mono text-sm' : 'text-base font-extrabold')}
           value={draft}
           spellCheck={false}
           onChange={(event) => setDraft(event.target.value)}
@@ -145,7 +163,7 @@ export function StepName({
         type="button"
         onClick={() => setEditing(true)}
         aria-label={`Rename this step (currently ${id})`}
-        className="touch-target min-w-0 truncate rounded-sm text-left text-base font-extrabold text-ink hover:bg-surface/80"
+        className={cn('touch-target min-w-0 truncate rounded-sm text-left hover:bg-surface/80', nameClass)}
       >
         {id}
       </button>
@@ -208,6 +226,77 @@ export interface StepPanelHeaderProps {
   subtitle?: string;
   /** Undo / redo for the whole canvas. Omitted on a viewed run (read-only). */
   history?: StepHistoryControls;
+  /** The workbench's description line under the action title (H1), when the
+   *  manifest's own description isn't the one to show — Code's "Runs your
+   *  Python in a sandbox". */
+  description?: string;
+  /** UX1 H5: the workbench's ⋯ step menu. Each item is shown only when its
+   *  callback is; read-only drops both, leaving Copy step id. */
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+}
+
+/** H1: the step's title in the user's words — "Google Sheets · Find records",
+ *  from the manifest's "Google Sheets — Find records". */
+export function actionTitle(manifest: Pick<NodeManifest, 'display_name' | 'name'>): string {
+  return (manifest.display_name || manifest.name).replace(/\s+[—–]\s+/g, ' · ');
+}
+
+/** H1's ⓘ: the node type's entry in the generated node reference. MkDocs'
+ *  `toc` slug of a "### `tamtree.records_find`" heading drops everything but
+ *  word characters, spaces and hyphens. */
+export function nodeDocsHref(type: string): string {
+  return `${docsUrl('reference/node-types')}#${type.toLowerCase().replace(/[^\w\s-]/g, '')}`;
+}
+
+function StepMenu({
+  id,
+  onDuplicate,
+  onDelete,
+  readOnly,
+}: {
+  id: string;
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+  readOnly?: boolean;
+}) {
+  const duplicate = readOnly ? undefined : onDuplicate;
+  const remove = readOnly ? undefined : onDelete;
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button
+          variant="icon"
+          aria-label="More actions for this step"
+          title="More actions"
+          className="touch-target size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
+          icon={<Ellipsis className="size-[18px]" aria-hidden />}
+        />
+      </MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem
+          icon={<Copy className="size-4" aria-hidden />}
+          onSelect={() => void navigator.clipboard?.writeText(id)}
+        >
+          Copy step id
+        </MenuItem>
+        {duplicate && (
+          <MenuItem icon={<CopyPlus className="size-4" aria-hidden />} onSelect={duplicate}>
+            Duplicate step
+          </MenuItem>
+        )}
+        {remove && (
+          <>
+            <MenuSeparator />
+            <MenuItem danger icon={<Trash2 className="size-4" aria-hidden />} onSelect={remove}>
+              Delete step
+              <span className="ml-auto pl-4 text-xs text-ink-3">⌫</span>
+            </MenuItem>
+          </>
+        )}
+      </MenuContent>
+    </Menu>
+  );
 }
 
 const HISTORY_BUTTON =
@@ -245,9 +334,117 @@ export function StepPanelHeader({
   nav,
   readOnly,
   subtitle,
+  description,
+  onDuplicate,
+  onDelete,
   hideIdleStatus = false,
   history,
 }: StepPanelHeaderProps) {
+  const scale = usePanelScale();
+  const statusChip = !(
+    hideIdleStatus &&
+    (runState?.status ?? 'idle') === 'idle' &&
+    runFinished === undefined
+  ) && <RunStatusChip state={runState} runFinished={runFinished} />;
+  const historyControls = history && (
+    <span className="flex shrink-0 items-center" data-testid="step-panel-history">
+      <button
+        type="button"
+        aria-label="Undo change"
+        title="Undo (⌘Z)"
+        disabled={!history.canUndo}
+        onClick={history.onUndo}
+        className={HISTORY_BUTTON}
+      >
+        <Undo2 className="size-4" aria-hidden />
+      </button>
+      <button
+        type="button"
+        aria-label="Redo change"
+        title="Redo (⇧⌘Z)"
+        disabled={!history.canRedo}
+        onClick={history.onRedo}
+        className={HISTORY_BUTTON}
+      >
+        <Redo2 className="size-4" aria-hidden />
+      </button>
+    </span>
+  );
+  const flowPill = belongsToFlow && (
+    <p
+      className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
+      title={`This step lives in ${belongsToFlow}, not in the workflow on the canvas`}
+    >
+      in {belongsToFlow}
+    </p>
+  );
+
+  /* Workbench redesign H1: the title is what the step *does*, in the user's
+     words, with the sentence that explains it underneath; the id other steps
+     reference (`records_find_1`) is the secondary line, still renamed by
+     clicking it and still copied. ⓘ opens the node type's docs, and ⋯ holds
+     the rare and destructive verbs (H5). */
+  if (scale === 'workbench') {
+    const about = description ?? manifest.description;
+    return (
+      <PanelIdentityBand
+        tile={tile}
+        icon={<NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />}
+        title={
+          <h2 className="text-lg font-semibold leading-snug text-ink" data-testid="step-action-title">
+            {actionTitle(manifest)}
+          </h2>
+        }
+        subtitle={about && <p className="mt-0.5 text-sm leading-snug text-ink-3">{about}</p>}
+        meta={
+          <>
+            <div className="mt-1 flex min-w-0 items-center">
+              <StepName
+                id={instanceId}
+                nodeIds={nodeIds}
+                onRename={onRename}
+                disabled={readOnly}
+                compact
+              />
+            </div>
+            {flowPill}
+          </>
+        }
+        aside={
+          <>
+            {statusChip}
+            {historyControls}
+            <a
+              href={nodeDocsHref(manifest.name)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Read about this step type"
+              title="Read about this step type"
+              className="touch-target flex size-[30px] shrink-0 items-center justify-center rounded-btn text-ink-2 hover:bg-surface/80 hover:text-ink pointer-coarse:size-11"
+            >
+              <Info className="size-[18px]" aria-hidden />
+            </a>
+            <StepMenu
+              id={instanceId}
+              onDuplicate={onDuplicate}
+              onDelete={onDelete}
+              readOnly={readOnly}
+            />
+            {onClose && (
+              <Button
+                variant="icon"
+                onClick={onClose}
+                aria-label="Close the step panel"
+                className="size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
+                icon={<X className="size-[19px]" aria-hidden />}
+              />
+            )}
+          </>
+        }
+      />
+    );
+  }
+
   const defaultSubtitle =
     manifest.display_name + (manifest.description ? ` · ${manifest.description}` : '');
   return (
@@ -266,49 +463,15 @@ export function StepPanelHeader({
          *not* the one on the canvas: two panels that look identical while
          editing two different documents is how somebody changes the wrong
          workflow and does not find out until it runs. */
-      meta={
-        belongsToFlow && (
-          <p
-            className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
-            title={`This step lives in ${belongsToFlow}, not in the workflow on the canvas`}
-          >
-            in {belongsToFlow}
-          </p>
-        )
-      }
+      meta={flowPill}
       /* C8: the failure reason used to print here too. It now belongs to the
          body's failed banner, which says it once, in full rather than
          truncated, and carries the link to the field that caused it. Two
          printings of one error is how a reader learns to skim past both. */
       aside={
         <>
-          {!(hideIdleStatus && (runState?.status ?? 'idle') === 'idle' && runFinished === undefined) && (
-            <RunStatusChip state={runState} runFinished={runFinished} />
-          )}
-          {history && (
-            <span className="flex shrink-0 items-center" data-testid="step-panel-history">
-              <button
-                type="button"
-                aria-label="Undo change"
-                title="Undo (⌘Z)"
-                disabled={!history.canUndo}
-                onClick={history.onUndo}
-                className={HISTORY_BUTTON}
-              >
-                <Undo2 className="size-4" aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label="Redo change"
-                title="Redo (⇧⌘Z)"
-                disabled={!history.canRedo}
-                onClick={history.onRedo}
-                className={HISTORY_BUTTON}
-              >
-                <Redo2 className="size-4" aria-hidden />
-              </button>
-            </span>
-          )}
+          {statusChip}
+          {historyControls}
           {onClose && (
             <Button
               variant="icon"

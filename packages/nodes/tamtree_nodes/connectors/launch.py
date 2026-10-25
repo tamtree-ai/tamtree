@@ -21,6 +21,7 @@ from tamtree_plugin_sdk import (
     Item,
     NodeConfigurationError,
     ProgrammaticNode,
+    RecordSourceError,
     S3Source,
     SentLog,
     StepExecutionError,
@@ -35,6 +36,7 @@ from tamtree_nodes.connectors._helpers import (
     response_port,
 )
 from tamtree_nodes.functions.aws_identity import aws_credentials_for
+from tamtree_nodes.google_sheets import GOOGLE_CONNECTIONS, sheets_token
 
 __all__ = [
     "GitHubCreateIssueNode",
@@ -246,7 +248,9 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
         supports_dry_run=True,
         display_name="Google Sheets — Append row",
         description="Append a row of values to a spreadsheet.",
-        credentials=[{"type": "google_api", "required": True}],
+        # Any Google connection the Records nodes take: a service account the
+        # sheet is shared with, the workspace's bot, or a Google account.
+        credentials=[{"type": kind, "required": False} for kind in GOOGLE_CONNECTIONS],
         params=[
             {
                 "name": "spreadsheet_id",
@@ -270,7 +274,11 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
-        token = await bearer_token(ctx, "google_api")
+        try:
+            token = await sheets_token(ctx)
+        except RecordSourceError as error:
+            # The step's connection is the author's to fix, so retrying cannot help.
+            raise StepExecutionError(f"Google Sheets: {error}", retryable=False) from error
         outputs: list[Item] = []
         sent = SentLog()
         for item in ctx.input_items() or [Item()]:

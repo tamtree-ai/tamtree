@@ -159,8 +159,9 @@ test('B6: case, test step, pin, carry, run, save the run as a case, run all', as
 
   const runId = await runFlow(page, flowId, { name: 'Ada' });
   await saveRunAsCase(page, flowId, runId, 'Ada, whole flow', 'b6-5-suggested-checks');
-  // Run all lives on the bench's case strip.
+  // Run all lives in the toolbar's Tests menu (workbench redesign L1).
   await openStep(page, 'label');
+  await page.getByTestId('tests-menu').click();
   await expect(page.getByTestId('case-strip')).toBeVisible();
   await page.getByTestId('run-all').click();
   await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
@@ -223,6 +224,7 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
   const fixedRun = await runFlow(page, flowId, { name: 'Grace' });
   await saveRunAsCase(page, flowId, fixedRun, 'Grace, after the fix', 'b7-4-suggested-checks');
   await openStep(page, 'label');
+  await page.getByTestId('tests-menu').click();
   await page.getByTestId('run-all').click();
   await expect(page.getByTestId('case-strip')).toContainText(/pass|✓/i, { timeout: 60_000 });
   await shot(page, 'b7-5-run-all');
@@ -248,6 +250,7 @@ test('B9: install a template with tests, open on its first case, run all green',
 
   // The send step dry-runs in a test, and its Sent record is what the checks read.
   await openStep(page, 'send_reminder');
+  await page.getByTestId('tests-menu').click();
   const strip = page.getByTestId('case-strip');
   await expect(strip).toContainText('Customer has no email');
   await page.getByTestId('run-all').click();

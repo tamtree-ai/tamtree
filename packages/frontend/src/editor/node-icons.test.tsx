@@ -75,6 +75,11 @@ const BRAND_TYPES = [
   'tamtree.google_sheets_append',
   'tamtree.postgres_query',
   'tamtree.s3_put_object',
+  'tamtree.records_find',
+  'tamtree.records_claim',
+  'tamtree.records_update',
+  'tamtree.records_add',
+  'tamtree.records_trigger',
 ];
 
 describe('hasOwnIcon', () => {

@@ -268,7 +268,8 @@ import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunList } from './rundrawer/useRunList';
 import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
-import { stepOrder } from './steppanel/step-order';
+import { stepNeighbours, stepOrder } from './steppanel/step-order';
+import type { CaseScope } from './TestWithMenu';
 import { upstreamIds } from './upstream-steps';
 import { isSideEffecting } from './types';
 import type {
@@ -569,6 +570,9 @@ export interface EditorSidePanelProps {
   readOnlyNote?: string;
   /** test-case-configuration K9: the loaded test case's band on the step panel. */
   caseBand?: ReactNode;
+  /** Workbench redesign H3: the same choice as `caseBand`, as data, for the
+   *  workbench's case chip. */
+  caseScope?: CaseScope;
   /** Persisted flow id. */
   flowId: string;
   /** The selected node, or null when nothing is selected. */
@@ -636,6 +640,11 @@ export interface EditorSidePanelProps {
   onDeclareVariable?: (spec: VariableSpec) => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
+  /** UX1 H2: the flow's name, for the workbench bar's breadcrumb. */
+  flowName?: string;
+  /** UQ7: the flow toolbar is hidden (focus mode hides its pills while a
+   *  panel is open), so the workbench bar carries Tests ▾ itself. */
+  flowBarHidden?: boolean;
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
   /** C8: the step a run is executing, when it is not the selected one. */
@@ -1164,6 +1173,7 @@ export function EditorSidePanel({
   composerBusy,
   readOnlyNote,
   caseBand,
+  caseScope,
   flowId,
   selected,
   selectedId,
@@ -1195,6 +1205,8 @@ export function EditorSidePanel({
   onEditVariables,
   onDeclareVariable,
   stepOrderIds,
+  flowName,
+  flowBarHidden,
   onSelectStep,
   otherRunningStep,
   onStopAndRun,
@@ -1545,6 +1557,11 @@ export function EditorSidePanel({
                   onEditVariables={onEditVariables}
                   isTrigger={selected?.data.manifest?.kind === 'trigger'}
                   onClose={() => setInspectorOpen(false)}
+                  flowName={belongsToFlow ?? flowName}
+                  caseScope={caseScope}
+                  nodeType={selected?.data.manifest?.name}
+                  showTestsMenu={flowBarHidden}
+                  position={stepNeighbours(selectedId, stepOrderIds ?? [])}
                 >
                   {inspector}
                 </StepWorkbench>
@@ -5050,10 +5067,25 @@ function FlowCanvasInner({
     const instance = selected.data.instance;
     return { ...selected, data: { ...selected.data, instance: { ...instance, params: { ...instance.params, ...caseKept } } } };
   }, [selected, caseKept]);
+  const caseScope: CaseScope | undefined =
+    caseConfig.testCase && panelId && selected
+      ? {
+          kept: Boolean(caseKept),
+          onKeep: () =>
+            caseConfig.keepStep(
+              panelId,
+              effectiveParams(selected.data.instance.params, selected.data.manifest?.params),
+            ),
+          onRelease: () => caseConfig.releaseStep(panelId),
+          saving: caseConfig.saving,
+          error: caseConfig.error,
+        }
+      : undefined;
   const caseBand =
     caseConfig.testCase && panelId && selected ? (
       <CaseScopeBand
         caseName={caseConfig.testCase.name || 'Test case'}
+        caseId={caseConfig.testCase.id}
         kept={Boolean(caseKept)}
         onKeep={() =>
           caseConfig.keepStep(
@@ -7365,6 +7397,7 @@ function FlowCanvasInner({
         composerBusy={frozen}
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         caseBand={caseBand}
+        caseScope={caseScope}
         flowId={flowId}
         selected={panelSelected}
         selectedId={panelId}
@@ -7430,6 +7463,8 @@ function FlowCanvasInner({
            sent everyone before. */
         onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
+        flowName={flowName}
+        flowBarHidden={focusMode}
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}

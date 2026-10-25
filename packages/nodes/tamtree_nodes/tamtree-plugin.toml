@@ -1,7 +1,7 @@
 [plugin]
 name = "tamtree-nodes"
 version = "0.1.0.dev0"
-kinds = ["node", "tool", "curated_backend", "knowledge_source", "skill_source", "function_provider"]
+kinds = ["node", "tool", "curated_backend", "knowledge_source", "skill_source", "function_provider", "record_source"]
 
 [capabilities]
 permissions = ["network"]
@@ -16,3 +16,4 @@ sdk = "^2.0"
 "tamtree.knowledge_sources" = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 "tamtree.skill_sources" = "tamtree_nodes.skills:GitSkillSource"
 "tamtree.function_providers" = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
+"tamtree.record_sources" = "tamtree_nodes.google_sheets:GoogleSheetsRecordSource"

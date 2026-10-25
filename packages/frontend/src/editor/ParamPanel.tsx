@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
-import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
+import { CountChip, Label, LabelDefaultVariant, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
@@ -43,6 +43,7 @@ import { importSnippet, listFlowPackages, type PackageSet } from '../lib/package
 import { getAppRuntime } from '../lib/appRuntime';
 import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
+import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
@@ -84,6 +85,18 @@ import {
   missingInputs,
   useDescribeFunction,
 } from './steppanel/CloudFunctionFields';
+import {
+  RECORD_COLUMN_PARAMS,
+  RECORDS_NODE_TYPES,
+  RecordColumnRow,
+  RecordConditionsRow,
+  RecordOrderRow,
+  RecordsListRow,
+  RecordsPreview,
+  recordsCredentialId,
+  recordsPreviewSummary,
+  useRecordsInspection,
+} from './steppanel/RecordsFields';
 import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
@@ -101,6 +114,8 @@ import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
 import { stepNeighbours } from './steppanel/step-order';
+import { PanelScaleContext, usePanelScale } from './steppanel/panel-scale';
+import { StepSummary } from './steppanel/step-summary';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeSettingsSection } from './NodeSettingsSection';
@@ -137,6 +152,9 @@ export { isFieldVisible, parseJsonParam };
  *  JSON box rather than a broken form. */
 /** A stable empty params object, so the preview hook does not re-fire. */
 const EMPTY_PARAMS: Record<string, unknown> = {};
+
+/** Talks to the Sheets API itself, but with the Records nodes' Google connections. */
+const GOOGLE_SHEETS_APPEND_TYPE = 'tamtree.google_sheets_append';
 
 function schemaParam(value: unknown): Record<string, unknown> | undefined {
   const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
@@ -1420,9 +1438,21 @@ function revealParamField(root: HTMLElement | null, name: string): void {
     ?.focus({ preventScroll: true });
 }
 
+/** UX4 S2: the help line under a param. The curated short hint wins; in the
+ *  workbench a param without one shows its schema `description`, visible
+ *  rather than behind a hover. No description, no line — never an empty one. */
+function useFieldHelp(field: ParamField): string | null {
+  const workbench = usePanelScale() === 'workbench';
+  const short = shortFieldHint(field);
+  if (short) return short;
+  const description = field.description?.trim();
+  return workbench && description ? description : null;
+}
+
 /** One labelled field block in the panel body. */
 function FieldRow(props: FieldControlProps) {
   const { field } = props;
+  const help = useFieldHelp(field);
 
   if (field.type === 'notice') {
     return <FieldControlBody {...props} />;
@@ -1446,7 +1476,7 @@ function FieldRow(props: FieldControlProps) {
     <PanelField
       label={field.label}
       required={field.required}
-      hint={field.type === 'agent_reference' ? null : shortFieldHint(field)}
+      hint={field.type === 'agent_reference' ? null : help}
       className={field.type === 'agent_reference' ? 'gap-1' : undefined}
     >
       <div onBlur={props.onCommit} data-param-field={field.name}>
@@ -1485,8 +1515,9 @@ function SettingFieldRow(props: FieldControlProps) {
   const { field, value, onChange } = props;
   const compactSelect = field.type === 'options';
   const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
+  const help = useFieldHelp(field);
   return (
-    <CompactSettingRow label={field.label} hint={shortFieldHint(field)}>
+    <CompactSettingRow label={field.label} hint={help}>
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
@@ -1925,6 +1956,18 @@ export function ParamPanel({
       onRunFrom();
       if (cloudParams.mode !== 'raw') describe.ask(false);
     });
+  // sheet-records: one read of the step's list, shared by its tab list,
+  // column choices and preview. Inert (no credential) for every other node.
+  const isRecordsStep = Boolean(manifest && instance && RECORDS_NODE_TYPES.has(manifest.name));
+  const recordsSource =
+    typeof instance?.params?.source === 'string' && instance.params.source
+      ? instance.params.source
+      : 'google_sheets';
+  const recordsCredential =
+    isRecordsStep && instance ? recordsCredentialId(recordsSource, instance.credentials) : null;
+  const records = useRecordsInspection(isRecordsStep ? (instance?.params ?? {}) : {}, recordsCredential);
+  const recordColumns = records.data?.columns ?? [];
+
   const cloudCall = useCloudCallConfirm(
     isCloudStep ? runCloudStep : onRunFrom,
     isCloudStep && instance ? cloudConnectionId(instance.params, instance.credentials) : null,
@@ -2231,6 +2274,17 @@ export function ParamPanel({
   // sender" checks one; a bound secret stays listed so it can be removed.
   const webhookUnverified =
     WEBHOOK_TRIGGER_TYPES.has(manifest.name) && (values.verify ?? 'none') === 'none';
+  // sheet-records: a Google step takes a service account, the workspace's bot or
+  // a Google account — the same one-Connection list as a Cloud Function, since
+  // three stacked slots read as three things to fill in.
+  const googleTypes = isRecordsStep
+    ? (RECORD_SOURCE_CONNECTIONS[recordsSource] ?? [])
+    : manifest.name === GOOGLE_SHEETS_APPEND_TYPE
+      ? (RECORD_SOURCE_CONNECTIONS.google_sheets ?? [])
+      : [];
+  const googleSlotTypes = googleTypes.filter((type) =>
+    (manifest.credentials ?? []).some((requirement) => requirement.type === type),
+  );
   const slots = (manifest.credentials ?? []).filter(
     (requirement) =>
       (!isCloudFunction || cloudSlotTypes.includes(requirement.type)) &&
@@ -2283,6 +2337,56 @@ export function ParamPanel({
                 kbId={typeof values.kb_id === 'string' ? values.kb_id : null}
                 value={values.filters ?? field.default ?? null}
                 onChange={onChange}
+              />
+            ) : isRecordsStep && field.name === 'location' ? (
+              <RecordsListRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                value={values.location}
+                inspection={records.data}
+                credentialId={recordsCredential}
+                onChange={(next) => onChange('location', next)}
+              />
+            ) : isRecordsStep && field.name === 'filters' ? (
+              <RecordConditionsRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                columns={recordColumns}
+                value={values.filters}
+                onChange={(next) => (onInput ?? onChange)('filters', next)}
+                expression={{
+                  nodeNames,
+                  upstreamSteps: upstreamReads,
+                  upstreamNames,
+                  contracts,
+                  contractsLoading,
+                  variables,
+                  onEditVariables,
+                  payload: payloadContract,
+                  onWantContracts: () => setWantsContracts(true),
+                  flowId,
+                  wantsDock: true,
+                  overlayHost,
+                  onDockOpenChange: onInsertDockOpenChange,
+                }}
+              />
+            ) : isRecordsStep && field.name === 'sort' ? (
+              <RecordOrderRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                columns={recordColumns}
+                value={values.sort}
+                onChange={(next) => onChange('sort', next)}
+              />
+            ) : isRecordsStep && RECORD_COLUMN_PARAMS.has(field.name) ? (
+              <RecordColumnRow
+                key={`${instance.id}:${field.name}`}
+                label={field.label}
+                description={field.description}
+                required={field.required}
+                columns={recordColumns}
+                value={values[field.name]}
+                onChange={(next) => onChange(field.name, next)}
               />
             ) : isKnowledgeSearch && field.name === 'alpha' ? (
               <AlphaSliderRow
@@ -2546,6 +2650,8 @@ export function ParamPanel({
     ));
 
   return (
+    <PanelScaleContext.Provider value={inWorkbench ? 'workbench' : 'panel'}>
+    <LabelDefaultVariant.Provider value={inWorkbench ? 'field' : 'micro'}>
     <StepPanelShell>
       <StepPanelHeader
         tile={tile}
@@ -2577,6 +2683,15 @@ export function ParamPanel({
         }
         readOnly={readOnly}
         hideIdleStatus={inWorkbench}
+        // UX1 H1/H5: the workbench titles the step by what it does, and keeps
+        // duplicate and delete in the header's ⋯ menu rather than the footer.
+        description={
+          isCodeNode
+            ? `Runs your ${values.language === 'javascript' ? 'JavaScript' : 'Python'} in a sandbox`
+            : undefined
+        }
+        onDuplicate={inWorkbench ? onDuplicate : undefined}
+        onDelete={inWorkbench ? onDelete : undefined}
       />
 
       {readOnly && (
@@ -2584,7 +2699,8 @@ export function ParamPanel({
           <ReadOnlyBand note={readOnlyNote} />
         </div>
       )}
-      {caseBand && !readOnly && <div className="border-b border-line px-4 py-2">{caseBand}</div>}
+      {/* H3: in the workbench the case chip in the bar carries this choice. */}
+      {caseBand && !readOnly && !inWorkbench && <div className="px-4 pt-2">{caseBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
@@ -2607,7 +2723,11 @@ export function ParamPanel({
             // width worth enforcing, so the fields simply take it. The caps this
             // carried were for the expanded panel, which could be most of a
             // monitor wide.
-            '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+            // V2: the workbench's middle pane gets a 24px gutter and more air
+            // between its flat sections; the docked inspector keeps its 16px.
+            inWorkbench
+              ? '@container/params flex w-full flex-1 flex-col gap-5 overflow-y-auto p-6'
+              : '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
           )}
         >
           {/* C8 — the run banner comes first, because a run is what interrupts
@@ -2654,6 +2774,10 @@ export function ParamPanel({
               reads. */}
           {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
 
+          {/* UX4 S5: what this step will do, in one sentence rebuilt from the
+              fields below — read-only, and above them, never instead. */}
+          {inWorkbench && <StepSummary nodeType={manifest.name} params={values} />}
+
           {/* The trigger's payload — what a test run starts with. Other steps
               used to open with an Input card of the same data; the insert
               picker is how those fields get into a param now, so the card is
@@ -2687,6 +2811,14 @@ export function ParamPanel({
 
           {isCloudFunction ? (
             !cloudConnectionInCard && cloudConnectionRow
+          ) : googleSlotTypes.length > 0 ? (
+            <CloudConnectionRow
+              key={`${instance.id}:credential:google`}
+              types={googleSlotTypes}
+              menuOrder={googleSlotTypes}
+              bound={instance.credentials}
+              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
+            />
           ) : (
             slots.map((requirement) => (
               <CredentialSlotRow
@@ -2724,6 +2856,23 @@ export function ParamPanel({
                   outputs={manifest.outputs ?? []}
                   runId={runId}
                 />
+              );
+            }
+            if (spec.extra === 'records-preview') {
+              return (
+                <StepCard
+                  key={`${instance.id}:records-preview`}
+                  title={spec.title}
+                  icon={spec.icon}
+                  description={recordsPreviewSummary(records.data, manifest.name) ?? undefined}
+                >
+                  <RecordsPreview
+                    inspection={records.data}
+                    isFetching={records.isFetching}
+                    enabled={records.enabled}
+                    nodeType={manifest.name}
+                  />
+                </StepCard>
               );
             }
             if (spec.extra === 'merge-inputs') {
@@ -2941,9 +3090,10 @@ export function ParamPanel({
         upstreamName={upstreamNames[0] ?? null}
         runState={runState}
         onScopeHover={onRunScopeHover}
-        onDuplicate={onDuplicate}
-        onDelete={onDelete}
+        onDuplicate={inWorkbench ? undefined : onDuplicate}
+        onDelete={inWorkbench ? undefined : onDelete}
         onSettingsHistory={readOnly ? undefined : onSettingsHistory}
+        requiredNote={inWorkbench ? manifest.params.some((field) => field.required) : undefined}
         readOnly={readOnly}
       />
       {isCloudFunction && cloudCall.dialog}
@@ -2976,5 +3126,7 @@ export function ParamPanel({
         />
       )}
     </StepPanelShell>
+    </LabelDefaultVariant.Provider>
+    </PanelScaleContext.Provider>
   );
 }

@@ -392,6 +392,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             # D-E7: the window `purge_expired_traces` expires `error_reports` on.
             error_report_retention_days=settings.error_report_retention_days,
             max_suspend_s=settings.max_suspend_s,
+            public_url=settings.public_url,
         ),
         object_store=object_store,
         flows=flows,

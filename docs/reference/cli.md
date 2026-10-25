@@ -328,6 +328,8 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 | `flow` | yes | — | flow id to export |
 | `--workspace` | yes | — | workspace id the flow lives in |
 | `-o`, `--output` | no | — | output zip path |
+| `--version` | no | `published` | which version to export: published (default; falls back to the draft with a warning when never published), draft, or a version number |
+| `--include-evals` | no | — | carry the evaluation suites that gate the flow, with their cases (they can hold real data — secret-scanned like the rest) |
 
 #### `template validate`
 
@@ -344,6 +346,7 @@ Every `tamtree` command and flag, generated from the CLI's argument parser. For 
 | `--workspace` | yes | — | workspace id to install into |
 | `--credential` | no | — | bind a credential slot (repeatable) |
 | `--model` | no | — | bind a model slot (repeatable) |
+| `--update` | no | — | promote: write a new draft onto the flow an earlier install of this workflow created (matched by provenance, then name) instead of adding a copy |
 | `--accept-grants` | no | — | confirm what the package will be able to do (external endpoints, credentials, extensions it adds). Required only when there is something to confirm |
 
 ### `use`

@@ -45,6 +45,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
@@ -54,6 +55,7 @@ from tamtree_plugin_sdk.groups import (
 )
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
@@ -86,6 +88,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
     GROUP_CURATED_BACKENDS: CuratedBackend,
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
+    GROUP_RECORD_SOURCES: RecordSource,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -617,6 +620,11 @@ class PluginRegistry:
         `https` and `aws_lambda` are core; Cloud Run and Azure are first-party
         plugins in the verified image."""
         return cast(dict[str, FunctionProvider], dict(self._families[GROUP_FUNCTION_PROVIDERS]))
+
+    def record_sources(self) -> dict[str, RecordSource]:
+        """Where the Records nodes read and take work from (sheet-records), by
+        `name`. Google Sheets is core; other providers are plugins."""
+        return cast(dict[str, RecordSource], dict(self._families[GROUP_RECORD_SOURCES]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

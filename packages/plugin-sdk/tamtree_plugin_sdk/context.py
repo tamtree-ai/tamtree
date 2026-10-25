@@ -15,6 +15,7 @@ from tamtree_plugin_sdk.functions import EnvelopeBinary, FunctionProvider
 from tamtree_plugin_sdk.indexing import Indexer
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.retrieval import Retriever
 from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle
 from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
@@ -274,6 +275,19 @@ class ExecutionContext(Protocol):
     # uninstalled cloud plugin is the author's to fix, not a platform fault.
     # Handed over the way `check` reaches detectors: the host passes the family
     # map in, and the node never touches the registry.
+
+    def record_source(self, name: str) -> RecordSource | None: ...
+
+    # 2.10.0 (sheet-records): the registered `tamtree.record_sources`
+    # implementation called `name`, or `None` when this worker has none by that
+    # name. Handed over the way `function_provider` is: the host passes the
+    # family map in, and the Records nodes never touch the registry.
+
+    def run_url(self) -> str | None: ...
+
+    # 2.10.0 (sheet-records): the address of this run's page in the Tamtree app,
+    # for a node that leaves a link where a person will see it (a sheet's "Last
+    # run" column). `None` when the host does not know its public address.
 
     def run_mode(self) -> Literal["live", "test"]: ...
 

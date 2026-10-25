@@ -103,6 +103,18 @@ describe('AddStepDialog', () => {
     expect(within(dialog()).getByText(/Nothing matches/)).toBeInTheDocument();
   });
 
+  it('finds the Records steps by "spreadsheet", which neither their names nor descriptions say', () => {
+    const manifests = new Map(MANIFESTS);
+    const take = manifest('tamtree.records_claim', 'Take next record', 'Data');
+    manifests.set(take.name, take);
+    renderDialog({ manifests });
+
+    fireEvent.change(screen.getByLabelText('Search all steps'), {
+      target: { value: 'spreadsheet' },
+    });
+    expect(card(/Take next record/)).toHaveLength(1);
+  });
+
   it('never offers an excluded type', () => {
     renderDialog({ excludeTypes: new Set(['tamtree.agent_step']) });
     expect(within(dialog()).queryByRole('button', { name: /Agent step/ })).toBeNull();

@@ -168,6 +168,7 @@ nav:
           - Data between steps: user-guide/workflows/data-between-steps.md
           - Using values from earlier steps: user-guide/workflows/expressions.md
           - Call a URL with HTTP Request: user-guide/workflows/http-request.md
+          - Work through a Google Sheet: user-guide/workflows/sheets-and-records.md
           - Workflows that work together: user-guide/workflows/workflows-together.md
           - Collect items and act on them once: user-guide/workflows/digest.md
           - Move a workflow to production: user-guide/workflows/move-to-production.md
@@ -275,6 +276,7 @@ nav:
           - self-hosting/advanced/index.md
           - SaaS reference architecture: self-hosting/advanced/saas-reference.md
           - "Cloud Functions: Tamtree's AWS identity": self-hosting/advanced/cloud-functions-setup.md
+          - "Google Sheets: Tamtree's Google bots": self-hosting/advanced/google-bots.md
   - Contributing:
       - contributing/index.md
       - Get set up: contributing/get-set-up.md

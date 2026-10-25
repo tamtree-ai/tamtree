@@ -510,3 +510,48 @@ async def test_stored_fields_show_plain_values_and_mask_the_rest(
     assert "sk-test-secret-value" not in response.text
     by_name = {f["name"]: f for f in response.json()}
     assert by_name["api_key"] == {"name": "api_key", "stored": True, "preview": None}
+
+
+# -- sheet-records 3b: the workspace's Google bot ---------------------------------------
+
+
+async def test_a_google_bot_connection_stores_the_workspaces_bot(
+    api: tuple[httpx.AsyncClient, str],
+    app_engine: AsyncEngine,
+    crypto: EnvelopeCrypto,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_nodes import google_identity
+
+    asked: list[tuple[str, str]] = []
+
+    async def made(http: Any, *, workspace_id: str, project: str) -> str:
+        asked.append((workspace_id, project))
+        return f"{google_identity.bot_account_id(workspace_id)}@{project}.iam.gserviceaccount.com"
+
+    monkeypatch.setattr(google_identity, "ensure_workspace_bot", made)
+    monkeypatch.setenv("TAMTREE_GOOGLE_BOT_PROJECT", "bots")
+    client, workspace_id = api
+    created = await _create(client, "Google bot", type="google_workspace_bot", data={})
+    stored = await _stored(app_engine, crypto, workspace_id, created["id"])
+    assert asked == [(workspace_id, "bots")]
+    assert google_identity.is_workspace_bot(stored["client_email"], workspace_id)
+    types = (await client.get("/api/credentials/types")).json()["items"]
+    assert "google_workspace_bot" in {t["type"] for t in types}
+
+
+async def test_without_a_bot_project_the_google_bot_is_not_offered(
+    api: tuple[httpx.AsyncClient, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TAMTREE_GOOGLE_BOT_PROJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    client, _ = api
+    types = (await client.get("/api/credentials/types")).json()["items"]
+    assert "google_workspace_bot" not in {t["type"] for t in types}
+    response = await client.post(
+        "/api/credentials",
+        json={"name": "Google bot", "type": "google_workspace_bot", "data": {}},
+        headers=CSRF,
+    )
+    assert response.status_code == 422
+    assert "no Google bot" in response.text

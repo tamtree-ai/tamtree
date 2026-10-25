@@ -305,6 +305,12 @@ from .import_response_test_cases import ImportResponseTestCases
 from .indexing_run_out import IndexingRunOut
 from .indexing_runs_out import IndexingRunsOut
 from .insights_summary import InsightsSummary
+from .inspect_in import InspectIn
+from .inspect_in_filters_item import InspectInFiltersItem
+from .inspect_in_location import InspectInLocation
+from .inspect_in_match import InspectInMatch
+from .inspect_in_sort_item_type_0 import InspectInSortItemType0
+from .inspect_out import InspectOut
 from .inspect_request import InspectRequest
 from .inspect_request_mode import InspectRequestMode
 from .inspect_response import InspectResponse
@@ -473,6 +479,8 @@ from .preview_in_fields import PreviewInFields
 from .preview_in_sample_items_type_0_item import PreviewInSampleItemsType0Item
 from .preview_out import PreviewOut
 from .preview_out_fields import PreviewOutFields
+from .preview_record import PreviewRecord
+from .preview_record_fields import PreviewRecordFields
 from .privacy_erase_request import PrivacyEraseRequest
 from .privacy_erase_result import PrivacyEraseResult
 from .probe_request import ProbeRequest
@@ -503,6 +511,8 @@ from .publish_status_out_status import PublishStatusOutStatus
 from .published_entry_out import PublishedEntryOut
 from .purged_out import PurgedOut
 from .quality_row import QualityRow
+from .record_column import RecordColumn
+from .record_column_type import RecordColumnType
 from .register_body import RegisterBody
 from .registry_config_in import RegistryConfigIn
 from .registry_config_out import RegistryConfigOut
@@ -1026,6 +1036,12 @@ __all__ = (
     "IndexingRunOut",
     "IndexingRunsOut",
     "InsightsSummary",
+    "InspectIn",
+    "InspectInFiltersItem",
+    "InspectInLocation",
+    "InspectInMatch",
+    "InspectInSortItemType0",
+    "InspectOut",
     "InspectRequest",
     "InspectRequestMode",
     "InspectResponse",
@@ -1194,6 +1210,8 @@ __all__ = (
     "PreviewInSampleItemsType0Item",
     "PreviewOut",
     "PreviewOutFields",
+    "PreviewRecord",
+    "PreviewRecordFields",
     "PrivacyEraseRequest",
     "PrivacyEraseResult",
     "ProbeRequest",
@@ -1224,6 +1242,8 @@ __all__ = (
     "PublishStatusOutStatus",
     "PurgedOut",
     "QualityRow",
+    "RecordColumn",
+    "RecordColumnType",
     "RegisterBody",
     "RegistryConfigIn",
     "RegistryConfigOut",

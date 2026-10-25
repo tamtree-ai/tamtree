@@ -298,6 +298,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/functions/list"): _EDITOR,
     # C3: calls the customer's function with a stored credential, like the list.
     ("POST", "/api/functions/describe"): _EDITOR,
+    # sheet-records: reads a list with a stored connection, like the lookups above.
+    ("POST", "/api/records/inspect"): _EDITOR,
     ("GET", "/api/functions/aws/setup"): _EDITOR,
     ("GET", "/api/credentials/{credential_id}/aws-setup"): _EDITOR,
     ("POST", "/api/app-runtime"): _ADMIN,

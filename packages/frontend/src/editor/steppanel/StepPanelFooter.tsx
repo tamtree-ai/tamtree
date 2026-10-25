@@ -23,11 +23,12 @@
  * *which* steps.
  */
 
-import { Copy, History, Play, Trash2 } from 'lucide-react';
+import { Copy, History, Play, RotateCw, Trash2 } from 'lucide-react';
 
 import { Button } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
+import { DraftSaveLine } from '../SaveStatus';
 import type { NodeRunState } from '../run';
 
 export interface StepPanelFooterProps {
@@ -56,6 +57,11 @@ export interface StepPanelFooterProps {
   onDelete?: () => void;
   /** Draft history: this step's saved settings. Omitted on a viewed run. */
   onSettingsHistory?: () => void;
+  /** UX1 S6: say once, in the footer, what the red `*` beside a label means,
+   *  instead of leaving every author to work it out. `true` when the step has a
+   *  required field to mark. Only the workbench passes it, and passing it at
+   *  all (even `false`) keeps an action-less footer for the scope line. */
+  requiredNote?: boolean;
   readOnly?: boolean;
 }
 
@@ -82,10 +88,9 @@ export function StepPanelFooter({
   onDuplicate,
   onDelete,
   onSettingsHistory,
+  requiredNote,
   readOnly,
 }: StepPanelFooterProps) {
-  if (!onRunFrom && !onDuplicate && !onDelete && !onSettingsHistory) return null;
-
   const last = lastRunLine(runState);
   const scope =
     downstreamCount == null
@@ -95,8 +100,25 @@ export function StepPanelFooter({
         : `${downstreamCount} step${downstreamCount === 1 ? '' : 's'} downstream will re-run`;
 
   const meta = (scope || last || upstreamName) && (
-    <p className={cn('flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-ink-3')}>
-      {scope && <span>{scope}</span>}
+    <p
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-1.5 text-ink-3',
+        // V1: 13px in the workbench (the caller that passes `requiredNote`).
+        requiredNote !== undefined ? 'justify-end text-sm' : 'text-xs',
+      )}
+    >
+      {scope && (
+        // S7: the count is also where the dim is asked for in the workbench,
+        // which has no Run button to hover: the same statement, drawn.
+        <span
+          className={cn('inline-flex items-center gap-1', onScopeHover && !onRunFrom && 'cursor-default')}
+          onMouseEnter={onRunFrom ? undefined : () => onScopeHover?.(true)}
+          onMouseLeave={onRunFrom ? undefined : () => onScopeHover?.(false)}
+        >
+          {!onRunFrom && downstreamCount ? <RotateCw className="size-3.5" aria-hidden /> : null}
+          {scope}
+        </span>
+      )}
       {scope && upstreamName && <span aria-hidden>·</span>}
       {upstreamName && (
         <span>
@@ -108,13 +130,31 @@ export function StepPanelFooter({
     </p>
   );
 
+  // In the workbench the actions live in the header's ⋯ menu, so its footer
+  // stays for what it says rather than for buttons: the scope, the input and
+  // the required-field legend. The workbench is the caller that passes
+  // `requiredNote` at all; anyone else with no actions gets no footer, as before.
+  const hasActions = Boolean(onRunFrom || onDuplicate || onDelete || onSettingsHistory);
+  if (!hasActions && (requiredNote === undefined || (!meta && !requiredNote))) return null;
+
+  const legend = requiredNote && (
+    <p className="shrink-0 text-sm text-ink-3">
+      Fields marked <span className="font-semibold text-danger-ink">*</span> are required
+    </p>
+  );
+
   // With no Run button (the workbench runs from its header), the footer is
   // housekeeping: one quiet line, the scope on the left and the two icon verbs
   // on the right, instead of 38px boxes and a red square under the form.
   if (!onRunFrom) {
     return (
-      <footer className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-1.5">
-        <div className="min-w-0 flex-1">{meta}</div>
+      <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface px-3 py-1.5">
+        {/* S7: the workbench footer — the save receipt and the legend on the
+            left, the consequence (what re-runs, where input comes from) on
+            the right. */}
+        {requiredNote !== undefined && <DraftSaveLine />}
+        {legend}
+        <div className={cn('min-w-0 flex-1', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
         {onSettingsHistory && (
           <Button
             variant="icon"

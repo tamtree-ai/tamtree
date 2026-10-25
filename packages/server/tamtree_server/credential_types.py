@@ -10,7 +10,7 @@ rather than contracts.
 from collections.abc import Iterable
 
 from tamtree_kernel import PluginRegistry
-from tamtree_plugin_sdk.credential_setup import CredentialSetupStep
+from tamtree_plugin_sdk.credential_setup import CredentialSetupStep, TextBlock, ValueBlock
 from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
 
 from tamtree_server.credential_setup_aws import AWS_PURPOSE_CHOICE
@@ -240,6 +240,79 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="https://www.googleapis.com/auth/spreadsheets",
+            ),
+        ],
+    ),
+    # Moved into core from the shortvideo plugin (sheet-records), with its
+    # shape unchanged so every key already saved keeps working: one secret
+    # field holding the whole key file, because the credential form's inputs
+    # strip the PEM's newlines on paste and the JSON file keeps them escaped.
+    "google_service_account": CredentialTypeSpec(
+        type="google_service_account",
+        display_name="Google service account",
+        description=(
+            "The whole JSON key file downloaded from a Google Cloud service account. "
+            "Google Sheets steps read the sheets shared with its email (it ends in "
+            ".iam.gserviceaccount.com); other steps use it for Google Cloud APIs such "
+            "as Text-to-Speech. Grant it the narrowest role that works, in a project "
+            "used for nothing else."
+        ),
+        auth_kind="api_key",
+        fields=[
+            CredentialFieldSpec(
+                name="service_account_json",
+                label="Service account key (JSON)",
+                secret=True,
+                required=True,
+                placeholder='{"type": "service_account", "project_id": "…", …}',
+            ),
+        ],
+    ),
+    # sheet-records 3b: a service account Tamtree makes for this workspace in
+    # the operator's bot project, and acts as when a step needs it — no key is
+    # stored or pasted. The email is written on create (`ensure_workspace_bot`)
+    # and derived from the workspace id, so the worker can refuse one that is
+    # not this workspace's. One bot per workspace, whatever the connection count.
+    "google_workspace_bot": CredentialTypeSpec(
+        type="google_workspace_bot",
+        display_name="Google (Tamtree bot)",
+        description=(
+            "A Google account Tamtree makes for this workspace. Share a sheet with its "
+            "email as an Editor and your Google Sheets steps can use it. Nothing to "
+            "download or paste. Available where whoever runs Tamtree has set it up."
+        ),
+        auth_kind="api_key",
+        fields=[
+            CredentialFieldSpec(
+                name="client_email",
+                label="Bot email",
+                secret=False,
+                generated=True,
+            ),
+        ],
+        setup=[
+            CredentialSetupStep(
+                id="share",
+                title="Share your sheet with the bot",
+                description=(
+                    "Open the sheet in Google Sheets, choose Share, and add this address "
+                    "as an Editor. Do the same for every sheet your steps use."
+                ),
+                blocks=[
+                    ValueBlock(label="Bot email", value="{client_email}"),
+                    TextBlock(
+                        body=(
+                            "The bot can open only the sheets shared with it. A new bot can "
+                            "take a minute before Google lets Tamtree use it."
+                        )
+                    ),
+                ],
+            ),
+            CredentialSetupStep(
+                id="test",
+                title="Test the connection",
+                description="Tamtree asks Google for a token as the bot.",
+                action="test",
             ),
         ],
     ),

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { RunStatusChip, StepPanelHeader } from './StepPanelHeader';
+import { actionTitle, nodeDocsHref, RunStatusChip, StepPanelHeader } from './StepPanelHeader';
 import type { NodeRunState } from './run';
 import type { RunStatus } from './types';
 import { tileFor, tileWash } from './tiles';
@@ -140,5 +140,21 @@ describe('RunStatusChip', () => {
   it('does not colour a skipped step as a success', () => {
     const { container } = render(<RunStatusChip state={runState('skipped')} runFinished />);
     expect(container.firstElementChild?.className).not.toContain('good-ink');
+  });
+});
+
+describe('the workbench identity (UX1 H1)', () => {
+  it('says the action in the user’s words', () => {
+    expect(
+      actionTitle({ display_name: 'Google Sheets — Find records', name: 'tamtree.records_find' }),
+    ).toBe('Google Sheets · Find records');
+    expect(actionTitle({ display_name: 'Code', name: 'tamtree.code' })).toBe('Code');
+    expect(actionTitle({ display_name: '', name: 'acme.thing' })).toBe('acme.thing');
+  });
+
+  it('links to the node type’s heading in the generated reference', () => {
+    expect(nodeDocsHref('tamtree.records_find')).toMatch(
+      /\/reference\/node-types\/#tamtreerecords_find$/,
+    );
   });
 });

@@ -150,6 +150,20 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     emptyHint: 'No fields yet — add one to send it to the function as part of the body.',
     typedValues: true,
   },
+  // sheet-records: a row is written column → value, exactly as Set Fields
+  // sets field → value, so both write nodes get Set's rows.
+  'tamtree.records_update:fields': {
+    shape: 'map',
+    noun: 'column',
+    emptyHint: 'No columns yet — add one to write it, e.g. Status → DONE.',
+    typedValues: true,
+  },
+  'tamtree.records_add:fields': {
+    shape: 'map',
+    noun: 'column',
+    emptyHint: 'No columns yet — add one for each column the new record fills in.',
+    typedValues: true,
+  },
 };
 
 export function keyValueParam(nodeType: string, paramName: string): KeyValueParamSpec | null {

@@ -1,4 +1,4 @@
-import { forwardRef, type LabelHTMLAttributes } from 'react';
+import { createContext, forwardRef, useContext, type LabelHTMLAttributes } from 'react';
 
 import { cn } from '../../lib/utils';
 
@@ -23,8 +23,12 @@ export interface LabelProps extends LabelHTMLAttributes<HTMLLabelElement> {
    * `row` — sentence case at body size, for a switch or checkbox row whose
    * label is the proposition itself. Matches `Choice`'s option name, because
    * they are the same kind of thing.
+   * `field` — sentence case at 13px/600 in `ink-2`, for a surface that reads as
+   * a form rather than a dense screen (the step workbench's Settings pane).
+   * Rarely passed directly: `LabelDefaultVariant` makes it the default for a
+   * subtree.
    */
-  variant?: 'micro' | 'row';
+  variant?: 'micro' | 'row' | 'field';
   /**
    * Render as a `<span>` for a label that names a *group* rather than a
    * control — a `radiogroup`, a fieldset. A `<label>` with no `htmlFor` is a
@@ -36,12 +40,21 @@ export interface LabelProps extends LabelHTMLAttributes<HTMLLabelElement> {
 const VARIANTS = {
   micro: 'text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase',
   row: 'text-sm font-[560] text-ink',
+  field: 'text-sm font-semibold text-ink-2',
 } as const;
 
+/** What a `Label` with no `variant` renders as, for everything under it. The
+ *  step workbench sets `field`: its Settings pane is a form a non-technical
+ *  author reads top to bottom, and a column of uppercase captions over every
+ *  control reads as shouting there (workbench redesign S1/V1). The default
+ *  keeps the micro-label everywhere else. */
+export const LabelDefaultVariant = createContext<'micro' | 'field'>('micro');
+
 export const Label = forwardRef<HTMLLabelElement, LabelProps>(
-  ({ className, variant = 'micro', as = 'label', ...props }, ref) => {
+  ({ className, variant, as = 'label', ...props }, ref) => {
+    const fallback = useContext(LabelDefaultVariant);
     const Tag = as as 'label';
-    return <Tag ref={ref} className={cn(VARIANTS[variant], className)} {...props} />;
+    return <Tag ref={ref} className={cn(VARIANTS[variant ?? fallback], className)} {...props} />;
   },
 );
 Label.displayName = 'Label';

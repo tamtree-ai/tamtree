@@ -5,19 +5,19 @@
 
 Every node type a stock Tamtree instance ships with, generated from each type's `NodeManifest`. The editor builds its palette and settings panels from the same manifests, so they always match this list. Plugins you install add more types in the app; they are not listed here.
 
-**62 node types** in 9 palette categories.
+**67 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
 | Connectors | 18 |
-| Data | 6 |
+| Data | 10 |
 | Files & media | 4 |
 | Flow | 9 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
-| Triggers | 7 |
+| Triggers | 8 |
 
 ## AI
 
@@ -195,7 +195,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 **Google Sheets — Append row** — Append a row of values to a spreadsheet.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_api`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -358,6 +358,78 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `digest` | `options` | yes | — | The Digest Trigger to send items to. |
 | `key` | `string` | no | — | Items with the same key are collected together and released together, e.g. {{ $json['body']['share']['id'] }}. Leave empty to collect everything in one group. |
 | `item` | `string` | no | `{{ $json }}` | What to store for this item (at most 64 KB). The whole item by default. |
+
+### `tamtree.records_add`
+
+**Google Sheets — Add record** — Adds a record to a sheet or table, one for each input item.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source` | `options` | no | `google_sheets` |  |
+| `location` | `json` | yes | `{}` | Which list to read. For Google Sheets: the spreadsheet's link or ID and the tab, e.g. {"spreadsheet": "https://docs.google.com/…", "sheet": "Videos"}. |
+| `key_column` | `string` | no | — | A column whose value is different on every row, such as an ID or an email. Optional: leave it blank and Tamtree keeps its own id for each record it takes, so sorting or inserting rows never sends a write to the wrong row. |
+| `fields` | `json` | no | `{}` | Column -> value, e.g. {"Title": "{{ $json.title }}", "Status": "TODO"}. |
+
+### `tamtree.records_claim`
+
+**Google Sheets — Take next record** — Takes the next record that matches your conditions and marks it as taken, so another run never picks the same one. Use it as a work queue: take a record, do the work, then mark it done with Update record.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `none` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source` | `options` | no | `google_sheets` |  |
+| `location` | `json` | yes | `{}` | Which list to read. For Google Sheets: the spreadsheet's link or ID and the tab, e.g. {"spreadsheet": "https://docs.google.com/…", "sheet": "Videos"}. |
+| `key_column` | `string` | no | — | A column whose value is different on every row, such as an ID or an email. Optional: leave it blank and Tamtree keeps its own id for each record it takes, so sorting or inserting rows never sends a write to the wrong row. |
+| `filters` | `json` | no | `[]` | Conditions, e.g. [{"column": "Status", "op": "eq", "value": "TODO"}]. Operators: eq, ne, contains, not_contains, starts_with, is_empty, not_empty, gt, gte, lt, lte, in, not_in. Text compares ignoring case and surrounding spaces; numbers and dates compare as numbers and dates. |
+| `match` | `options` | no | `all` |  |
+| `sort` | `json` | no | `[]` | e.g. [{"column": "Publish date", "direction": "asc"}]. Without an order, records come top to bottom. |
+| `count` | `number` | no | `1` |  |
+| `claim_column` | `string` | no | — | Optional. A column to write while the record is being worked on, so people looking at the sheet can see it, e.g. Status. Tamtree tracks the claim either way. |
+| `claim_value` | `string` | no | `In progress` |  |
+| `lease_minutes` | `number` | no | `360` | If a run stops without finishing, its record becomes available again after this long. |
+| `if_run_fails` | `options` | no | `release` | Put back: the next run can take it again. Mark as failed: it is set aside for a person to look at. |
+| `failed_value` | `string` | no | `Failed` | Written to the claim column, e.g. Status = Failed. |
+| `error_column` | `string` | no | — | Optional. Where to say why the run failed, e.g. Error. Written whether the record is put back or marked failed, so the sheet shows what went wrong. |
+| `run_link_column` | `string` | no | — | Optional, e.g. Last run. Each record gets a link to the run that took it, so whoever looks at the sheet can open what happened. |
+
+### `tamtree.records_find`
+
+**Google Sheets — Find records** — Reads the records in a sheet or table that match your conditions, one item per record. Nothing is changed.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `none` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source` | `options` | no | `google_sheets` |  |
+| `location` | `json` | yes | `{}` | Which list to read. For Google Sheets: the spreadsheet's link or ID and the tab, e.g. {"spreadsheet": "https://docs.google.com/…", "sheet": "Videos"}. |
+| `key_column` | `string` | no | — | A column whose value is different on every row, such as an ID or an email. Optional: leave it blank and Tamtree keeps its own id for each record it takes, so sorting or inserting rows never sends a write to the wrong row. |
+| `filters` | `json` | no | `[]` | Conditions, e.g. [{"column": "Status", "op": "eq", "value": "TODO"}]. Operators: eq, ne, contains, not_contains, starts_with, is_empty, not_empty, gt, gte, lt, lte, in, not_in. Text compares ignoring case and surrounding spaces; numbers and dates compare as numbers and dates. |
+| `match` | `options` | no | `all` |  |
+| `sort` | `json` | no | `[]` | e.g. [{"column": "Publish date", "direction": "asc"}]. Without an order, records come top to bottom. |
+| `limit` | `number` | no | `100` | How many records to return for each input item. 0 returns all. |
+
+### `tamtree.records_update`
+
+**Google Sheets — Update record** — Writes values back to a record — by default to the one this run took with Take next record, e.g. Status = DONE and the video's link.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source` | `options` | no | `google_sheets` |  |
+| `location` | `json` | yes | `{}` | Which list to read. For Google Sheets: the spreadsheet's link or ID and the tab, e.g. {"spreadsheet": "https://docs.google.com/…", "sheet": "Videos"}. |
+| `key_column` | `string` | no | — | A column whose value is different on every row, such as an ID or an email. Optional: leave it blank and Tamtree keeps its own id for each record it takes, so sorting or inserting rows never sends a write to the wrong row. |
+| `target` | `options` | no | `taken` |  |
+| `record` | `json` | no | — | Leave blank to use the record each input item came from (its `_record`), e.g. from Find records. |
+| `match_column` | `string` | no | — |  |
+| `match_value` | `string` | no | — |  |
+| `add_if_missing` | `boolean` | no | `False` |  |
+| `fields` | `json` | no | `{}` | Column -> value, e.g. {"Status": "DONE", "Video": "{{ $json.url }}"}. Columns you leave out are not changed. |
+| `processed_at_column` | `string` | no | — | Optional, e.g. Processed at. The date and time this step wrote the record, in UTC. |
+| `release` | `boolean` | no | `True` | Let go of the record once it is written, so this run no longer holds it. Turn off for a progress update when a later step writes again. |
 
 ### `tamtree.set`
 
@@ -809,6 +881,33 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `jitter_seconds` | `number` | no | `0` | Run each check at a random moment up to N seconds after it is due, instead of exactly on the interval. |
 | `filter` | `string` | no | — | Optional condition each item must meet to start a run, e.g. {{ $json['status'] == 'open' }}. Items that do not match are ignored. Leave empty to accept everything. |
 | `input_schema` | `json` | no | — | This does not change what a test run starts with — set that under Test data. Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. |
+
+### `tamtree.records_trigger`
+
+**Google Sheets — When a record matches** — Checks a sheet or table on a schedule and starts the flow for each record that matches your conditions, taking it so no other run works on it.
+
+`kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main` · credentials: `google_service_account` (optional), `google_workspace_bot` (optional), `google_api` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source` | `options` | no | `google_sheets` |  |
+| `location` | `json` | yes | `{}` | Which list to read. For Google Sheets: the spreadsheet's link or ID and the tab, e.g. {"spreadsheet": "https://docs.google.com/…", "sheet": "Videos"}. |
+| `key_column` | `string` | no | — | A column whose value is different on every row, such as an ID or an email. Optional: leave it blank and Tamtree keeps its own id for each record it takes, so sorting or inserting rows never sends a write to the wrong row. |
+| `filters` | `json` | no | `[]` | Conditions, e.g. [{"column": "Status", "op": "eq", "value": "TODO"}]. Operators: eq, ne, contains, not_contains, starts_with, is_empty, not_empty, gt, gte, lt, lte, in, not_in. Text compares ignoring case and surrounding spaces; numbers and dates compare as numbers and dates. |
+| `match` | `options` | no | `all` |  |
+| `sort` | `json` | no | `[]` | e.g. [{"column": "Publish date", "direction": "asc"}]. Without an order, records come top to bottom. |
+| `interval_minutes` | `number` | no | `5` |  |
+| `existing` | `options` | no | `include` | What to do with records that match when the flow is turned on. |
+| `fire_mode` | `options` | no | `per_item` |  |
+| `max_per_check` | `number` | no | `10` | The rest wait for the next check. At most 25 runs start at once. |
+| `claim_column` | `string` | no | — | Optional. A column to write while the record is being worked on, so people looking at the sheet can see it, e.g. Status. Tamtree tracks the claim either way. |
+| `claim_value` | `string` | no | `In progress` |  |
+| `lease_minutes` | `number` | no | `360` | If a run stops without finishing, its record becomes available again after this long. |
+| `if_run_fails` | `options` | no | `release` | Put back: the next run can take it again. Mark as failed: it is set aside for a person to look at. |
+| `failed_value` | `string` | no | `Failed` | Written to the claim column, e.g. Status = Failed. |
+| `error_column` | `string` | no | — | Optional. Where to say why the run failed, e.g. Error. Written whether the record is put back or marked failed, so the sheet shows what went wrong. |
+| `run_link_column` | `string` | no | — | Optional, e.g. Last run. Each record gets a link to the run that took it, so whoever looks at the sheet can open what happened. |
+| `jitter_seconds` | `number` | no | `0` |  |
 
 ### `tamtree.schedule_trigger`
 

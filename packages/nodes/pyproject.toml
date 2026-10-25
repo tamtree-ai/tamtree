@@ -16,6 +16,9 @@ dependencies = [
     # lazily wherever it is used, exactly like pypdf — a text or PDF ingest
     # never pays for it.
     "beautifulsoup4>=4.12",
+    # sheet-records: a Google service account signs its own token request
+    # (RS256), which is all the Google Sheets source needs from an auth library.
+    "pyjwt[crypto]>=2.8",
 ]
 
 [project.entry-points."tamtree.nodes"]
@@ -35,6 +38,9 @@ git = "tamtree_nodes.skills:GitSkillSource"
 
 [project.entry-points."tamtree.function_providers"]
 core = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
+
+[project.entry-points."tamtree.record_sources"]
+google_sheets = "tamtree_nodes.google_sheets:GoogleSheetsRecordSource"
 
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }

@@ -596,3 +596,50 @@ async def test_a_declarative_interval_is_clamped_not_refused(
     ).describe()
     floor = timedelta(minutes=Settings().min_poll_interval_minutes)
     assert description.schedule.spec.intervals[0].every == floor
+
+
+# -- sheet-records SR4.1: the record trigger registers as a poll -----------------------
+
+
+def _record_trigger_definition() -> dict[str, Any]:
+    definition = _definition()
+    definition["nodes"][0] = {
+        "id": "poll",
+        "type": "tamtree.records_trigger",
+        "position": [0.0, 0.0],
+        "params": {
+            "source": "google_sheets",
+            "location": {"spreadsheet": "sheet-id", "sheet": "Videos"},
+            "filters": [{"column": "Status", "value": "TODO"}],
+            "interval_minutes": 15,
+        },
+    }
+    return definition
+
+
+async def test_a_record_trigger_registers_as_a_marked_poll(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    temporal_env: WorkflowEnvironment,
+) -> None:
+    response, flow_id = await _activate(api, _record_trigger_definition(), name="record flow")
+    assert response.status_code == 200, response.text
+
+    async with admin_engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT config, temporal_schedule_id FROM triggers"
+                    " WHERE flow_id = :id AND type = 'polling'"
+                ),
+                {"id": flow_id},
+            )
+        ).first()
+    assert row is not None
+    # The worker's poll branches on this mark rather than fetching a `url`.
+    assert row.config["records_trigger"] is True
+    assert row.config["location"]["sheet"] == "Videos"
+    description = await temporal_env.client.get_schedule_handle(
+        str(row.temporal_schedule_id)
+    ).describe()
+    assert description.schedule.spec.intervals[0].every == timedelta(minutes=15)

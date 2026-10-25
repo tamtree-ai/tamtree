@@ -67,6 +67,18 @@ export interface AddStepDialogProps {
   initialQuery?: string;
 }
 
+/** Words a step is looked for by that its name and description never say —
+ *  "spreadsheet", "row", "queue" for the Google Sheets Records steps, whose
+ *  names speak of records. Search matches the whole query as one substring, so
+ *  each phrase is written the way it is typed. */
+const SEARCH_ALIASES: Record<string, string> = {
+  'tamtree.records_find': 'google sheets spreadsheet rows lookup read table',
+  'tamtree.records_claim': 'google sheets spreadsheet rows queue claim next row table',
+  'tamtree.records_update': 'google sheets spreadsheet rows update row write table',
+  'tamtree.records_add': 'google sheets spreadsheet rows append row insert table',
+  'tamtree.records_trigger': 'google sheets spreadsheet rows new row queue table',
+};
+
 /** One manifest as a catalogue card. `keywords` carries the type name, which is
  *  what the palette's search always matched beyond the display name — it is how
  *  you find `Respond to Webhook` by typing `webhook`. */
@@ -78,7 +90,7 @@ function stepItem(
     key: manifest.name,
     title: manifest.display_name,
     description: manifest.description,
-    keywords: manifest.name,
+    keywords: [manifest.name, SEARCH_ALIASES[manifest.name]].filter(Boolean).join(' '),
     tile: tileFor(manifest),
     icon: <NodeIcon type={manifest.name} manifest={manifest} size={22} />,
     starred: isAgentic(manifest.name),

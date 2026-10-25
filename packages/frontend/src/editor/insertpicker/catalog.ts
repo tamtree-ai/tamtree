@@ -68,6 +68,10 @@ export interface CatalogStep {
     /** One way out, never two. Selecting it closes the picker first — the
      *  action always leads somewhere else. */
     action?: { label: string; onSelect: () => void };
+    /** Workbench redesign I7: draw it as one dashed card with the action as a
+     *  button inside, for an empty group whose way out *is* the next step
+     *  (a flow with no variables yet: add one). */
+    card?: boolean;
   };
 }
 

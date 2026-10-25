@@ -114,9 +114,9 @@ describe('StepWorkbench (3.3-4.4)', () => {
     fireEvent.click(screen.getByTestId('test-step'));
     await waitFor(() => screen.getByTestId('attempt-nav'));
     fireEvent.click(screen.getByTestId('test-step'));
-    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('2 / 2'));
     fireEvent.click(screen.getByRole('button', { name: 'Older attempt' }));
-    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 2');
+    expect(screen.getByTestId('attempt-nav')).toHaveTextContent('1 / 2');
   });
 
   it('asks once before sending for real, naming the step', async () => {
@@ -171,7 +171,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByTestId('test-step'));
-    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 2 of 2'));
+    await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('2 / 2'));
     const output = screen.getByRole('region', { name: 'Output' });
     fireEvent.click(within(output).getByRole('tab', { name: 'Compare' }));
     expect(within(output).getByTestId('attempt-delta')).toHaveTextContent('~ subject: "One" → "Two"');
@@ -259,7 +259,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
       children: <ClaimingField onText={onText} />,
     });
     fireEvent.focus(screen.getByRole('textbox', { name: 'Prompt' }));
-    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('insert it into Prompt');
+    expect(screen.getByTestId('input-insert-target')).toHaveTextContent('Inserting into Prompt');
     const orders = await screen.findByRole('group', { name: 'orders' });
     fireEvent.click(await within(orders).findByRole('button', { expanded: false }));
     fireEvent.click(await screen.findByTitle(/^Insert .*orders.*total/));
@@ -346,3 +346,95 @@ describe('StepWorkbench: a past output only next to the config that made it (run
   });
 });
 
+
+/* Workbench redesign UX1 H2: the bar's chevrons, position and breadcrumb. */
+describe('the workbench bar (UX1 H2)', () => {
+  beforeEach(async () => {
+    clearAttempts();
+    (await import('./step-rail')).clearCarriedInputs();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('shows where the step is: position in the flow and a breadcrumb', () => {
+    renderBench({
+      flowName: 'Blog ideas',
+      position: { position: 3, total: 9 },
+      rail: { previous: [{ id: 'topic', port: 'main' }], next: [{ id: 'premise', port: 'main' }] },
+      onMoveTo: vi.fn(),
+    });
+    expect(screen.getByTestId('step-position')).toHaveTextContent('3 of 9');
+    expect(screen.getByTestId('step-breadcrumb')).toHaveTextContent('Blog ideas/send');
+  });
+
+  it('names each neighbour on its chevron and moves to it', () => {
+    const onMoveTo = vi.fn();
+    renderBench({
+      rail: { previous: [{ id: 'topic', port: 'main' }], next: [] },
+      onMoveTo,
+    });
+    const rail = screen.getByRole('navigation', { name: 'Step rail' });
+    fireEvent.click(within(rail).getByRole('button', { name: /Previous step, topic/ }));
+    expect(onMoveTo).toHaveBeenCalledWith('topic');
+    expect(within(rail).getByRole('button', { name: 'No next step' })).toBeDisabled();
+  });
+
+  it('puts several neighbours on one side behind a menu', () => {
+    const onMoveTo = vi.fn();
+    renderBench({
+      rail: {
+        previous: [],
+        next: [
+          { id: 'yes_branch', port: 'true' },
+          { id: 'no_branch', port: 'false' },
+        ],
+      },
+      onMoveTo,
+    });
+    fireEvent.pointerDown(screen.getByTestId('rail-next'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(screen.getByRole('menuitem', { name: /no_branch · false/ }));
+    expect(onMoveTo).toHaveBeenCalledWith('no_branch');
+  });
+});
+
+/* Workbench redesign I7: no variables yet is one card with its way out. */
+describe('the Input pane’s Variables (UX2 I7)', () => {
+  it('offers Add a variable inside the empty Variables card', async () => {
+    const onEditVariables = vi.fn();
+    renderBench({
+      isFirstStep: false,
+      upstreamSteps: [{ id: 'orders', name: 'orders' } as never],
+      variables: [],
+      onEditVariables,
+    });
+    const fields = screen.getByTestId('input-fields');
+    expect(await within(fields).findByText('No variables in this flow yet.')).toBeInTheDocument();
+    fireEvent.click(within(fields).getByRole('button', { name: 'Add a variable' }));
+    expect(onEditVariables).toHaveBeenCalled();
+  });
+});
+
+/* Workbench redesign I4: one line per field, its verbs behind ⋯. */
+describe('the Input pane’s field rows (UX4 I4)', () => {
+  it('says the type in words and keeps Copy reference behind ⋯', async () => {
+    getStepContract.mockResolvedValue({
+      node_id: 'orders', port: 'main', provenance: null, json_schema: {}, drift: [], sources: [],
+      sample_source: null, run_id: null,
+      fields: [{ name: 'total', path: 'total', expression: '["total"]', type: 'number', required: true, sample: null }],
+    });
+    renderBench({ isFirstStep: false, upstreamSteps: [{ id: 'orders', name: 'orders' } as never] });
+    const fields = screen.getByTestId('input-fields');
+    // Every group starts shut (insertpicker autoCollapse).
+    const orders = await within(fields).findByRole('group', { name: 'orders' });
+    fireEvent.click(await within(orders).findByRole('button', { expanded: false }));
+    const row = (await within(fields).findByText('total')).closest('[role="option"]') as HTMLElement;
+    expect(row).toHaveTextContent('Number');
+    expect(within(row).queryByRole('button', { name: /^Save total/ })).toBeNull();
+    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More for total' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy reference/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /Save this field/ })).toBeInTheDocument();
+  });
+});

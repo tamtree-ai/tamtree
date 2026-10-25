@@ -52,6 +52,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
@@ -785,6 +786,106 @@ class __CLASS__:
         return ConsoleSpanExporter()
 '''
 
+_RECORD_SOURCE_BODY = """\
+class __CLASS__:
+    \"\"\"A record source: where the Records nodes read and take work from.
+
+    The nodes own the filter language, claiming a record so two runs never take
+    it, and finding "the record this run took" again. You own only how rows are
+    read and written. This stub keeps its rows in a dict so the contract suite
+    passes on day one; replace each method's body with calls to your vendor's
+    API through `ctx.http()`, and `RecordSourceContract` keeps you honest.
+    \"\"\"
+
+    name: ClassVar[str] = "__NAME__"
+    # The connection types a step may bind for this source; empty means none.
+    credential_types: ClassVar[tuple[str, ...]] = ()
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with where the records live.",
+    )
+
+    def __init__(self) -> None:
+        self._tables: dict[str, list[tuple[dict[str, Any], RecordMarker]]] = {}
+        self._ids = 0
+
+    def _record(self, location: Mapping[str, Any], index: int, key_column: str | None) -> Record:
+        fields, marker = self._tables[str(location.get("table"))][index]
+        key = fields.get(key_column) if key_column else None
+        return Record(
+            ref=RecordRef(
+                source=self.name,
+                location=dict(location),
+                id=str(key) if key is not None else marker.id,
+                key_column=key_column if key is not None else None,
+                hint=index + 1,
+            ),
+            fields=dict(fields),
+            marker=marker,
+        )
+
+    async def schema(self, ctx: ExecutionContext, location: Mapping[str, Any]) -> RecordSchema:
+        names: dict[str, None] = {}
+        for fields, _ in self._tables.get(str(location.get("table")), []):
+            names.update(dict.fromkeys(fields))
+        return RecordSchema(
+            columns=[RecordColumn(name=name) for name in names], fingerprint="|".join(names)
+        )
+
+    async def find(
+        self,
+        ctx: ExecutionContext,
+        location: Mapping[str, Any],
+        query: RecordQuery,
+        *,
+        key_column: str | None = None,
+    ) -> list[Record]:
+        rows = self._tables.get(str(location.get("table")), [])
+        records = [self._record(location, index, key_column) for index in range(len(rows))]
+        # The one filter every source applies; push it down to your API when
+        # it can filter, and keep this for what it cannot.
+        return apply_query(records, query)
+
+    async def update(
+        self,
+        ctx: ExecutionContext,
+        ref: RecordRef,
+        fields: Mapping[str, Any],
+        *,
+        expect: Mapping[str, Any] | None = None,
+        marker: RecordMarker | None = None,
+    ) -> Record:
+        rows = self._tables.get(str(ref.location.get("table")), [])
+        for index, (row, held) in enumerate(rows):
+            if ref.key_column and str(row.get(ref.key_column)) != ref.id:
+                continue
+            if not ref.key_column and held.id != ref.id:
+                continue
+            for column, value in (expect or {}).items():
+                if not matches(row, RecordFilter(column=column, value=value)):
+                    raise RecordConflict(f"{column!r} changed since it was read")
+            row.update(fields)
+            if marker is not None:
+                rows[index] = (row, marker.model_copy(update={"id": marker.id or held.id}))
+            return self._record(ref.location, index, ref.key_column)
+        raise RecordNotFound(f"no record {ref.id!r}")
+
+    async def append(
+        self,
+        ctx: ExecutionContext,
+        location: Mapping[str, Any],
+        fields: Mapping[str, Any],
+        *,
+        key_column: str | None = None,
+    ) -> Record:
+        self._ids += 1
+        rows = self._tables.setdefault(str(location.get("table")), [])
+        rows.append((dict(fields), RecordMarker(id=f"r{self._ids}")))
+        return self._record(location, len(rows) - 1, key_column)
+"""
+
 _CREDENTIAL_SETUP_BODY = '''\
 class __CLASS__:
     """A credential setup provider: what a credential type's setup step shows
@@ -1026,6 +1127,27 @@ _TABLE: dict[str, _Family] = {
             "ProviderLimits",
         ),
         contract_test=_FUNCTION_PROVIDER_TEST,
+    ),
+    GROUP_RECORD_SOURCES: _Family(
+        protocol="RecordSource",
+        contract="RecordSourceContract",
+        factory="make_source",
+        body=_RECORD_SOURCE_BODY,
+        imports=(
+            "ExecutionContext",
+            "ExtensionManifest",
+            "Record",
+            "RecordColumn",
+            "RecordConflict",
+            "RecordFilter",
+            "RecordMarker",
+            "RecordNotFound",
+            "RecordQuery",
+            "RecordRef",
+            "RecordSchema",
+            "apply_query",
+            "matches",
+        ),
     ),
     GROUP_CREDENTIAL_SETUP: _Family(
         protocol="CredentialSetupProvider",

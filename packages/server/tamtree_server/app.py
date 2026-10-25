@@ -77,6 +77,7 @@ from tamtree_server.plugin_set_api import plugin_set_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
+from tamtree_server.records_api import records_router
 from tamtree_server.resume_route import resume_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
@@ -553,6 +554,7 @@ def create_app(
         credentials_router,  # credentials store (P5.2)
         functions_router,  # Cloud Function step: function picker + AWS setup (§17.13)
         aws_setup_router,  # an AWS role connection's setup, per purpose (functions, bedrock)
+        records_router,  # Records steps: tabs, columns and a preview of what matches
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)

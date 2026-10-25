@@ -53,6 +53,7 @@ from tamtree_plugin_sdk.http_client import (
     check_egress_host,
     credential_auth_headers,
 )
+from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.suspension import (
     CallbackWait,
     PollOutcome,
@@ -262,8 +263,12 @@ _POLL_CONFIG_KEYS = frozenset(
         "catchup_minutes",
         "url",
         "input_schema",
+        "records_trigger",
     }
 )
+
+# sheet-records SR4.1: the node a `records_trigger` row's poll asks.
+_RECORDS_TRIGGER = "tamtree.records_trigger"
 
 
 # A node step is scheduled with `heartbeat_timeout=30s` (`workflows.py`), which
@@ -2228,6 +2233,10 @@ class PipelineActivities:
             # §17.13: the clouds the Cloud Function node can call. Handed over
             # the way detectors are, so the node never touches the registry.
             function_providers=self._ctx.registry.function_providers(),
+            # sheet-records: the lists the Records nodes read, handed over the
+            # same way, so the nodes never touch the registry either.
+            record_sources=self._ctx.registry.record_sources(),
+            public_url=self._ctx.settings.public_url,
             # §17.13: where `ctx.prepare_resume` mints a token, and the ceiling
             # it caps a wait at.
             resume_tokens=self._ctx.resume_tokens,
@@ -2610,6 +2619,8 @@ class PipelineActivities:
         if trigger is None or not trigger.enabled:
             return []  # deactivated/deleted between the fire and the run
         config = trigger.config
+        if config.get("records_trigger"):
+            return await self._records_poll(inp, trigger, idem_prefix)
         # H8: a declarative trigger's address lives in its spec's operation, not
         # in a `url` param, and its records arrive already extracted by the
         # operation's own `record_path` — so `items_path` is empty for it.
@@ -2713,6 +2724,144 @@ class PipelineActivities:
             # not advance, so the next fire re-persists fresh objects under new
             # run ids — delete these so repeated skips never accumulate orphans.
             for spec in specs:
+                with contextlib.suppress(Exception):
+                    await self._store().delete_prefix(spec.input_ref)
+            return []
+        return created
+
+    async def _records_poll(
+        self, inp: PollFireInput, trigger: "PolledTrigger", idem_prefix: str
+    ) -> list[TriggeredRun]:
+        """One check of a record trigger (sheet-records SR4.1).
+
+        The shipped poll's shape, with the trigger node doing the reading: it
+        says which records are new, then takes each for the run that will work
+        on it — the run id is minted first so the claim can name it — and only
+        then are the runs admitted. A run refused admission hands its records
+        straight back, and the dedupe state does not advance for them, so the
+        next check offers them again. Failures land on the trigger's health row
+        through the same BENIGN `PollFetchError` as any other poll.
+        """
+        assert self._ctx.runs is not None  # checked by the caller
+        runs = self._ctx.runs
+        config = trigger.config
+        impl: Any = self._ctx.registry.nodes().get(_RECORDS_TRIGGER)
+        if impl is None:
+            raise ApplicationError(
+                "this trigger's node is not installed on this worker",
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            )
+        node = NodeInstance(
+            id=str(config.get("node_id") or "trigger"),
+            type=_RECORDS_TRIGGER,
+            position=(0.0, 0.0),
+            # Every param the node declared, which the trigger row snapshots.
+            params={
+                key: value
+                for key, value in config.items()
+                if key not in {"node_id", "credentials", "records_trigger"}
+                and not key.startswith("_")
+            },
+            credentials={str(k): str(v) for k, v in (config.get("credentials") or {}).items()},
+        )
+
+        def context(run_id: str) -> _NodeExecutionContext:
+            return _NodeExecutionContext(
+                run=RunInput(
+                    run_id=run_id,
+                    flow_id=inp.flow_id,
+                    flow_version=1,
+                    workspace_id=inp.workspace_id,
+                ),
+                node=node,
+                inputs={"main": []},
+                node_items={},
+                store=WorkspaceObjectStore(self._store(), inp.workspace_id),
+                credential_provider=self._credential_provider(),
+                egress_block_private=self._ctx.settings.egress_block_private,
+                record_sources=self._ctx.registry.record_sources(),
+                public_url=self._ctx.settings.public_url,
+            )
+
+        try:
+            check = await impl.check(
+                context(f"check-{inp.trigger_id}"),
+                seen=trigger.seen_keys,
+                baselined=bool(trigger.cursor.get("baselined")),
+            )
+            fire_mode = str(config.get("fire_mode") or "per_item")
+            groups = (
+                [[record] for record in check.new]
+                if fire_mode == "per_item"
+                else ([check.new] if check.new else [])
+            )
+            specs: list[PolledRunSpec] = []
+            started: list[str] = []
+            sample: dict[str, Any] | None = None
+            for index, group in enumerate(groups):
+                run_id = str(uuid7())
+                held = await impl.claim(context(run_id), group)
+                if not held:
+                    continue  # another run took them first
+                items = [
+                    {"json": {**r.fields, "_record": r.ref.model_dump(mode="json")}} for r in held
+                ]
+                sample = sample or {"item": items[0]["json"]}
+                input_ref = trigger_input_key(inp.workspace_id, run_id)
+                await self._store().put_json(
+                    input_ref, {"main": [{**item, "binary": None} for item in items]}
+                )
+                specs.append(
+                    PolledRunSpec(
+                        run_id=run_id,
+                        idempotency_key=f"{idem_prefix}{index}",
+                        input_ref=input_ref,
+                    )
+                )
+                started.extend(impl.record_key(r) for r in held)
+        except (StepExecutionError, NodeConfigurationError) as error:
+            # The source's own plain refusal ("Share it with … as an Editor") —
+            # written for the person who owns the flow, so it is the message.
+            raise ApplicationError(
+                str(error).removeprefix("Records: "),
+                type="PollFetchError",
+                non_retryable=True,
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        except Exception as error:
+            raise ApplicationError(
+                "the list could not be read",
+                type="PollFetchError",
+                category=ApplicationErrorCategory.BENIGN,
+            ) from error
+        next_cursor = {**trigger.cursor, "baselined": True}
+        seen = list(dict.fromkeys([*check.seen, *started]))
+        if not specs:
+            await runs.record_trigger_state(
+                inp.workspace_id,
+                inp.trigger_id,
+                status="ok",
+                cursor=next_cursor,
+                seen_keys=seen,
+            )
+            return []
+        created = await runs.create_polled_run(
+            inp.workspace_id,
+            inp.flow_id,
+            inp.trigger_id,
+            specs=specs,
+            cursor=next_cursor,
+            seen_keys=seen,
+            sample=sample,
+        )
+        if created is None:
+            # Not admitted: give the records back and forget the objects, so
+            # the next check finds them free and offers them again.
+            for spec in specs:
+                with contextlib.suppress(Exception):
+                    await impl.release_claims(context(spec.run_id), outcome="not_started")
                 with contextlib.suppress(Exception):
                     await self._store().delete_prefix(spec.input_ref)
             return []
@@ -3659,6 +3808,52 @@ class PipelineActivities:
 
     @activity.defn
     @run_error_boundary
+    async def release_record_claims(self, inp: FinalizeRunInput) -> int:
+        """sheet-records: give back the records a failed or cancelled run took.
+
+        Every Take next record step in the flow is asked, through its node's
+        `release_claims`, with a context built from the step's own params and
+        credentials — so the release reads and writes exactly what the claim
+        did. A step that never ran holds nothing and lets go of nothing.
+
+        Best effort by design: a source that is down must not stand between a
+        failed run and its terminal row, and a claim not given back still runs
+        out after its lease. So each step's failure is logged and skipped.
+        """
+        definition = await self._definition(inp.run)
+        manifests = await self._manifests(inp.run.workspace_id)
+        reason = inp.error.message if inp.error is not None else None
+        released = 0
+        for node in definition.nodes:
+            manifest = manifests.get(node.type)
+            impl = None if manifest is None else self._node_impl(node.type, manifest)
+            release = getattr(impl, "release_claims", None)
+            if release is None:
+                continue
+            ctx = _NodeExecutionContext(
+                run=inp.run,
+                node=node,
+                inputs={"main": []},
+                node_items={},
+                store=WorkspaceObjectStore(self._store(), inp.run.workspace_id),
+                credential_provider=self._credential_provider(),
+                egress_block_private=self._ctx.settings.egress_block_private,
+                record_sources=self._ctx.registry.record_sources(),
+                public_url=self._ctx.settings.public_url,
+            )
+            try:
+                released += await release(ctx, outcome=inp.status, error=reason)
+            except Exception:
+                activity.logger.warning(
+                    "run %s: could not give back the records step %s took",
+                    inp.run.run_id,
+                    node.id,
+                    exc_info=True,
+                )
+        return released
+
+    @activity.defn
+    @run_error_boundary
     async def finalize_run(self, inp: FinalizeRunInput) -> RunOutput:
         """Terminal bookkeeping (§6.2): the worker writes the terminal
         status (single writer), emits the §17.4 terminal event, and starts
@@ -3935,6 +4130,8 @@ class _NodeExecutionContext:
         detectors: "Mapping[str, GuardrailDetector] | None" = None,
         guardrails: "GuardrailGateway | None" = None,
         function_providers: "Mapping[str, FunctionProvider] | None" = None,
+        record_sources: "Mapping[str, RecordSource] | None" = None,
+        public_url: str = "",
         resume_tokens: "ResumeTokenStore | None" = None,
         max_suspend_s: float = 7 * 24 * 3600,
         digests: DigestHandle | None = None,
@@ -3986,6 +4183,8 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._function_providers = dict(function_providers or {})
+        self._record_sources = dict(record_sources or {})
+        self._public_url = public_url.rstrip("/")
         # §17.13 step suspension. `prepared_tokens` is every token this step
         # minted, so the activity can revoke them if the step fails after
         # preparing (§5.2 step 4); `_state` is what `state()` answers inside a
@@ -4227,6 +4426,12 @@ class _NodeExecutionContext:
 
     def function_provider(self, name: str) -> FunctionProvider | None:
         return self._function_providers.get(name)
+
+    def record_source(self, name: str) -> RecordSource | None:
+        return self._record_sources.get(name)
+
+    def run_url(self) -> str | None:
+        return f"{self._public_url}/runs/{self.run_id}" if self._public_url else None
 
     def run_mode(self) -> Literal["live", "test"]:
         """§17.13: `"test"` for an editor draft run (`flow_version` 0, the

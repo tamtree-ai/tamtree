@@ -51,7 +51,13 @@ import {
 } from '../components/ui';
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
-import { AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  AUTOSAVE_ENABLED,
+  DraftSaveContext,
+  SaveStatus,
+  type SaveState,
+} from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
@@ -78,6 +84,7 @@ import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { useTriggerTestData } from '../editor/use-trigger-test-data';
 import { TestWithMenu } from '../editor/TestWithMenu';
+import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
   DEFAULT_CASE_NAME,
@@ -1224,7 +1231,12 @@ export function FlowEditorPage() {
           happened, and "Test with Run #x" beside it is what made a past run
           read as editable (V2). */}
       {flowQuery.data?.flow_type !== 'crew' && !viewing && (
-        <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+        <>
+          <TestWithMenu flowId={id} triggerSchema={triggerSchema} />
+          {/* Workbench redesign L1: the flow's suite and Run all, which used
+              to be a band inside the step drawer. */}
+          <TestsMenu flowId={id} getDefinition={() => draft.current ?? flowQuery.data?.definition} />
+        </>
       )}
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip
@@ -1580,6 +1592,16 @@ export function FlowEditorPage() {
             loading={viewedDefinition.isPending}
           />
         ) : (
+          /* Workbench redesign S7: the step drawer's footer reads the same
+             save state the toolbar shows. */
+          <DraftSaveContext.Provider
+            value={{
+              state: saveState,
+              dirty: dirty && AUTOSAVE_ENABLED,
+              onRetry: onSave,
+              needsPress: isManagedByCode || childDraftCount > 0,
+            }}
+          >
           <FlowCanvas
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
@@ -1708,6 +1730,7 @@ export function FlowEditorPage() {
             restoreViewport={drillIn?.viewport ?? null}
             canvasOverlay={canvasOverlay}
           />
+          </DraftSaveContext.Provider>
         )}
       </div>
       {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a

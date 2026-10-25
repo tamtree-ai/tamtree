@@ -17,6 +17,7 @@ here, not trusted to be small.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -29,6 +30,7 @@ __all__ = [
     "CODE_NODE_GUIDE",
     "MAX_TRANSCRIPT_CHARS",
     "MAX_TRANSCRIPT_TURNS",
+    "RECORDS_GUIDE",
     "build_composer_messages",
     "build_composer_prompt",
     "catalog_line",
@@ -114,6 +116,49 @@ Writing a code step (tamtree.code):
 - Do not write code that deletes files, runs shell commands, or reads
   environment variables unless the user explicitly asked for it. If they did,
   write it and say plainly what it does — the user is warned either way."""
+
+#: sheet-records SR4.3: injected when the turn is about a list of records — a
+#: spreadsheet used as a to-do list is the case it exists for, and the one the
+#: model gets wrong without it (it reaches for Find records plus a hand-mapped
+#: row number, which is exactly the n8n/Zapier shape the nodes replace).
+RECORDS_GUIDE = """\
+Working through a sheet or table (the Records nodes):
+- "Take the next row / one at a time / each night do the next one" is
+  tamtree.records_claim (Take next record), never Find records: it marks the
+  record as taken so two runs cannot both get it, and a failed run gives it
+  back. Set `filters` (e.g. [{"column": "Status", "op": "eq", "value":
+  "TODO"}]), `sort`, and `claim_column` (usually the status column) so the
+  sheet shows "In progress".
+- Writing back is tamtree.records_update with `target` "taken" (the default):
+  no row number or id to map, it knows the record this run took. Put the
+  values in `fields`, e.g. {"Status": "DONE", "Video": "{{ $json['url'] }}"}.
+- "Whenever a row becomes TODO / a new row appears" is the trigger
+  tamtree.records_trigger, not a schedule plus a claim. It takes each record
+  for the run it starts, so the same Update record step finishes it.
+- Find records is for reading only (lookups, reports); Add record appends.
+- `location` is {"spreadsheet": "<link or id>", "sheet": "<tab>"}. Leave the
+  spreadsheet blank unless the user gave you the link, and say they must pick
+  it. The connection is a Google service account or Google account the user
+  connects themselves.
+- Offer the sheet owner's columns when it helps: `error_column` and
+  `run_link_column` on the claim, `processed_at_column` on the update."""
+
+#: What makes a turn plausibly about records (`RECORDS_GUIDE`). Whole words, so
+#: "throw" is not a row and "recording" is not a record.
+_RECORDS_INTENT = re.compile(
+    r"\b(spread)?sheets?\b|\brows?\b|\brecords?\b|\bqueue\b|\bto-?dos?\b|"
+    r"\bbacklog\b|\bairtable\b|\btables?\b",
+    re.IGNORECASE,
+)
+_RECORDS_NODE_TYPES = frozenset(
+    {
+        "tamtree.records_find",
+        "tamtree.records_claim",
+        "tamtree.records_update",
+        "tamtree.records_add",
+        "tamtree.records_trigger",
+    }
+)
 
 _CREW_RULES = """\
 This is a crew, not a pipeline. A crew has exactly one lead Agent, and it starts
@@ -360,6 +405,8 @@ def build_composer_prompt(
 
     if CODE_NODE_TYPE in in_flow or _wants_code(user_message):
         sections.append(CODE_NODE_GUIDE)
+    if in_flow & _RECORDS_NODE_TYPES or _RECORDS_INTENT.search(user_message or ""):
+        sections.append(RECORDS_GUIDE)
 
     catalog = [
         catalog_line(manifest)

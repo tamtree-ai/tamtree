@@ -289,6 +289,9 @@ _EMIT_TIMEOUT = timedelta(seconds=60)
 _EMIT_RETRY = RetryPolicy(maximum_attempts=5)
 # Engine API E1: marks the histories that may start a delivery workflow.
 _CALLBACKS_PATCH = "engine-api-callbacks"
+# sheet-records: a failed or cancelled run gives back the records it took. A new
+# activity in `_finalize`, so runs already in flight replay without it.
+_RELEASE_CLAIMS_PATCH = "records-release-claims"
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -855,6 +858,22 @@ class PipelineWorkflow:
         """The single terminal-bookkeeping call site (§6.2). Every path that
         ends this run goes through here, so `_finalized` is always true when
         the run row has been written."""
+        if (
+            fin.status != "succeeded"
+            and not fin.run.nested
+            and workflow.patched(_RELEASE_CLAIMS_PATCH)
+        ):
+            # Before the terminal write, so the sheet says "TODO" again by the
+            # time anyone reads that the run failed. Never in its way, though:
+            # the activity swallows a source's failure itself, and this guards
+            # against the activity not running at all.
+            with contextlib.suppress(ActivityError):
+                await workflow.execute_activity_method(
+                    PipelineActivities.release_record_claims,
+                    fin,
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
         output = await workflow.execute_activity_method(
             PipelineActivities.finalize_run,
             fin,

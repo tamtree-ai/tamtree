@@ -41,17 +41,18 @@ import {
   deleteEvalSuite,
   getEvalRun,
   listEvalCases,
-  triggerDraftEvalRun,
   listEvalRuns,
   listEvalSuites,
-  triggerEvalRun,
+  triggerEvalRunOn,
   updateEvalSuite,
   type EvalCase,
   type EvalRun,
   type EvalSuite,
+  type EvalTarget,
 } from '../lib/evals';
 import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '../lib/flows';
-import { formatTimestamp } from '../lib/format';
+import { formatRunVersion, formatTimestamp } from '../lib/format';
+import { RunTargetSelect } from '../components/evals/RunTargetSelect';
 import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
 import { FlowCasesSection } from './FlowCasesSection';
@@ -93,6 +94,9 @@ export function EvalSuiteDetailPage() {
   });
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /* B7: a flow's own cases run against the draft unless told otherwise; one
+     choice for the page, so a case's Run and Run all tests agree. */
+  const [ownTarget, setOwnTarget] = useState<EvalTarget>('draft');
   const remove = useMutation({
     mutationFn: () => deleteEvalSuite(id!),
     onSuccess: () => {
@@ -182,7 +186,7 @@ export function EvalSuiteDetailPage() {
           lede={
             suite.description ||
             (flowId
-              ? 'The test cases saved from this workflow’s editor. Run them all against its draft, or open one in the editor.'
+              ? 'The test cases saved from this workflow’s editor. Run them against its draft or a published version, or open one in the editor.'
               : 'Test conversations this suite runs against a workflow.')
           }
           docs="user-guide/runs/evals"
@@ -230,7 +234,7 @@ export function EvalSuiteDetailPage() {
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
             {flowId ? (
-              <FlowCasesSection suite={suite} flowId={flowId} />
+              <FlowCasesSection suite={suite} flowId={flowId} target={ownTarget} />
             ) : (
               <CasesSection suite={suite} />
             )}
@@ -239,6 +243,8 @@ export function EvalSuiteDetailPage() {
               flowId={flowId}
               runs={runs.data?.items ?? []}
               loading={runs.isLoading}
+              ownTarget={ownTarget}
+              onOwnTarget={setOwnTarget}
             />
             <GatesSection suite={suite} />
             <GradingSection suite={suite} />
@@ -401,24 +407,35 @@ function RunsSection({
   flowId: ownFlowId,
   runs,
   loading,
+  ownTarget = 'draft',
+  onOwnTarget,
 }: {
   suite: EvalSuite;
-  /** A flow's own suite: it runs against that flow's draft, no picker. */
+  /** A flow's own suite: it runs against that flow, no workflow picker. */
   flowId: string | null;
   runs: EvalRun[];
   loading: boolean;
+  /** B7: what a flow's own suite runs against (the page holds it). */
+  ownTarget?: EvalTarget;
+  onOwnTarget?: (target: EvalTarget) => void;
 }) {
   const queryClient = useQueryClient();
   const [pickedFlowId, setFlowId] = useState('');
   const flowId = ownFlowId ?? pickedFlowId;
   const [openedRun, setOpenedRun] = useState<string | null>(null);
+  /* B7: a shared suite tests what is live unless told otherwise (settled
+     2026-10-25); picking another workflow starts it on Live again. */
+  const [sharedTarget, setSharedTarget] = useState<EvalTarget>('live');
+  const target = ownFlowId ? ownTarget : sharedTarget;
+  const setTarget = ownFlowId ? (onOwnTarget ?? (() => {})) : setSharedTarget;
 
   const flows = useQuery({ queryKey: ['flows'], queryFn: () => listFlows() });
   const published = (flows.data?.items ?? []).filter((flow) => flow.published_version > 0);
+  const flowById = (candidate: string) => flows.data?.items.find((flow) => flow.id === candidate);
+  const liveVersion = flowId ? (flowById(flowId)?.published_version ?? 0) : 0;
 
   const trigger = useMutation({
-    mutationFn: () =>
-      ownFlowId ? triggerDraftEvalRun(suite.id, ownFlowId) : triggerEvalRun(suite.id, flowId),
+    mutationFn: () => triggerEvalRunOn(suite.id, flowId, target),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['eval-runs', suite.id] }),
   });
   const detail = useQuery({
@@ -435,13 +452,19 @@ function RunsSection({
       count={runs.length > 0 ? `· ${runs.length}` : undefined}
       description={
         ownFlowId
-          ? 'Every run of these test cases. Run all tests runs them against the workflow’s draft, in pretend mode — no real emails, refunds or messages.'
-          : 'Every run of this suite against a published workflow. Tests run in pretend mode — no real emails, refunds or messages.'
+          ? 'Every run of these test cases, and what each ran on — the workflow’s draft or a published version. Tests run in pretend mode — no real emails, refunds or messages.'
+          : 'Every run of this suite against a workflow, and the version each ran on. Tests run in pretend mode — no real emails, refunds or messages.'
       }
       actions={
         <div className="flex items-center gap-2">
           {!ownFlowId && (
-          <Select value={pickedFlowId} onValueChange={setFlowId}>
+          <Select
+            value={pickedFlowId}
+            onValueChange={(next) => {
+              setFlowId(next);
+              setSharedTarget('live');
+            }}
+          >
             <SelectTrigger id="run-flow" aria-label="Workflow to test" className="w-52">
               <SelectValue placeholder="Choose a workflow…" />
             </SelectTrigger>
@@ -453,6 +476,14 @@ function RunsSection({
               ))}
             </SelectContent>
           </Select>
+          )}
+          {flowId && liveVersion > 0 && (
+            <RunTargetSelect
+              flowId={flowId}
+              liveVersion={liveVersion}
+              value={target}
+              onChange={setTarget}
+            />
           )}
           <Button
             variant="secondary"
@@ -489,14 +520,21 @@ function RunsSection({
                 ? 'Save a test case first — there is nothing to run yet.'
                 : 'Write a check first — a suite with none has nothing to test.'
               : ownFlowId
-                ? 'Run all tests above to run every case against the draft.'
+                ? 'Run all tests above to run every case against the draft, or a version you pick.'
                 : 'Pick a published workflow above and run the suite.'
           }
         />
       )}
 
       {runs.map((run) => {
-        const flowName = flows.data?.items.find((flow) => flow.id === run.flow_id)?.name;
+        const ranFlow = flowById(run.flow_id);
+        const flowName = ranFlow?.name;
+        /* B6's caveat: a run of an older version pins the parent only — its
+           child workflows ran whatever was live then (until G9). */
+        const childCaveat =
+          run.flow_version > 0 &&
+          run.flow_version !== ranFlow?.published_version &&
+          (ranFlow?.sub_workflow_ids?.length ?? 0) > 0;
         const opened = openedRun === run.id;
         const poor = scoreIsPoor(run);
         return (
@@ -509,8 +547,13 @@ function RunsSection({
             >
               <span className="min-w-0 grow">
                 <span className="block text-sm font-medium text-ink">
-                  {flowName ?? 'workflow'} · v{run.flow_version}
+                  {flowName ?? 'workflow'} · {formatRunVersion(run.flow_version)}
                 </span>
+                {childCaveat && (
+                  <span className="block text-xs text-ink-3">
+                    Child workflows ran their live version, not v{run.flow_version}’s.
+                  </span>
+                )}
                 <span className="block text-sm text-ink-3">{formatTimestamp(run.created_at)}</span>
               </span>
               {/* `poor === null` is a run with no score to judge — neither good

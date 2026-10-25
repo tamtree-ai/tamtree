@@ -188,6 +188,32 @@ describe('EvalSuiteDetailPage', () => {
     expect(JSON.parse(String(started[1]?.body))).toEqual({ flow_id: 'flow-1' });
   });
 
+  it('runs a shared suite on Live by default, or on the draft when picked (B7)', async () => {
+    const fetchMock = stubApi({
+      runs: { items: [{ ...RUNS.items[0], id: 'er0', flow_version: 0 }] },
+    });
+    mount();
+    // A draft eval run says Draft, not "v0".
+    expect(await screen.findByText('Support Assistant · Draft')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Workflow to test' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Support Assistant' }));
+    const target = await screen.findByRole('combobox', { name: 'Run against' });
+    expect(target).toHaveTextContent('Live v3');
+    fireEvent.keyDown(target, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run suite' }));
+
+    const started = await waitFor(() => {
+      const hit = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).includes('/api/eval-suites/s1/run') && init?.method === 'POST',
+      );
+      if (!hit) throw new Error('not started yet');
+      return hit;
+    });
+    expect(JSON.parse(String(started[1]?.body))).toEqual({ flow_id: 'flow-1', draft: true });
+  });
+
   it('opens a run to show per-case pass/fail', async () => {
     stubApi();
     mount();

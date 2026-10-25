@@ -12,6 +12,8 @@
  *   version, gate-failed ones included — restoring a blocked version to fix it
  *   is the point. The page does the write (`onRestoreVersion`), because it owns
  *   the unsaved edits that have to be flushed first and the ⌘Z entry after.
+ * - **Run tests on vN** (B7) runs the flow's own test cases on that version
+ *   and says how they did, right on the row — before you restore or republish it.
  * - **Republish vN** (was "Roll back") republishes an older *published* version
  *   through the promotion gate — so on success the caller refetches the flow and
  *   resumes `publish-status` polling exactly as after a Publish click.
@@ -19,9 +21,12 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { Button, Label, Modal, SegmentedTabs, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
+import { TERMINAL_EVAL_RUN } from '../lib/eval-card';
+import { flowSuitesKey, getEvalRun, getFlowSuites, triggerEvalRunOn } from '../lib/evals';
 import {
   getFlowVersion,
   listFlowVersions,
@@ -72,6 +77,37 @@ function statusChip(version: FlowVersion): { text: string; className: string } {
   return version.active
     ? { text: 'Live', className: 'bg-good-soft text-good-ink' }
     : { text: 'Published', className: 'bg-brand-soft text-brand-ink' };
+}
+
+/** A version the server will run tests on: one that passed its gate (B6). */
+const canTest = (version: FlowVersion) =>
+  version.status === 'published' || version.status === 'archived';
+
+/** B7: how the row's test run is going, then how it did — and where the cases
+ *  live. The run pins this version for the parent only; children run live. */
+function TestRunLine({
+  version,
+  suiteId,
+  detail,
+}: {
+  version: number;
+  suiteId: string;
+  detail: { status: string; results: { passed: boolean }[] } | null;
+}) {
+  if (!detail || !TERMINAL_EVAL_RUN.has(detail.status)) {
+    return <p className="px-4 pb-2 text-sm text-ink-3">Running tests on v{version}…</p>;
+  }
+  const passed = detail.results.filter((outcome) => outcome.passed).length;
+  return (
+    <p className="px-4 pb-2 text-sm text-ink-2" data-testid="version-test-result">
+      {detail.status === 'failed'
+        ? `The test run on v${version} failed. `
+        : `${passed} of ${detail.results.length} passed on v${version}. `}
+      <Link to={`/evals/${suiteId}`} className="font-medium text-brand-ink hover:underline">
+        View results
+      </Link>
+    </p>
+  );
 }
 
 function DiffView({
@@ -158,6 +194,25 @@ export function VersionHistoryDialog({
       onClose();
     },
   });
+
+  /* B7: the flow's own test cases, run on one version from its row. */
+  const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
+  const ownSuite = suites.data?.own && suites.data.own.cases.length > 0 ? suites.data.own.suite : null;
+  const [testing, setTesting] = useState<{ version: number; evalRunId: string } | null>(null);
+  const runTests = useMutation({
+    mutationFn: (version: number) => triggerEvalRunOn(ownSuite!.id, flowId, version),
+    onSuccess: (run, version) => setTesting({ version, evalRunId: run.id }),
+  });
+  const testRun = useQuery({
+    queryKey: ['eval-run', ownSuite?.id, testing?.evalRunId],
+    queryFn: () => getEvalRun(ownSuite!.id, testing!.evalRunId),
+    enabled: Boolean(ownSuite && testing),
+    refetchInterval: (query) =>
+      query.state.data && TERMINAL_EVAL_RUN.has(query.state.data.status) ? false : 1500,
+  });
+  const testsRunning =
+    runTests.isPending ||
+    (testing !== null && !(testRun.data && TERMINAL_EVAL_RUN.has(testRun.data.status)));
 
   const restore = useMutation({
     mutationFn: (version: number) => (onRestoreVersion as (v: number) => Promise<void>)(version),
@@ -267,7 +322,14 @@ export function VersionHistoryDialog({
                       </span>
                     )}
                   </button>
-                  {(canRestore || canRollBack) && (
+                  {testing?.version === version.version && ownSuite && (
+                    <TestRunLine
+                      version={version.version}
+                      suiteId={ownSuite.id}
+                      detail={testRun.data ?? null}
+                    />
+                  )}
+                  {(canRestore || canRollBack || (ownSuite && canTest(version))) && (
                     <div className="px-4 pb-3">
                       {asking ? (
                         <div className="flex flex-col gap-2">
@@ -313,6 +375,16 @@ export function VersionHistoryDialog({
                         </div>
                       ) : (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {ownSuite && canTest(version) && (
+                            <button
+                              type="button"
+                              className="text-sm font-medium text-brand-ink hover:underline disabled:opacity-50"
+                              disabled={testsRunning}
+                              onClick={() => runTests.mutate(version.version)}
+                            >
+                              Run tests on v{version.version}
+                            </button>
+                          )}
                           {canRestore && (
                             <button
                               type="button"

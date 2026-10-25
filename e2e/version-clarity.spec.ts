@@ -178,3 +178,42 @@ test('a version goes back into the draft without being published', async ({ page
   const versions = (await (await page.request.get(`/api/flows/${flowId}/versions`)).json()).items;
   expect(versions.map((v: { version: number }) => v.version)).toEqual([2, 1]);
 });
+
+/* B6–B8: a flow's own test cases run on a chosen version, and each result says
+   what it ran on. */
+test('test cases run on a chosen version, and each result names it', async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `version tests e2e ${stamp}`, definition: definition('hello') },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id as string;
+  await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO }); // v1
+  const saved = await page.request.post(`/api/flows/${flowId}/test-cases`, {
+    headers: STUDIO,
+    data: {
+      name: 'greets',
+      fixture: { scope: { kind: 'flow' }, trigger: { items: [{ json: {} }] } },
+      assertions: [{ type: 'step_status', step: 'greet', status: 'succeeded' }],
+    },
+  });
+  expect(saved.status(), await saved.text()).toBe(201);
+  const suiteId = (await saved.json()).suite_id as string;
+  await page.request.put(`/api/flows/${flowId}`, { headers: STUDIO, data: { definition: definition('hi') } });
+
+  await page.goto(`/evals/${suiteId}`);
+  const target = page.getByRole('combobox', { name: 'Run against' });
+  await expect(target).toHaveText(/Draft/); // a flow's own cases default to the draft
+
+  await target.click();
+  await page.getByRole('option', { name: 'Live v1' }).click();
+  await page.getByRole('button', { name: 'Run all tests' }).click();
+  await expect(page.getByText(/· v1$/)).toBeVisible({ timeout: 90_000 });
+
+  await target.click();
+  await page.getByRole('option', { name: 'Draft' }).click();
+  await page.getByRole('button', { name: 'Run all tests' }).click();
+  await expect(page.getByText(/· Draft$/)).toBeVisible({ timeout: 90_000 });
+});

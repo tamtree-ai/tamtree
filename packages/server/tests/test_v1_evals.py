@@ -191,6 +191,35 @@ async def test_trigger_gates_and_dispatches(
     assert (await api.get(f"/v1/eval-suites/{suite_id}/runs/{uuid7()}")).status_code == 404
 
 
+async def test_trigger_a_chosen_version(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    """Version clarity B6 on `/v1` (additive): `flow_version` runs a chosen
+    published version — the CI case of gating a specific release."""
+    suite_id = await _seed_suite(admin_engine, workspace_id, "by-version")
+    await _seed_case(admin_engine, workspace_id, suite_id)
+    flow_id = await _seed_published_flow(admin_engine, workspace_id)  # v1, live
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flow_versions"
+                " (id, workspace_id, flow_id, version, definition, status)"
+                " VALUES (:vid, :ws, :fid, 2, CAST('{}' AS jsonb), 'blocked')"
+            ),
+            {"vid": str(uuid7()), "ws": workspace_id, "fid": flow_id},
+        )
+    run = f"/v1/eval-suites/{suite_id}/run"
+    pinned = await api.post(run, json={"flow_id": flow_id, "flow_version": 1})
+    assert pinned.status_code == 202, pinned.text
+    assert pinned.json()["flow_version"] == 1
+    assert (await api.post(run, json={"flow_id": flow_id, "flow_version": 2})).status_code == 409
+    assert (await api.post(run, json={"flow_id": flow_id, "flow_version": 7})).status_code == 404
+    assert len(spy_temporal.started) == 1
+
+
 async def test_trigger_requires_temporal(
     app_engine: AsyncEngine, admin_engine: AsyncEngine, workspace_id: str
 ) -> None:

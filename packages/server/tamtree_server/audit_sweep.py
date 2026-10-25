@@ -80,6 +80,20 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # accepts the request — a generic `run.update` row would say less.
         ("POST", "/api/runs/{run_id}/cancel"),
         ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"),
+        # Version clarity B1: the handler records `flow.version_restore` with
+        # the version restored, in the same transaction as the draft write.
+        ("POST", "/api/flows/{flow_id}/versions/{version}/restore"),
+        # D3a: the handler records `flow.versions_delete` with the versions and
+        # the run count (a preview deletes nothing and records nothing).
+        ("POST", "/api/flows/{flow_id}/versions/delete"),
+        # C2a: acquiring/renewing (every ~20 s per open editor) and releasing
+        # the edit lock change no configuration — a row per renewal would bury
+        # the log. A take-over is recorded by its handler.
+        ("POST", "/api/flows/{flow_id}/edit-lock"),
+        ("DELETE", "/api/flows/{flow_id}/edit-lock"),
+        # D1a: a preview reads; it changes nothing worth a row.
+        ("POST", "/api/flows/{flow_id}/schedule-preview"),
+        ("POST", "/api/flows/{flow_id}/edit-lock/take-over"),
         ("POST", "/api/keys"),
         # OB2-T11: the connector handlers record the endpoint host and the
         # flags in the same transaction as the change. A generic
@@ -146,6 +160,8 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/api/eval-suites/{suite_id}/run"): ("run.trigger", "eval_suite"),
     ("POST", "/api/flows/{flow_id}/test-run"): ("run.trigger", "flow"),
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): ("flow.rollback", "flow"),
+    ("POST", "/api/flows/{flow_id}/versions/{version}/restore"): ("flow.version_restore", "flow"),
+    ("POST", "/api/flows/{flow_id}/edit-lock/take-over"): ("flow.edit_lock_takeover", "flow"),
     ("POST", "/api/keys"): ("api_key.create", "api_key"),
     ("POST", "/api/privacy/erase/{end_user_id}"): ("privacy.erase", "end_user"),
     ("POST", "/api/runs/{run_id}/cancel"): ("run.cancel", "run"),

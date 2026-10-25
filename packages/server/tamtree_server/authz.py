@@ -273,6 +273,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
     ("DELETE", "/api/flows/{flow_id}/steps/{node_id}/webhook-capture"): _EDITOR,
+    # Version clarity D1b: "Fetch sample now" makes a real request with the
+    # trigger's credentials, so it is an editor's, like arming a capture.
+    ("POST", "/api/flows/{flow_id}/steps/{node_id}/poll-sample"): _EDITOR,
     # CN7 AI codegen: spends the workspace's model budget and produces code for
     # a step the caller must be able to edit anyway.
     ("POST", "/api/flows/{flow_id}/nodes/{node_id}/generate-code"): _EDITOR,
@@ -329,6 +332,20 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
+    # Version clarity B1: restore a version into the draft (no publish) — a
+    # draft edit, so the same footing as the draft-history restores.
+    ("POST", "/api/flows/{flow_id}/versions/{version}/restore"): _EDITOR,
+    # Version clarity D3a: delete versions with their runs — on the footing of
+    # deleting the whole flow, which takes every version and run with it.
+    ("POST", "/api/flows/{flow_id}/versions/delete"): _EDITOR,
+    # Version clarity C2a: the edit lock. Only someone who may edit holds one;
+    # a viewer reads the holder off `GET /flows/{id}`.
+    # Version clarity D1a: a read in a POST's clothing (it carries the cron on
+    # screen) — viewers see when a schedule runs too.
+    ("POST", "/api/flows/{flow_id}/schedule-preview"): _VIEWER,
+    ("POST", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
+    ("DELETE", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
+    ("POST", "/api/flows/{flow_id}/edit-lock/take-over"): _EDITOR,
     # Draft history: everyone who can see the flow sees its revisions (settled
     # 2026-10-23); a restore is a draft edit.
     ("GET", "/api/flows/{flow_id}/drafts"): _VIEWER,

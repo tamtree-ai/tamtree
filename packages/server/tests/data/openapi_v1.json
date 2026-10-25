@@ -3061,6 +3061,11 @@
             ],
             "title": "First Failure"
           },
+          "flow_version": {
+            "default": 0,
+            "title": "Flow Version",
+            "type": "integer"
+          },
           "passed": {
             "title": "Passed",
             "type": "boolean"
@@ -6111,7 +6116,8 @@
               "proposal",
               "push",
               "import",
-              "baseline"
+              "baseline",
+              "api"
             ],
             "title": "Source",
             "type": "string"
@@ -6191,7 +6197,8 @@
               "proposal",
               "push",
               "import",
-              "baseline"
+              "baseline",
+              "api"
             ],
             "title": "Source",
             "type": "string"
@@ -6250,6 +6257,83 @@
           "items"
         ],
         "title": "DraftRevisionPage",
+        "type": "object"
+      },
+      "EditLockHolder": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "EditLockHolder",
+        "type": "object"
+      },
+      "EditLockOut": {
+        "description": "Version clarity C2a: who holds a flow's edit lock. `held` says whether\nthe *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads\nthe `X-Tamtree-Edit-Session` header when one is sent). `stale` means the\nholder stopped renewing: anyone may take over.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditLockHolder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "renewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renewed At"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "EditLockOut",
         "type": "object"
       },
       "EditorInsights": {
@@ -6795,6 +6879,18 @@
           "flow_id": {
             "title": "Flow Id",
             "type": "string"
+          },
+          "flow_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Version"
           }
         },
         "required": [
@@ -7931,6 +8027,25 @@
         "title": "FlowPage",
         "type": "object"
       },
+      "FlowPublishIn": {
+        "description": "Optional body of `POST /flows/{id}/publish` (version clarity C1,\nadditive): what changed in this version, kept on it.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "FlowPublishIn",
+        "type": "object"
+      },
       "FlowPublishOut": {
         "description": "`POST /flows/{id}/publish` (P9.1): the candidate version staged and\nwhether it went live inline (`published`) or is running its promotion\ngate (`pending_gate`).",
         "properties": {
@@ -8199,6 +8314,17 @@
       },
       "FlowUpdate": {
         "properties": {
+          "base_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision Id"
+          },
           "definition": {
             "anyOf": [
               {
@@ -8249,6 +8375,17 @@
               }
             ],
             "title": "Eval Score"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "published_at": {
             "format": "date-time",
@@ -8326,6 +8463,17 @@
             ],
             "title": "Eval Score"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "published_at": {
             "format": "date-time",
             "title": "Published At",
@@ -8385,6 +8533,24 @@
               "$ref": "#/components/schemas/FlowVersionOut"
             },
             "title": "Items",
+            "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          },
+          "pinned": {
+            "items": {
+              "$ref": "#/components/schemas/FlowVersionOut"
+            },
+            "title": "Pinned",
             "type": "array"
           }
         },
@@ -14924,6 +15090,65 @@
         "title": "PolicyVersionPage",
         "type": "object"
       },
+      "PollSampleOut": {
+        "description": "What \"Fetch sample now\" found at the trigger's source, on the draft.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "filter_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Error"
+          },
+          "filtered_count": {
+            "default": 0,
+            "title": "Filtered Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "run_items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Run Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "run_items",
+          "total"
+        ],
+        "title": "PollSampleOut",
+        "type": "object"
+      },
       "PrepIn": {
         "additionalProperties": false,
         "description": "P7.3 (D-K14/D-K16) the `prep` block a KB (or one source) applies between\nparse and chunk. Every field defaulted, so `{}` means \"prepare nothing\" \u2014\nwhich is what every knowledge base created before this says.",
@@ -16789,6 +17014,55 @@
           "detail"
         ],
         "title": "ScanFindingOut",
+        "type": "object"
+      },
+      "SchedulePreviewIn": {
+        "description": "The schedule trigger's cron and timezone as they are on screen \u2014 the\ndraft's, unsaved edits included.",
+        "properties": {
+          "cron": {
+            "maxLength": 200,
+            "title": "Cron",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "required": [
+          "cron"
+        ],
+        "title": "SchedulePreviewIn",
+        "type": "object"
+      },
+      "SchedulePreviewOut": {
+        "properties": {
+          "next_runs": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "next_runs",
+          "timezone"
+        ],
+        "title": "SchedulePreviewOut",
         "type": "object"
       },
       "SchemaDrift": {
@@ -18696,6 +18970,27 @@
             ],
             "title": "Description"
           },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
+          "edit_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditLockOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flow_type": {
             "title": "Flow Type",
             "type": "string"
@@ -18829,6 +19124,17 @@
       },
       "StudioFlowUpdate": {
         "properties": {
+          "base_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision Id"
+          },
           "definition": {
             "anyOf": [
               {
@@ -21531,6 +21837,93 @@
         "title": "VectorStorePage",
         "type": "object"
       },
+      "VersionDeleteIn": {
+        "description": "Version clarity D3a: which versions to delete, with their runs.",
+        "properties": {
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "VersionDeleteIn",
+        "type": "object"
+      },
+      "VersionDeleteOut": {
+        "properties": {
+          "deleted": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "eval_runs": {
+            "default": 0,
+            "title": "Eval Runs",
+            "type": "integer"
+          },
+          "first_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Run At"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/VersionRefusalOut"
+            },
+            "title": "Refused",
+            "type": "array"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "refused",
+          "runs"
+        ],
+        "title": "VersionDeleteOut",
+        "type": "object"
+      },
       "VersionOut": {
         "properties": {
           "built_at": {
@@ -21638,6 +22031,24 @@
           "status"
         ],
         "title": "VersionOut",
+        "type": "object"
+      },
+      "VersionRefusalOut": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "title": "VersionRefusalOut",
         "type": "object"
       },
       "WebhookCaptureOut": {
@@ -23247,6 +23658,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FlowPublishIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

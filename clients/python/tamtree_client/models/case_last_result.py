@@ -17,12 +17,14 @@ class CaseLastResult:
         passed (bool):
         detail (Union[None, Unset, str]):
         first_failure (Union[None, Unset, str]):
+        flow_version (Union[Unset, int]):  Default: 0.
     """
 
     eval_run_id: str
     passed: bool
     detail: Union[None, Unset, str] = UNSET
     first_failure: Union[None, Unset, str] = UNSET
+    flow_version: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +44,8 @@ class CaseLastResult:
         else:
             first_failure = self.first_failure
 
+        flow_version = self.flow_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +58,8 @@ class CaseLastResult:
             field_dict["detail"] = detail
         if first_failure is not UNSET:
             field_dict["first_failure"] = first_failure
+        if flow_version is not UNSET:
+            field_dict["flow_version"] = flow_version
 
         return field_dict
 
@@ -82,11 +88,14 @@ class CaseLastResult:
 
         first_failure = _parse_first_failure(d.pop("first_failure", UNSET))
 
+        flow_version = d.pop("flow_version", UNSET)
+
         case_last_result = cls(
             eval_run_id=eval_run_id,
             passed=passed,
             detail=detail,
             first_failure=first_failure,
+            flow_version=flow_version,
         )
 
         case_last_result.additional_properties = d

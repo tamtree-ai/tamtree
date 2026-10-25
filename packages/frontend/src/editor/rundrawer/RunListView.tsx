@@ -67,7 +67,7 @@ export interface RunListViewProps {
   canTestRun?: boolean;
 }
 
-const COLUMNS = 8;
+const COLUMNS = 9;
 
 export function RunListView({
   flowId,
@@ -203,7 +203,7 @@ export function RunListView({
               title="No runs yet."
               detail={
                 canTestRun
-                  ? 'Press Run — every execution of this workflow lands here.'
+                  ? 'Press Run draft — every execution of this workflow lands here.'
                   : 'Send a message from the Test panel — every execution of this workflow lands here, along with anything a trigger starts.'
               }
             />
@@ -215,6 +215,7 @@ export function RunListView({
               <Tr>
                 <Th>Status</Th>
                 <Th>Run</Th>
+                <Th>Version</Th>
                 <Th>Started</Th>
                 <Th numeric>Duration</Th>
                 <Th numeric>Steps</Th>

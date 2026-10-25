@@ -36,9 +36,9 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import text
@@ -48,9 +48,13 @@ from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
     TQ_DEFAULT,
+    TQ_IO,
     FlowValidationError,
     ObjectStoreTenantError,
     PipelineWorkflow,
+    PollSampleInput,
+    PollSampleOutcome,
+    PollSampleWorkflow,
     RunInput,
     RunOptions,
     ScopedPlan,
@@ -82,6 +86,7 @@ from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import role_at_least
 from tamtree_server.bench_agent import (
     ExplainIn,
     ExplainOut,
@@ -110,6 +115,7 @@ from tamtree_server.code_run import (
     strip_control,
     variable_defaults,
 )
+from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.digests import (
     active_digests,
     cancel_digest_workflows,
@@ -119,12 +125,22 @@ from tamtree_server.digests import (
     resume_digest_workflows,
     waiting_digest_keys,
 )
-from tamtree_server.draft_history import DraftSource, record_draft_revision
+from tamtree_server.draft_history import DraftSource, check_draft_base, record_draft_revision
+from tamtree_server.edit_lock import (
+    SESSION_HEADER,
+    EditLock,
+    acquire_edit_lock,
+    check_edit_lock,
+    read_edit_lock,
+    release_edit_lock,
+    take_over_edit_lock,
+)
 from tamtree_server.events import run_sse_frames
 from tamtree_server.expression_preview import PreviewIn, PreviewOut, preview_fields
 from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
+from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
 from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
 from tamtree_server.schema_gen import (
     SchemaGenIn,
@@ -147,7 +163,13 @@ from tamtree_server.step_test import (
     stage_step_test,
 )
 from tamtree_server.telemetry import run_trace_id_hex
-from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
+from tamtree_server.triggers import (
+    TRIGGER_NODE_KINDS,
+    deregister_flow_triggers,
+    preview_schedule_times,
+    register_flow_triggers,
+    trigger_config_payload,
+)
 from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, NS_STEP_TEST, record_usage
 from tamtree_server.usage_ledger import node_id as node_id_for
@@ -159,6 +181,7 @@ from tamtree_server.v1 import (
     ConversationCreate,
     ConversationOut,
     DepsDep,
+    FlowPublishIn,
     FlowValidationApiError,
     MessageAccepted,
     MessageIn,
@@ -183,6 +206,7 @@ from tamtree_server.v1 import (
     run_list_predicates,
     validate_definition_for_workspace,
 )
+from tamtree_server.version_cleanup import apply_version_cleanup, plan_version_cleanup
 from tamtree_server.webhook_capture import (
     arm_capture,
     capture_url,
@@ -225,6 +249,10 @@ class StudioFlowUpdate(BaseModel):
     # DP-B/B4: saving a hand-edit to a `managed_by: code` flow requires an explicit
     # override — the repo is its source of truth, so the studio confirms first.
     override_managed: bool = False
+    #: C3: the draft revision this edit started from (`draft_revision_id` as
+    #: last seen). Sent: a definition save is refused 409 `stale_draft` when
+    #: someone else has written the draft since. Omitted: not checked.
+    base_revision_id: str | None = None
 
 
 class StudioTestRunIn(BaseModel):
@@ -268,6 +296,40 @@ class FlowTagOut(BaseModel):
     name: str
 
 
+class EditLockHolder(BaseModel):
+    user_id: str
+    name: str | None = None
+
+
+class EditLockOut(BaseModel):
+    """Version clarity C2a: who holds a flow's edit lock. `held` says whether
+    the *calling* tab does (on the lock routes; on `GET /flows/{id}` it reads
+    the `X-Tamtree-Edit-Session` header when one is sent). `stale` means the
+    holder stopped renewing: anyone may take over."""
+
+    held: bool
+    holder: EditLockHolder | None = None
+    acquired_at: datetime | None = None
+    renewed_at: datetime | None = None
+    stale: bool = False
+
+
+def _edit_lock_out(lock: EditLock | None, *, held: bool) -> EditLockOut:
+    if lock is None:
+        return EditLockOut(held=held)
+    return EditLockOut(
+        held=held,
+        holder=EditLockHolder(user_id=lock.user_id, name=lock.user_name),
+        acquired_at=lock.acquired_at,
+        renewed_at=lock.renewed_at,
+        stale=lock.stale,
+    )
+
+
+#: The editor tab's session id (C2a). Absent on writes that have no editor tab.
+EditSessionDep = Annotated[str | None, Header(alias=SESSION_HEADER, max_length=100)]
+
+
 class StudioFlowOut(BaseModel):
     """A flow as the editor sees it: the mutable draft, plus the published
     version number (0 = never published) for the eval-gate status line and
@@ -308,6 +370,11 @@ class StudioFlowOut(BaseModel):
     managed_by: Literal["code"] | None = None
     created_at: datetime
     updated_at: datetime
+    #: C2a: the flow's edit lock — on `GET /flows/{id}` only; `None` elsewhere.
+    edit_lock: EditLockOut | None = None
+    #: C3: the newest draft revision — what an editor's next save names as its
+    #: `base_revision_id`. `None` before the flow's first recorded write.
+    draft_revision_id: str | None = None
 
 
 class GateResultOut(BaseModel):
@@ -403,6 +470,8 @@ class FlowVersionOut(BaseModel):
     published_at: datetime
     created_at: datetime
     active: bool
+    #: Version clarity C1: the publisher's "What changed?", when they said.
+    note: str | None = None
 
 
 class FlowVersionDetailOut(FlowVersionOut):
@@ -413,6 +482,12 @@ class FlowVersionDetailOut(FlowVersionOut):
 
 class FlowVersionPage(BaseModel):
     items: list[FlowVersionOut]
+    #: Version clarity D2, only when the request pages (`limit`): the live
+    #: version and the newest one, whatever the filter, so the two rows an
+    #: author looks for first never scroll away. They are left out of `items`.
+    pinned: list[FlowVersionOut] = Field(default_factory=list)
+    #: The `before` that fetches the next, older page; `None` on the last one.
+    next_before: int | None = None
 
 
 class DraftRevisionOut(BaseModel):
@@ -421,7 +496,9 @@ class DraftRevisionOut(BaseModel):
     `draft_history.summarize`'s change list against the revision before."""
 
     id: str
-    source: Literal["editor", "restore", "rollback", "proposal", "push", "import", "baseline"]
+    source: Literal[
+        "editor", "restore", "rollback", "proposal", "push", "import", "baseline", "api"
+    ]
     author_id: str | None = None
     author_name: str | None = None
     summary: dict[str, Any] = {}
@@ -781,7 +858,9 @@ _FLOW_SELECT = (
     " origin.template_install_id, origin.template_package_name,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
-    "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
+    "  WHERE ft.flow_id = f.id) AS tags, f.managed_by,"
+    " (SELECT d.id FROM flow_draft_revisions d WHERE d.flow_id = f.id"
+    "  ORDER BY d.id DESC LIMIT 1) AS draft_revision_id"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
     " LEFT JOIN LATERAL ("
     "  SELECT ti.id AS template_install_id, ti.package_name AS template_package_name"
@@ -832,6 +911,7 @@ def _flow_out(row: Any) -> StudioFlowOut:
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
         managed_by=row.managed_by,
+        draft_revision_id=str(row.draft_revision_id) if row.draft_revision_id else None,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -1114,10 +1194,19 @@ async def get_flows_rollup(
 
 
 @studio_flows_router.get("/flows/{flow_id}")
-async def get_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+async def get_flow(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> StudioFlowOut:
     async with _tx(deps, ctx.workspace_id) as conn:
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
-    return _flow_out(row)
+        lock = await read_edit_lock(conn, flow_id)
+    held = (
+        lock is not None
+        and edit_session is not None
+        and lock.session_id == edit_session
+        and lock.user_id == _session_user_id(ctx)
+    )
+    return _flow_out(row).model_copy(update={"edit_lock": _edit_lock_out(lock, held=held)})
 
 
 class FlowOrganizationPut(BaseModel):
@@ -1173,7 +1262,11 @@ async def set_flow_organization(
 
 @studio_flows_router.put("/flows/{flow_id}")
 async def update_flow(
-    flow_id: str, body: StudioFlowUpdate, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    body: StudioFlowUpdate,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     if body.definition is not None:
         await validate_definition_for_workspace(
@@ -1182,6 +1275,11 @@ async def update_flow(
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
         if body.definition is not None:
+            # C2a: one editor at a time — a tab that doesn't hold the lock is refused.
+            await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
+            # C3: and a save from a stale draft is refused, whoever wrote since.
+            if "base_revision_id" in body.model_fields_set:
+                await check_draft_base(conn, flow_id, body.base_revision_id)
             await _guard_draft_write(conn, current, body.definition, body.override_managed, deps)
         if body.name is not None:
             try:
@@ -1387,7 +1485,12 @@ async def _fetch_published_definition(
 
 
 @studio_flows_router.post("/flows/{flow_id}/publish")
-async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> StudioFlowOut:
+async def publish_flow(
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    body: Annotated[FlowPublishIn | None, Body()] = None,
+) -> StudioFlowOut:
     """Copy the draft into an immutable `flow_versions` row (§WS1). Promotion
     gate (P7.5): with no gate-attached suites the version activates inline
     (moves `active_version_id`, re-registers an active flow's triggers). With
@@ -1407,6 +1510,7 @@ async def publish_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
+            note=body.note if body else None,
         )
         # SEC-H1 minimum event set: publish is auditable.
         await record_audit(
@@ -1882,7 +1986,7 @@ async def remove_gate(flow_id: str, suite_id: str, ctx: WorkspaceDep, deps: Deps
 
 _VERSION_COLUMNS = (
     "v.version, v.status, v.eval_score, v.published_by, v.published_at,"
-    " v.created_at, (v.id = f.active_version_id) AS active,"
+    " v.created_at, (v.id = f.active_version_id) AS active, v.note,"
     " u.display_name AS published_by_name"
 )
 _VERSION_FROM = (
@@ -1902,21 +2006,75 @@ def _version_out(row: Any) -> FlowVersionOut:
         published_at=row.published_at,
         created_at=row.created_at,
         active=bool(row.active),
+        note=row.note,
     )
 
 
+#: Version clarity D2: the history's filter, in the words the dialog uses.
+#: "Published" counts archived versions, which passed their gate once.
+_VERSION_FILTERS: dict[str, str] = {
+    "all": "",
+    "published": " AND v.status IN ('published', 'archived')",
+    "gate_failed": " AND v.status = 'blocked'",
+}
+
+
 @studio_flows_router.get("/flows/{flow_id}/versions")
-async def list_flow_versions(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> FlowVersionPage:
-    """The flow's immutable version history, newest first (P9.1)."""
+async def list_flow_versions(
+    flow_id: str,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    status: Literal["all", "published", "gate_failed"] = "all",
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    before: Annotated[int | None, Query(ge=1)] = None,
+) -> FlowVersionPage:
+    """The flow's immutable version history, newest first (P9.1).
+
+    Version clarity D2: `status` filters, and `limit` pages (keyset on the
+    version number: `before` = the last page's `next_before`). A paged request
+    also gets `pinned`, the live and the newest version regardless of the
+    filter, and those two are not repeated in `items`. Without `limit` the
+    answer is every version, as before, for the pickers that need them all."""
+    where = _VERSION_FILTERS[status]
+    params: dict[str, Any] = {"fid": flow_id, "ws": ctx.workspace_id}
+    pinned: list[FlowVersionOut] = []
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if limit is not None:
+            pinned_rows = (
+                await conn.execute(
+                    text(
+                        f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM}"
+                        " AND (v.id = f.active_version_id OR v.version ="
+                        " (SELECT max(version) FROM flow_versions WHERE flow_id = :fid))"
+                        " ORDER BY v.version DESC"
+                    ),
+                    params,
+                )
+            ).all()
+            pinned = [_version_out(row) for row in pinned_rows]
+            if pinned:
+                where += " AND v.version <> ALL(:pinned)"
+                params["pinned"] = [version.version for version in pinned]
+        if before is not None:
+            where += " AND v.version < :before"
+            params["before"] = before
+        page = f" LIMIT {limit + 1}" if limit is not None else ""
         rows = (
             await conn.execute(
-                text(f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM} ORDER BY v.version DESC"),
-                {"fid": flow_id, "ws": ctx.workspace_id},
+                text(
+                    f"SELECT {_VERSION_COLUMNS}{_VERSION_FROM}{where} ORDER BY v.version DESC{page}"
+                ),
+                params,
             )
         ).all()
-    return FlowVersionPage(items=[_version_out(row) for row in rows])
+    more = limit is not None and len(rows) > limit
+    items = [_version_out(row) for row in (rows[:limit] if limit is not None else rows)]
+    return FlowVersionPage(
+        items=items,
+        pinned=pinned,
+        next_before=items[-1].version if more and items else None,
+    )
 
 
 @studio_flows_router.get("/flows/{flow_id}/versions/{version}")
@@ -1942,9 +2100,90 @@ async def get_flow_version(
     )
 
 
+class VersionDeleteIn(BaseModel):
+    """Version clarity D3a: which versions to delete, with their runs."""
+
+    versions: list[int] = Field(min_length=1, max_length=500)
+    #: Say what would go and what stays, and delete nothing — the numbers the
+    #: editor's confirm shows.
+    preview: bool = False
+
+
+class VersionRefusalOut(BaseModel):
+    version: int
+    #: Why it stays, as a sentence: "it is live".
+    reason: str
+
+
+class VersionDeleteOut(BaseModel):
+    #: Deleted — or, on a preview, what would be.
+    deleted: list[int]
+    refused: list[VersionRefusalOut]
+    #: The runs those versions made, which go with them.
+    runs: int
+    first_run_at: datetime | None = None
+    last_run_at: datetime | None = None
+    #: Finished eval and gate runs on those versions, which go too.
+    eval_runs: int = 0
+    preview: bool = False
+
+
+@studio_flows_router.post("/flows/{flow_id}/versions/delete")
+async def delete_flow_versions(
+    flow_id: str, body: VersionDeleteIn, ctx: WorkspaceDep, deps: DepsDep
+) -> VersionDeleteOut:
+    """Version clarity D3a: delete versions **and every run they made** —
+    `version_cleanup` has the refusal rules, `run_cascade` the cascade
+    (privacy erase's). Each version is judged on its own: the refused ones say
+    why, the rest are deleted. Version numbers are never reused. Audited by the
+    handler as `flow.versions_delete`, with the versions and the run count.
+    `preview` answers the same question and deletes nothing."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        # Serialize with publish and rollback (the same lock): the newest
+        # version can't change between judging and deleting.
+        await conn.execute(text("SELECT id FROM flows WHERE id = :id FOR UPDATE"), {"id": flow_id})
+        plan = await plan_version_cleanup(conn, flow_id=flow_id, versions=body.versions)
+        deleted = RunsDeleted()
+        if not body.preview and plan.deletable:
+            deleted = await apply_version_cleanup(conn, flow_id=flow_id, plan=plan)
+            await record_audit(
+                conn,
+                ctx,
+                action="flow.versions_delete",
+                target_type="flow",
+                target_id=flow_id,
+                metadata={
+                    "versions": plan.deletable,
+                    "runs": deleted.runs,
+                    "eval_runs": plan.eval_runs,
+                    "refused": {str(version): why for version, why in plan.refused.items()},
+                },
+            )
+    if deleted.runs or deleted.asset_storage_keys:
+        await reclaim_run_objects(
+            deps.object_store, ctx.workspace_id, plan.run_ids, deleted.asset_storage_keys
+        )
+    return VersionDeleteOut(
+        deleted=plan.deletable,
+        refused=[
+            VersionRefusalOut(version=version, reason=why) for version, why in plan.refused.items()
+        ],
+        runs=len(plan.run_ids),
+        first_run_at=plan.first_run_at,
+        last_run_at=plan.last_run_at,
+        eval_runs=plan.eval_runs,
+        preview=body.preview,
+    )
+
+
 @studio_flows_router.post("/flows/{flow_id}/versions/{version}/rollback")
 async def rollback_flow_version(
-    flow_id: str, version: int, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    version: int,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Roll back = **republish an older version through the gate** (§WS7):
     copy the target version's definition into the draft and stage a *new*
@@ -1974,6 +2213,8 @@ async def rollback_flow_version(
                 f"version {version} never passed its gate; only published versions"
                 " can be rolled back to",
             )
+        # C2a: a rollback rewrites the draft, so it is the lock holder's to make.
+        await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
         await record_draft_revision(
             conn,
             workspace_id=ctx.workspace_id,
@@ -2015,6 +2256,218 @@ async def rollback_flow_version(
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     await dispatch_promotion(deps.temporal_system, staged)
     return _flow_out(row)
+
+
+@studio_flows_router.post("/flows/{flow_id}/versions/{version}/restore")
+async def restore_flow_version(
+    flow_id: str,
+    version: int,
+    body: DraftRestoreIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
+) -> StudioFlowOut:
+    """Restore to draft (version clarity B1): copy version N's definition into
+    the draft and **publish nothing** — the live version and the triggers stay
+    as they are until the author publishes. Unlike rollback (which republishes)
+    any version is a valid source, gate-failed ones included: restoring a
+    blocked version to fix it is the point. It is a draft edit, so it records a
+    `restore` revision (the draft it replaces stays in Draft history) and a
+    code-managed flow needs the B4 override. Only this flow's draft is written:
+    the drafts of the children it runs are left as they are."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        row = (
+            await conn.execute(
+                text("SELECT v.definition" + _VERSION_FROM + " AND v.version = :ver"),
+                {"fid": flow_id, "ws": ctx.workspace_id, "ver": version},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
+    return await _restore_draft(
+        flow_id,
+        FlowDefinition.model_validate(row.definition),
+        body,
+        ctx,
+        deps,
+        restored_from=None,
+        action="flow.version_restore",
+        metadata={"version": version},
+        edit_session=edit_session,
+    )
+
+
+# -- schedule preview (version clarity D1a) ----------------------------------------
+
+
+class SchedulePreviewIn(BaseModel):
+    """The schedule trigger's cron and timezone as they are on screen — the
+    draft's, unsaved edits included."""
+
+    cron: str = Field(max_length=200)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class SchedulePreviewOut(BaseModel):
+    #: The next fire times, UTC, soonest first. Nominal: jitter not applied.
+    next_runs: list[datetime]
+    timezone: str
+
+
+@studio_flows_router.post("/flows/{flow_id}/schedule-preview")
+async def preview_flow_schedule(
+    flow_id: str, body: SchedulePreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> SchedulePreviewOut:
+    """ "Next runs" for a schedule trigger, before anything is activated: the
+    times Temporal itself would fire this cron in this timezone. Nothing fires
+    and nothing is saved. 422 `invalid_cron` with Temporal's own reason."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    times = await preview_schedule_times(deps.temporal, cron=body.cron, timezone=body.timezone)
+    return SchedulePreviewOut(next_runs=times, timezone=body.timezone or "UTC")
+
+
+# -- poll sample (version clarity D1b) ----------------------------------------------
+
+
+class PollSampleOut(BaseModel):
+    """What "Fetch sample now" found at the trigger's source, on the draft."""
+
+    #: The items that passed the trigger's filter, at most 20.
+    items: list[dict[str, Any]]
+    #: What one run would start with: all of `items` in batch mode, the first
+    #: in per-item mode. This is what "Use as test data" keeps.
+    run_items: list[dict[str, Any]]
+    #: How many items the response held, before the filter and the cap.
+    total: int
+    filtered_count: int = 0
+    filter_error: str | None = None
+    #: The fetch failed: the sanitized message a live fire would record.
+    error: str | None = None
+
+
+@studio_flows_router.post("/flows/{flow_id}/steps/{node_id}/poll-sample")
+async def sample_poll_trigger(
+    flow_id: str, node_id: str, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> PollSampleOut:
+    """ "Fetch sample now": fetch a polling trigger's source once, on the
+    worker, from the **saved** draft, and say what came back. Nothing is
+    published or registered, no run starts, and the trigger's dedupe state is
+    never read or written (`PipelineActivities.sample_poll`), so a live
+    trigger still fires on an item a sample has shown. The saved draft rather
+    than the screen: the fetch resolves the node's credentials, and those are
+    bound to what the draft stores. Editor role (the matrix), budget and the
+    step-test rate, like any author-pressed outbound request."""
+    if deps.temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        flow = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        if not flow.draft_definition:
+            raise ApiError(409, "conflict", f"flow {flow_id} has no draft definition")
+        definition = FlowDefinition.model_validate(flow.draft_definition)
+        node = next((n for n in definition.nodes if n.id == node_id), None)
+        if node is None:
+            raise ApiError(404, "not_found", f"step {node_id!r} is not in this workflow")
+        spec = (await declarative_trigger_specs_on(conn, ctx.workspace_id)).get(node.type)
+        if spec is None and TRIGGER_NODE_KINDS.get(node.type) != "polling":
+            raise ApiError(422, "validation_error", f"step {node_id!r} is not a polling trigger")
+        await check_budget(conn, ctx.workspace_id)
+    await _check_code_run_rate(request, ctx.workspace_id, bucket="pollsample")
+    outcome: PollSampleOutcome = await deps.temporal.execute_workflow(
+        PollSampleWorkflow.run,
+        PollSampleInput(
+            workspace_id=ctx.workspace_id,
+            config=trigger_config_payload(node, kind="polling", spec=spec),
+        ),
+        id=f"poll-sample-{uuid7()}",
+        task_queue=TQ_IO,
+        execution_timeout=_STEP_TEST_TIMEOUT,
+    )
+    return PollSampleOut.model_validate(outcome.model_dump())
+
+
+# -- edit lock (version clarity C2a) ---------------------------------------------
+
+
+def _require_edit_session(edit_session: str | None) -> str:
+    if not edit_session:
+        raise ApiError(422, "validation_error", f"the {SESSION_HEADER} header names the editor tab")
+    return edit_session
+
+
+def _require_user(ctx: WorkspaceContext) -> str:
+    user_id = _session_user_id(ctx)
+    if user_id is None:
+        raise ApiError(403, "forbidden", "only a signed-in person can hold an edit lock")
+    return user_id
+
+
+@studio_flows_router.post("/flows/{flow_id}/edit-lock")
+async def acquire_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> EditLockOut:
+    """Acquire or renew this tab's edit lock (every ~20 s while the author is
+    active). Held by someone else: 200 with `held: false` and the holder — the
+    editor goes read-only; it is not an error to be second."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        held, lock = await acquire_edit_lock(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            user_id=user_id,
+            session_id=session,
+        )
+    return _edit_lock_out(lock, held=held)
+
+
+@studio_flows_router.delete("/flows/{flow_id}/edit-lock", status_code=204)
+async def release_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> Response:
+    """Let go on leaving the editor (a `keepalive` fetch on `pagehide`). A
+    release from a tab that doesn't hold the lock changes nothing."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await release_edit_lock(conn, flow_id=flow_id, session_id=session, user_id=user_id)
+    return Response(status_code=204)
+
+
+@studio_flows_router.post("/flows/{flow_id}/edit-lock/take-over")
+async def take_over_flow_edit_lock(
+    flow_id: str, ctx: WorkspaceDep, deps: DepsDep, edit_session: EditSessionDep = None
+) -> EditLockOut:
+    """Take the lock from someone who stopped renewing it (stale), or — as an
+    admin — at any time. 409 while it is live for anyone else. Audited."""
+    session = _require_edit_session(edit_session)
+    user_id = _require_user(ctx)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        previous, taken = await take_over_edit_lock(
+            conn,
+            workspace_id=ctx.workspace_id,
+            flow_id=flow_id,
+            user_id=user_id,
+            session_id=session,
+            is_admin=role_at_least(ctx.role, "admin"),
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="flow.edit_lock_takeover",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "from_user_id": previous.user_id if previous else None,
+                "was_stale": previous.stale if previous else None,
+            },
+        )
+    return _edit_lock_out(taken, held=True)
 
 
 # -- draft history ---------------------------------------------------------------
@@ -2131,7 +2584,12 @@ async def get_draft_revision(
 
 @studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore")
 async def restore_draft_revision(
-    flow_id: str, revision_id: str, body: DraftRestoreIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    revision_id: str,
+    body: DraftRestoreIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Put a revision's whole draft back. A restore is an edit like any other:
     it writes through the save path and records its own `restore` revision, so
@@ -2139,12 +2597,27 @@ async def restore_draft_revision(
     async with _tx(deps, ctx.workspace_id) as conn:
         await _fetch_flow(conn, ctx.workspace_id, flow_id)
         _, definition = await _fetch_draft_revision(conn, ctx, flow_id, revision_id)
-    return await _restore_draft(flow_id, revision_id, definition, body, ctx, deps)
+    return await _restore_draft(
+        flow_id,
+        definition,
+        body,
+        ctx,
+        deps,
+        restored_from=revision_id,
+        action="flow.draft_restore",
+        metadata={"revision_id": revision_id},
+        edit_session=edit_session,
+    )
 
 
 @studio_flows_router.post("/flows/{flow_id}/drafts/{revision_id}/restore-step")
 async def restore_draft_step(
-    flow_id: str, revision_id: str, body: DraftRestoreStepIn, ctx: WorkspaceDep, deps: DepsDep
+    flow_id: str,
+    revision_id: str,
+    body: DraftRestoreStepIn,
+    ctx: WorkspaceDep,
+    deps: DepsDep,
+    edit_session: EditSessionDep = None,
 ) -> StudioFlowOut:
     """Put one step back as it was in a revision: its params, settings,
     credentials and note (the canvas position stays where it is now). A step
@@ -2188,33 +2661,50 @@ async def restore_draft_step(
             draft.nodes_in_order = compute_execution_order(draft, manifests)
         except FlowValidationError as error:
             raise FlowValidationApiError(error.issues) from error
-    return await _restore_draft(flow_id, revision_id, draft, body, ctx, deps)
+    return await _restore_draft(
+        flow_id,
+        draft,
+        body,
+        ctx,
+        deps,
+        restored_from=revision_id,
+        action="flow.draft_restore",
+        metadata={"revision_id": revision_id},
+        edit_session=edit_session,
+    )
 
 
 async def _restore_draft(
     flow_id: str,
-    revision_id: str,
     definition: FlowDefinition,
     body: DraftRestoreIn,
     ctx: WorkspaceContext,
     deps: V1Deps,
+    *,
+    restored_from: str | None,
+    action: str,
+    metadata: dict[str, Any],
+    edit_session: str | None = None,
 ) -> StudioFlowOut:
+    """Write `definition` into the draft as a `restore` revision — a hand edit,
+    so it passes the save path's checks — and audit it. Never publishes."""
     await validate_definition_for_workspace(
         definition, deps.registry, engine=deps.db, workspace_id=ctx.workspace_id
     )
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_flow(conn, ctx.workspace_id, flow_id)
+        await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
         await _guard_draft_write(conn, current, definition, body.override_managed, deps)
         await _write_draft(
-            conn, ctx, deps, flow_id, definition, source="restore", restored_from=revision_id
+            conn, ctx, deps, flow_id, definition, source="restore", restored_from=restored_from
         )
         await record_audit(
             conn,
             ctx,
-            action="flow.draft_restore",
+            action=action,
             target_type="flow",
             target_id=flow_id,
-            metadata={"revision_id": revision_id},
+            metadata=metadata,
         )
         row = await _fetch_flow(conn, ctx.workspace_id, flow_id)
     return _flow_out(row)
@@ -2826,15 +3316,19 @@ async def _studio_tool_runtime(request: Request, deps: V1Deps) -> Any:
     return runtime
 
 
-async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
+async def _check_code_run_rate(
+    request: Request, workspace_id: str, *, bucket: str = "coderun"
+) -> None:
     """TI-6 noisy-neighbour: a per-workspace requests/minute cap on Run Code,
     reusing the P9.7 limiter. Fails open (the limiter itself fails open on a
-    Redis outage — availability over strictness)."""
+    Redis outage — availability over strictness). `bucket` keeps another
+    author-pressed request (D1b's sample fetch) under the same rate without
+    spending Run Code's."""
     limiter = getattr(request.app.state, "rate_limiter", None)
     rpm = Settings().code_run_rate_per_min
     if limiter is None or rpm <= 0:
         return
-    limits = KeyLimits(key_ref=f"coderun:{workspace_id}", rate_limit_rpm=rpm)
+    limits = KeyLimits(key_ref=f"{bucket}:{workspace_id}", rate_limit_rpm=rpm)
     try:
         await limiter.acquire(limits)  # no concurrency permit → nothing to release
     except RateLimited as error:

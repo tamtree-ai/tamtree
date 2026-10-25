@@ -479,3 +479,36 @@ async def test_cross_tenant_isolation(ws_app: FastAPI, admin_engine: AsyncEngine
     finally:
         await client_a.aclose()
         await client_b.aclose()
+
+
+async def test_applying_is_the_edit_lock_holders_to_do(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Version clarity C2a/C4: applying a proposal writes the draft, so while
+    an editor tab holds the flow's edit lock, another tab is refused (423) and
+    the holder's tab applies it."""
+    client, ws = api
+    flow_id = await _create_flow(client, PIPELINE_DEFINITION)
+    run_id = await _seed_run(admin_engine, ws, flow_id)
+    created = await client.post(
+        "/api/change-proposals",
+        json={
+            "run_id": run_id,
+            "node_id": "chat",
+            "param": "system_prompt",
+            "proposed_value": "Be brief and never speculate.",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    holder = {**CSRF, "X-Tamtree-Edit-Session": "tab-holder"}
+    other = {**CSRF, "X-Tamtree-Edit-Session": "tab-other"}
+    held = await client.post(f"/api/flows/{flow_id}/edit-lock", headers=holder)
+    assert held.json()["held"] is True
+
+    apply = f"/api/change-proposals/{created.json()['id']}/apply"
+    refused = await client.post(apply, json={}, headers=other)
+    assert refused.status_code == 423, refused.text
+    assert refused.json()["error"]["code"] == "locked"
+    applied = await client.post(apply, json={}, headers=holder)
+    assert applied.status_code == 200, applied.text

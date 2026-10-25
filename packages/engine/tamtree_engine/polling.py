@@ -163,3 +163,36 @@ def diff_poll_items(
         filtered_count=filtered_count,
         filter_error=filter_error,
     )
+
+
+# Version clarity D1b: how many items a sample hands back. A sample is for
+# seeing the shape and picking test data, not for reading the whole feed.
+SAMPLE_ITEMS_CAP = 20
+
+
+@dataclass(frozen=True)
+class PollSample:
+    """One sample of a feed: what a fire *would* see, with no dedupe state."""
+
+    #: The items that passed the filter, capped at `SAMPLE_ITEMS_CAP`.
+    items: list[dict[str, Any]] = field(default_factory=list)
+    #: How many items the response held, before the filter and the cap.
+    total: int = 0
+    filtered_count: int = 0
+    filter_error: str | None = None
+
+
+def sample_poll_items(body: Any, *, items_path: str, filter_expr: str = "") -> PollSample:
+    """The sample half of `diff_poll_items`: the same item selection and the
+    same filter, but no `seen_keys`, no baseline and no cursor. Every item in
+    the feed counts as new, which is what an author testing the trigger wants
+    to see — and since nothing here returns dedupe state, a sample cannot
+    advance a live trigger's even by mistake."""
+    items = _extract(body, items_path)
+    kept, filtered_count, filter_error = filter_items(filter_expr, items)
+    return PollSample(
+        items=kept[:SAMPLE_ITEMS_CAP],
+        total=len(items),
+        filtered_count=filtered_count,
+        filter_error=filter_error,
+    )

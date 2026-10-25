@@ -52,13 +52,25 @@
  * (inert) stays in the header; the control moved one row down.
  */
 
-import { Check, ChevronDown, Pencil, Pin, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  Pencil,
+  Pin,
+  Radio,
+  RefreshCw,
+  Rewind,
+  Trash2,
+  Type,
+  Zap,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { SchemaBuilder } from '../SchemaBuilder';
 import { relativeTime } from '../../lib/format';
+import { PollSampleSection } from '../PollSampleSection';
 import { PreviousRunPicker } from '../PreviousRunPicker';
 import { TestDataForm } from '../TestDataForm';
 import { WebhookCaptureSection } from '../WebhookCaptureSection';
@@ -132,7 +144,7 @@ export function sourceLabel(source: TestDataSource | undefined): string {
 
 /** Which way in the author picked. `paste` is hand entry that opens on the JSON
  *  view — the same document, the other door. */
-type Editor = 'closed' | 'manual' | 'paste' | 'previous-run' | 'capture';
+type Editor = 'closed' | 'manual' | 'paste' | 'previous-run' | 'capture' | 'sample';
 
 export interface DataStripProps {
   /** The trigger's fixture — its `pinned_data` entry. */
@@ -157,6 +169,9 @@ export interface DataStripProps {
   flowId?: string;
   nodeId?: string;
   nodeType?: string;
+  /** A polling trigger (the shipped one or a declarative one): offers "Fetch a
+   *  sample now" (version clarity D1b). */
+  canSample?: boolean;
   /** Adopt a caught payload's shape as `input_schema`, the way the capture
    *  section always has — one gesture, both outcomes. */
   onUseFields?: (schema: unknown) => void;
@@ -194,6 +209,7 @@ export function DataStrip({
   flowId,
   nodeId,
   nodeType,
+  canSample: pollable,
   onUseFields,
   runId,
   runState,
@@ -250,6 +266,7 @@ export function DataStrip({
      rather than shown disabled — a menu item that can never do anything is a
      dead end with a tooltip. */
   const canCapture = nodeType === 'tamtree.webhook_trigger' && Boolean(flowId && nodeId);
+  const canSample = Boolean(pollable && flowId && nodeId);
 
   const sourcesMenu = (label: string) => (
     <Menu>
@@ -273,6 +290,11 @@ export function DataStrip({
         {canCapture && (
           <MenuItem icon={<Radio className="size-4" />} onSelect={() => setEditor('capture')}>
             Catch a real one
+          </MenuItem>
+        )}
+        {canSample && (
+          <MenuItem icon={<RefreshCw className="size-4" />} onSelect={() => setEditor('sample')}>
+            Fetch a sample now
           </MenuItem>
         )}
         <MenuItem icon={<Pencil className="size-4" />} onSelect={() => openManual('paste')}>
@@ -332,6 +354,29 @@ export function DataStrip({
             })
           }
         />
+      </StepCard>
+    );
+  }
+
+  if (editor === 'sample' && flowId && nodeId) {
+    return (
+      <StepCard title="Test data" icon={Pin} accessory={accessory}>
+        {refusal && <p className="text-xs leading-snug text-warn-ink">{refusal}</p>}
+        <PollSampleSection
+          flowId={flowId}
+          nodeId={nodeId}
+          onUse={(picked) =>
+            useItems(
+              picked.map((json) => ({ json })),
+              { kind: 'captured', at: new Date().toISOString() },
+            )
+          }
+        />
+        <div className="flex items-center justify-end">
+          <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
+            Done
+          </Button>
+        </div>
       </StepCard>
     );
   }

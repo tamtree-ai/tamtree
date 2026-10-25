@@ -47,6 +47,7 @@ import {
   Shuffle,
   SlidersHorizontal,
   Timer,
+  CalendarClock,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -57,7 +58,7 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview';
+export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview' | 'next-runs';
 
 export interface CardSpec {
   title: string;
@@ -373,6 +374,12 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
         return `${timeoutPart} · ${networkPart}`;
       },
     },
+  ],
+  /* D1a: the schedule, then when it would fire — on the draft, before
+     anything is activated, so a wrong cron is caught by reading it. */
+  'tamtree.schedule_trigger': [
+    { title: 'Schedule', icon: Timer, fields: ['cron', 'timezone'] },
+    { title: 'Next runs', icon: CalendarClock, extra: 'next-runs' },
   ],
   'tamtree.if': [
     {

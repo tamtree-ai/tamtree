@@ -138,10 +138,13 @@ of a batch, with the user's go-ahead.
    or generated clients, the executor protocol (§19), shared base
    classes/types/utilities, auth, and any rename or delete of a public symbol.
    Small, local, additive changes are **not** risky — keep going.
-5. **When the work is done, ask before running.** Summarize the ledger and ask
-   (AskUserQuestion) whether to run the **narrow** commands, the **full
-   gates**, or **nothing yet**. Run only what is approved; never launch the
-   suite unprompted. Clear the ledger once the approved run passes.
+5. **When the work is done, run the narrow tests without asking.** The
+   ledger's **narrow** commands (the specific test files/`-k` filters the
+   batch touched) run automatically once at the end of the batch — do **not**
+   ask first. Report the result. Only the **full gates** (whole
+   `pytest`/`pnpm test` suite, `pnpm build`, Playwright/e2e, `schemas-check`,
+   `clients-check`) need approval: ask (AskUserQuestion) before launching
+   those, never unprompted. Clear the ledger once the narrow run passes.
 6. **Never lose a deferred test.** The scratchpad dies with the session. If a
    session ends with the ledger non-empty, copy the outstanding commands into
    ROADMAP.md Session notes under an explicit **"Tests not yet run"** heading

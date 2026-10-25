@@ -21,12 +21,14 @@ class EvalRunCreate:
         case_ids (Union[None, Unset, list[str]]):
         definition (Union['EvalRunCreateDefinitionType0', None, Unset]):
         draft (Union[Unset, bool]):  Default: False.
+        flow_version (Union[None, Unset, int]):
     """
 
     flow_id: str
     case_ids: Union[None, Unset, list[str]] = UNSET
     definition: Union["EvalRunCreateDefinitionType0", None, Unset] = UNSET
     draft: Union[Unset, bool] = False
+    flow_version: Union[None, Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +55,12 @@ class EvalRunCreate:
 
         draft = self.draft
 
+        flow_version: Union[None, Unset, int]
+        if isinstance(self.flow_version, Unset):
+            flow_version = UNSET
+        else:
+            flow_version = self.flow_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +74,8 @@ class EvalRunCreate:
             field_dict["definition"] = definition
         if draft is not UNSET:
             field_dict["draft"] = draft
+        if flow_version is not UNSET:
+            field_dict["flow_version"] = flow_version
 
         return field_dict
 
@@ -112,11 +122,21 @@ class EvalRunCreate:
 
         draft = d.pop("draft", UNSET)
 
+        def _parse_flow_version(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        flow_version = _parse_flow_version(d.pop("flow_version", UNSET))
+
         eval_run_create = cls(
             flow_id=flow_id,
             case_ids=case_ids,
             definition=definition,
             draft=draft,
+            flow_version=flow_version,
         )
 
         eval_run_create.additional_properties = d

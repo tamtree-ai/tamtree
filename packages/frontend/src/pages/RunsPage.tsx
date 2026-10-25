@@ -34,6 +34,7 @@ import {
 import {
   formatDuration,
   formatRunCost,
+  formatRunVersion,
   formatTimestamp,
   formatUsd,
   runCostNote,
@@ -285,6 +286,7 @@ export function RunsPage() {
             <thead>
               <Tr>
                 <Th>Workflow</Th>
+                <Th>Version</Th>
                 <Th>Status</Th>
                 <Th>Checks</Th>
                 <Th>Started by</Th>
@@ -304,6 +306,10 @@ export function RunsPage() {
                     <div className="font-mono text-sm text-ink-3">
                       run_{run.id.slice(0, 8)}
                     </div>
+                  </Td>
+                  {/* A3: which definition ran — a published version or the draft. */}
+                  <Td className={run.flow_version > 0 ? 'text-ink-2' : 'text-ink-3'}>
+                    {formatRunVersion(run.flow_version)}
                   </Td>
                   <Td>
                     <span className="flex flex-wrap items-center gap-1.5">

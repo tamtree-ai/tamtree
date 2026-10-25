@@ -156,6 +156,16 @@ async def test_flow_draft_crud_roundtrip(api: httpx.AsyncClient) -> None:
     assert flow["definition"]["nodes_in_order"] == ["start", "greet"]
 
     got = (await api.get(f"/api/flows/{flow['id']}")).json()
+    # Version clarity C2a: only the single-flow GET says who holds the edit lock
+    # (nobody, here); every other response leaves it out.
+    assert got.pop("edit_lock") == {
+        "held": False,
+        "holder": None,
+        "acquired_at": None,
+        "renewed_at": None,
+        "stale": False,
+    }
+    assert flow.pop("edit_lock") is None
     assert got == flow
 
     listed = (await api.get("/api/flows")).json()

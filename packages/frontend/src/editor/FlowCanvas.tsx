@@ -1642,6 +1642,9 @@ export interface FlowCanvasProps {
   /** Draft history: restore one step from a saved draft. The page owns the
    *  request (it flushes pending saves first) and answers with `restoredDraft`. */
   onRestoreStep?: (revisionId: string, nodeId: string) => Promise<void>;
+  /** Version clarity D2b: open the version a pinned run ran on, read-only — the
+   *  run headline's "View vN" beside "ran on vN". */
+  onViewVersion?: (version: number) => void;
   /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
    *  per drag) — the page uses it to block Publish and list flow-level issues. */
   onLintChange?: (issues: FlowLintIssue[]) => void;
@@ -1735,6 +1738,7 @@ function FlowCanvasInner({
   savedChildren,
   restoredDraft,
   onRestoreStep,
+  onViewVersion,
   onLintChange,
   run,
   variables,
@@ -4173,7 +4177,7 @@ function FlowCanvasInner({
       actions.push({
         id: 'test-run',
         group: 'Actions',
-        label: 'Run',
+        label: 'Run draft',
         disabledReason: runPending ? 'a run is already in flight' : null,
         run: onTestRun,
       });
@@ -4670,6 +4674,9 @@ function FlowCanvasInner({
     queries: expandedChildren.map((entry) => ({
       queryKey: ['flow', entry.childId],
       queryFn: () => getFlow(entry.childId),
+      /* C4: an open frame keeps up with who holds the child's edit lock — the
+         renewal cadence. The registry keeps this canvas's draft regardless. */
+      refetchInterval: 20_000,
     })),
     combine: (results) => results.map((result) => result.data),
   });
@@ -4712,11 +4719,17 @@ function FlowCanvasInner({
   const docSources = useMemo(
     () => [
       { flowId, definition, open: true },
-      ...expandedChildren.map((entry, index) => ({
-        flowId: entry.childId,
-        definition: childFlows[index]?.definition,
-        open: true,
-      })),
+      ...expandedChildren.map((entry, index) => {
+        const lock = childFlows[index]?.edit_lock;
+        return {
+          flowId: entry.childId,
+          definition: childFlows[index]?.definition,
+          open: true,
+          /* Someone else's live lock: this frame is theirs to edit for now. */
+          lockedBy:
+            lock && !lock.held && !lock.stale && lock.holder ? lock.holder.name || 'Someone' : null,
+        };
+      }),
     ],
     [flowId, definition, expandedChildren, childFlows],
   );
@@ -4790,6 +4803,7 @@ function FlowCanvasInner({
           steps: number;
           unpublishedChanges: boolean;
           dirty: boolean;
+          lockedBy: string | null;
         }
       | { kind: 'refused'; reason: SubflowRefusal }
     >();
@@ -4840,6 +4854,7 @@ function FlowCanvasInner({
            of its published version — this one is about the browser being ahead
            of the server. */
         dirty: docRegistry.get(entry.childId)?.dirty ?? false,
+        lockedBy: docRegistry.get(entry.childId)?.lockedBy ?? null,
       });
       projected.push(...(projection.nodes as DisplayNode[]));
       projectedEdges.push(...projection.edges);
@@ -5225,6 +5240,7 @@ function FlowCanvasInner({
                   steps: frame.steps,
                   unpublishedChanges: frame.unpublishedChanges,
                   dirty: frame.dirty,
+                  lockedBy: frame.lockedBy,
                   closing,
                   onCollapse: () => toggleExpanded(node.id),
                 },
@@ -6503,6 +6519,7 @@ function FlowCanvasInner({
             costUsd={pinnedUsage?.cost}
             trustStatus={pinnedRun.data?.trust_status}
             ranOnVersion={ranOnVersion}
+            onViewVersion={onViewVersion}
           />
         ) : runDrawer.mode === 'collapsed' ? (
           // Folded, "Newest first" is a fact about a list nobody can see.

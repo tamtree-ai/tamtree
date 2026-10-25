@@ -53,6 +53,28 @@ describe('TestWithMenu (4.1)', () => {
     await waitFor(() => expect(screen.getByTestId('test-with-trigger')).toHaveTextContent('No test data yet'));
   });
 
+  it('names the Default case as automatic when nothing is chosen (O14)', async () => {
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1', name: 'Tests · f', kind: 'flow_tests' },
+        cases: [
+          { id: 'c0', name: 'Default', input: {}, source: 'manual' },
+          { id: 'c1', name: 'happy path', input: {}, source: 'manual' },
+        ],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+    renderMenu();
+    const trigger = screen.getByTestId('test-with-trigger');
+    await waitFor(() => expect(trigger).toHaveTextContent('Default'));
+    expect(screen.getByTestId('test-with-auto')).toHaveTextContent('auto');
+    expect(trigger).toHaveAttribute('title', expect.stringContaining('runs use the Default test case'));
+    openMenu();
+    expect(await screen.findByText('used when none is chosen')).toBeInTheDocument();
+  });
+
   it("lists the flow's cases with their last result, and no past runs", async () => {
     getFlowSuites.mockResolvedValue({
       own: {
@@ -117,6 +139,32 @@ describe('TestWithMenu (4.1)', () => {
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage tests…' }));
     expect(await screen.findByText('suite page')).toBeInTheDocument();
+  });
+
+  it('opens New test case… in the full case editor, seeded from the schema, and chooses what it saves', async () => {
+    getFlowSuites.mockResolvedValue({ own: null, gates: [] });
+    listRuns.mockResolvedValue({ items: [], next_cursor: null });
+    createFlowCase.mockResolvedValue({ id: 'c9', name: 'Generated from the trigger schema' });
+    renderMenu();
+    await waitFor(() => expect(getFlowSuites).toHaveBeenCalled());
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: "Generate from the trigger's schema" }));
+    await screen.findByTestId('flow-case-editor');
+    expect(screen.getByText('New synthetic test case')).toBeInTheDocument();
+    for (const section of ['Input', 'Configuration', 'Expected', 'Stubs']) {
+      expect(screen.getByRole('heading', { name: section })).toBeInTheDocument();
+    }
+    expect(JSON.parse((screen.getByLabelText('Input (JSON)') as HTMLTextAreaElement).value)).toEqual({
+      email: 'ada@example.com',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save test case' }));
+    await waitFor(() =>
+      expect(createFlowCase).toHaveBeenCalledWith(
+        'f1',
+        expect.objectContaining({ name: 'Generated from the trigger schema', source: 'synthetic' }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByTestId('flow-case-editor')).toBeNull());
   });
 
   it('has no Manage tests… before the flow has a suite', async () => {

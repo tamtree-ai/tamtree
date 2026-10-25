@@ -41,7 +41,7 @@ const CASES = [
       mocks: { draft_reminder: { port: 'main', items: [{ json: { text: 'Hi' } }] } },
     },
     stale: [],
-    last: { eval_run_id: 'er1', passed: true, detail: null, first_failure: null },
+    last: { eval_run_id: 'er1', passed: true, detail: null, first_failure: null, flow_version: 1 },
   },
   {
     id: 'c2',
@@ -210,7 +210,8 @@ describe('EvalSuiteDetailPage for a flow suite', () => {
     expect(first.getByText('{"email":"ada@example.com"}')).toBeTruthy();
     expect(first.getByText('$vars.tier = gold · draft_reminder.model = anthropic/claude-haiku')).toBeTruthy();
     expect(first.getByText('draft_reminder')).toBeTruthy();
-    expect(first.getByText('Passed')).toBeTruthy();
+    // B7: the verdict names what it ran on.
+    expect(first.getByText('Passed on v1')).toBeTruthy();
     expect(first.getByText('saved from a run')).toBeTruthy();
     const second = within(rows[1]);
     expect(second.getByText('Not run')).toBeTruthy();

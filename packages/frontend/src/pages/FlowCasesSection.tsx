@@ -35,8 +35,10 @@ import {
   flowSuitesKey,
   getEvalRun,
   getFlowSuites,
-  triggerDraftEvalRun,
+  triggerEvalRunOn,
+  type EvalTarget,
 } from '../lib/evals';
+import { ranOnLabel } from '../components/evals/RunTargetSelect';
 import { CaseFileActions, errorLines } from '../components/evals/CaseFileActions';
 import { issuesBadge } from '../lib/case-issues';
 import { FlowCaseEditor } from './FlowCaseEditor';
@@ -97,7 +99,13 @@ export function basisLine(fixture: FlowFixture | null | undefined): string {
 function LastResult({ testCase, running }: { testCase: FlowCase; running: boolean }) {
   if (running) return <Badge tone="neutral">Running…</Badge>;
   if (!testCase.last) return <Badge tone="neutral">Not run</Badge>;
-  return testCase.last.passed ? <Badge tone="good">Passed</Badge> : <Badge tone="danger">Failed</Badge>;
+  /* B7: what the verdict ran on, so a pass on v1 never reads as the draft's. */
+  const on = ranOnLabel(testCase.last.flow_version ?? 0);
+  return testCase.last.passed ? (
+    <Badge tone="good">Passed {on}</Badge>
+  ) : (
+    <Badge tone="danger">Failed {on}</Badge>
+  );
 }
 
 /** Each check of the case's last run: what it asked and what came back. */
@@ -135,7 +143,16 @@ function LastRunDetail({ suiteId, testCase }: { suiteId: string; testCase: FlowC
   );
 }
 
-export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: string }) {
+export function FlowCasesSection({
+  suite,
+  flowId,
+  target = 'draft',
+}: {
+  suite: EvalSuite;
+  flowId: string;
+  /** B7: what a case's Run runs against — the page's Run against choice. */
+  target?: EvalTarget;
+}) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<FlowCase | 'new' | null>(null);
   const [confirming, setConfirming] = useState<FlowCase | null>(null);
@@ -160,7 +177,7 @@ export function FlowCasesSection({ suite, flowId }: { suite: EvalSuite; flowId: 
   const exportOne = useMutation({ mutationFn: (caseId: string) => downloadSuiteExport(suite.id, caseId) });
 
   const runOne = useMutation({
-    mutationFn: (caseId: string) => triggerDraftEvalRun(suite.id, flowId, [caseId]),
+    mutationFn: (caseId: string) => triggerEvalRunOn(suite.id, flowId, target, { caseIds: [caseId] }),
     onSuccess: (evalRun, caseId) => setRunning({ caseId, evalRunId: evalRun.id }),
   });
 

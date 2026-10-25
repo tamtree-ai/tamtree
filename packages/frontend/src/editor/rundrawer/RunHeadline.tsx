@@ -82,6 +82,8 @@ export interface RunHeadlineProps {
    * which *is* what the canvas holds.
    */
   ranOnVersion?: number;
+  /** Version clarity D2b: open `ranOnVersion` on the canvas, read-only. */
+  onViewVersion?: (version: number) => void;
   now?: number;
 }
 
@@ -95,6 +97,7 @@ export function RunHeadline({
   costUsd,
   trustStatus,
   ranOnVersion,
+  onViewVersion,
   now = Date.now(),
 }: RunHeadlineProps) {
   return (
@@ -157,6 +160,15 @@ export function RunHeadline({
         <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-2">
           ran on v{ranOnVersion} · canvas shows the draft
         </span>
+      )}
+      {ranOnVersion !== undefined && onViewVersion && (
+        <button
+          type="button"
+          className="shrink-0 whitespace-nowrap text-xs font-semibold text-brand-ink hover:underline"
+          onClick={() => onViewVersion(ranOnVersion)}
+        >
+          View v{ranOnVersion}
+        </button>
       )}
     </span>
   );

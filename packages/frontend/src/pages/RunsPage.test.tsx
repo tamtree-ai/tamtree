@@ -137,6 +137,22 @@ describe('RunsPage', () => {
     expect(screen.getByText('12 s')).toBeTruthy(); // 10:00:01 → 10:00:13
   });
 
+  it('names the version each run executed, or Draft for a test run (A3)', async () => {
+    stubApi({
+      runs: [
+        run({}),
+        run({ id: '01980000-0000-7000-8000-000000000002', flow_version: 3, trigger_type: 'schedule' }),
+      ],
+    });
+    mount();
+
+    await screen.findAllByText('Support Assistant');
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Version' })).toBeInTheDocument();
+    expect(within(table).getByText('Draft')).toBeInTheDocument();
+    expect(within(table).getByText('v3')).toBeInTheDocument();
+  });
+
   it('shows the empty state before any run exists', async () => {
     stubApi({});
     mount();

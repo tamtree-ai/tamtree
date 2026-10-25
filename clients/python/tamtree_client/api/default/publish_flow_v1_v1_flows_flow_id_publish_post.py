@@ -5,6 +5,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.flow_publish_in import FlowPublishIn
 from ...models.flow_publish_out import FlowPublishOut
 from ...models.http_validation_error import HTTPValidationError
 from ...types import Response
@@ -12,12 +13,25 @@ from ...types import Response
 
 def _get_kwargs(
     flow_id: str,
+    *,
+    body: Union["FlowPublishIn", None],
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": f"/v1/flows/{flow_id}/publish",
     }
 
+    _kwargs["json"]: Union[None, dict[str, Any]]
+    if isinstance(body, FlowPublishIn):
+        _kwargs["json"] = body.to_dict()
+    else:
+        _kwargs["json"] = body
+
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -53,6 +67,7 @@ def sync_detailed(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["FlowPublishIn", None],
 ) -> Response[Union[FlowPublishOut, HTTPValidationError]]:
     """Publish Flow V1
 
@@ -64,6 +79,7 @@ def sync_detailed(
 
     Args:
         flow_id (str):
+        body (Union['FlowPublishIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -75,6 +91,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         flow_id=flow_id,
+        body=body,
     )
 
     response = client.get_httpx_client().request(
@@ -88,6 +105,7 @@ def sync(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["FlowPublishIn", None],
 ) -> Optional[Union[FlowPublishOut, HTTPValidationError]]:
     """Publish Flow V1
 
@@ -99,6 +117,7 @@ def sync(
 
     Args:
         flow_id (str):
+        body (Union['FlowPublishIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,6 +130,7 @@ def sync(
     return sync_detailed(
         flow_id=flow_id,
         client=client,
+        body=body,
     ).parsed
 
 
@@ -118,6 +138,7 @@ async def asyncio_detailed(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["FlowPublishIn", None],
 ) -> Response[Union[FlowPublishOut, HTTPValidationError]]:
     """Publish Flow V1
 
@@ -129,6 +150,7 @@ async def asyncio_detailed(
 
     Args:
         flow_id (str):
+        body (Union['FlowPublishIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,6 +162,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         flow_id=flow_id,
+        body=body,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -151,6 +174,7 @@ async def asyncio(
     flow_id: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: Union["FlowPublishIn", None],
 ) -> Optional[Union[FlowPublishOut, HTTPValidationError]]:
     """Publish Flow V1
 
@@ -162,6 +186,7 @@ async def asyncio(
 
     Args:
         flow_id (str):
+        body (Union['FlowPublishIn', None]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,5 +200,6 @@ async def asyncio(
         await asyncio_detailed(
             flow_id=flow_id,
             client=client,
+            body=body,
         )
     ).parsed

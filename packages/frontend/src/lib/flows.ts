@@ -6,6 +6,7 @@
 
 import type { FlowDefinition } from '../editor/types';
 import { api } from './api';
+import { EDIT_SESSION_ID, editSessionHeaders } from './edit-session';
 import type { CostSource } from './format';
 
 export interface StudioFlow {
@@ -48,6 +49,11 @@ export interface StudioFlow {
   managed_by: 'code' | null;
   created_at: string;
   updated_at: string;
+  /** C2a: the edit lock, on `GET /api/flows/{id}` only. */
+  edit_lock?: EditLock | null;
+  /** C3: the newest draft revision — what this editor's next save names as
+   *  the revision it started from (`base_revision_id`). */
+  draft_revision_id?: string | null;
 }
 
 /** One suite's contribution to a publish gate (server `GateResultOut`). */
@@ -382,10 +388,14 @@ export interface FlowVersion {
   status: 'pending_gate' | 'published' | 'blocked' | 'archived';
   eval_score: number | null;
   published_by: string | null;
+  /** The publisher's display name, when the server could resolve it. */
+  published_by_name?: string | null;
   published_at: string;
   created_at: string;
   /** The row `flows.active_version_id` points at — the live published version. */
   active: boolean;
+  /** Version clarity C1: what the publisher said changed, when they said. */
+  note?: string | null;
 }
 
 /** A version with its stored definition, for the history diff view (P9.1). */
@@ -439,7 +449,47 @@ export interface FlowRollup {
 export const getFlowsRollup = (days = 7) =>
   api<FlowRollup>(`/api/flows/rollup?days=${days}`);
 
-export const getFlow = (id: string) => api<StudioFlow>(`/api/flows/${id}`);
+export const getFlow = (id: string) =>
+  api<StudioFlow>(`/api/flows/${id}`, { headers: editSessionHeaders() });
+
+/** D1a: when a schedule trigger's cron would fire — Temporal's own answer,
+ *  for the cron and timezone on screen. Nothing fires, nothing is saved. */
+export const previewSchedule = (id: string, cron: string, timezone: string | null) =>
+  api<{ next_runs: string[]; timezone: string }>(`/api/flows/${id}/schedule-preview`, {
+    method: 'POST',
+    body: { cron, timezone },
+  });
+
+/** C2a/C2b: who holds a flow's edit lock; `held` is whether this tab does. */
+export interface EditLock {
+  held: boolean;
+  holder: { user_id: string; name: string | null } | null;
+  acquired_at: string | null;
+  renewed_at: string | null;
+  /** The holder stopped renewing: anyone may take over. */
+  stale: boolean;
+}
+
+/** Acquire, or renew, this tab's edit lock. Held elsewhere: `held: false`. */
+export const acquireEditLock = (id: string) =>
+  api<EditLock>(`/api/flows/${id}/edit-lock`, { method: 'POST', headers: editSessionHeaders() });
+
+export const takeOverEditLock = (id: string) =>
+  api<EditLock>(`/api/flows/${id}/edit-lock/take-over`, {
+    method: 'POST',
+    headers: editSessionHeaders(),
+  });
+
+/** Let go. `keepalive` so it survives the page unloading (`pagehide`) — a
+ *  beacon can't carry the CSRF or session header. Best effort: a release that
+ *  never lands goes stale in 45 s. */
+export const releaseEditLock = (id: string) =>
+  fetch(`/api/flows/${id}/edit-lock`, {
+    method: 'DELETE',
+    keepalive: true,
+    credentials: 'same-origin',
+    headers: { 'X-Tamtree-Client': 'studio', 'X-Tamtree-Edit-Session': EDIT_SESSION_ID },
+  }).catch(() => undefined);
 
 export const createFlow = (
   name: string,
@@ -458,8 +508,15 @@ export const updateFlow = (
     definition?: FlowDefinition;
     description?: string;
     override_managed?: boolean;
+    /** C3: the draft revision this edit started from. Sent: a definition
+     *  save is refused 409 `stale_draft` when the draft changed since. */
+    base_revision_id?: string | null;
   },
-) => api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body });
+) =>
+  /* C2b: the editor tab's session rides on every draft write, so a tab that
+     doesn't hold the edit lock is refused (423) rather than racing the one
+     that does. */
+  api<StudioFlow>(`/api/flows/${id}`, { method: 'PUT', body, headers: editSessionHeaders() });
 
 /** P10.21 (G2): clone a flow's draft into a fresh, independent draft flow.
  *  Returns the new flow (`"<name> (copy)"`, no published version, no triggers). */
@@ -472,8 +529,12 @@ export const duplicateFlow = (id: string) =>
 export const deleteFlow = (id: string) => api<void>(`/api/flows/${id}`, { method: 'DELETE' });
 
 /** P3.1 lifecycle: draft → publish (immutable version) → activate (triggers on). */
-export const publishFlow = (id: string) =>
-  api<StudioFlow>(`/api/flows/${id}/publish`, { method: 'POST' });
+export const publishFlow = (id: string, note?: string) =>
+  api<StudioFlow>(`/api/flows/${id}/publish`, {
+    method: 'POST',
+    // C1: the publisher's "What changed?", kept on the version (optional).
+    ...(note?.trim() ? { body: { note: note.trim() } } : {}),
+  });
 
 /** P7.5: the latest version's gate status + per-suite breakdown. The editor
  *  polls this after a gated publish until `status` leaves `pending_gate`. */
@@ -483,6 +544,53 @@ export const getPublishStatus = (id: string) =>
 /** P9.1 version history: every published/gating version, newest first. */
 export const listFlowVersions = (id: string) =>
   api<{ items: FlowVersion[] }>(`/api/flows/${id}/versions`);
+
+/** Version clarity D2: the history's filter. "Published" includes archived
+ *  versions (they passed their gate once). */
+export type VersionFilter = 'published' | 'gate_failed' | 'all';
+
+/** One page of version history. `pinned` (the live and the newest version,
+ *  whatever the filter) comes with every page and is never repeated in
+ *  `items`; `next_before` fetches the next, older page. */
+export interface FlowVersionPage {
+  items: FlowVersion[];
+  pinned: FlowVersion[];
+  next_before: number | null;
+}
+
+export const VERSION_PAGE_SIZE = 20;
+
+export const listFlowVersionPage = (
+  id: string,
+  { status, before }: { status: VersionFilter; before?: number | null },
+) => {
+  const query = new URLSearchParams({ status, limit: String(VERSION_PAGE_SIZE) });
+  if (before != null) query.set('before', String(before));
+  return api<FlowVersionPage>(`/api/flows/${id}/versions?${query.toString()}`);
+};
+
+/** Version clarity D3a: what deleting versions does (server `VersionDeleteOut`).
+ *  `deleted` is what went — or, on a preview, what would. */
+export interface VersionDeleteResult {
+  deleted: number[];
+  /** Kept, each with why: "it is live". */
+  refused: { version: number; reason: string }[];
+  /** The runs those versions made, which go with them. */
+  runs: number;
+  first_run_at: string | null;
+  last_run_at: string | null;
+  /** Finished eval and gate runs on those versions, which go too. */
+  eval_runs: number;
+  preview: boolean;
+}
+
+/** Delete versions together with their runs. `preview` deletes nothing and
+ *  says what would happen — the confirm's numbers. */
+export const deleteFlowVersions = (id: string, versions: number[], preview = false) =>
+  api<VersionDeleteResult>(`/api/flows/${id}/versions/delete`, {
+    method: 'POST',
+    body: { versions, preview },
+  });
 
 /** One version's stored definition (by version number), for the diff view. */
 export const getFlowVersion = (id: string, version: number) =>
@@ -515,7 +623,21 @@ export const getRunDefinition = (runId: string) =>
  *  definition into the draft and stages a new candidate. Responds like publish,
  *  so the caller refetches the flow and resumes `publish-status` polling. */
 export const rollbackFlowVersion = (id: string, version: number) =>
-  api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, { method: 'POST' });
+  api<StudioFlow>(`/api/flows/${id}/versions/${version}/rollback`, {
+    method: 'POST',
+    headers: editSessionHeaders(),
+  });
+
+/** Version clarity B1: copy version N into the draft and publish nothing — the
+ *  live version and the triggers stay as they are. Any version is a valid
+ *  source, gate-failed ones included. A draft edit, so the replaced draft stays
+ *  in Draft history and a code-managed flow needs the override. */
+export const restoreFlowVersion = (id: string, version: number, overrideManaged = false) =>
+  api<StudioFlow>(`/api/flows/${id}/versions/${version}/restore`, {
+    method: 'POST',
+    body: { override_managed: overrideManaged },
+    headers: editSessionHeaders(),
+  });
 
 /** Draft history: what wrote a revision. `baseline` is the draft a flow had
  *  before its first recorded write. */
@@ -526,7 +648,9 @@ export type DraftSource =
   | 'proposal'
   | 'push'
   | 'import'
-  | 'baseline';
+  | 'baseline'
+  /** C3: a `/v1` PUT — an API key saved the draft. */
+  | 'api';
 
 /** `draft_history.summarize` against the revision before. Steps are node ids.
  *  Only the keys with something to say are present. */
@@ -586,6 +710,7 @@ export const restoreDraftRevision = (id: string, revisionId: string, overrideMan
   api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore`, {
     method: 'POST',
     body: { override_managed: overrideManaged },
+    headers: editSessionHeaders(),
   });
 
 /** Put one step back as it was in a revision (params, settings, credentials,
@@ -599,6 +724,7 @@ export const restoreDraftStep = (
   api<StudioFlow>(`/api/flows/${id}/drafts/${revisionId}/restore-step`, {
     method: 'POST',
     body: { node_id: nodeId, override_managed: overrideManaged },
+    headers: editSessionHeaders(),
   });
 
 /** P12.2 TR10e: this flow's registered triggers and their health. Empty until
@@ -790,6 +916,29 @@ export const getWebhookCapture = (flowId: string, nodeId: string) =>
 
 export const stopWebhookCapture = (flowId: string, nodeId: string) =>
   api<void>(capturePath(flowId, nodeId), { method: 'DELETE' });
+
+/** Version clarity D1b: what "Fetch sample now" found at a polling trigger's
+ *  source (server `PollSampleOut`). Fetched on the worker from the saved draft;
+ *  the trigger's dedupe state is never touched. `error` is an answer, not a
+ *  failure: the endpoint was unreachable, said the way the trigger's health
+ *  row would say it. */
+export interface PollSample {
+  /** The items that passed the trigger's filter, at most 20. */
+  items: Record<string, unknown>[];
+  /** What one run would start with — all of `items` in batch mode, the first
+   *  in per-item mode. "Use as test data" keeps these. */
+  run_items: Record<string, unknown>[];
+  /** How many items the response held, before the filter and the cap. */
+  total: number;
+  filtered_count: number;
+  filter_error: string | null;
+  error: string | null;
+}
+
+export const samplePollTrigger = (flowId: string, nodeId: string) =>
+  api<PollSample>(`/api/flows/${flowId}/steps/${encodeURIComponent(nodeId)}/poll-sample`, {
+    method: 'POST',
+  });
 
 export const getStepContract = (
   flowId: string,

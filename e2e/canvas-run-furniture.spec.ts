@@ -102,7 +102,7 @@ test('the run cluster arrives with the run, and points at what failed', async ({
   await expect(page.getByLabel('Run state legend')).toHaveCount(0);
 
   // -- 2. run it -------------------------------------------------------------
-  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
 
   /* The cluster arrives while the run is still in flight — controls that
      turned up after the run was over would be about something nobody could

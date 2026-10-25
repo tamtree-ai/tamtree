@@ -21,7 +21,7 @@ flows.
 import contextlib
 import json
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -56,6 +56,7 @@ from temporalio.client import (
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
+    ScheduleState,
 )
 from temporalio.service import RPCError
 
@@ -63,7 +64,7 @@ from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
-__all__ = ["deregister_flow_triggers", "register_flow_triggers"]
+__all__ = ["deregister_flow_triggers", "preview_schedule_times", "register_flow_triggers"]
 
 # NodeInstance.type -> triggers.type enum value. Only mapped node types
 # register.
@@ -112,6 +113,38 @@ MAX_JITTER_SECONDS = 300
 NO_CATCHUP = timedelta(minutes=1)
 
 
+def trigger_config_payload(
+    node: NodeInstance, *, kind: str, spec: "DeclarativeTriggerSpec | None" = None
+) -> dict[str, Any]:
+    """The `triggers.config` a node registers with — and, for a polling
+    trigger, what "Fetch sample now" (version clarity D1b) fetches with, so a
+    sample and a live fire cannot disagree about the address, the auth or the
+    item selection."""
+    # Persist the node's credential *references* (type -> credential_id, never
+    # secrets — I7) so the worker resolves auth from `triggers.config` without
+    # reloading the flow definition. Only kinds that bind credentials (polling)
+    # carry the key.
+    config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
+    if kind == "digest":
+        # Looked up by `config->>'digest_name'`, so store it trimmed.
+        config_payload["digest_name"] = str(node.params["digest_name"]).strip()
+    if node.credentials:
+        config_payload["credentials"] = node.credentials
+    if node.type == "tamtree.records_trigger":
+        # sheet-records SR4.1: the worker's poll reads this to hand the check
+        # to the record trigger node instead of a URL fetch.
+        config_payload["records_trigger"] = True
+    if spec is not None:
+        # The worker resolves the spec by type at fire time (so an edited
+        # spec takes effect), but the *dedupe key* is snapshotted here with
+        # the rest of the node's config — same discipline as a flow pinning
+        # `type_version`: changing how a live trigger dedupes is a republish,
+        # not a side effect of editing YAML.
+        config_payload["declarative_type"] = node.type
+        config_payload["dedupe_key"] = spec.dedupe_key
+    return config_payload
+
+
 async def register_flow_triggers(
     conn: AsyncConnection,
     *,
@@ -156,26 +189,7 @@ async def register_flow_triggers(
             # INSERT, so the counts see only already-registered digests.
             await _require_digest(conn, workspace_id=workspace_id, node=node)
         trigger_id = str(uuid7())
-        # Persist the node's credential *references* (type -> credential_id, never
-        # secrets — I7) so the worker resolves auth from `triggers.config` without
-        # reloading the flow definition. Only kinds that bind credentials (polling)
-        # carry the key.
-        config_payload: dict[str, Any] = {"node_id": node.id, **node.params}
-        if kind == "digest":
-            # Looked up by `config->>'digest_name'`, so store it trimmed.
-            config_payload["digest_name"] = str(node.params["digest_name"]).strip()
-        if node.credentials:
-            config_payload["credentials"] = node.credentials
-        if node.type == "tamtree.records_trigger":
-            config_payload["records_trigger"] = True
-        if spec is not None:
-            # The worker resolves the spec by type at fire time (so an edited
-            # spec takes effect), but the *dedupe key* is snapshotted here with
-            # the rest of the node's config — same discipline as a flow pinning
-            # `type_version`: changing how a live trigger dedupes is a republish,
-            # not a side effect of editing YAML.
-            config_payload["declarative_type"] = node.type
-            config_payload["dedupe_key"] = spec.dedupe_key
+        config_payload = trigger_config_payload(node, kind=kind, spec=spec)
         await conn.execute(
             text(
                 "INSERT INTO triggers (id, workspace_id, flow_id, type, config)"
@@ -256,9 +270,9 @@ async def register_flow_triggers(
                     id=f"fire-{trigger_id}",
                     task_queue=TQ_DEFAULT,
                 ),
-                spec=ScheduleSpec(
-                    cron_expressions=[str(node.params["cron"]).strip()],
-                    time_zone_name=str(node.params.get("timezone") or "UTC"),
+                spec=cron_schedule_spec(
+                    str(node.params["cron"]),
+                    node.params.get("timezone"),
                     jitter=_schedule_jitter(node, kind="schedule"),
                 ),
                 policy=_schedule_policy(node, kind="schedule"),
@@ -268,6 +282,57 @@ async def register_flow_triggers(
             text("UPDATE triggers SET temporal_schedule_id = :sid WHERE id = :id"),
             {"sid": schedule_id, "id": trigger_id},
         )
+
+
+def cron_schedule_spec(
+    cron: str, timezone: object, *, jitter: timedelta | None = None
+) -> ScheduleSpec:
+    """The one place a schedule trigger's cron becomes a Temporal spec — shared
+    by activation and the editor's "Next runs" preview, so the two can't
+    disagree about when a schedule fires."""
+    return ScheduleSpec(
+        cron_expressions=[cron.strip()],
+        time_zone_name=str(timezone or "UTC"),
+        jitter=jitter,
+    )
+
+
+#: How many upcoming fire times the preview returns.
+PREVIEW_COUNT = 5
+
+
+async def preview_schedule_times(
+    temporal: TemporalClient | None, *, cron: str, timezone: str | None
+) -> list[datetime]:
+    """Version clarity D1a: when a schedule would fire, *asked of Temporal* —
+    the engine that will fire it. A short-lived, paused schedule with the same
+    spec (`cron_schedule_spec`) is created, its next action times read, and
+    deleted. Paused, so it never starts anything. Nominal times: jitter, when
+    the trigger sets one, moves each fire by up to that much."""
+    if not cron.strip():
+        raise ApiError(422, "validation_error", "set a cron expression to see when it runs")
+    if temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    try:
+        handle = await temporal.create_schedule(
+            f"tamtree-preview-{uuid7()}",
+            Schedule(
+                # Never started (paused) — any action will do; this one is the
+                # fire workflow so the schedule is the real shape.
+                action=ScheduleActionStartWorkflow(
+                    "ScheduleFireWorkflow", id=f"preview-{uuid7()}", task_queue=TQ_DEFAULT
+                ),
+                spec=cron_schedule_spec(cron, timezone),
+                state=ScheduleState(paused=True, note="tamtree: Next runs preview"),
+            ),
+        )
+    except RPCError as error:
+        raise ApiError(422, "invalid_cron", error.message) from error
+    try:
+        described = await handle.describe()
+        return list(described.info.next_action_times[:PREVIEW_COUNT])
+    finally:
+        await handle.delete()
 
 
 def _require_cron(node: NodeInstance) -> None:

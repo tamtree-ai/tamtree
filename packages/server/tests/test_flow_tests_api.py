@@ -563,3 +563,45 @@ async def test_a_case_that_no_longer_fits_lists_its_issues_and_is_refused(
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"]["code"] == "case_incompatible"
     assert "no setting `verb`" in refused.json()["error"]["message"]
+
+
+async def test_a_case_result_names_the_version_it_ran_on(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Version clarity B7: a case's last verdict carries the definition it ran
+    on — 0 for the draft, N for a published version — so the editor can label
+    it rather than let a v1 result pass for the draft's."""
+    flow = await _flow(api)
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={"name": "happy path", "fixture": FLOW_FIXTURE},
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    case_id, suite_id = saved.json()["id"], saved.json()["suite_id"]
+    async with admin_engine.begin() as conn:
+        ws = (
+            await conn.execute(
+                text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+        # Older: a draft run; newer: a run of v2. The newest speaks for the case.
+        for version in (0, 2):
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_runs"
+                    " (id, workspace_id, suite_id, flow_id, flow_version, status, results)"
+                    " VALUES (:id, :ws, :suite, :flow, :ver, 'succeeded', CAST(:results AS jsonb))"
+                ),
+                {
+                    "id": str(uuid7()),
+                    "ws": ws,
+                    "suite": suite_id,
+                    "flow": flow["id"],
+                    "ver": version,
+                    "results": json.dumps([{"case_id": case_id, "passed": True, "results": []}]),
+                },
+            )
+    (case,) = (await api.get(f"/api/flows/{flow['id']}/eval-suites")).json()["own"]["cases"]
+    assert case["last"]["passed"] is True
+    assert case["last"]["flow_version"] == 2

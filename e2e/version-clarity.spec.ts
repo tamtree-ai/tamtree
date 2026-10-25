@@ -334,7 +334,8 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
   await page.waitForTimeout(3_000); // longer than the autosave debounce
   expect(await greeting()).toBe('wip');
-  expect((await flow()).edit_lock ?? null).toBeNull();
+  // No edit lock taken: the lock field is there, held by nobody.
+  expect((await flow()).edit_lock?.holder ?? null).toBeNull();
 
   // -- Escape goes back to the draft ------------------------------------------
   await page.keyboard.press('Escape');

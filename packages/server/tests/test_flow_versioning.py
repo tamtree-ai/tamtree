@@ -847,3 +847,52 @@ async def test_deleting_versions_takes_their_runs_completely_and_never_reuses_a_
     # The next publish is v4, never a freed number.
     await _save_draft(api, flow_id, DRAFT_A)
     assert (await _publish(api, flow_id))["published_version"] == 4
+
+
+@pytest.fixture
+async def app_role_api(
+    app_engine: AsyncEngine, registry: PluginRegistry, system_client: FakeSystemClient
+) -> AsyncIterator[httpx.AsyncClient]:
+    """The API as deployed: requests on the non-owner `tamtree_app` role
+    (`runtime_database_url`), not the engine role this file's `ws_app` uses."""
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            object_store=InMemoryObjectStore(),
+            temporal_system=cast(TemporalClient, system_client),
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="p91-test-secret-0123456789abcdef"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "App Role",
+                "email": f"versions-app-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        yield client
+
+
+async def test_deleting_versions_works_on_the_deployed_app_role(
+    app_role_api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """D3a under `tamtree_app`: the role it runs as in deployment needs DELETE
+    on `flow_versions` (migration 1792600000) — the engine-role tests above
+    could not see that it was missing."""
+    flow_id = await _published_flow(app_role_api, 3)
+    ws = await _workspace_id(admin_engine, flow_id)
+    await _add_run(admin_engine, ws, flow_id, 1)
+    await _add_eval_run(admin_engine, ws, flow_id, 1, "succeeded")
+    resp = await app_role_api.post(
+        f"/api/flows/{flow_id}/versions/delete", json={"versions": [1]}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["deleted"] == [1] and resp.json()["runs"] == 1

@@ -88,6 +88,8 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # the log. A take-over is recorded by its handler.
         ("POST", "/api/flows/{flow_id}/edit-lock"),
         ("DELETE", "/api/flows/{flow_id}/edit-lock"),
+        # D1a: a preview reads; it changes nothing worth a row.
+        ("POST", "/api/flows/{flow_id}/schedule-preview"),
         ("POST", "/api/flows/{flow_id}/edit-lock/take-over"),
         ("POST", "/api/keys"),
         # OB2-T11: the connector handlers record the endpoint host and the

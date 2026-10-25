@@ -450,6 +450,14 @@ export const getFlowsRollup = (days = 7) =>
 export const getFlow = (id: string) =>
   api<StudioFlow>(`/api/flows/${id}`, { headers: editSessionHeaders() });
 
+/** D1a: when a schedule trigger's cron would fire — Temporal's own answer,
+ *  for the cron and timezone on screen. Nothing fires, nothing is saved. */
+export const previewSchedule = (id: string, cron: string, timezone: string | null) =>
+  api<{ next_runs: string[]; timezone: string }>(`/api/flows/${id}/schedule-preview`, {
+    method: 'POST',
+    body: { cron, timezone },
+  });
+
 /** C2a/C2b: who holds a flow's edit lock; `held` is whether this tab does. */
 export interface EditLock {
   held: boolean;

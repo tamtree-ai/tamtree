@@ -332,6 +332,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/flows/{flow_id}/versions/{version}/restore"): _EDITOR,
     # Version clarity C2a: the edit lock. Only someone who may edit holds one;
     # a viewer reads the holder off `GET /flows/{id}`.
+    # Version clarity D1a: a read in a POST's clothing (it carries the cron on
+    # screen) — viewers see when a schedule runs too.
+    ("POST", "/api/flows/{flow_id}/schedule-preview"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
     ("DELETE", "/api/flows/{flow_id}/edit-lock"): _EDITOR,
     ("POST", "/api/flows/{flow_id}/edit-lock/take-over"): _EDITOR,

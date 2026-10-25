@@ -157,7 +157,11 @@ from tamtree_server.step_test import (
     stage_step_test,
 )
 from tamtree_server.telemetry import run_trace_id_hex
-from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
+from tamtree_server.triggers import (
+    deregister_flow_triggers,
+    preview_schedule_times,
+    register_flow_triggers,
+)
 from tamtree_server.trust import TRUST_STATUSES
 from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, NS_STEP_TEST, record_usage
 from tamtree_server.usage_ledger import node_id as node_id_for
@@ -2147,6 +2151,36 @@ async def restore_flow_version(
         metadata={"version": version},
         edit_session=edit_session,
     )
+
+
+# -- schedule preview (version clarity D1a) ----------------------------------------
+
+
+class SchedulePreviewIn(BaseModel):
+    """The schedule trigger's cron and timezone as they are on screen — the
+    draft's, unsaved edits included."""
+
+    cron: str = Field(max_length=200)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class SchedulePreviewOut(BaseModel):
+    #: The next fire times, UTC, soonest first. Nominal: jitter not applied.
+    next_runs: list[datetime]
+    timezone: str
+
+
+@studio_flows_router.post("/flows/{flow_id}/schedule-preview")
+async def preview_flow_schedule(
+    flow_id: str, body: SchedulePreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> SchedulePreviewOut:
+    """ "Next runs" for a schedule trigger, before anything is activated: the
+    times Temporal itself would fire this cron in this timezone. Nothing fires
+    and nothing is saved. 422 `invalid_cron` with Temporal's own reason."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _fetch_flow(conn, ctx.workspace_id, flow_id)
+    times = await preview_schedule_times(deps.temporal, cron=body.cron, timezone=body.timezone)
+    return SchedulePreviewOut(next_runs=times, timezone=body.timezone or "UTC")
 
 
 # -- edit lock (version clarity C2a) ---------------------------------------------

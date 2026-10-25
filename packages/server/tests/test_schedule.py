@@ -380,3 +380,58 @@ async def test_a_fire_records_trigger_health(
     assert fired is not None
     assert fired["last_status"] == "ok"
     assert fired["fired_count"] == 1
+
+
+# -- "Next runs" preview (version clarity D1a) -----------------------------------
+
+
+async def test_preview_asks_temporal_and_leaves_nothing_behind(
+    api: httpx.AsyncClient, temporal_env: WorkflowEnvironment
+) -> None:
+    """The preview is Temporal's own answer for this cron in this timezone —
+    weekdays at 09:30 in Colombo are 04:00 UTC — and the schedule it asked
+    with is gone afterwards. Nothing is activated."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "preview flow", "definition": _definition(None)},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+
+    preview = await api.post(
+        f"/api/flows/{flow_id}/schedule-preview",
+        json={"cron": "30 9 * * 1-5", "timezone": "Asia/Colombo"},
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    runs = [datetime.fromisoformat(t) for t in preview.json()["next_runs"]]
+    assert len(runs) == 5
+    assert runs == sorted(runs)
+    assert all((t.hour, t.minute) == (4, 0) and t.weekday() < 5 for t in runs)
+
+    leftover = [
+        s.id
+        async for s in await temporal_env.client.list_schedules()
+        if s.id.startswith("tamtree-preview-")
+    ]
+    assert leftover == []
+    flow = (await api.get(f"/api/flows/{flow_id}")).json()
+    assert flow["is_active"] is False
+
+
+async def test_preview_names_a_bad_cron_in_temporals_words(api: httpx.AsyncClient) -> None:
+    created = await api.post(
+        "/api/flows",
+        json={"name": "bad preview", "definition": _definition(None)},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    bad = await api.post(
+        f"/api/flows/{flow_id}/schedule-preview", json={"cron": "every morning"}, headers=CSRF
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "invalid_cron"
+    empty = await api.post(
+        f"/api/flows/{flow_id}/schedule-preview", json={"cron": "  "}, headers=CSRF
+    )
+    assert empty.status_code == 422

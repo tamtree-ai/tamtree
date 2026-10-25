@@ -21,7 +21,7 @@ flows.
 import contextlib
 import json
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -56,6 +56,7 @@ from temporalio.client import (
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
+    ScheduleState,
 )
 from temporalio.service import RPCError
 
@@ -63,7 +64,7 @@ from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError
 
-__all__ = ["deregister_flow_triggers", "register_flow_triggers"]
+__all__ = ["deregister_flow_triggers", "preview_schedule_times", "register_flow_triggers"]
 
 # NodeInstance.type -> triggers.type enum value. Only mapped node types
 # register.
@@ -251,9 +252,9 @@ async def register_flow_triggers(
                     id=f"fire-{trigger_id}",
                     task_queue=TQ_DEFAULT,
                 ),
-                spec=ScheduleSpec(
-                    cron_expressions=[str(node.params["cron"]).strip()],
-                    time_zone_name=str(node.params.get("timezone") or "UTC"),
+                spec=cron_schedule_spec(
+                    str(node.params["cron"]),
+                    node.params.get("timezone"),
                     jitter=_schedule_jitter(node, kind="schedule"),
                 ),
                 policy=_schedule_policy(node, kind="schedule"),
@@ -263,6 +264,57 @@ async def register_flow_triggers(
             text("UPDATE triggers SET temporal_schedule_id = :sid WHERE id = :id"),
             {"sid": schedule_id, "id": trigger_id},
         )
+
+
+def cron_schedule_spec(
+    cron: str, timezone: object, *, jitter: timedelta | None = None
+) -> ScheduleSpec:
+    """The one place a schedule trigger's cron becomes a Temporal spec — shared
+    by activation and the editor's "Next runs" preview, so the two can't
+    disagree about when a schedule fires."""
+    return ScheduleSpec(
+        cron_expressions=[cron.strip()],
+        time_zone_name=str(timezone or "UTC"),
+        jitter=jitter,
+    )
+
+
+#: How many upcoming fire times the preview returns.
+PREVIEW_COUNT = 5
+
+
+async def preview_schedule_times(
+    temporal: TemporalClient | None, *, cron: str, timezone: str | None
+) -> list[datetime]:
+    """Version clarity D1a: when a schedule would fire, *asked of Temporal* —
+    the engine that will fire it. A short-lived, paused schedule with the same
+    spec (`cron_schedule_spec`) is created, its next action times read, and
+    deleted. Paused, so it never starts anything. Nominal times: jitter, when
+    the trigger sets one, moves each fire by up to that much."""
+    if not cron.strip():
+        raise ApiError(422, "validation_error", "set a cron expression to see when it runs")
+    if temporal is None:
+        raise ApiError(500, "internal", "temporal is unavailable")
+    try:
+        handle = await temporal.create_schedule(
+            f"tamtree-preview-{uuid7()}",
+            Schedule(
+                # Never started (paused) — any action will do; this one is the
+                # fire workflow so the schedule is the real shape.
+                action=ScheduleActionStartWorkflow(
+                    "ScheduleFireWorkflow", id=f"preview-{uuid7()}", task_queue=TQ_DEFAULT
+                ),
+                spec=cron_schedule_spec(cron, timezone),
+                state=ScheduleState(paused=True, note="tamtree: Next runs preview"),
+            ),
+        )
+    except RPCError as error:
+        raise ApiError(422, "invalid_cron", error.message) from error
+    try:
+        described = await handle.describe()
+        return list(described.info.next_action_times[:PREVIEW_COUNT])
+    finally:
+        await handle.delete()
 
 
 def _require_cron(node: NodeInstance) -> None:

@@ -107,6 +107,7 @@ import { FlowDataContext, pinsWithFlowData } from './steppanel/flow-data';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { ReadOnlyBand, ReadOnlyProvider, useReadOnlyGuard } from './steppanel/read-only';
+import { useTestWith } from './use-test-with';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
@@ -2066,6 +2067,11 @@ export function ParamPanel({
   );
   // T3.10's AI half, same shape and same reason: inert until `infer` fires.
   const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
+  /* A past run picked in Tests feeds the trigger values that can't be edited.
+     That is said where every read-only panel says it — the band under the
+     header — not inside the data card, so "As it ran" and an edit with a run
+     picked put the same message in the same place. */
+  const { selection: testWith } = useTestWith();
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
   // applied generation is one undo entry — Cmd-Z restores the previous code.
   const applyGenerated = useCallback(
@@ -2698,10 +2704,19 @@ export function ParamPanel({
         onDelete={inWorkbench ? onDelete : undefined}
       />
 
-      {readOnly && (
+      {readOnly ? (
         <div className="border-b border-line px-4 py-2">
           <ReadOnlyBand note={readOnlyNote} />
         </div>
+      ) : (
+        isTrigger &&
+        testWith.kind === 'run' && (
+          <div className="border-b border-line px-4 py-2">
+            <ReadOnlyBand
+              note={`Run #${testWith.runId.slice(-6)}’s input, picked in Tests. Pick nothing in Tests to use your own values, or save the run as a test case to edit a copy.`}
+            />
+          </div>
+        )
       )}
       {/* H3: the canvas leaves the band out where the workbench's case chip
           carries this choice. */}

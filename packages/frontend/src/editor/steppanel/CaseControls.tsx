@@ -108,8 +108,15 @@ export function CaseControls({
       const mocks = { ...(selectedCase.fixture.mocks ?? {}) };
       if (next) mocks[nodeId] = next;
       else delete mocks[nodeId];
+      // An unpinned step runs with the draft's settings, so a setting the case
+      // kept for it goes with the pin, as "Use my draft settings" does.
+      const kept = selectedCase.fixture.overrides ?? {};
+      const overrides =
+        next?.replay === false && nodeId in kept
+          ? Object.fromEntries(Object.entries(kept).filter(([step]) => step !== nodeId))
+          : undefined;
       await updateEvalCase(selectedCase.suite_id, selectedCase.id, {
-        fixture: { ...selectedCase.fixture, mocks },
+        fixture: { ...selectedCase.fixture, mocks, ...(overrides ? { overrides } : {}) },
       });
       await refresh();
     },

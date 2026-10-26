@@ -132,6 +132,23 @@ describe('CaseControls recorded pins (send-plan S13)', () => {
     expect(updateEvalCase.mock.calls[0][2].fixture.mocks.draft).toEqual({ ...RECORDED, replay: false });
   });
 
+  /* The step runs with the draft's settings once unpinned: a kept override
+     would still win over them, so Continue from here kept the old output. */
+  it("Unpin drops the case's kept settings for the step, not the others", async () => {
+    serve({
+      ...withMock(RECORDED),
+      fixture: {
+        ...FIXTURE,
+        mocks: { draft: RECORDED },
+        overrides: { draft: { prompt: 'old' }, other: { url: 'x' } },
+      },
+    });
+    renderControls();
+    fireEvent.click(await screen.findByRole('button', { name: 'Unpin' }));
+    await waitFor(() => expect(updateEvalCase).toHaveBeenCalled());
+    expect(updateEvalCase.mock.calls[0][2].fixture.overrides).toEqual({ other: { url: 'x' } });
+  });
+
   it('Unpin removes a pin with no recording, as before', async () => {
     serve(withMock({ port: 'main', items: [] }));
     renderControls();

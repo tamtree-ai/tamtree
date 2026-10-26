@@ -41,8 +41,8 @@
  * test case cannot quietly empty the trigger's field list.
  */
 
-import { FlaskConical, MoreHorizontal, Trash2, X } from 'lucide-react';
-import { useState, type FocusEvent } from 'react';
+import { FlaskConical, Maximize2, Minimize2, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { useState, type FocusEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import {
@@ -59,18 +59,18 @@ import {
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { KvModeTabs, type KvMode } from '../KeyValueEditor';
+import { TypePicker } from '../SchemaBuilder';
 import {
   coerceExample,
   emptyRow,
   mergeImported,
-  ROW_TYPES,
   rowsFromSample,
   rowsFromSchema,
   schemaFromRows,
   type RowType,
   type SchemaRow,
 } from '../schema-rows';
-import { TYPE_META } from '../schema-types';
+import { TypeGlyph } from '../schema-types';
 import { parseTestData } from '../test-data';
 import type { PinnedItem } from '../types';
 import { StepCard } from './StepCard';
@@ -190,7 +190,8 @@ export function TriggerDataTable({
     }
     if (valuesEditable && name in values) writeValue(name, undefined);
   };
-  const describe = (row: Row) => writeFields([...declared, emptyRow({ name: row.name, type: row.type })]);
+  const describe = (row: Row, type: RowType = row.type) =>
+    writeFields([...declared, emptyRow({ name: row.name, type })]);
   const addField = (name: string, value: unknown) => {
     writeFields([...declared, emptyRow({ name })]);
     if (value !== undefined) writeValue(name, value);
@@ -274,7 +275,7 @@ export function TriggerDataTable({
                   onValue={(value) => writeValue(row.name, value)}
                   onPatch={(patch) => patchField(row.name, patch)}
                   onRemove={() => removeField(row.name)}
-                  onDescribe={() => describe(row)}
+                  onDescribe={(type) => describe(row, type)}
                 />
               ))}
               {adding && (
@@ -335,10 +336,23 @@ function FieldRow({
   onValue: (value: unknown) => void;
   onPatch: (patch: Partial<SchemaRow>) => void;
   onRemove: () => void;
-  onDescribe: () => void;
+  onDescribe: (type?: RowType) => void;
 }) {
   const field = row.field;
   const [describing, setDescribing] = useState(false);
+  /* The type button at the end of the value box, as ƒx sits on a Set row. A
+     key only the payload carries is described by picking a type for it. */
+  const typeControl = fieldEditable ? (
+    <TypePicker
+      type={row.type}
+      label={row.name}
+      onChange={(type) => (field ? onPatch({ type }) : onDescribe(type))}
+    />
+  ) : (
+    <span className="flex size-7 items-center justify-center" title={row.type}>
+      <TypeGlyph type={row.type} compact />
+    </span>
+  );
 
   return (
     <div className="group/kvrow border-b border-line">
@@ -363,14 +377,17 @@ function FieldRow({
               key={`${row.type}:${JSON.stringify(row.value) ?? ''}`}
               row={row}
               onCommit={onValue}
+              typeControl={typeControl}
             />
           ) : (
-            <span
-              className={cn(STATIC_BOX, 'font-mono text-xs text-ink-2')}
-              title={typeof row.value === 'string' ? row.value : undefined}
-            >
-              {sampleText(row.value)}
-            </span>
+            <ValueBox typeControl={typeControl}>
+              <span
+                className="flex min-h-[32px] items-center truncate px-2 font-mono text-xs text-ink-2"
+                title={typeof row.value === 'string' ? row.value : undefined}
+              >
+                {sampleText(row.value)}
+              </span>
+            </ValueBox>
           )}
           {field?.description && !describing && (
             <p className="px-0.5 text-xs leading-snug text-ink-3">{field.description}</p>
@@ -396,17 +413,6 @@ function FieldRow({
               <MenuContent align="end">
                 {field && fieldEditable && (
                   <>
-                    {ROW_TYPES.map((type) => (
-                      <MenuCheckboxItem
-                        key={type}
-                        className="touch-row"
-                        checked={row.type === type}
-                        onCheckedChange={() => onPatch({ type })}
-                      >
-                        {TYPE_META[type].label}
-                      </MenuCheckboxItem>
-                    ))}
-                    <MenuSeparator />
                     <MenuCheckboxItem
                       className="touch-row"
                       checked={field.required}
@@ -421,7 +427,7 @@ function FieldRow({
                   </>
                 )}
                 {!field && fieldEditable && (
-                  <MenuItem className="touch-row" onSelect={onDescribe}>
+                  <MenuItem className="touch-row" onSelect={() => onDescribe()}>
                     Add to fields
                   </MenuItem>
                 )}
@@ -677,29 +683,65 @@ function Footer({
   );
 }
 
+/** The value box: `KeyValueEditor`'s bordered box, with its end strip — here
+ *  the type button and expand where a Set row has ƒx and Insert data. */
+function ValueBox({
+  typeControl,
+  expand,
+  children,
+}: {
+  typeControl: ReactNode;
+  expand?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 overflow-hidden rounded-sm border border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus">
+      <div className="min-w-0 flex-1">{children}</div>
+      {/* Pinned to the first line in every height, as on a Set row: 2px
+          centres a 28px button in this box's 32px line. */}
+      <div className="flex shrink-0 items-start gap-0.5 border-l border-line bg-surface-2/60 px-0.5 pt-[2px]">
+        {typeControl}
+        {expand}
+      </div>
+    </div>
+  );
+}
+
 /** One field's value, typed. Clearing it removes the key rather than sending an
  *  empty string — "I left this out" is the usual intent. Objects and arrays are
- *  typed as JSON; a half-typed one is kept in the box and not committed. */
-function ValueInput({ row, onCommit }: { row: Row; onCommit: (value: unknown) => void }) {
+ *  typed as JSON; a half-typed one is kept in the box and not committed. One
+ *  line until expanded, like a Set value; Enter commits a one-line value. */
+function ValueInput({
+  row,
+  onCommit,
+  typeControl,
+}: {
+  row: Row;
+  onCommit: (value: unknown) => void;
+  typeControl: ReactNode;
+}) {
   const nested = row.type === 'object' || row.type === 'array' || row.type === 'any';
   const [text, setText] = useState(() =>
     row.value === undefined
       ? ''
       : nested || typeof row.value !== 'string'
-        ? JSON.stringify(row.value)
+        ? JSON.stringify(row.value, null, nested ? 2 : undefined)
         : row.value,
   );
   const [invalid, setInvalid] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   if (row.type === 'boolean') {
     return (
-      <span className="touch-check flex min-h-[34px] items-center">
-        <Checkbox
-          aria-label={row.name}
-          checked={row.value === true}
-          onChange={(event) => onCommit(event.target.checked ? true : undefined)}
-        />
-      </span>
+      <ValueBox typeControl={typeControl}>
+        <span className="touch-check flex min-h-[32px] items-center px-2">
+          <Checkbox
+            aria-label={row.name}
+            checked={row.value === true}
+            onChange={(event) => onCommit(event.target.checked ? true : undefined)}
+          />
+        </span>
+      </ValueBox>
     );
   }
 
@@ -724,21 +766,49 @@ function ValueInput({ row, onCommit }: { row: Row; onCommit: (value: unknown) =>
     if (JSON.stringify(next) !== JSON.stringify(row.value)) onCommit(next);
   };
 
+  const expand = (
+    <button
+      type="button"
+      aria-pressed={expanded}
+      aria-label={expanded ? 'Collapse to one line' : 'Expand to edit more'}
+      title={expanded ? 'Collapse to one line' : 'Expand to edit more'}
+      onClick={() => setExpanded(!expanded)}
+      className="touch-target flex size-7 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+    >
+      {expanded ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}
+    </button>
+  );
+
   return (
     <>
-      <Input
-        aria-label={row.name}
-        type={numeric ? 'number' : 'text'}
-        className={cn(VALUE_BOX, nested && 'font-mono text-xs')}
-        placeholder={nested ? (row.type === 'array' ? '[]' : '{}') : 'Type a value'}
-        value={text}
-        aria-invalid={invalid || undefined}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-      />
+      <ValueBox typeControl={typeControl} expand={expand}>
+        <Textarea
+          aria-label={row.name}
+          rows={expanded ? 6 : 1}
+          spellCheck={false}
+          inputMode={numeric ? 'decimal' : undefined}
+          className={cn(
+            // One 20px line plus 6px padding a side: the 32px line the name box
+            // beside it has.
+            'block min-h-[32px] resize-none border-0 bg-transparent py-1.5 text-sm leading-5 shadow-none focus:border-transparent focus:shadow-none focus:outline-none',
+            // A one-row textarea is taller than its row in Chrome; pin it.
+            !expanded && 'h-8 overflow-hidden',
+            (nested || numeric) && 'font-mono',
+            nested && 'text-xs',
+          )}
+          placeholder={nested ? (row.type === 'array' ? '[]' : '{}') : 'Type a value'}
+          value={text}
+          aria-invalid={invalid || undefined}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !expanded && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      </ValueBox>
       {invalid && <span className="text-xs text-warn-ink">Not JSON yet, so this field isn’t set.</span>}
     </>
   );

@@ -171,6 +171,30 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     expect(onChange).toHaveBeenCalledWith([{ json: { subject: 'x' } }]);
   });
 
+  it('changes a field’s type from the button at the end of its value box', async () => {
+    const onSchemaChange = vi.fn();
+    table({ schemaField: { label: 'Fields', value: SCHEMA }, onChange: vi.fn(), onSchemaChange });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Type of topic' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Number/ }));
+    const schema = onSchemaChange.mock.calls[0]?.[0] as {
+      properties: Record<string, { type: string }>;
+    };
+    expect(schema.properties.topic?.type).toBe('number');
+  });
+
+  it('expands a value box to edit more, and collapses it again', () => {
+    table({ items: [{ json: { topic: 'x' } }], onChange: vi.fn() });
+    const topic = screen.getByRole('textbox', { name: 'topic' });
+    expect(topic).toHaveAttribute('rows', '1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expand to edit more' })[0]!);
+    expect(topic).toHaveAttribute('rows', '6');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse to one line' }));
+    expect(topic).toHaveAttribute('rows', '1');
+  });
+
   it('shows the count and the shared Fields | JSON switch in the header', () => {
     table({ onChange: vi.fn() });
     expect(screen.getByText('2')).toBeInTheDocument();

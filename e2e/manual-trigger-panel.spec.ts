@@ -158,7 +158,7 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
     .getByRole('group', { name: 'Data view' })
     .getByRole('button', { name: 'Fields' })
     .click();
-  await expect(drawer.getByRole('spinbutton', { name: 'cast', exact: true })).toHaveValue('4', {
+  await expect(drawer.getByRole('textbox', { name: 'cast', exact: true })).toHaveValue('4', {
     timeout: 15_000,
   });
   await shot(page, '4c-json-applied');

@@ -276,17 +276,21 @@ async def fixture_from_run(
             wanted.append(node_id)
     mocks: dict[str, FixtureMock] = {}
     missing: list[str] = []
+    # Only a step that succeeded left an output to mock. One that failed (a
+    # failed run is a fair case to save), was skipped, or was still running
+    # has none, and the case runs it as it is.
     recorded = {
         str(row.node_id)
         for row in (
             await conn.execute(
-                text("SELECT node_id FROM run_steps WHERE run_id = :id"), {"id": run_id}
+                text("SELECT node_id FROM run_steps WHERE run_id = :id AND status = 'succeeded'"),
+                {"id": run_id},
             )
         ).all()
     }
     for node_id in wanted:
         if node_id not in recorded:
-            continue  # the step never ran in this run (a branch not taken)
+            continue  # the step didn't succeed in this run (a branch not taken, a failure)
         doc = await store.get_json(step_output_key(workspace_id, run_id, node_id))
         if not isinstance(doc, dict):
             missing.append(node_id)

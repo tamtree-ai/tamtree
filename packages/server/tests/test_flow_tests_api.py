@@ -165,9 +165,11 @@ async def _seed_draft_run(
     flow: dict[str, Any],
     *,
     with_post: bool = False,
+    post_failed: bool = False,
 ) -> str:
     """A finished draft run of `flow`: its snapshot and two recorded steps
-    (three with `with_post`, its side-effecting last step)."""
+    (three with `with_post`, its side-effecting last step; with `post_failed`
+    that step failed, leaving no output, and so did the run)."""
     async with admin_engine.begin() as conn:
         ws = str(
             (
@@ -180,9 +182,14 @@ async def _seed_draft_run(
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
-                " VALUES (:id, :ws, :flow, 0, 'succeeded', 'api')"
+                " VALUES (:id, :ws, :flow, 0, :status, 'api')"
             ),
-            {"id": run_id, "ws": ws, "flow": flow["id"]},
+            {
+                "id": run_id,
+                "ws": ws,
+                "flow": flow["id"],
+                "status": "failed" if post_failed else "succeeded",
+            },
         )
         for index, (node, doc) in enumerate(
             [
@@ -191,13 +198,15 @@ async def _seed_draft_run(
                 *([("post", {"main": [{"json": {"status": 202}}]})] if with_post else []),
             ]
         ):
-            ref = step_output_key(ws, run_id, node)
-            await store.put_json(ref, doc)
+            failed = post_failed and node == "post"
+            ref = None if failed else step_output_key(ws, run_id, node)
+            if ref is not None:
+                await store.put_json(ref, doc)
             await conn.execute(
                 text(
                     "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                     " node_type, status, output_ref, variables)"
-                    " VALUES (:run, :ws, :i, :node, 't', 'succeeded', :ref,"
+                    " VALUES (:run, :ws, :i, :node, 't', :status, :ref,"
                     " CAST(:vars AS jsonb))"
                 ),
                 {
@@ -205,6 +214,7 @@ async def _seed_draft_run(
                     "ws": ws,
                     "i": index,
                     "node": node,
+                    "status": "failed" if failed else "succeeded",
                     "ref": ref,
                     "vars": json.dumps({"tier": "gold"}),
                 },
@@ -284,6 +294,27 @@ async def test_seed_a_flow_case_from_a_run(
     )
     assert updated.status_code == 201, updated.text
     assert [a["type"] for a in updated.json()["assertions"]] == ["step_status", "equals"]
+
+
+async def test_seed_a_flow_case_from_a_failed_run(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """A failed run is a fair case to save: the step that failed left no
+    output, so it isn't mocked (the case runs it), and the steps before it
+    are mocked as they ran."""
+    flow = await _flow(api)
+    run_id = await _seed_draft_run(
+        api, admin_engine, object_store, flow, with_post=True, post_failed=True
+    )
+
+    seeded = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"name": "Failed send", "mock": ["greet", "post"]},
+        headers=CSRF,
+    )
+    assert seeded.status_code == 201, seeded.text
+    fixture = seeded.json()["fixture"]
+    assert set(fixture["mocks"]) == {"greet"}
 
 
 async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:

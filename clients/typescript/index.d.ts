@@ -6437,8 +6437,19 @@ export interface components {
          *     `mode` is filled for steps that run and touch the outside world (1.5):
          *     `live` really sends, `dry_run` builds the request and skips the call,
          *     `blocked` fails before executing because it can do neither safely.
+         *
+         *     Send plan S3: `target` is what a live send of the step reaches, from its
+         *     node's optional `describe_target(params)` (`"POST api.example.com"`,
+         *     `"s3://bucket"`), filled for side-effecting steps that run. `fed_by_dry_run`
+         *     names the running `dry_run` steps that feed this one directly over a data
+         *     edge: its input will be their placeholder, not a real response.
          */
         PlanStepOut: {
+            /**
+             * Fed By Dry Run
+             * @default []
+             */
+            fed_by_dry_run: string[];
             /** From Run Id */
             from_run_id?: string | null;
             /**
@@ -6459,6 +6470,8 @@ export interface components {
              * @default false
              */
             side_effecting: boolean;
+            /** Target */
+            target?: string | null;
         };
         /** PluginOut */
         PluginOut: {

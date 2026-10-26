@@ -23,6 +23,7 @@ a step saved before the param existed, is to fail: in binary mode an error page
 otherwise becomes the "file" and the failure surfaces a step later, as a broken
 upload or an unplayable video."""
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import httpx
@@ -38,6 +39,7 @@ from tamtree_plugin_sdk import (
 from tamtree_plugin_sdk.http_client import credential_auth_headers
 
 from tamtree_nodes.binary import require_binary
+from tamtree_nodes.targets import target_host
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["HttpRequestNode"]
@@ -135,6 +137,15 @@ def _response_mime(response: Any) -> str:
 
 class HttpRequestNode:
     name: ClassVar[str] = "tamtree.http_request"
+
+    @classmethod
+    def describe_target(cls, params: Mapping[str, Any]) -> str | None:
+        """Send plan S3: the method and host a live run calls. A URL that is
+        an expression names only the method — its host is known at run time."""
+        method = str(params.get("method") or "GET").strip().upper()
+        if "{{" in method:
+            method = "Request"
+        return f"{method} {target_host(params.get('url'))}".strip()
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.http_request",
         display_name="HTTP Request",

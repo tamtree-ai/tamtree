@@ -141,7 +141,13 @@ from tamtree_server.expression_preview import item_json as preview_item_json
 from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
-from tamtree_server.run_plan import PlanStepOut, RunPlanError, plan_steps, resolve_run_options
+from tamtree_server.run_plan import (
+    PlanStepOut,
+    RunPlanError,
+    TargetDescriber,
+    plan_steps,
+    resolve_run_options,
+)
 from tamtree_server.schema_gen import (
     SchemaGenIn,
     SchemaGenOut,
@@ -2789,6 +2795,26 @@ def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMoc
     }
 
 
+def _target_describer(registry: Any) -> TargetDescriber:
+    """Send plan S3: each node's optional `describe_target(params)` (SDK 2.11.0),
+    looked up by node type. A node without it, or whose hook fails or answers
+    nothing useful, has no target: the editor then shows the step's name only.
+    A plugin's bug here must not take the run plan down with it."""
+    nodes = registry.nodes()
+
+    def describe(node_type: str, params: Mapping[str, Any]) -> str | None:
+        hook = getattr(nodes.get(node_type), "describe_target", None)
+        if hook is None:
+            return None
+        try:
+            target = hook(params)
+        except Exception:
+            return None
+        return target if isinstance(target, str) and target.strip() else None
+
+    return describe
+
+
 def _case_owns_trigger(definition: FlowDefinition, manifests: Mapping[str, Any]) -> FlowDefinition:
     """The draft as a run on a picked test case sees it: without any trigger's
     pin. A trigger's pin holds the values typed on its panel for runs with no
@@ -2886,6 +2912,7 @@ async def _plan_test_run(
         source_run_id=options.source_run_id,
         guarded=options.dry_run or (body is not None and body.simulate),
         live=options.live,
+        describe_target=_target_describer(deps.registry),
     )
     return options, plan, steps
 
@@ -3202,6 +3229,7 @@ async def test_step(
         source_run_id=options.source_run_id,
         guarded=True,
         live=options.live,
+        describe_target=_target_describer(deps.registry),
     )
     order = [nid for nid in definition.nodes_in_order if nid in plan.executes and nid != node_id]
     test_id = str(uuid7())

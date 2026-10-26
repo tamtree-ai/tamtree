@@ -22,9 +22,10 @@
  * (`side_effect_mode`) decides per step.
  */
 
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import type { TestRunOptions } from '../lib/flows';
+import { getRunPlan, type PlanStep, type TestRunOptions } from '../lib/flows';
 import { upstreamOf, type PreflightEdge } from './run-from-preflight';
 import { isSideEffecting, type NodeManifest } from './types';
 
@@ -171,4 +172,54 @@ export function sendSummary(live: readonly string[], sending: readonly string[])
   const kind =
     sending.length === 0 ? 'none' : liveCount === 0 ? 'all_dry' : dry === 0 ? 'all_live' : 'mixed';
   return { kind, live: liveCount, dry };
+}
+
+export interface PlanRequest {
+  flowId: string;
+  /** `flow` (the toolbar's Run), `step` (Test step) or `from` (Continue / Run from here). */
+  scope: 'flow' | 'step' | 'from';
+  startNodeId?: string;
+  /** The Test with selection: a picked case or a past run. */
+  caseId?: string;
+  sourceRunId?: string;
+  live: readonly string[];
+  /** Changes whenever the saved draft does, so the plan follows edits. */
+  revision?: string | number;
+}
+
+/** S3: the run plan for one button — the one source every surface reads
+ *  (control, preview, tooltip, confirm, banner); none recomputes it. Fetched
+ *  only while `enabled` (a hover, a focus, an open control) and cached per
+ *  button, live set, selection and draft revision. */
+export function usePlanFor(request: PlanRequest, enabled: boolean) {
+  const { flowId, scope, startNodeId, caseId, sourceRunId, live, revision } = request;
+  return useQuery<PlanStep[]>({
+    queryKey: [
+      'run-plan',
+      flowId,
+      scope,
+      startNodeId ?? null,
+      caseId ?? null,
+      sourceRunId ?? null,
+      [...live],
+      revision ?? null,
+    ],
+    queryFn: async () =>
+      (
+        await getRunPlan(
+          flowId,
+          startNodeId,
+          withSendPlan(
+            {
+              ...(scope !== 'flow' ? { scope } : {}),
+              ...(caseId ? { caseId } : {}),
+              ...(sourceRunId ? { sourceRunId } : {}),
+            },
+            caseId ? [] : live,
+          ),
+        )
+      ).plan,
+    enabled: enabled && Boolean(flowId),
+    staleTime: 30_000,
+  });
 }

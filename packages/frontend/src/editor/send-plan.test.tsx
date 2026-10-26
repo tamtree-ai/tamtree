@@ -1,5 +1,13 @@
-import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const getRunPlan = vi.fn();
+vi.mock('../lib/flows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/flows')>()),
+  getRunPlan: (...args: unknown[]) => getRunPlan(...args),
+}));
 
 import {
   allDry,
@@ -9,6 +17,7 @@ import {
   resetSendPlanCache,
   sendingSteps,
   sendSummary,
+  usePlanFor,
   useSendPlan,
   withSendPlan,
 } from './send-plan';
@@ -159,5 +168,41 @@ describe('useSendPlan', () => {
     act(() => result.current.setLive(['voice', 'upload']));
     expect(save).toHaveBeenCalledWith(['upload', 'voice']);
     expect(readSendPlan('flow-1')).toEqual([]);
+  });
+});
+
+describe('usePlanFor', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      {children}
+    </QueryClientProvider>
+  );
+
+  beforeEach(() => {
+    getRunPlan.mockReset();
+    getRunPlan.mockResolvedValue({ plan: [] });
+  });
+
+  it('asks for nothing until the button is hovered, focused or its control opened', () => {
+    renderHook(() => usePlanFor({ flowId: 'f1', scope: 'flow', live: [] }, false), { wrapper });
+    expect(getRunPlan).not.toHaveBeenCalled();
+  });
+
+  it('plans the run the button will start: guarded, with the live list', async () => {
+    const request = { flowId: 'f1', scope: 'from' as const, startNodeId: 'voice', live: ['voice'] };
+    const { result } = renderHook(() => usePlanFor(request, true), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(getRunPlan).toHaveBeenCalledWith('f1', 'voice', {
+      scope: 'from',
+      dryRun: true,
+      live: ['voice'],
+    });
+  });
+
+  it('leaves the live list to a picked case (D2)', async () => {
+    const request = { flowId: 'f1', scope: 'flow' as const, caseId: 'c1', live: ['voice'] };
+    const { result } = renderHook(() => usePlanFor(request, true), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(getRunPlan).toHaveBeenCalledWith('f1', undefined, { caseId: 'c1', dryRun: true, live: [] });
   });
 });

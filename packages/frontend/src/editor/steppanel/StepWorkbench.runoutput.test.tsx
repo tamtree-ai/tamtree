@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getNodeOutput = vi.fn();
 const getRunSteps = vi.fn();
+const getFlowSuites = vi.fn();
 
 vi.mock('../../lib/flows', async (importActual) => ({
   ...(await importActual<typeof import('../../lib/flows')>()),
@@ -15,7 +16,7 @@ vi.mock('../../lib/flows', async (importActual) => ({
 }));
 vi.mock('../../lib/evals', async (importActual) => ({
   ...(await importActual<typeof import('../../lib/evals')>()),
-  getFlowSuites: vi.fn().mockResolvedValue({ own: null, gates: [] }),
+  getFlowSuites: (...args: unknown[]) => getFlowSuites(...args),
 }));
 
 const { StepWorkbench } = await import('./StepWorkbench');
@@ -34,10 +35,10 @@ const step = (status: string, finishedAt: string | null = null) => ({
   ],
 });
 
-function renderBench(client: QueryClient) {
+function renderBench(client: QueryClient, url = '/flows/f1') {
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/flows/f1']}>
+      <MemoryRouter initialEntries={[url]}>
         <StepWorkbench
           nodeId="code_1"
           upstreamSteps={[]}
@@ -63,6 +64,7 @@ describe('StepWorkbench output of a run still going', () => {
   beforeEach(() => {
     clearAttempts();
     sessionStorage.clear();
+    getFlowSuites.mockReset().mockResolvedValue({ own: null, gates: [] });
     getNodeOutput.mockReset().mockResolvedValue({ ports: {}, sent: null });
     getRunSteps.mockReset().mockResolvedValue(step('running'));
   });
@@ -96,5 +98,45 @@ describe('StepWorkbench output of a run still going', () => {
     renderBench(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     expect(await screen.findByText('202000491')).toBeInTheDocument();
     expect(screen.queryByText('20200050')).toBeNull();
+  });
+
+  /* Pin again › Old output: the case replays the recording, so that is the
+     step's output, not the open run's newer value. */
+  it("shows the case's pin over an open run once the step is pinned again", async () => {
+    getFlowSuites.mockResolvedValue({
+      own: {
+        suite: { id: 's1' },
+        cases: [
+          {
+            id: 'c1',
+            suite_id: 's1',
+            name: 'tygyutt',
+            input: {},
+            assertions: [],
+            last: null,
+            fixture: {
+              v: 1,
+              scope: { kind: 'flow' },
+              trigger: { items: [] },
+              mocks: {
+                code_1: {
+                  port: 'main',
+                  items: [{ json: { sum: 20223 } }],
+                  recorded: { params: { code: '1 + 20222' }, at_run: 'r0', definition_hash: 'h' },
+                },
+              },
+            },
+          },
+        ],
+        run_only: false,
+        threshold: null,
+      },
+      gates: [],
+    });
+    getNodeOutput.mockResolvedValue({ ports: { main: [{ json: { sum: 202000491 } }] }, sent: null });
+    getRunSteps.mockResolvedValue(step('succeeded', new Date(Date.now() + 60_000).toISOString()));
+    renderBench(new QueryClient({ defaultOptions: { queries: { retry: false } } }), '/flows/f1?case=c1');
+    expect(await screen.findByText('20223')).toBeInTheDocument();
+    expect(screen.queryByText('202000491')).toBeNull();
   });
 });

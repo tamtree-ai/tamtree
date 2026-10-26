@@ -8,9 +8,11 @@
  *
  * 1. **This session's tests** on the same source: a Test step returns its own
  *    output and every earlier step's (`upstream_outputs`), kept here.
- * 2. **The open run**'s recorded outputs.
- * 3. **The selected test case**: its trigger payload and its step mocks.
- * 4. **Pins** in the draft.
+ * 2. **The selected test case**'s replayed mocks: a step it pins hands on
+ *    its pin in the next run, whatever an earlier run produced.
+ * 3. **The open run**'s recorded outputs.
+ * 4. **The selected test case**: its trigger payload.
+ * 5. **Pins** in the draft.
  *
  * Session data lives in memory for the editor session (like attempts, D11),
  * keyed by flow and source so switching Test with never shows another case's
@@ -129,21 +131,21 @@ export function useFlowData({
       data[id] = { ports: session[id], origin: 'test' };
       return;
     }
+    const fixture = testCase?.fixture;
+    const mock = fixture?.mocks?.[id];
+    // Unpinned (send-plan D10): the step runs; its recording is not its data.
+    if (mock && mock.replay !== false) {
+      data[id] = { ports: { [mock.port]: mock.items as Ports['main'] }, origin: 'mock' };
+      return;
+    }
     const recorded = run[index]?.data?.ports as Ports | undefined;
     if (recorded && Object.keys(recorded).length > 0) {
       data[id] = { ports: recorded, origin: 'run' };
       return;
     }
-    const fixture = testCase?.fixture;
     const triggerNode = fixture?.trigger?.node ?? triggerId;
     if (fixture?.trigger && id === triggerNode) {
       data[id] = { ports: { main: fixture.trigger.items as Ports['main'] }, origin: 'case' };
-      return;
-    }
-    const mock = fixture?.mocks?.[id];
-    // Unpinned (send-plan D10): the step runs; its recording is not its data.
-    if (mock && mock.replay !== false) {
-      data[id] = { ports: { [mock.port]: mock.items as Ports['main'] }, origin: 'mock' };
       return;
     }
     const pin = pinnedData?.[id];

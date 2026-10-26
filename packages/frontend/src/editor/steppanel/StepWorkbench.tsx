@@ -334,9 +334,17 @@ export function StepWorkbench({
   /* The newest evidence is the one to look at: a new attempt, or a run that
      finished after the latest attempt (Continue from here kept showing an
      older Test step). -1 shows the run. */
+  const latestAttemptAt = attempts[0]?.at ?? 0;
+  /* A step the picked case replays shows its pin (Pin again › Old output kept
+     showing the run's value): pinning, or opening the step pinned, is newer
+     than every attempt before it. A run doesn't outrank the pin. */
+  const pinReplayed = Boolean(caseMock) && caseMock?.replay !== false;
+  const [pinnedAt, setPinnedAt] = useState<number | null>(null);
+  useEffect(() => setPinnedAt(pinReplayed ? Date.now() : null), [pinReplayed]);
+  const pinNewer = pinnedAt != null && latestAttemptAt < pinnedAt;
   const runNewer =
-    Boolean(runId) && runOutput.finishedAt != null && (attempts[0]?.at ?? 0) < runOutput.finishedAt;
-  useEffect(() => setAttemptIndex(runNewer ? -1 : 0), [attempts.length, runNewer]);
+    !pinReplayed && Boolean(runId) && runOutput.finishedAt != null && latestAttemptAt < runOutput.finishedAt;
+  useEffect(() => setAttemptIndex(runNewer || pinNewer ? -1 : 0), [attempts.length, runNewer, pinNewer]);
   const shown = attemptIndex >= 0 ? attempts[attemptIndex] : undefined;
   const triggerData = isTrigger ? flowData[nodeId] : undefined;
   /* W3: the run's output is what this pane would fall back to (no attempt
@@ -344,7 +352,7 @@ export function StepWorkbench({
      not what this configuration produces. Withheld rather than flagged: a past
      output only ever sits next to the config that made it. */
   const withheldOutput =
-    !shown && runId && (changedSinceRun || inputStale)
+    !shown && !pinReplayed && runId && (changedSinceRun || inputStale)
       ? changedSinceRun
         ? {
             title: `Changed since run #${shortRunId(runId)}`,
@@ -355,10 +363,13 @@ export function StepWorkbench({
             detail: 'This step’s input from that run is out of date, so its output there may not be what it produces now. Test step to see.',
           }
       : null;
-  /* send-plan S13: with a case picked and no attempt or run on screen, the
-     step's pin is its output — replayed, or (unpinned) only recorded. */
+  /* send-plan S13: with a case picked and no attempt on screen, the step's
+     pin is its output — replayed (even with a run open), or, unpinned and no
+     run open, only recorded. */
   const casePinned =
-    !shown && !runId && caseMock ? caseOutput(caseMock, caseMockCase?.name || 'the test case') : null;
+    !shown && caseMock && (pinReplayed || !runId)
+      ? caseOutput(caseMock, caseMockCase?.name || 'the test case')
+      : null;
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData

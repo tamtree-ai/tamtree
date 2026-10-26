@@ -200,6 +200,13 @@
   --dry-run-soft: #effaf8;
   --dry-run-ink: #0f766e;
   --dry-run-rgb: 13, 148, 136;
+  /* Send plan S7a: a run that sends for real — the danger red under its own
+     name (\`--live\` is already the published-and-live green), so the run-mode
+     banner's glow can be told apart from an error. */
+  --sending: var(--danger);
+  --sending-soft: var(--danger-soft);
+  --sending-ink: var(--danger-ink);
+  --sending-rgb: 204, 95, 107;
 
   --neutral-soft: #f7fafc;
   --neutral-ink: #6b7a99;
@@ -446,6 +453,10 @@
     --dry-run-soft: rgba(45, 212, 191, 0.14);
     --dry-run-ink: #5eead4;
     --dry-run-rgb: 45, 212, 191;
+    --sending: var(--danger);
+    --sending-soft: var(--danger-soft);
+    --sending-ink: var(--danger-ink);
+    --sending-rgb: 228, 99, 109;
 
     --neutral-soft: #1e293b;
     --neutral-ink: #cbd5e1;
@@ -585,6 +596,10 @@
   --dry-run-soft: rgba(45, 212, 191, 0.14);
   --dry-run-ink: #5eead4;
   --dry-run-rgb: 45, 212, 191;
+  --sending: var(--danger);
+  --sending-soft: var(--danger-soft);
+  --sending-ink: var(--danger-ink);
+  --sending-rgb: 228, 99, 109;
 
   --neutral-soft: #1e293b;
   --neutral-ink: #cbd5e1;
@@ -711,6 +726,9 @@
   --color-dry-run: var(--dry-run);
   --color-dry-run-soft: var(--dry-run-soft);
   --color-dry-run-ink: var(--dry-run-ink);
+  --color-sending: var(--sending);
+  --color-sending-soft: var(--sending-soft);
+  --color-sending-ink: var(--sending-ink);
   --color-live: var(--live);
   --color-live-soft: var(--live-soft);
   --color-live-ink: var(--live-ink);

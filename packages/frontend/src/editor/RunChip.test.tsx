@@ -118,6 +118,20 @@ describe('RunChip', () => {
     expect(screen.getByTestId('run-chip-dry-run')).toHaveTextContent('Dry run');
   });
 
+  it('says what sent as well as what stayed dry, given the flow’s sends (send plan S7)', () => {
+    const step = {
+      status: 'succeeded' as const,
+      outputRef: null,
+      durationMs: 1,
+      stepStatus: 'succeeded',
+      error: null,
+      startedAt: null,
+    };
+    const nodes = { voice: step, s3: step, upload: { ...step, dryRun: true } };
+    mount(<RunChip progress={progress({ nodes })} sending={['voice', 's3', 'upload']} />);
+    expect(screen.getByTestId('run-chip-dry-run')).toHaveTextContent('2 sent · 1 dry');
+  });
+
   it('carries no dry-run tag when every step ran for real', () => {
     mount(<RunChip progress={progress()} />);
     expect(screen.queryByTestId('run-chip-dry-run')).toBeNull();

@@ -62,6 +62,7 @@ import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { SendGateContext, type GateRequest, useSendGateState } from '../editor/SendConfirmDialog';
 import { SendPlanFor } from '../editor/SendPlanControl';
+import { plannedMode, type RunSendMode } from '../editor/run-mode';
 import {
   cannotDryRun,
   PlanPreviewContext,
@@ -1149,7 +1150,10 @@ export function FlowEditorPage() {
   /* Send plan S6: every run button asks the gate first. It plans the run the
      button would start and opens the one dialog when something will send for
      real (once per live set, D3) or cannot dry-run (always, D7). */
-  const { gate, dialog: sendConfirm } = useSendGateState(id);
+  const { gate, dialog: sendConfirm, lastPlan } = useSendGateState(id);
+  /* S7a: each run this session started, by id, with the mode its plan said
+     it would run in — so the canvas banner is right from the first event. */
+  const [runModes, setRunModes] = useState<Record<string, RunSendMode>>({});
   const gatedRun = useCallback(
     async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
       const selection = testWithRef.current;
@@ -1162,9 +1166,15 @@ export function FlowEditorPage() {
         ...(caseId ? { caseId } : {}),
         ...(options?.sourceRunId ? { sourceRunId: options.sourceRunId } : {}),
       };
-      if (await gate(request)) run.mutate(target);
+      if (!(await gate(request))) return;
+      const planned = plannedMode(lastPlan.current);
+      run.mutate(target, {
+        onSuccess: ({ started }) => {
+          if (planned) setRunModes((current) => ({ ...current, [started.id]: planned }));
+        },
+      });
     },
-    [gate, run],
+    [gate, run, lastPlan],
   );
 
   /* P0: the canvas's own Stop, for the test run it just started — same endpoint
@@ -1588,6 +1598,7 @@ export function FlowEditorPage() {
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip
           progress={editorRun.live}
+          sending={sendSteps.sending}
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
@@ -1991,6 +2002,7 @@ export function FlowEditorPage() {
           >
           <FlowCanvas
             planPreview={planPreview}
+            runSendMode={editorRun.runId ? (runModes[editorRun.runId] ?? null) : null}
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
                afterwards — so navigating editor→editor (which does NOT remount

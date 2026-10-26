@@ -33,6 +33,7 @@ import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
 import { runSummary } from './run-progress';
 import type { RunProgress } from './run';
+import { runChipTag } from './run-mode';
 import { shortRunId } from './use-editor-run';
 
 /* The tones, the glyphs and the words all come from `components/runs/run-status`
@@ -46,6 +47,9 @@ export interface RunChipProps {
   /** The live run — handed in only while it *is* the pinned one, so the ticker
    *  can never describe an execution the canvas is not showing. */
   progress?: RunProgress | null;
+  /** Send plan S7: the flow's side-effecting steps, so the tag can say what
+   *  sent as well as what stayed dry. Absent: the tag counts dry runs only. */
+  sending?: readonly string[];
   /**
    * A4: the pinned run's record. This is what lets the chip name a run this
    * session did not start — one opened from a link, or picked out of the run
@@ -107,6 +111,7 @@ function ChipProgress({ fraction, className }: { fraction: number; className?: s
 
 export function RunChip({
   progress,
+  sending,
   run,
   isLatest,
   onClear,
@@ -167,17 +172,18 @@ export function RunChip({
      the chip because the run's own status cannot: a dry run that "succeeded"
      sent nothing, and one that failed may have failed *because* of it. */
   const dryRuns = Object.values(progress?.nodes ?? {}).filter((node) => node.dryRun).length;
-  const dryRunTag =
-    dryRuns > 0 ? (
-      <span
-        title={`${dryRuns} ${dryRuns === 1 ? 'step' : 'steps'} ran as a dry run and sent nothing`}
-        data-testid="run-chip-dry-run"
-        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-dry-run-soft px-1.5 text-xs font-semibold text-dry-run-ink"
-      >
-        <ShieldCheck className="tamtree-dry-run-glow h-3 w-3 text-dry-run" aria-hidden />
-        Dry run
-      </span>
-    ) : null;
+  // Send plan S7: `Dry run`, `2 sent · 1 dry`, or nothing for an all-live run.
+  const tagText = sending ? runChipTag(progress, sending) : dryRuns > 0 ? 'Dry run' : null;
+  const dryRunTag = tagText ? (
+    <span
+      title={`${dryRuns} ${dryRuns === 1 ? 'step' : 'steps'} ran as a dry run and sent nothing`}
+      data-testid="run-chip-dry-run"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-dry-run-soft px-1.5 text-xs font-semibold text-dry-run-ink"
+    >
+      <ShieldCheck className="tamtree-dry-run-glow h-3 w-3 text-dry-run" aria-hidden />
+      {tagText}
+    </span>
+  ) : null;
 
   if (status === 'running' && summary) {
     return (

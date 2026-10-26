@@ -134,6 +134,8 @@ import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { stepsRunFirst } from './run-from-preflight';
 import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
+import { runModeBanner, type RunSendMode } from './run-mode';
+import { RunModeBanner } from './RunModeBanner';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -1615,6 +1617,9 @@ export interface FlowCanvasProps {
    *  Sends control is open — dims what the run won't touch and forecasts each
    *  send on its tile. Null when nothing previews. */
   planPreview?: PlanStep[] | null;
+  /** Send plan S7a: the run on screen's planned mode, when this session
+   *  started it (read before it started, so the banner is right at once). */
+  runSendMode?: RunSendMode | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
    *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
    *  Absent: docked on a pinned run, else collapsed. */
@@ -1741,6 +1746,7 @@ export interface FlowCanvasProps {
 
 function FlowCanvasInner({
   planPreview,
+  runSendMode,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -2956,6 +2962,14 @@ function FlowCanvasInner({
         // D8: undefined rather than `false`, like `runStale`, so a step that
         // ran for real adds nothing to the node data.
         const runDryRun = state?.dryRun || undefined;
+        // Send plan S7: a side-effecting step that finished without a dry run sent.
+        const runSent =
+          (state?.status === 'succeeded' &&
+            !state.dryRun &&
+            node.data.manifest !== null &&
+            node.data.manifest !== undefined &&
+            isSideEffecting(node.data.manifest, node.data.instance.params)) ||
+          undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
@@ -2963,7 +2977,8 @@ function FlowCanvasInner({
           node.data.startedAt === startedAt &&
           node.data.runWaiting === runWaiting &&
           node.data.runStale === runStale &&
-          node.data.runDryRun === runDryRun
+          node.data.runDryRun === runDryRun &&
+          node.data.runSent === runSent
         ) {
           return node;
         }
@@ -2978,6 +2993,7 @@ function FlowCanvasInner({
             runWaiting,
             runStale,
             runDryRun,
+            runSent,
           },
         };
       }),
@@ -5814,6 +5830,10 @@ function FlowCanvasInner({
      question, and it carries each send's forecast. It wins over C5's local
      walk, because it is the plan the run will actually execute. */
   const preview = useMemo(() => (planPreview ? previewOf(planPreview) : null), [planPreview]);
+  const runBanner = useMemo(
+    () => runModeBanner(live, sendPlanSteps.sending, runSendMode),
+    [live, sendPlanSteps.sending, runSendMode],
+  );
   useEffect(() => {
     const scope = preview?.scope ?? runScope ?? changeScope;
     setNodes((current) =>
@@ -6993,6 +7013,11 @@ function FlowCanvasInner({
               </p>
             )}
           </div>
+        )}
+        {/* Send plan S7a: the run's mode for the whole flow, in the strip the
+            composer and propose pills use — which win it when they are up. */}
+        {runBanner && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+          <RunModeBanner banner={runBanner} className={focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS} />
         )}
         {composerBusy && (
           <div

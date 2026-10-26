@@ -407,6 +407,13 @@ describe('state precedence', () => {
     expect(screen.getByTestId('tile-placeholder')).toHaveTextContent('Gets placeholder from voice');
   });
 
+  it('says a step sent for real, quietly, and then shows no forecast (send plan S7)', () => {
+    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runSent: true, sendForecast: 'send' });
+    expect(screen.getByTestId('tile-sent')).toHaveAccessibleName('Sent for real');
+    expect(screen.getByTestId('tile-sent').querySelector('svg')!.getAttribute('class')).not.toContain('glow');
+    expect(screen.queryByTestId('tile-forecast')).toBeNull();
+  });
+
   it('shows what did happen over what will, never both', () => {
     renderNode({ runState: 'succeeded', runStatus: 'succeeded', runDryRun: true, sendForecast: 'dry' });
     expect(screen.getByTestId('tile-dry-run')).toBeInTheDocument();

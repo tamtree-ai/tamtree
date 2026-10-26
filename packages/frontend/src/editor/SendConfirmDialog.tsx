@@ -152,11 +152,17 @@ export function SendConfirmDialog({ plan, onConfirm, onCancel, onSetLive }: Send
 
 /** The editor's gate and its dialog. Render `dialog`; provide `gate` through
  *  `SendGateContext` for run buttons deeper in the editor. */
-export function useSendGateState(flowId: string): { gate: SendGate; dialog: ReactNode } {
+export function useSendGateState(flowId: string): {
+  gate: SendGate;
+  dialog: ReactNode;
+  /** The plan the last gate pass read — the run's planned mode (S7a). */
+  lastPlan: { current: PlanStep[] | null };
+} {
   const { picked } = useCaseSendPlan(flowId);
   const sendPlan = useSendPlan(flowId, picked);
   const [pending, setPending] = useState<{ request: GateRequest; plan: PlanStep[] } | null>(null);
   const resolver = useRef<((go: boolean) => void) | null>(null);
+  const lastPlan = useRef<PlanStep[] | null>(null);
 
   const planFor = useCallback(
     async (request: GateRequest): Promise<PlanStep[] | null> => {
@@ -182,6 +188,7 @@ export function useSendGateState(flowId: string): { gate: SendGate; dialog: Reac
   const gate = useCallback<SendGate>(
     async (request) => {
       const plan = await planFor(request);
+      lastPlan.current = plan;
       if (!plan || !verdictFor(plan, readConfirmed(flowId)).ask) return true;
       return new Promise<boolean>((resolve) => {
         resolver.current = resolve;
@@ -210,11 +217,12 @@ export function useSendGateState(flowId: string): { gate: SendGate; dialog: Reac
           .setLive([...new Set([...sendPlan.live, nodeId])])
           .then(() => planFor(request))
           .then((plan) => {
+            lastPlan.current = plan;
             if (plan) setPending((current) => (current ? { ...current, plan } : current));
           });
       }}
     />
   );
 
-  return { gate, dialog };
+  return { gate, dialog, lastPlan };
 }

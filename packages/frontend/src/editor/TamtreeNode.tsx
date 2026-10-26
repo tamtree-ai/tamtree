@@ -795,11 +795,26 @@ export const TamtreeNode = memo(function TamtreeNode({
           </span>
         )}
 
+        {/* Send plan S7: the other outcome — this step sent for real. Quiet on
+            purpose: sending is what a step is for; the chip is there so the
+            canvas states both outcomes, not only the dry one. */}
+        {data.runSent && (
+          <span
+            role="img"
+            aria-label="Sent for real"
+            data-testid="tile-sent"
+            className="inline-flex max-w-[150px] items-center gap-1 rounded-full bg-surface-2 px-[7px] py-[1px] text-xs font-semibold text-ink-2"
+          >
+            <Send className="h-3 w-3 shrink-0 text-danger" aria-hidden />
+            {!collapsed && 'Sent'}
+          </span>
+        )}
+
         {/* Send plan S5: a hovered run button's forecast for this step. Dashed
             or outlined and never glowing — it is what *will* happen; the
             filled, glowing chip above is what *did*. A finished dry run's
             chip wins, so the two never stack. */}
-        {!data.runDryRun && data.sendForecast && (
+        {!data.runDryRun && !data.runSent && data.sendForecast && (
           <span
             role="img"
             data-testid="tile-forecast"

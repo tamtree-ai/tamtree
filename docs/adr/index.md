@@ -29,10 +29,12 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0008](0008-credential-setup-steps.md) | A credential type declares its setup as steps; computed guidance comes from a setup provider | Accepted | 2026-10-10 |
 | [0009](0009-oauth-vendor-params.md) | An OAuth credential type may rename the client id, and token refresh is serialized per credential | Accepted | 2026-10-12 |
 | [0010](0010-workbench-drawer.md) | The workbench drawer replaces the compact step panel | Accepted | 2026-10-23 |
-| [0011](0011-ephemeral-step-tests.md) | Test step is ephemeral; Continue from here is a run | Accepted (partly superseded by 0013) | 2026-10-23 |
+| [0011](0011-ephemeral-step-tests.md) | Test step is ephemeral; Continue from here is a run | Accepted (partly superseded by 0013, 0018) | 2026-10-23 |
 | [0012](0012-pin-output.md) | "Pin output" is the one control for reusing an output, stored as case data | Accepted | 2026-10-23 |
 | [0013](0013-whole-flow-test-cases.md) | A test case tests the whole flow, and is a file a person can write | Accepted (narrowed by 0015) | 2026-10-23 |
 | [0014](0014-past-output-next-to-its-config.md) | A past output is only ever shown next to the configuration that produced it | Accepted | 2026-10-23 |
-| [0015](0015-test-case-keeps-its-settings.md) | A test case keeps the step settings it chooses, and refuses to run when it no longer fits | Accepted | 2026-10-23 |
+| [0015](0015-test-case-keeps-its-settings.md) | A test case keeps the step settings it chooses, and refuses to run when it no longer fits | Accepted (partly superseded by 0019) | 2026-10-23 |
 | [0016](0016-draft-history.md) | The draft keeps its history; an autosave is never the only copy | Accepted | 2026-10-24 |
 | [0017](0017-version-clarity.md) | The screen names the definition; restore never publishes; one editor at a time; versions can be deleted with their runs | Accepted | 2026-10-25 |
+| [0018](0018-send-plan.md) | Every editor run shows and confirms what it will send; one send setting shared by all run buttons | Accepted | 2026-10-26 |
+| [0019](0019-case-pins.md) | A test case saved from a run pins every output and records the settings that made it | Accepted | 2026-10-26 |

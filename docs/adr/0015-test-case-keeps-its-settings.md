@@ -1,6 +1,6 @@
 # ADR 0015 — A test case keeps the step settings it chooses, and refuses to run when it no longer fits
 
-**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `fb9f06b6`)
+**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `fb9f06b6`) · **Partly superseded by** [ADR 0019](0019-case-pins.md): a case saved from a run pins its outputs and keeps no settings by default
 · **Narrows** ADR 0013, which stays Accepted.
 
 *Planned in the `2026-10-23-test-case-configuration` planning subproject. The code that implements the decision is

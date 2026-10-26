@@ -1,10 +1,12 @@
 /**
  * test-case-configuration K5: which of the run's step settings a test case
- * saved from it keeps. The server saves every setting as the run ran it (the
- * default, "Keep everything as it ran"); the save dialog narrows that to what
- * the author chooses — only what differs from the workflow now, nothing, or any
- * mix per step and per setting — and writes the result back as the case's
- * `overrides`. A setting the case doesn't keep is the workflow's.
+ * saved from it keeps as overrides. Since send-plan S10 the server keeps none
+ * (the default, "Follow the workflow"): the case pins each step's output and
+ * records the settings that made it beside the pin. The save dialog can still
+ * keep any of them deliberately — everything as it ran, only what differs from
+ * the workflow now, or any mix per step and per setting — and writes the
+ * result back as the case's `overrides`. A setting the case doesn't keep is
+ * the workflow's.
  */
 
 export type KeepMode = 'all' | 'differences' | 'none';
@@ -19,7 +21,7 @@ export const KEEP_MODE_HINT: Record<KeepMode, string> = {
   all: 'The test reruns with every step set up exactly as in this run. Later edits to the workflow don’t reach it until you change it.',
   differences:
     'The test keeps the run’s value only where the workflow has changed since; everything else follows the workflow.',
-  none: 'The test always runs with the workflow’s current settings.',
+  none: 'Pinned steps replay their output. A step that runs uses the workflow’s current settings.',
 };
 
 /** Kept settings, by step. */

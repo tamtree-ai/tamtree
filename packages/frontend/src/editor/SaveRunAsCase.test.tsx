@@ -90,15 +90,13 @@ describe('SaveRunAsCase (R5)', () => {
   });
 });
 
-describe('SaveRunAsCase step settings (test-case-configuration K5)', () => {
+describe('SaveRunAsCase step settings (test-case-configuration K5, send-plan S10)', () => {
   const KEPT = {
     ...SAVED,
-    fixture: {
-      ...SAVED.fixture,
-      overrides: {
-        greet: { fields: { greeting: 'hello' }, keep_only_set: false },
-        post: { method: 'POST' },
-      },
+    fixture: { ...SAVED.fixture, overrides: {} },
+    config_ran: {
+      greet: { fields: { greeting: 'hello' }, keep_only_set: false },
+      post: { method: 'POST' },
     },
     config_differences: { greet: ['fields'] },
     config_not_kept: ['old_step'],
@@ -109,12 +107,12 @@ describe('SaveRunAsCase step settings (test-case-configuration K5)', () => {
     updateEvalCase.mockReset().mockResolvedValue(KEPT);
   });
 
-  it('keeps everything as it ran unless told otherwise, and writes nothing more', async () => {
+  it('keeps no settings unless told otherwise, and writes nothing more', async () => {
     renderButton();
     fireEvent.click(screen.getByTestId('save-run-as-case'));
     fireEvent.click(await screen.findByRole('button', { name: 'Save test case' }));
     const section = await screen.findByTestId('keep-config');
-    expect(within(section).getByRole('radio', { name: /Keep everything as it ran/ })).toBeChecked();
+    expect(within(section).getByRole('radio', { name: /Follow the workflow/ })).toBeChecked();
     expect(within(section).getByText(/1 step now set up differently/)).toBeTruthy();
     expect(within(section).getByText(/Not kept: old_step/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Skip checks' }));
@@ -122,7 +120,7 @@ describe('SaveRunAsCase step settings (test-case-configuration K5)', () => {
     expect(updateEvalCase).not.toHaveBeenCalled();
   });
 
-  it('narrows to only what differs from the workflow', async () => {
+  it('keeps only what differs from the workflow when asked', async () => {
     renderButton();
     fireEvent.click(screen.getByTestId('save-run-as-case'));
     fireEvent.click(await screen.findByRole('button', { name: 'Save test case' }));

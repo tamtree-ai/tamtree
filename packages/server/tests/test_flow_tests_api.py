@@ -317,6 +317,72 @@ async def test_seed_a_flow_case_from_a_failed_run(
     assert set(fixture["mocks"]) == {"greet"}
 
 
+async def test_a_case_saved_from_a_run_pins_every_output_and_records_its_settings(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """send-plan S10: by default every step that succeeded is pinned (the
+    trigger's items are the case's trigger, a failed step runs), each pin
+    records the settings that made its output, and nothing is overridden.
+    The suggested checks read past the pins Evals doesn't replay (D8): only
+    a step that sends something stays stubbed there."""
+    flow = await _flow(api)
+    run_id = await _seed_draft_run(
+        api, admin_engine, object_store, flow, with_post=True, post_failed=True
+    )
+    changed = json.loads(json.dumps(DEFINITION))
+    changed["nodes"][1]["params"] = {"fields": {"greeting": "bonjour"}}
+    assert (
+        await api.put(f"/api/flows/{flow['id']}", json={"definition": changed}, headers=CSRF)
+    ).status_code == 200
+
+    seeded = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"suggest_checks": True},
+        headers=CSRF,
+    )
+    assert seeded.status_code == 201, seeded.text
+    body = seeded.json()
+    fixture = body["fixture"]
+    assert set(fixture["mocks"]) == {"greet"}
+    greet = fixture["mocks"]["greet"]
+    assert greet["items"] == [{"json": {"greeting": "hello"}}]
+    assert greet.get("replay", True) is True  # left out while pinned
+    assert greet["recorded"]["params"]["fields"] == {"greeting": "hello"}
+    assert greet["recorded"]["at_run"] == run_id
+    assert greet["recorded"]["definition_hash"] == fixture["basis"]["definition_hash"]
+    assert fixture["overrides"] == {}
+    assert body["config_differences"] == {"greet": ["fields"]}
+    # What the dialog offers to keep: every step's settings as they ran.
+    assert body["config_ran"]["greet"]["fields"] == {"greeting": "hello"}
+    assert body["config_ran"]["post"]["method"] == "POST"
+    # `greet` is pinned but sends nothing, so Evals runs it: the checks read it.
+    assert body["checked_step"] == body["output_step"] == "greet"
+    assert body["suggested_checks"] == [{"type": "equals", "path": "greeting", "value": "hello"}]
+
+
+async def test_an_unpinned_step_keeps_its_recording_and_may_run_live(
+    api: httpx.AsyncClient,
+) -> None:
+    """send-plan D10: `replay: false` keeps the output and its record in the
+    case without replaying it, so the step can also be allowed live."""
+    flow = await _flow(api)
+    fixture = {
+        **FLOW_FIXTURE,
+        "mocks": {"post": {"items": [{"json": {"status": 202}}], "replay": False}},
+        "live": ["post"],
+    }
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": fixture}, headers=CSRF
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["fixture"]["mocks"]["post"]["replay"] is False
+    replaying = {**fixture, "mocks": {"post": {"items": []}}}
+    refused = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": replaying}, headers=CSRF
+    )
+    assert refused.status_code == 422, refused.text
+
+
 async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:
     """6.2 (D12): pins move into the flow's Default case — the trigger's pin
     is its trigger items, every other pin a mock on its port."""
@@ -416,15 +482,16 @@ async def test_checks_saved_from_a_run_never_read_a_stub(
         {"type": "equals", "path": "greeting", "value": "hello", "step": "greet"}
     ]
 
-    # Every step before it stubbed too: nothing is under test, nothing suggested.
-    all_stubbed = await api.post(
+    # send-plan D8: `greet` pinned too still runs in Evals (it sends
+    # nothing), so the checks still read it.
+    both = await api.post(
         f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
         json={"suggest_checks": True, "mock": ["greet", "post"]},
         headers=CSRF,
     )
-    assert all_stubbed.status_code == 201, all_stubbed.text
-    assert all_stubbed.json()["checked_step"] is None
-    assert all_stubbed.json()["suggested_checks"] == []
+    assert both.status_code == 201, both.text
+    assert set(both.json()["fixture"]["mocks"]) == {"greet", "post"}
+    assert both.json()["checked_step"] == "greet"
 
 
 async def test_the_template_is_a_valid_suite_naming_the_flow(api: httpx.AsyncClient) -> None:
@@ -537,9 +604,9 @@ async def test_an_import_with_problems_writes_nothing_and_names_each(
 async def test_a_case_saved_from_a_run_keeps_the_settings_it_ran_with(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
 ) -> None:
-    """test-case-configuration K1: by default every step's settings are kept
-    as the run ran them; `differences` keeps only what the workflow has
-    changed since; the response says what differs either way."""
+    """test-case-configuration K1: `all` keeps every step's settings as the
+    run ran them; `differences` keeps only what the workflow has changed
+    since; the response says what differs either way."""
     flow = await _flow(api)
     run_id = await _seed_draft_run(api, admin_engine, object_store, flow)
     changed = json.loads(json.dumps(DEFINITION))
@@ -549,7 +616,9 @@ async def test_a_case_saved_from_a_run_keeps_the_settings_it_ran_with(
     ).status_code == 200
 
     everything = await api.post(
-        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}", json={}, headers=CSRF
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"keep_config": "all"},
+        headers=CSRF,
     )
     assert everything.status_code == 201, everything.text
     body = everything.json()

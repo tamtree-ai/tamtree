@@ -7,16 +7,19 @@
 - **trigger** items come from the run's input (a whole-flow case);
 - **mocks** come from each named step's recorded output, on the port it
   actually emitted on. Steps before the scope always become mocks (they are
-  the case's data); inside the scope, side-effecting steps are mocked by
-  default (`mock: "side_effecting"`), or a named list, or none;
+  the case's data); inside the scope, every step that succeeded is pinned by
+  default (`mock: "all"`, send-plan S10), or only side-effecting steps, or a
+  named list, or none. Each pin carries the settings that made its output
+  (`recorded`), shown beside it and never run;
 - **variables** come from the snapshot of the last step before the scope;
 - **basis** is the run's flow version and `definition_hash` (E1), what the
   case reads "changed since" against, and the kind of each step it names (K2);
 - **overrides** keep the step settings the run ran with
-  (test-case-configuration K1): every setting (`keep_config="all"`, the
-  default), only those that differ from the workflow's now (`"differences"`),
-  none (`"none"`), or a per-step choice. A setting the case doesn't keep is
-  the workflow's, whatever it is when the case runs.
+  (test-case-configuration K1): every setting (`keep_config="all"`), only
+  those that differ from the workflow's now (`"differences"`), none (`"none"`,
+  the default since send-plan S10: the pins' records say what ran), or a
+  per-step choice. A setting the case doesn't keep is the workflow's, whatever
+  it is when the case runs.
 
 Step inputs are not stored (`run_steps` keeps outputs), so a step's input is
 rebuilt from its upstream outputs: that is exactly what the mocks are.
@@ -36,7 +39,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import draft_definition_key, partial_run_nodes, step_output_key
 from tamtree_engine import trigger_input_key as _trigger_input_key
-from tamtree_evals import FixtureBasis, FixtureMock, FixtureScope, FixtureTrigger, FlowFixture
+from tamtree_evals import (
+    FixtureBasis,
+    FixtureMock,
+    FixtureRecord,
+    FixtureScope,
+    FixtureTrigger,
+    FlowFixture,
+    replayed_mocks,
+)
 from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
@@ -51,10 +62,13 @@ __all__ = [
     "fixture_from_run",
     "kept_config",
     "merge_assertions",
+    "replayed_in_evals",
     "suggest_flow_checks",
 ]
 
-MockChoice = Literal["side_effecting", "none"] | list[str]
+#: Which steps inside the scope a saved case pins: every step that succeeded
+#: (send-plan S10), side-effecting steps only, none, or a named list.
+MockChoice = Literal["all", "side_effecting", "none"] | list[str]
 #: Which of the run's step settings a saved case keeps: all, those that differ
 #: from the workflow's, none, or per step (`{step: "all" | [setting, ...]}`).
 KeepConfig = Literal["all", "differences", "none"] | dict[str, Literal["all"] | list[str]]
@@ -269,7 +283,11 @@ async def fixture_from_run(
         if node_id == scope.node:
             continue
         manifest = manifests.get(nodes[node_id].type)
-        if mock == "side_effecting":
+        if mock == "all":
+            # The trigger's items are the case's `trigger`, not a pin.
+            if manifest is None or manifest.kind != "trigger":
+                wanted.append(node_id)
+        elif mock == "side_effecting":
             if manifest is not None and manifest.is_side_effecting(nodes[node_id].params):
                 wanted.append(node_id)
         elif isinstance(mock, list) and node_id in mock:
@@ -288,6 +306,7 @@ async def fixture_from_run(
             )
         ).all()
     }
+    ran_hash = definition_hash(definition)
     for node_id in wanted:
         if node_id not in recorded:
             continue  # the step didn't succeed in this run (a branch not taken, a failure)
@@ -296,7 +315,15 @@ async def fixture_from_run(
             missing.append(node_id)
             continue
         port, items = emitted_port(doc)
-        mocks[node_id] = FixtureMock(port=port, items=items)
+        mocks[node_id] = FixtureMock(
+            port=port,
+            items=items,
+            recorded=FixtureRecord(
+                params=_effective_params(nodes[node_id], manifests.get(nodes[node_id].type)),
+                at_run=run_id,
+                definition_hash=ran_hash,
+            ),
+        )
     if missing:
         raise SeedError(
             422,
@@ -324,12 +351,31 @@ async def fixture_from_run(
     named = set(mocks) | set(kept)
     basis = FixtureBasis(
         flow_version=version or None,
-        definition_hash=definition_hash(definition),
+        definition_hash=ran_hash,
         steps={node_id: nodes[node_id].type for node_id in sorted(named) if node_id in nodes},
     )
     return FlowFixture(
         scope=scope, trigger=trigger, mocks=mocks, variables=variables, overrides=kept, basis=basis
     )
+
+
+def replayed_in_evals(
+    fixture: FlowFixture, definition: FlowDefinition, manifests: Mapping[str, NodeManifest]
+) -> set[str]:
+    """The pins an Evals run replays (send-plan D8): those on steps that send
+    something. A case saved from a run pins every step; replaying them all
+    would pass its checks on the output by reading the pins back, testing
+    nothing. The editor replays every pin."""
+    nodes = {node.id: node for node in definition.nodes}
+    replayed: set[str] = set()
+    for node_id in replayed_mocks(fixture):
+        node = nodes.get(node_id)
+        manifest = manifests.get(node.type) if node is not None else None
+        # A step the flow no longer has, or doesn't know, stays a stub: its
+        # case is stale and says so.
+        if node is None or manifest is None or manifest.is_side_effecting(node.params):
+            replayed.add(node_id)
+    return replayed
 
 
 #: The most fields of the final output a suggestion checks one by one.

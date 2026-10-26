@@ -382,9 +382,62 @@
           "default": "main",
           "title": "Port",
           "type": "string"
+        },
+        "recorded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixtureRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "replay": {
+          "default": true,
+          "title": "Replay",
+          "type": "boolean"
         }
       },
       "title": "FixtureMock",
+      "type": "object"
+    },
+    "FixtureRecord": {
+      "additionalProperties": false,
+      "description": "The settings that made a pin's output (send-plan S10): the step's\neffective settings as it ran. A record, never run: a pinned step replays\nits output, and an unpinned one runs with the draft's settings. The editor\ncompares it with the draft to say a pin is out of date (drift is derived,\nnever stored).",
+      "properties": {
+        "at_run": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At Run"
+        },
+        "definition_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Definition Hash"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "title": "FixtureRecord",
       "type": "object"
     },
     "FixtureScope": {

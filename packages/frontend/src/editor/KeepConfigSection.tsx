@@ -21,7 +21,7 @@ import {
 type Mode = KeepMode | 'mix';
 
 export interface KeepConfigSectionProps {
-  /** Every setting the case was saved with (the run's, all of them). */
+  /** Every setting the run ran with, the ones the case may keep (`config_ran`). */
   overrides: Record<string, Record<string, unknown>>;
   differences: Record<string, string[]>;
   notKept: string[];

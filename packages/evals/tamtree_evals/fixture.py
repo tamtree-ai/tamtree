@@ -22,10 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 __all__ = [
     "FixtureBasis",
     "FixtureMock",
+    "FixtureRecord",
     "FixtureScope",
     "FixtureTrigger",
     "FlowFixture",
     "fixture_node_ids",
+    "replayed_mocks",
     "stale_steps",
     "stale_variables",
 ]
@@ -57,11 +59,35 @@ class FixtureTrigger(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class FixtureRecord(BaseModel):
+    """The settings that made a pin's output (send-plan S10): the step's
+    effective settings as it ran. A record, never run: a pinned step replays
+    its output, and an unpinned one runs with the draft's settings. The editor
+    compares it with the draft to say a pin is out of date (drift is derived,
+    never stored)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    params: dict[str, Any] = Field(default_factory=dict)
+    #: The run the output was recorded from.
+    at_run: str | None = None
+    #: `definition_hash` of the definition that run executed.
+    definition_hash: str | None = None
+
+
 class FixtureMock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     port: str = "main"
     items: list[dict[str, Any]] = Field(default_factory=list)
+    # Both left out of a stored fixture while unset, so a stub reads as it
+    # always has.
+    #: Saved from a run: the settings that produced `items`. Absent on a
+    #: hand-written stub or a pin moved from the draft.
+    recorded: FixtureRecord | None = Field(default=None, exclude_if=lambda value: value is None)
+    #: False: unpinned (send-plan D10). The output and its record stay in the
+    #: case, for Compare and to pin again, but the step runs.
+    replay: bool = Field(default=True, exclude_if=lambda value: value is True)
 
 
 class FixtureBasis(BaseModel):
@@ -106,10 +132,16 @@ class FlowFixture(BaseModel):
             raise ValueError("a test case tests the whole flow: its scope must be 'flow'")
         if self.trigger is None:
             raise ValueError("a flow-scoped fixture needs `trigger` (its items may be empty)")
-        overlap = sorted(set(self.live) & set(self.mocks))
+        overlap = sorted(set(self.live) & set(replayed_mocks(self)))
         if overlap:
             raise ValueError(f"steps both mocked and allowed live: {overlap}")
         return self
+
+
+def replayed_mocks(fixture: FlowFixture) -> dict[str, FixtureMock]:
+    """The mocks a run replays: every one but those unpinned (`replay: false`,
+    send-plan D10), which only keep their recording."""
+    return {node_id: mock for node_id, mock in fixture.mocks.items() if mock.replay}
 
 
 def fixture_node_ids(fixture: FlowFixture) -> set[str]:

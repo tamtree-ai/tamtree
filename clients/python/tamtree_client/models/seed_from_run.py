@@ -23,8 +23,8 @@ class SeedFromRun:
         assertions (Union[None, Unset, list[Any]]):
         case_id (Union[None, Unset, str]):
         keep_config (Union['SeedFromRunKeepConfigType1', SeedFromRunKeepConfigType0, Unset]):  Default:
-            SeedFromRunKeepConfigType0.ALL.
-        mock (Union[SeedFromRunMockType0, Unset, list[str]]):  Default: SeedFromRunMockType0.SIDE_EFFECTING.
+            SeedFromRunKeepConfigType0.NONE.
+        mock (Union[SeedFromRunMockType0, Unset, list[str]]):  Default: SeedFromRunMockType0.ALL.
         name (Union[Unset, str]):  Default: ''.
         node_id (Union[None, Unset, str]):
         scope (Union['SeedFromRunScopeType0', None, Unset]):
@@ -33,8 +33,10 @@ class SeedFromRun:
 
     assertions: Union[None, Unset, list[Any]] = UNSET
     case_id: Union[None, Unset, str] = UNSET
-    keep_config: Union["SeedFromRunKeepConfigType1", SeedFromRunKeepConfigType0, Unset] = SeedFromRunKeepConfigType0.ALL
-    mock: Union[SeedFromRunMockType0, Unset, list[str]] = SeedFromRunMockType0.SIDE_EFFECTING
+    keep_config: Union["SeedFromRunKeepConfigType1", SeedFromRunKeepConfigType0, Unset] = (
+        SeedFromRunKeepConfigType0.NONE
+    )
+    mock: Union[SeedFromRunMockType0, Unset, list[str]] = SeedFromRunMockType0.ALL
     name: Union[Unset, str] = ""
     node_id: Union[None, Unset, str] = UNSET
     scope: Union["SeedFromRunScopeType0", None, Unset] = UNSET

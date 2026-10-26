@@ -7696,16 +7696,16 @@ export interface components {
             case_id?: string | null;
             /**
              * Keep Config
-             * @default all
+             * @default none
              */
             keep_config: ("all" | "differences" | "none") | {
                 [key: string]: "all" | string[];
             };
             /**
              * Mock
-             * @default side_effecting
+             * @default all
              */
-            mock: ("side_effecting" | "none") | string[];
+            mock: ("all" | "side_effecting" | "none") | string[];
             /**
              * Name
              * @default
@@ -7750,6 +7750,12 @@ export interface components {
             };
             /** Config Not Kept */
             config_not_kept?: string[];
+            /** Config Ran */
+            config_ran?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
             /** Fixture */
             fixture?: {
                 [key: string]: unknown;

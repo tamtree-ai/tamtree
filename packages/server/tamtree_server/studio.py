@@ -2787,10 +2787,13 @@ async def _case_fixture(
 
 
 def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMock]:
-    """A case's mocks as run options, minus the step under test (it runs)."""
+    """A case's mocks as run options, minus the step under test (it runs) and
+    the steps it unpinned (`replay: false`, send-plan D10)."""
+    from tamtree_evals import replayed_mocks  # only called with a case's fixture
+
     return {
         node: StepMock(port=mock.port, items=mock.items)
-        for node, mock in fixture.mocks.items()
+        for node, mock in replayed_mocks(fixture).items()
         if node != start_node_id
     }
 

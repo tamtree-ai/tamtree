@@ -393,6 +393,24 @@
   animation: tamtree-pulse-ring var(--motion-duration-hot-ring) ease-out infinite;
 }
 
+/* Step Workbench D8: the dry-run shield glows. A step that ran as a dry run
+   sent nothing, and its output is a placeholder; an author who misses that
+   reads the next step's failure as the next step's fault. The glow is on the
+   icon (a drop-shadow follows the shield's outline) rather than a box ring,
+   so it never competes with the tile's own run ring. */
+@keyframes tamtree-dry-run-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 1px rgba(var(--dry-run-rgb), 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(var(--dry-run-rgb), 0.95));
+  }
+}
+.tamtree-dry-run-glow {
+  animation: tamtree-dry-run-glow var(--motion-duration-breathe) ease-in-out infinite;
+}
+
 /* A step spliced into an existing connection, and the connections it was wired
    with. Both are *entrances*, not loops: they run once, on the frame the graph
    changed, and exist so an edit that rearranges three things at once reads as
@@ -479,6 +497,11 @@
   .tamtree-tile-running {
     animation: none;
     box-shadow: 0 0 0 3px var(--running);
+  }
+  /* The shield keeps the glow at its peak, just still. */
+  .tamtree-dry-run-glow {
+    animation: none;
+    filter: drop-shadow(0 0 4px rgba(var(--dry-run-rgb), 0.9));
   }
   /* The dot keeps its resting opacity and scale — still "running" by colour
      and position, just not breathing. */

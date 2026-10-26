@@ -105,6 +105,24 @@ describe('RunChip', () => {
      news is all there is — but it has to say so, and the spinner has to stop,
      because a spinner over a frozen number is exactly "stale state shown as
      current". */
+  it('tags a run whose steps ran as dry runs', () => {
+    const step = {
+      status: 'succeeded' as const,
+      outputRef: null,
+      durationMs: 1,
+      stepStatus: 'succeeded',
+      error: null,
+      startedAt: null,
+    };
+    mount(<RunChip progress={progress({ nodes: { a: step, b: { ...step, dryRun: true } } })} />);
+    expect(screen.getByTestId('run-chip-dry-run')).toHaveTextContent('Dry run');
+  });
+
+  it('carries no dry-run tag when every step ran for real', () => {
+    mount(<RunChip progress={progress()} />);
+    expect(screen.queryByTestId('run-chip-dry-run')).toBeNull();
+  });
+
   it('says the connection dropped rather than spinning over a frozen count', () => {
     mount(<RunChip progress={progress({ connection: 'lost' })} />);
     const chip = screen.getByRole('status');

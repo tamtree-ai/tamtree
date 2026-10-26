@@ -137,7 +137,7 @@ async def test_missing_input_attachment_is_a_clear_error() -> None:
         .params(url="https://api.test/upload", binary_property="file")
         .responses([])
     )
-    with pytest.raises(ValueError, match="no binary attachment 'file'"):
+    with pytest.raises(StepExecutionError, match="No 'file' file on the input item"):
         await kit.run()
 
 

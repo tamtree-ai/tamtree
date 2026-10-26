@@ -838,6 +838,7 @@ def _step_complete_event(
     variables: dict[str, Any] | None = None,
     error_line: int | None = None,
     code_hash: str | None = None,
+    dry_run: bool | None = None,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -865,6 +866,7 @@ def _step_complete_event(
         variables=variables,
         error_line=error_line,
         code_hash=code_hash,
+        dry_run=dry_run,
     )
 
 
@@ -2429,6 +2431,7 @@ class PipelineActivities:
                     # SSE, not the step row the run page reads.
                     error_line=_bag_line(bag),
                     code_hash=bag.get("code_hash"),
+                    dry_run=effect == "dry_run",
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -2565,6 +2568,7 @@ class PipelineActivities:
                 items_out=items_out,
                 ports=ports,
                 variables=state,
+                dry_run=effect == "dry_run",
             ),
             workspace_id=inp.run.workspace_id,
         )

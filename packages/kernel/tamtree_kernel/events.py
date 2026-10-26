@@ -120,6 +120,12 @@ class StepCompleteEvent(_Base):
     # step, and from a worker that predates them.
     error_line: int | None = None
     code_hash: str | None = None
+    # Additive (Step Workbench D8): the side-effect guard ran this step as a
+    # dry run — it built its request and skipped the call. Stamped from the
+    # guard, not the step's Sent record, so a step that failed before it
+    # reported one still says so; that is the step whose missing output
+    # surprises an author. `None` from a worker that predates it.
+    dry_run: bool | None = None
 
 
 class ThinkEvent(_Base):

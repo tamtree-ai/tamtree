@@ -43,9 +43,22 @@ describe('applyRunEvent', () => {
       // Only a failed Code step says where its code broke.
       errorLine: null,
       errorCodeHash: null,
+      // A step that ran for real (or a worker that predates the flag).
+      dryRun: false,
       // The step is no longer running, so nothing needs its start time.
       startedAt: null,
     });
+  });
+
+  it('marks a step the guard ran as a dry run, and keeps it through run_failed', () => {
+    const progress = play([
+      { event: 'step_complete', step_id: 'voice', status: 'succeeded', duration_ms: 5, output_ref: 'ref', dry_run: true },
+      { event: 'step_complete', step_id: 'upload', status: 'failed', duration_ms: 1, output_ref: null, dry_run: true },
+      { event: 'run_failed', error_code: 'workflow.step_failed', message: 'no audio', node_id: 'upload' },
+    ]);
+    expect(progress.nodes.voice.dryRun).toBe(true);
+    expect(progress.nodes.upload.dryRun).toBe(true);
+    expect(progress.nodes.upload.error).toBe('no audio');
   });
 
   it('maps a failed step to the failed ring', () => {
@@ -383,6 +396,7 @@ describe('applyRunEvent — run_failed blames a node', () => {
       errorLine: null,
       errorCodeHash: null,
       errorField: null,
+      dryRun: false,
       startedAt: null,
     });
   });
@@ -414,6 +428,7 @@ describe('applyRunEvent — run_failed blames a node', () => {
       errorLine: null,
       errorCodeHash: null,
       errorField: null,
+      dryRun: false,
       startedAt: null,
     });
   });

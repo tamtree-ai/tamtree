@@ -23,7 +23,7 @@ from tamtree_engine import (
     run_options_key,
 )
 from tamtree_engine.sent import REDACTED, redact_sent
-from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry, StepCompleteEvent
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio.exceptions import ApplicationError
@@ -162,6 +162,23 @@ async def test_an_eval_run_dry_runs_a_send_step_and_stores_what_it_would_send() 
     assert record.sent["headers"]["Authorization"] == REDACTED
     assert "SECRET" not in record.sent["url"]
     assert record.sent["headers"]["X-Trace"] == "t-1"
+
+
+async def test_a_dry_run_step_says_so_on_its_step_complete_event() -> None:
+    # The canvas marks a dry-run step from this flag; it comes from the guard,
+    # so it is there even when the step never reports a Sent record.
+    activities, _, _ = _wired("test.send")
+    published: list[object] = []
+
+    async def _capture(event: object, **_: object) -> None:
+        published.append(event)
+
+    activities._publish = _capture  # type: ignore[method-assign]
+    await ActivityEnvironment().run(
+        activities.run_node, NodeStepInput(run=_run(simulate=True), node_id="step")
+    )
+    complete = [e for e in published if isinstance(e, StepCompleteEvent)]
+    assert [e.dry_run for e in complete] == [True]
 
 
 async def test_a_live_listed_step_really_runs_in_a_test() -> None:

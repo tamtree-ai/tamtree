@@ -72,7 +72,7 @@
 
 import { useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
+import { Layers, Pencil, Pin, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -776,6 +776,24 @@ export const TamtreeNode = memo(function TamtreeNode({
             />
           )}
         </span>
+
+        {/* Step Workbench D8: this step ran as a dry run, so what it handed on
+            is a placeholder — no response, no file. Said under the name, not
+            in a corner (all four are taken), with a glowing shield so a run
+            that "failed at the S3 upload" reads as "nothing was fetched
+            upstream" at a glance. Collapsed, only the shield stays. */}
+        {data.runDryRun && (
+          <span
+            role="img"
+            aria-label="Ran as a dry run: nothing was sent"
+            title="Ran as a dry run: it built its request and sent nothing, so its output is a placeholder"
+            data-testid="tile-dry-run"
+            className="inline-flex max-w-[150px] items-center gap-1 rounded-full bg-dry-run-soft px-[7px] py-[1px] text-xs font-semibold text-dry-run-ink"
+          >
+            <ShieldCheck className="tamtree-dry-run-glow h-3 w-3 shrink-0 text-dry-run" aria-hidden />
+            {!collapsed && 'Dry run'}
+          </span>
+        )}
 
         {/* Why this step will not expand, in place of the pill. An affordance
             that does nothing reads as broken, so the pill is replaced rather

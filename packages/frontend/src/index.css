@@ -194,6 +194,13 @@
   --running-soft: #f0f6fd;
   --running-ink: #5b8ed6;
 
+  /* Step Workbench D8: a step that ran as a dry run — built its request and
+     sent nothing. Teal, so it reads apart from running blue and brand orange. */
+  --dry-run: #0d9488;
+  --dry-run-soft: #effaf8;
+  --dry-run-ink: #0f766e;
+  --dry-run-rgb: 13, 148, 136;
+
   --neutral-soft: #f7fafc;
   --neutral-ink: #6b7a99;
 
@@ -435,6 +442,10 @@
     --running: #4f9de8;
     --running-soft: rgba(79, 157, 232, 0.16);
     --running-ink: #85bdf2;
+    --dry-run: #2dd4bf;
+    --dry-run-soft: rgba(45, 212, 191, 0.14);
+    --dry-run-ink: #5eead4;
+    --dry-run-rgb: 45, 212, 191;
 
     --neutral-soft: #1e293b;
     --neutral-ink: #cbd5e1;
@@ -570,6 +581,10 @@
   --running: #4f9de8;
   --running-soft: rgba(79, 157, 232, 0.16);
   --running-ink: #85bdf2;
+  --dry-run: #2dd4bf;
+  --dry-run-soft: rgba(45, 212, 191, 0.14);
+  --dry-run-ink: #5eead4;
+  --dry-run-rgb: 45, 212, 191;
 
   --neutral-soft: #1e293b;
   --neutral-ink: #cbd5e1;
@@ -693,6 +708,9 @@
   --color-running: var(--running);
   --color-running-soft: var(--running-soft);
   --color-running-ink: var(--running-ink);
+  --color-dry-run: var(--dry-run);
+  --color-dry-run-soft: var(--dry-run-soft);
+  --color-dry-run-ink: var(--dry-run-ink);
   --color-live: var(--live);
   --color-live-soft: var(--live-soft);
   --color-live-ink: var(--live-ink);

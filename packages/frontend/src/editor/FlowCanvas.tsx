@@ -2950,13 +2950,17 @@ function FlowCanvasInner({
         // A7: the stream carrying this run has stopped delivering. The tile
         // keeps what it knows and stops animating it — see `TamtreeNodeData`.
         const runStale = live?.connection === 'lost' || undefined;
+        // D8: undefined rather than `false`, like `runStale`, so a step that
+        // ran for real adds nothing to the node data.
+        const runDryRun = state?.dryRun || undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
           node.data.runId === runId &&
           node.data.startedAt === startedAt &&
           node.data.runWaiting === runWaiting &&
-          node.data.runStale === runStale
+          node.data.runStale === runStale &&
+          node.data.runDryRun === runDryRun
         ) {
           return node;
         }
@@ -2970,6 +2974,7 @@ function FlowCanvasInner({
             startedAt,
             runWaiting,
             runStale,
+            runDryRun,
           },
         };
       }),

@@ -37,6 +37,7 @@ from tamtree_plugin_sdk import (
 )
 from tamtree_plugin_sdk.http_client import credential_auth_headers
 
+from tamtree_nodes.binary import require_binary
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["HttpRequestNode"]
@@ -284,9 +285,7 @@ class HttpRequestNode:
             # upload path). Its MIME rides Content-Type unless the caller set one.
             send_prop = ctx.param("binary_property", item=item)
             if send_prop:
-                ref = (item.binary or {}).get(str(send_prop))
-                if ref is None:
-                    raise ValueError(f"no binary attachment {send_prop!r} on the input item")
+                ref = require_binary(item, str(send_prop))
                 data = await ctx.get_binary(ref)
                 if not any(key.lower() == "content-type" for key in headers):
                     headers["Content-Type"] = ref.mime_type

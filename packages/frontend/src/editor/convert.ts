@@ -82,6 +82,10 @@ export interface TamtreeNodeData {
    *  border and a ticking elapsed pill are both claims about right now, and
    *  neither is true once the stream is gone. */
   runStale?: boolean;
+  /** Step Workbench D8: in the run on screen this step ran as a dry run — it
+   *  built its request and sent nothing (`NodeRunState.dryRun`). Undefined
+   *  outside a run and on every step that ran for real. */
+  runDryRun?: boolean;
   /** C5: the inspector's "Run from here" is hovered and this step is **not** in
    *  the scope that run would touch. The dim is the count in the footer drawn
    *  on the graph — the count says how many, this says which. Undefined (not

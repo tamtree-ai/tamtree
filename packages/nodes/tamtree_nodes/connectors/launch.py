@@ -29,6 +29,7 @@ from tamtree_plugin_sdk import (
     send_or_dry_run,
 )
 
+from tamtree_nodes.binary import require_binary
 from tamtree_nodes.connectors._helpers import (
     bearer_token,
     connector_manifest,
@@ -711,9 +712,7 @@ class S3PutObjectNode(ProgrammaticNode):
             binary_prop = ctx.param("binary_property", item=item)
             content_type: str | None = None
             if binary_prop:
-                ref = (item.binary or {}).get(str(binary_prop))
-                if ref is None:
-                    raise ValueError(f"no binary attachment {binary_prop!r} on the input item")
+                ref = require_binary(item, str(binary_prop))
                 payload = await ctx.get_binary(ref)
                 content_type = ref.mime_type
             else:
@@ -1130,9 +1129,7 @@ async def _sign_attachment(
     with (`ctx.binary_url` checks it is one Tamtree made)."""
     if allow != "download":
         raise ValueError("'Sign file from attachment' makes download links only")
-    ref = (item.binary or {}).get(prop)
-    if ref is None:
-        raise ValueError(f"no binary attachment {prop!r} on the input item")
+    ref = require_binary(item, prop)
     if not isinstance(ref.source, S3Source):
         raise ValueError(f"attachment {prop!r} is not in S3; set 'Bucket' and 'Object key' instead")
     link = await ctx.binary_url(ref, expires_s=expires_s)

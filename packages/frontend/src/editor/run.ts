@@ -43,6 +43,10 @@ export interface NodeRunState {
    *  The run stays `running`; this is what turns a spinner into "Waiting for
    *  callback · 58 min left". */
   waiting?: RunWaiting | null;
+  /** Step Workbench D8: the side-effect guard ran this step as a dry run —
+   *  it built its request and sent nothing. From `step_complete`; absent from
+   *  a worker that predates it. */
+  dryRun?: boolean;
 }
 
 export interface RunWaiting {
@@ -268,6 +272,8 @@ interface StepCompletePayload extends WirePayloadBase, StepPathFields {
    *  fingerprint. Optional on the same terms as the counts above. */
   error_line?: number | null;
   code_hash?: string | null;
+  /** Ran as a dry run (Step Workbench D8). Optional like the fields above. */
+  dry_run?: boolean | null;
 }
 interface RunCompletePayload extends WirePayloadBase {
   event: 'run_complete';
@@ -571,6 +577,7 @@ function blameNode(
       errorLine: existing?.errorLine ?? null,
       errorCodeHash: existing?.errorCodeHash ?? null,
       errorField: field ?? null,
+      dryRun: existing?.dryRun ?? false,
       startedAt: null,
     },
   };
@@ -637,6 +644,7 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             error: null,
             errorLine: data.error_line ?? null,
             errorCodeHash: data.code_hash ?? null,
+            dryRun: data.dry_run ?? false,
             startedAt: null,
           },
         },

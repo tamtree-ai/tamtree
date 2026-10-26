@@ -374,6 +374,18 @@ describe('state precedence', () => {
     stale.unmount();
   });
 
+  it('says a step ran as a dry run with a glowing shield, and only then', () => {
+    const real = renderNode({ runState: 'succeeded', runStatus: 'succeeded' });
+    expect(screen.queryByTestId('tile-dry-run')).toBeNull();
+    real.unmount();
+
+    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runDryRun: true });
+    const chip = screen.getByTestId('tile-dry-run');
+    expect(chip).toHaveAccessibleName('Ran as a dry run: nothing was sent');
+    expect(chip).toHaveTextContent('Dry run');
+    expect(chip.querySelector('svg')!.getAttribute('class')).toContain('tamtree-dry-run-glow');
+  });
+
   it('keeps the category border when linted, and still paints run outcomes', () => {
     const idle = renderNode({ lintMessage: 'x' });
     // The hairline is the category ink at 30%, so `currentColor` is what the

@@ -163,7 +163,15 @@ export function WorkbenchHeader({
             title="How Test step runs: dry run, for real, or from the pin"
             className={cn('gap-1.5', mode === 'live' && 'bg-danger-soft text-danger-ink hover:bg-danger-soft')}
           >
-            <ModeIcon className="h-4 w-4" aria-hidden />
+            {/* D8: while a dry-run test is going, the shield glows — the
+                result coming back is a placeholder, not a response. */}
+            <ModeIcon
+              className={cn(
+                'h-4 w-4',
+                mode === 'dry_run' && testing && 'tamtree-dry-run-glow text-dry-run',
+              )}
+              aria-hidden
+            />
             <span className="@max-[720px]/bar:sr-only">{MODE_LABEL[mode]}</span>
             <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
           </Button>

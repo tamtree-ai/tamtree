@@ -22,7 +22,7 @@ from tamtree_nodes.connectors.launch import (
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
-from tamtree_plugin_sdk import BinaryRef, Item
+from tamtree_plugin_sdk import BinaryRef, Item, StepExecutionError
 from tamtree_plugin_sdk.http_client import EgressPolicyError
 from tamtree_plugin_sdk.testing import NodeTestKit
 
@@ -244,6 +244,27 @@ async def test_s3_put_object_requires_body_or_binary(monkeypatch: pytest.MonkeyP
     )
     with pytest.raises(ValueError, match="provide 'body' or 'binary_property'"):
         await kit.run()
+
+
+async def test_s3_put_object_after_a_dry_run_says_why_the_file_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A dry-run HTTP Request upstream emits `status: "dry_run"` and no bytes;
+    # the put must fail as the flow's own step error, not `platform.unexpected`.
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client",
+        lambda service, **kwargs: _FakeS3Client(),
+    )
+    item = Item.model_validate({"json": {"status": "dry_run", "headers": {}, "body": None}})
+    kit = (
+        NodeTestKit(S3PutObjectNode())
+        .inputs("main", [item])
+        .params(bucket="b", key="k.mp3", binary_property="audio")
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    with pytest.raises(StepExecutionError, match="ran as a dry run") as raised:
+        await kit.run()
+    assert raised.value.retryable is False
 
 
 class _FakeS3Downloader:

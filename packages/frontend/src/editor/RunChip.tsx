@@ -21,7 +21,7 @@
  * nothing extra to hide.
  */
 
-import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -163,6 +163,22 @@ export function RunChip({
      "Reconnecting" rather than anything about the run having stopped. */
   const lost = status === 'running' && progress?.connection === 'lost';
 
+  /* Step Workbench D8: how many steps of this run ran as dry runs. Said on
+     the chip because the run's own status cannot: a dry run that "succeeded"
+     sent nothing, and one that failed may have failed *because* of it. */
+  const dryRuns = Object.values(progress?.nodes ?? {}).filter((node) => node.dryRun).length;
+  const dryRunTag =
+    dryRuns > 0 ? (
+      <span
+        title={`${dryRuns} ${dryRuns === 1 ? 'step' : 'steps'} ran as a dry run and sent nothing`}
+        data-testid="run-chip-dry-run"
+        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-dry-run-soft px-1.5 text-xs font-semibold text-dry-run-ink"
+      >
+        <ShieldCheck className="tamtree-dry-run-glow h-3 w-3 text-dry-run" aria-hidden />
+        Dry run
+      </span>
+    ) : null;
+
   if (status === 'running' && summary) {
     return (
       <span
@@ -185,6 +201,7 @@ export function RunChip({
             waits for the run to end. */}
         {label && <span className="font-semibold">{`${label} · `}</span>}
         {lost ? `Reconnecting · ${summary.label}` : summary.label}
+        {dryRunTag}
         <ChipProgress fraction={summary.fraction} />
       </span>
     );
@@ -228,6 +245,7 @@ export function RunChip({
             Latest
           </span>
         )}
+        {dryRunTag}
       </span>
       <Menu>
         <Tooltip content={'Run details'}>

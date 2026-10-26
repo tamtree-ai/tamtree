@@ -104,6 +104,7 @@ import { ViewedRunWithoutCanvas } from '../editor/ViewedRunWithoutCanvas';
 import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
+import { forgetStepData } from '../editor/steppanel/flow-data';
 import { selectionFrom, useTestWith } from '../editor/use-test-with';
 import {
   flowSuitesKey,
@@ -1133,6 +1134,9 @@ export function FlowEditorPage() {
       // report "0 steps" and leave the progress bar meaningless.
       const steps = (draft.current ?? flowQuery.data?.definition)?.nodes.length ?? 0;
       markPersisted(definitionAtRun);
+      // The Input pane reads this run from here on, not what an earlier Test
+      // step saw (Continue from here kept showing the old upstream values).
+      forgetStepData(id);
       setProgress(newRunProgress(started.id, steps));
       setActiveRunId(started.id);
       /* A2: pressing Run is the user saying which execution they mean, so it

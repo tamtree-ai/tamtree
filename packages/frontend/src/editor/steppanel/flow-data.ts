@@ -59,6 +59,19 @@ export function clearStepData(): void {
   listeners.forEach((listener) => listener());
 }
 
+/** Forget this session's tests of a flow, on every source: a run started
+ *  after them is newer evidence, and session data would otherwise outrank it. */
+export function forgetStepData(flowId: string): void {
+  const prefix = `${flowId}|`;
+  let changed = false;
+  for (const key of [...store.keys()]) {
+    if (key.startsWith(prefix)) changed = store.delete(key) || changed;
+  }
+  if (!changed) return;
+  version += 1;
+  listeners.forEach((listener) => listener());
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

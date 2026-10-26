@@ -69,7 +69,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
-import { createFlowCase, flowSuitesKey } from '../../lib/evals';
+import { createFlowCase, flowSuitesKey, updateEvalCase } from '../../lib/evals';
 import { cn } from '../../lib/utils';
 import { SchemaBuilder } from '../SchemaBuilder';
 import { relativeTime } from '../../lib/format';
@@ -729,10 +729,14 @@ function EvalsLink({ origin }: { origin?: TestDataOrigin }) {
 }
 
 /**
- * The trigger's data, as `TriggerDataTable` (manual-trigger-panel). A picked
- * test case or run supplies it read-only, through `useTriggerTestData`; with
- * nothing picked, the values typed on the panel are the trigger's pin
- * (`typedItems`), written through `onTypedChange` (D1).
+ * The trigger's data, as `TriggerDataTable` (manual-trigger-panel), read
+ * through `useTriggerTestData`. Where an edit goes:
+ *
+ * - a case from this flow's own tests is picked → that case's trigger items,
+ *   the same `updateEvalCase` write Pin output → Edit makes (A);
+ * - a case from another flow's tests, or a past run → nowhere: read-only;
+ * - nothing picked → the trigger's pin (`typedItems`), through `onTypedChange`
+ *   (D1).
  */
 export function TriggerDataStrip({
   typedItems,
@@ -746,6 +750,29 @@ export function TriggerDataStrip({
   const { chooseCase } = useTestWith();
   const queryClient = useQueryClient();
   const typed = typedItems ?? [];
+  const writeCase = useMutation({
+    mutationFn: async (items: PinnedItem[] | null) => {
+      const testCase = data.testCase;
+      if (!testCase) return;
+      const fixture = testCase.fixture ?? { v: 1 as const, scope: { kind: 'flow' as const } };
+      await updateEvalCase(testCase.suite_id, testCase.id, {
+        fixture: {
+          ...fixture,
+          trigger: {
+            ...(fixture.trigger ?? {}),
+            items: (items ?? []) as unknown as Array<Record<string, unknown>>,
+          },
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(props.flowId!) });
+    },
+  });
+  const onChange =
+    data.kind === 'none'
+      ? onTypedChange
+      : data.kind === 'case' && data.ownCase && props.flowId && onTypedChange
+        ? (items: PinnedItem[] | null) => writeCase.mutate(items)
+        : undefined;
   const saveAsCase = useMutation({
     mutationFn: () =>
       createFlowCase(props.flowId!, {
@@ -773,22 +800,22 @@ export function TriggerDataStrip({
         caseName: data.caseName,
         runId: data.runId,
         editHref: data.editHref,
+        shared: data.kind === 'case' && !data.ownCase,
       }}
       schema={props.schema}
       schemaField={props.schemaField}
       onSchemaChange={props.onSchemaChange}
-      onChange={onTypedChange}
+      onChange={onChange}
       onSaveAsCase={props.flowId ? () => saveAsCase.mutate() : undefined}
       saving={saveAsCase.isPending}
-      saveError={
-        saveAsCase.error
-          ? saveAsCase.error instanceof Error
-            ? saveAsCase.error.message
-            : 'Couldn’t save the test case.'
-          : null
-      }
+      saveError={errorText(writeCase.error ?? saveAsCase.error)}
     />
   );
+}
+
+function errorText(error: unknown): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : 'Couldn’t save the test case.';
 }
 
 /** A new case's name, from the first short text value typed — "group chats"

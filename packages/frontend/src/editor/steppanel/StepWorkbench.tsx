@@ -1589,7 +1589,7 @@ function OutputPane({
         </div>
       )}
       {state.status === 'test_data' ? (
-        <p className="text-xs text-ink-3">What this trigger hands the next step in a test. Change it in Test with.</p>
+        <p className="text-xs text-ink-3">What this trigger hands the next step in a test. Edit it under Data it sends.</p>
       ) : (
         <Tabs tabs={OUTPUT_TABS} labels={OUTPUT_TAB_LABEL} icons={OUTPUT_TAB_ICON} value={tab} onChange={setTab} />
       )}

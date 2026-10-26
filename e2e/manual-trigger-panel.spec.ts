@@ -121,10 +121,46 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
   await expect(drawer.getByRole('textbox', { name: 'topic' })).toHaveValue('group chats');
   await drawer.getByRole('button', { name: 'Save as test case' }).click();
   await expect(drawer.getByText('Test case: group chats')).toBeVisible({ timeout: 15_000 });
-  await expect(drawer.getByRole('textbox', { name: 'topic' })).toHaveCount(0);
-  await expect(drawer.getByText('Everyone replies at once').first()).toBeVisible();
-  await expect(drawer.getByRole('link', { name: 'Edit in Evals' })).toBeVisible();
+  await expect(drawer.getByText('Changes save to this test case.')).toBeVisible();
+  await expect(drawer.getByRole('link', { name: 'Open in Evals' })).toBeVisible();
   await shot(page, '4-case-picked');
+
+  // 4b. The case is this flow's own, so its values edit in place and save to it.
+  const description = drawer.getByRole('textbox', { name: 'description' });
+  await expect(description).toHaveValue('Everyone replies at once');
+  await description.fill('Nobody reads the pinned message');
+  await description.press('Enter');
+  await expect
+    .poll(
+      async () => {
+        const suites = await (await page.request.get(`/api/flows/${flowId}/eval-suites`)).json();
+        const saved = suites.own?.cases?.find(
+          (testCase: { name: string }) => testCase.name === 'group chats',
+        );
+        return saved?.fixture?.trigger?.items?.[0]?.json?.description ?? null;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe('Nobody reads the pinned message');
+  await shot(page, '4b-case-edited');
+
+  // 4c. The JSON view is the same payload; applying a new key describes it.
+  await drawer
+    .getByRole('group', { name: 'Data view' })
+    .getByRole('button', { name: 'JSON' })
+    .click();
+  await drawer
+    .getByLabel('Data as JSON')
+    .fill('{"topic": "group chats", "description": "Nobody reads the pinned message", "cast": 4}');
+  await drawer.getByRole('button', { name: 'Apply' }).click();
+  await drawer
+    .getByRole('group', { name: 'Data view' })
+    .getByRole('button', { name: 'Fields' })
+    .click();
+  await expect(drawer.getByRole('spinbutton', { name: 'cast' })).toHaveValue('4', {
+    timeout: 15_000,
+  });
+  await shot(page, '4c-json-applied');
 
   // 5. Add a trigger opens the step catalogue.
   await drawer.getByRole('button', { name: 'Add a trigger' }).click();

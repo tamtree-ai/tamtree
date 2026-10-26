@@ -4,7 +4,8 @@
  * cases and their data are created and edited on the Evals page.
  *
  * - **A case is picked** (test case mode): its trigger items, and a link to edit
- *   the case in Evals.
+ *   the case in Evals. A case in this flow's own tests is also editable in the
+ *   panel (manual-trigger-panel A).
  * - **A past run is being edited with**: its recorded trigger output.
  * - **Nothing is picked**: no data. A case named "Default" is not a fallback;
  *   it is an ordinary case, used only when picked.
@@ -30,6 +31,12 @@ export interface TriggerTestData {
   ready: boolean;
   /** The Evals page for the picked case, or for the flow's tests. */
   editHref?: string;
+  /** The picked case itself, when `kind` is `case`. */
+  testCase?: FlowCase;
+  /** True when the picked case is in this flow's own tests, so the panel may
+   *  edit it (manual-trigger-panel A). A case from another flow's tests — a
+   *  gate suite — is edited there. */
+  ownCase: boolean;
 }
 
 export function useTriggerTestData(
@@ -79,5 +86,7 @@ export function useTriggerTestData(
     items,
     ready: selection.kind === 'run' ? !runOutput.isLoading : !suites.isLoading,
     editHref,
+    testCase,
+    ownCase: Boolean(testCase && own?.cases.some((candidate) => candidate.id === testCase.id)),
   };
 }

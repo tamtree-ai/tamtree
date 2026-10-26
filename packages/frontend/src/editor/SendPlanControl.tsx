@@ -221,7 +221,7 @@ export function SendPlanControl({
         </div>
 
         <div className="max-h-[min(60vh,420px)] overflow-y-auto py-1.5" data-testid="send-plan-steps">
-          <p className="px-3.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-3">
+          <p className="px-3.5 pb-1 pt-2 text-xs font-semibold uppercase tracking-[0.07em] text-ink-3">
             This run{plan ? ` · ${ran.length} step${ran.length === 1 ? '' : 's'}, in order` : ''}
           </p>
           {!plan && (
@@ -259,7 +259,7 @@ export function SendPlanControl({
                   data-testid={`send-row-${step.node_id}`}
                 >
                   <span className="min-w-0">
-                    <b className="block truncate text-[13px] font-semibold">{step.node_id}</b>
+                    <b className="block truncate text-sm font-semibold">{step.node_id}</b>
                     {isBlocked ? (
                       <span className="flex items-center gap-1 text-xs text-warn-ink">
                         <Lock className="size-3" aria-hidden />
@@ -267,11 +267,11 @@ export function SendPlanControl({
                       </span>
                     ) : (
                       step.target && (
-                        <span className="block truncate font-mono text-[11px] text-ink-3">{step.target}</span>
+                        <span className="block truncate font-mono text-xs text-ink-3">{step.target}</span>
                       )
                     )}
                     {!isLive && step.fed_by_dry_run && step.fed_by_dry_run.length > 0 && (
-                      <span className="block text-[11px] italic text-ink-3">
+                      <span className="block text-xs italic text-ink-3">
                         Gets placeholder from {step.fed_by_dry_run.join(', ')}
                       </span>
                     )}

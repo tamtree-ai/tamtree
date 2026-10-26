@@ -844,7 +844,7 @@ export const TamtreeNode = memo(function TamtreeNode({
           </span>
         )}
         {data.placeholderFrom && data.placeholderFrom.length > 0 && !collapsed && (
-          <span data-testid="tile-placeholder" className="max-w-[150px] text-[11px] italic leading-tight text-ink-3">
+          <span data-testid="tile-placeholder" className="max-w-[150px] text-xs italic leading-tight text-ink-3">
             Gets placeholder from {data.placeholderFrom.join(', ')}
           </span>
         )}

@@ -56,8 +56,10 @@ describe('StepWorkbench output from a picked case', () => {
   it('shows a replayed pin as the step’s output', async () => {
     serve({ port: 'main', items: [{ json: { text: 'Total 20' } }], recorded: { params: {} } });
     renderBench();
-    await waitFor(() => expect(screen.getByTestId('output-status')).toHaveTextContent('Pinned'));
-    expect(screen.getByRole('region', { name: 'Output' })).toHaveTextContent('Total 20');
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Output' })).toHaveTextContent('Total 20'));
+    // One Pinned, on the case controls (with Edit and Unpin), not a second in the status line.
+    expect(screen.getByTestId('output-status')).toHaveTextContent('1 item');
+    expect(screen.getByTestId('output-status')).not.toHaveTextContent('Pinned');
   });
 
   it('shows an unpinned step’s recording, saying tests run the step', async () => {

@@ -1608,7 +1608,8 @@ function OutputPane({
           : state.status === 'test_data'
             ? { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
             : state.status === 'case_pin'
-              ? { text: 'Pinned', tone: 'bg-brand-soft text-brand-ink', Icon: Pin }
+              ? // The case controls below carry Pinned, with Edit and Unpin.
+                { text: '', tone: '', Icon: null }
               : state.status === 'case_recording'
                 ? { text: 'Recorded · not replayed', tone: 'bg-surface-2 text-ink-2', Icon: Pin }
                 : { text: state.status ?? '', tone: 'bg-surface-2 text-ink-2', Icon: null };

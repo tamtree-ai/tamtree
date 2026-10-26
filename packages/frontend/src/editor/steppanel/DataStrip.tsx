@@ -747,7 +747,7 @@ export function TriggerDataStrip({
   onTypedChange?: (items: PinnedItem[] | null) => void;
 }) {
   const data = useTriggerTestData(props.flowId, props.nodeId);
-  const { chooseCase, clear } = useTestWith();
+  const { chooseCase } = useTestWith();
   const queryClient = useQueryClient();
   const typed = typedItems ?? [];
   const writeCase = useMutation({
@@ -792,24 +792,6 @@ export function TriggerDataStrip({
     },
   });
 
-  /* A past run's values can't change; a copy saved as a test case can. */
-  const editCopy = useMutation({
-    mutationFn: () =>
-      createFlowCase(props.flowId!, {
-        name: `From run #${(data.runId ?? '').slice(-6)}`,
-        fixture: {
-          v: 1,
-          scope: { kind: 'flow' },
-          trigger: { items: data.items as unknown as Array<Record<string, unknown>> },
-        },
-        source: 'manual',
-      }),
-    onSuccess: async (created) => {
-      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(props.flowId!) });
-      chooseCase(created.id);
-    },
-  });
-
   return (
     <TriggerDataTable
       items={data.kind === 'none' ? typed : data.items}
@@ -825,12 +807,8 @@ export function TriggerDataStrip({
       onSchemaChange={props.onSchemaChange}
       onChange={onChange}
       onSaveAsCase={props.flowId ? () => saveAsCase.mutate() : undefined}
-      onEditCopy={
-        data.kind === 'run' && props.flowId && onTypedChange ? () => editCopy.mutate() : undefined
-      }
-      onUseOwnValues={data.kind !== 'none' && onTypedChange ? clear : undefined}
-      saving={saveAsCase.isPending || editCopy.isPending}
-      saveError={errorText(writeCase.error ?? saveAsCase.error ?? editCopy.error)}
+      saving={saveAsCase.isPending}
+      saveError={errorText(writeCase.error ?? saveAsCase.error)}
     />
   );
 }

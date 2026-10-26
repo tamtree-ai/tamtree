@@ -156,6 +156,12 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'pinned' });
   });
 
+  it('states no mode on Continue from here when nothing in the flow sends', () => {
+    renderBench({ sendPlanSteps: { sending: [], blocked: [], upTo: [] } }, '/flows/f1');
+    expect(screen.getByTestId('continue-from-here')).not.toHaveTextContent('dry');
+    expect(screen.queryByTestId('send-plan')).toBeNull();
+  });
+
   it('says what Continue from here will do', () => {
     renderBench({ sendPlanSteps: { sending: ['send'], blocked: [], upTo: ['send'] } }, '/flows/f1');
     expect(screen.getByTestId('continue-from-here')).toHaveTextContent('· dry');

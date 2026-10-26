@@ -217,9 +217,13 @@ export function WorkbenchHeader({
           {liveCount > 0 ? <Send className="h-4 w-4" aria-hidden /> : <StepForward className="h-4 w-4" aria-hidden />}
           {/* A narrow bar keeps the icon; the name stays for screen readers. */}
           <span className="@max-[860px]/bar:sr-only">Continue from here</span>
-          <span className="font-medium opacity-80 @max-[860px]/bar:hidden" aria-hidden>
-            · {liveCount > 0 ? `${liveCount} send` : 'dry'}
-          </span>
+          {/* Only where something can send: a flow that touches nothing outside
+              Tamtree has no mode to state, as on the toolbar's Run. */}
+          {(sendPlanSteps?.sending.length ?? 0) > 0 && (
+            <span className="font-medium opacity-80 @max-[860px]/bar:hidden" aria-hidden>
+              · {liveCount > 0 ? `${liveCount} send` : 'dry'}
+            </span>
+          )}
         </Button>
       )}
     </div>

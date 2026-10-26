@@ -132,7 +132,7 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
-import { stepsRunFirst } from './run-from-preflight';
+import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
 import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
 import { runModeBanner, type RunSendMode } from './run-mode';
 import { RunModeBanner } from './RunModeBanner';
@@ -291,6 +291,7 @@ import { CaseScopeBand } from './CaseScopeBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
 import { pinDrift, pinNote } from './case-pins';
+import { CasePinNote } from './steppanel/CasePinEdit';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
@@ -5113,19 +5114,6 @@ function FlowCanvasInner({
     caseConfig.testCase && panelId && selected
       ? { kept: caseConfig.keeps(panelId), editHref: caseEditHref(caseConfig.testCase) }
       : undefined;
-  /* send-plan S11: a step whose output the picked case replays shows the
-     settings that made it, read-only, and how many the draft has changed. */
-  const pinRecord = caseConfig.testCase && panelId && selected ? caseConfig.pinRecord(panelId) : null;
-  const casePin =
-    pinRecord && caseConfig.testCase && selected
-      ? {
-          params: pinRecord,
-          note: pinNote(
-            caseConfig.testCase.name || 'Test case',
-            pinDrift(pinRecord, selected.data.manifest, selected.data.instance?.params),
-          ),
-        }
-      : undefined;
   const caseBand =
     caseConfig.testCase && panelId && selected && caseConfig.keeps(panelId) ? (
       <CaseScopeBand
@@ -5956,6 +5944,33 @@ function FlowCanvasInner({
     },
     [panelId, setNodes],
   );
+  /* send-plan S11–S12: a step whose output the picked case replays shows the
+     settings that made it, read-only, with how many the draft has changed and
+     an Edit that unpins it (and the pinned steps reading it) or restores the
+     record to the draft. */
+  const pinRecord = caseConfig.testCase && panelId && selected ? caseConfig.pinRecord(panelId) : null;
+  const casePin =
+    pinRecord && caseConfig.testCase && selected && panelId
+      ? {
+          params: pinRecord,
+          note: (
+            <CasePinNote
+              flowId={flowId}
+              testCase={caseConfig.testCase}
+              step={panelId}
+              record={pinRecord}
+              manifest={selected.data.manifest}
+              draftParams={selected.data.instance?.params}
+              readers={downstreamReaders(panelId, nodeTypes, manifests, edges, nodeParams)}
+              note={pinNote(
+                caseConfig.testCase.name || 'Test case',
+                pinDrift(pinRecord, selected.data.manifest, selected.data.instance?.params),
+              )}
+              onRestore={onRestoreConfig}
+            />
+          ),
+        }
+      : undefined;
   const onParamCommit = useCallback(() => {
     if (!typedSinceCommit.current) return;
     typedSinceCommit.current = false;

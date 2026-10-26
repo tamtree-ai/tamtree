@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nodeRefs, stepsRunFirst, upstreamOf } from './run-from-preflight';
+import { downstreamReaders, nodeRefs, stepsRunFirst, upstreamOf } from './run-from-preflight';
 import type { NodeManifest, PortSpec } from './types';
 
 const port = (name: string, type: PortSpec['type'] = 'main'): PortSpec => ({
@@ -109,5 +109,18 @@ describe('upstreamOf', () => {
 
   it('does not count a model attachment as data the step waits on', () => {
     expect(upstreamOf('call', TYPES, MANIFESTS, EDGES)).not.toContain('model');
+  });
+});
+
+describe('downstreamReaders (send-plan D9)', () => {
+  it('walks every step that uses the output forward, references included', () => {
+    expect(downstreamReaders('fetch', TYPES, MANIFESTS, EDGES)).toEqual(['after', 'call']);
+    expect(downstreamReaders('after', TYPES, MANIFESTS, EDGES)).toEqual([]);
+    const params = new Map<string, unknown>([['after', { body: '{{ $node("trigger").json.id }}' }]]);
+    expect(downstreamReaders('trigger', TYPES, MANIFESTS, [], params)).toEqual(['after']);
+  });
+
+  it('does not follow a model attachment', () => {
+    expect(downstreamReaders('model', TYPES, MANIFESTS, EDGES)).toEqual([]);
   });
 });

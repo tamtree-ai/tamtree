@@ -98,6 +98,36 @@ export function upstreamOf(
   return [...upstream].sort();
 }
 
+/** Ids of every step that uses `startId`'s output — data edges and
+ *  `$node("…")` references, walked all the way forward — sorted. The mirror
+ *  of `upstreamOf`: what a change to `startId`'s output reaches (send-plan
+ *  D9). */
+export function downstreamReaders(
+  startId: string,
+  nodeTypes: ReadonlyMap<string, string>,
+  manifests: ReadonlyMap<string, NodeManifest>,
+  edges: readonly PreflightEdge[],
+  params: ReadonlyMap<string, unknown> = new Map(),
+): string[] {
+  const { outgoing } = dataGraph(nodeTypes, manifests, edges);
+  const readers = new Map<string, string[]>();
+  for (const [id, value] of params) {
+    for (const ref of nodeRefs(value)) {
+      if (ref !== id && nodeTypes.has(ref)) readers.set(ref, [...(readers.get(ref) ?? []), id]);
+    }
+  }
+  const targets = (id: string) => [...(outgoing.get(id) ?? []), ...(readers.get(id) ?? [])];
+  const downstream = new Set<string>();
+  const frontier = targets(startId);
+  while (frontier.length > 0) {
+    const id = frontier.pop()!;
+    if (id === startId || downstream.has(id)) continue;
+    downstream.add(id);
+    frontier.push(...targets(id));
+  }
+  return [...downstream].sort();
+}
+
 /** Ids of the upstream steps a run from `startId` runs first — no pin, walked
  *  back from the steps feeding the run, stopping at pins — sorted. */
 export function stepsRunFirst(

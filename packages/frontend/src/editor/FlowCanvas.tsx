@@ -1333,7 +1333,15 @@ export function EditorSidePanel({
           ? (items) => onTriggerDataChange(selectedId, items)
           : undefined
       }
-      onAddTrigger={onAddTrigger}
+      onAddTrigger={
+        onAddTrigger
+          ? () => {
+              /* The catalogue opens on the canvas; the drawer would cover it. */
+              setInspectorOpen(false);
+              onAddTrigger();
+            }
+          : undefined
+      }
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}

@@ -2034,6 +2034,8 @@ export function FlowEditorPage() {
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
             readOnly={readOnlyView || lockedOut}
+            /* W1: viewing a run, the header carries Save as test case. */
+            saveRunAsCase={!readOnlyView && flow!.flow_type !== 'crew'}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because

@@ -1742,6 +1742,12 @@ export interface FlowCanvasProps {
    *  not offered. The page withholds `onDefinitionChange` alongside this, so the
    *  run's graph can never reach the draft. */
   readOnly?: boolean;
+  /** flow-test-management R5: the run drawer offers **Save as test case** for
+   *  a finished pinned run. The page turns it off where its header carries the
+   *  button instead (viewing a run, W1) and for a crew. Not tied to `readOnly`:
+   *  a case is saved from the run, not the draft, so a draft someone else is
+   *  editing doesn't take it away. */
+  saveRunAsCase?: boolean;
 }
 
 function FlowCanvasInner({
@@ -1783,6 +1789,7 @@ function FlowCanvasInner({
   restoreViewport,
   canvasOverlay,
   readOnly = false,
+  saveRunAsCase = false,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -6594,8 +6601,7 @@ function FlowCanvasInner({
             )}
             {/* flow-test-management R5: a test case is saved from a whole
                 run — its input, and its final output as suggested checks. */}
-            {/* W1: not while viewing — the header carries it in Save's slot. */}
-            {flowId && runTree.context.runFinished && !readOnly && (
+            {flowId && runTree.context.runFinished && saveRunAsCase && (
               <SaveRunAsCase flowId={flowId} runId={pinnedRunId} />
             )}
             {onTestRun && !runPending ? (

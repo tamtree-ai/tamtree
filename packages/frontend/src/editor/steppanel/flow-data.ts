@@ -128,7 +128,8 @@ export function useFlowData({
       return;
     }
     const mock = fixture?.mocks?.[id];
-    if (mock) {
+    // Unpinned (send-plan D10): the step runs; its recording is not its data.
+    if (mock && mock.replay !== false) {
       data[id] = { ports: { [mock.port]: mock.items as Ports['main'] }, origin: 'mock' };
       return;
     }

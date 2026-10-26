@@ -290,7 +290,7 @@ import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
-import { pinDrift, pinNote } from './case-pins';
+import { effectiveParams, pinDrift, pinNote } from './case-pins';
 import { CasePinNote } from './steppanel/CasePinEdit';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
@@ -1565,6 +1565,7 @@ export function EditorSidePanel({
                   flowId={flowId && !showCrewChat && !composerBusy ? flowId : undefined}
                   stepName={selectedId}
                   params={selected?.data.instance?.params}
+                  paramDefaults={effectiveParams(selected?.data.manifest, {})}
                   hasDownstream={(downstreamCount ?? 0) > 0}
                   getDefinition={getDefinition}
                   sendPlanSteps={sendPlanSteps}

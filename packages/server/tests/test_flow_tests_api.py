@@ -383,6 +383,29 @@ async def test_an_unpinned_step_keeps_its_recording_and_may_run_live(
     assert refused.status_code == 422, refused.text
 
 
+async def test_an_unpinned_step_runs_in_the_plan(api: httpx.AsyncClient) -> None:
+    """send-plan S13: the editor's plan replays a case's pin, and runs a step
+    the case unpinned (`replay: false`) as if it had no mock."""
+    flow = await _flow(api)
+    plans: dict[bool, dict[str, str]] = {}
+    for replay in (True, False):
+        mock: dict[str, Any] = {"items": [{"json": {"greeting": "hi"}}], "replay": replay}
+        fixture = {**FLOW_FIXTURE, "mocks": {"greet": mock}}
+        saved = await api.post(
+            f"/api/flows/{flow['id']}/test-cases",
+            json={"name": f"replay {replay}", "fixture": fixture},
+            headers=CSRF,
+        )
+        assert saved.status_code == 201, saved.text
+        plan = await api.post(
+            f"/api/flows/{flow['id']}/run-plan", json={"case_id": saved.json()["id"]}, headers=CSRF
+        )
+        assert plan.status_code == 200, plan.text
+        plans[replay] = {step["node_id"]: step["how"] for step in plan.json()["plan"]}
+    assert plans[True]["greet"] != "run"
+    assert plans[False]["greet"] == "run"
+
+
 async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:
     """6.2 (D12): pins move into the flow's Default case — the trigger's pin
     is its trigger items, every other pin a mock on its port."""

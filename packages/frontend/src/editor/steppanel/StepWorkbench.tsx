@@ -51,6 +51,7 @@ import {
   MenuTrigger,
   noticeBox,
   noticeInk,
+  SegmentedTabs,
 } from '../../components/ui';
 
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
@@ -92,7 +93,7 @@ import { ItemTable } from './ItemTable';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
-import { CaseControls } from './CaseControls';
+import { CaseControls, useCaseMock } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
 import { type SendPlanSteps, useCaseSendPlan, useSendPlan } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
@@ -145,6 +146,9 @@ export interface StepWorkbenchProps {
   stepName?: string;
   /** The step's params now, for the attempt's config snapshot. */
   params?: Record<string, unknown>;
+  /** The manifest's defaults: with `params`, the settings a pin records and
+   *  Compare reads against a recording (send-plan S13). */
+  paramDefaults?: Record<string, unknown>;
   hasDownstream?: boolean;
   /** The draft as edited, unsaved changes included. */
   getDefinition?: () => unknown;
@@ -197,6 +201,7 @@ export function StepWorkbench({
   flowId,
   stepName,
   params,
+  paramDefaults,
   hasDownstream = false,
   getDefinition,
   onContinue,
@@ -251,6 +256,8 @@ export function StepWorkbench({
   }, [toggle]);
 
   const { selection } = useTestWith();
+  // send-plan S13: an unpinned step's recording, for Compare.
+  const { testCase: caseMockCase, mock: caseMock } = useCaseMock(flowId, nodeId, selection);
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
   // Send plan S1: the flow's one send setting, shared with the toolbar's Run.
@@ -665,6 +672,8 @@ export function StepWorkbench({
                     selection={selection}
                     attempt={shown}
                     ports={output.ports}
+                    params={params}
+                    paramDefaults={paramDefaults}
                   />
                   </div>
                   <AgentActions
@@ -690,6 +699,16 @@ export function StepWorkbench({
               onTest={flowId ? () => test.mutate('dry_run') : undefined}
               testing={test.isPending}
               sourceLabel={testWithLabel}
+              recording={
+                caseMock?.replay === false && caseMock.recorded
+                  ? {
+                      caseName: caseMockCase?.name || 'the test case',
+                      ports: { [caseMock.port]: caseMock.items },
+                      config: caseMock.recorded.params,
+                      defaults: paramDefaults ?? {},
+                    }
+                  : null
+              }
               attempt={
                 shown
                   ? {
@@ -1447,6 +1466,7 @@ function OutputPane({
   testing,
   sourceLabel,
   withheld,
+  recording,
 }: {
   nodeType?: string;
   state: OutputState;
@@ -1467,6 +1487,8 @@ function OutputPane({
    *  configuration produces. A past output only ever sits next to the config
    *  that made it. */
   withheld?: { title: string; detail: string } | null;
+  /** send-plan S13: the output an unpinned step's case recorded, for Compare. */
+  recording?: Recording | null;
 }) {
   const [tab, setTab] = useState<(typeof OUTPUT_TABS)[number]>('output');
   const [view, setViewState] = useState<ItemsView>(readItemsView);
@@ -1653,7 +1675,7 @@ function OutputPane({
         ) : (
           <p className="text-sm text-ink-3">This step reported nothing it sent.</p>
         ))}
-      {tab === 'compare' && <DeltaView attempt={attempt} />}
+      {tab === 'compare' && <DeltaView attempt={attempt} recording={recording ?? null} />}
       {tab === 'logs' &&
         (state.logs && state.logs.length > 0 ? (
           <pre className="overflow-auto whitespace-pre-wrap rounded bg-surface-2 p-2 font-mono text-xs">
@@ -1857,21 +1879,62 @@ function RailBar({
 }
 
 
-/** 4.4 (G9): what changed since the attempt before this one. */
-function DeltaView({ attempt }: { attempt: AttemptNav | null }) {
-  if (!attempt) return <p className="text-sm text-ink-3">Test the step to compare attempts.</p>;
+/** send-plan S13: what an unpinned step's case recorded, kept to compare. */
+interface Recording {
+  caseName: string;
+  ports: Record<string, unknown>;
+  /** The recorded settings (effective: defaults filled in). */
+  config: Record<string, unknown>;
+  /** The manifest's defaults, so an attempt's config compares as it ran. */
+  defaults: Record<string, unknown>;
+}
+
+/** 4.4 (G9): what changed since the attempt before this one — or, for a
+ *  step its case unpinned (send-plan S13), since the recorded output. */
+function DeltaView({ attempt, recording }: { attempt: AttemptNav | null; recording: Recording | null }) {
+  const [against, setAgainst] = useState<'recorded' | 'previous'>('recorded');
+  if (!attempt) {
+    return (
+      <p className="text-sm text-ink-3">
+        {recording
+          ? `Test the step to compare with the output recorded in “${recording.caseName}”.`
+          : 'Test the step to compare attempts.'}
+      </p>
+    );
+  }
   const { current, previous } = attempt;
-  if (!previous) return <p className="text-sm text-ink-3">This is the first attempt.</p>;
+  const useRecording = recording !== null && (against === 'recorded' || !previous);
+  if (!previous && !recording) return <p className="text-sm text-ink-3">This is the first attempt.</p>;
+  const before = useRecording
+    ? { config: recording.config, ports: recording.ports, sent: {} }
+    : { config: previous!.config, ports: previous!.result.ports, sent: previous!.result.sent ?? {} };
+  const currentConfig = useRecording ? { ...recording.defaults, ...current.config } : current.config;
   const sections: Array<[string, DiffLine[]]> = [
-    ['Config', diffValues(previous.config, current.config)],
-    ['Output', diffValues(previous.result.ports, current.result.ports)],
-    ['Sent', diffValues(previous.result.sent ?? {}, current.result.sent ?? {})],
-    ['Shape', shapeDiff(previous.result.ports, current.result.ports)],
+    ['Config', diffValues(before.config, currentConfig)],
+    ['Output', diffValues(before.ports, current.result.ports)],
+    // A recording keeps no Sent: it was a pinned output, never sent.
+    ...(useRecording ? [] : ([['Sent', diffValues(before.sent, current.result.sent ?? {})]] as Array<[string, DiffLine[]]>)),
+    ['Shape', shapeDiff(before.ports as typeof current.result.ports, current.result.ports)],
   ];
   return (
     <div className="flex flex-col gap-3 text-xs" data-testid="attempt-delta">
-      <p className="text-ink-3">
-        Attempt {attempt.total - attempt.index} against attempt {attempt.total - attempt.index - 1}
+      {recording && previous && (
+        <SegmentedTabs
+          size="sm"
+          aria-label="Compare against"
+          className="self-start"
+          value={against}
+          onChange={setAgainst}
+          options={[
+            { value: 'recorded', label: 'Recorded output' },
+            { value: 'previous', label: 'Previous attempt' },
+          ]}
+        />
+      )}
+      <p className="text-ink-3" data-testid="delta-against">
+        {useRecording
+          ? `Attempt ${attempt.total - attempt.index} against the output recorded in “${recording.caseName}”`
+          : `Attempt ${attempt.total - attempt.index} against attempt ${attempt.total - attempt.index - 1}`}
       </p>
       {sections.map(([title, lines]) => (
         <section key={title}>

@@ -6,6 +6,10 @@
  *   writes the picked case's `fixture.mocks` (evals-only test data — there are
  *   no draft pins). Shows what the pin saves and, once pinned, a **Pinned**
  *   chip with Unpin.
+ * - send-plan S13: a pin saved from a run carries the settings that made it,
+ *   and Unpin keeps both (`replay: false`, D10): the step runs, Compare sets
+ *   its new output against the recorded one, and **Pin again** replays the
+ *   recording or pins the output on screen with the settings it ran with.
  *
  * Saving a test case is not here: a test case tests the whole flow, so it is
  * saved from a run (flow-test-management R3/R5).
@@ -28,6 +32,7 @@ import {
 } from '../../components/ui';
 import {
   type EvalAssertion,
+  type FixtureMock,
   type FlowCase,
   getFlowSuites,
   updateEvalCase,
@@ -46,6 +51,28 @@ export interface CaseControlsProps {
   attempt?: Attempt;
   /** The output on screen, by port. */
   ports: Ports;
+  /** The step's params now, and its manifest's defaults: the settings a pin
+   *  records when it is pinned again from the output on screen. */
+  params?: Record<string, unknown>;
+  paramDefaults?: Record<string, unknown>;
+}
+
+/** The picked case and its mock for `nodeId`, if any (send-plan S13). */
+export function useCaseMock(
+  flowId: string | undefined,
+  nodeId: string,
+  selection: TestWithSelection,
+): { testCase: FlowCase | undefined; mock: FixtureMock | undefined } {
+  const suites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId!),
+    enabled: Boolean(flowId),
+  });
+  const testCase =
+    selection.kind === 'case'
+      ? suites.data?.own?.cases.find((candidate) => candidate.id === selection.caseId)
+      : undefined;
+  return { testCase, mock: testCase?.fixture?.mocks?.[nodeId] };
 }
 
 function firstPort(ports: Ports): { port: string; items: Array<Record<string, unknown>> } {
@@ -61,23 +88,22 @@ export function CaseControls({
   selection,
   attempt,
   ports,
+  params,
+  paramDefaults,
 }: CaseControlsProps) {
   const queryClient = useQueryClient();
-  const suites = useQuery({ queryKey: flowSuitesKey(flowId), queryFn: () => getFlowSuites(flowId) });
-  const selectedCase: FlowCase | undefined =
-    selection.kind === 'case'
-      ? suites.data?.own?.cases.find((testCase) => testCase.id === selection.caseId)
-      : undefined;
+  const { testCase: selectedCase, mock: caseMock } = useCaseMock(flowId, nodeId, selection);
   const refresh = () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
 
   // -- Pin output (D12) ------------------------------------------------------
-  const caseMock = selectedCase?.fixture?.mocks?.[nodeId];
-  const pinned = Boolean(caseMock);
+  const pinned = Boolean(caseMock) && caseMock?.replay !== false;
+  // send-plan D10: unpinned, its recording kept.
+  const unpinned = caseMock?.replay === false;
   const [editing, setEditing] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
 
   const writePin = useMutation({
-    mutationFn: async (next: { port: string; items: Array<Record<string, unknown>> } | null) => {
+    mutationFn: async (next: FixtureMock | null) => {
       if (!selectedCase?.fixture) return;
       const mocks = { ...(selectedCase.fixture.mocks ?? {}) };
       if (next) mocks[nodeId] = next;
@@ -92,6 +118,16 @@ export function CaseControls({
   });
 
   const pinFrom = (source: Ports) => writePin.mutate(firstPort(source));
+  /** Pin again (S13): the output on screen, recording the settings that made
+   *  it — the attempt's own, else the step's now. */
+  const repinFrom = (source: Ports, config: Record<string, unknown> | undefined) =>
+    writePin.mutate({
+      ...firstPort(source),
+      recorded: { params: { ...(paramDefaults ?? {}), ...(config ?? {}) }, at_run: null, definition_hash: null },
+    });
+  /** Unpin. A recorded pin keeps its output and settings, not replayed (D10);
+   *  a pin with no record (typed or moved from the draft) is removed. */
+  const unpin = () => writePin.mutate(caseMock?.recorded ? { ...caseMock, replay: false } : null);
   const saving =
     attempt && (attempt.result.cost_usd || attempt.result.duration_ms >= 500)
       ? `Reuses this output instead of running the step: about ${
@@ -154,10 +190,35 @@ export function CaseControls({
             >
               Edit
             </button>
-            <button type="button" className="underline" onClick={() => writePin.mutate(null)}>
+            <button type="button" className="underline" onClick={unpin}>
               Unpin
             </button>
           </span>
+        ) : unpinned && caseMock ? (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button size="sm" variant="ghost" data-testid="pin-again" className="gap-0.5 px-1.5">
+                <Pin className="h-4 w-4" aria-hidden />
+                Pin again
+                <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem onSelect={() => writePin.mutate({ ...caseMock, replay: true })}>
+                The recorded output
+              </MenuItem>
+              {attempt && (
+                <MenuItem onSelect={() => repinFrom(attempt.result.ports, attempt.config)}>
+                  This attempt's output, with its settings
+                </MenuItem>
+              )}
+              {!attempt && hasOutput && (
+                <MenuItem onSelect={() => repinFrom(ports, params)}>
+                  The output on screen, with the settings now
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
         ) : (
           <Menu>
             <MenuTrigger asChild>
@@ -199,6 +260,11 @@ export function CaseControls({
       {saving && !pinned && <p className="text-xs text-ink-3">{saving}</p>}
       {pinned && (
         <p className="text-xs text-ink-3">Pinned: tests reuse this output and the step won't run.</p>
+      )}
+      {unpinned && (
+        <p className="text-xs text-ink-3" data-testid="unpinned-note">
+          Unpinned: the step runs. Its recorded output stays in the test case; Compare sets the new one against it.
+        </p>
       )}
       {pinError && <p className="text-xs text-danger-ink">{pinError}</p>}
       {rule && (

@@ -82,6 +82,45 @@ Built-in launch connectors register through the `tamtree.nodes` entry point. Com
 - Credential types are API key, basic auth, bearer token and OAuth2 (Tamtree handles the sign-in redirect and refreshes the token). A step reads its credential through `{credential.field}` placeholders or `ctx`. The raw secret never appears in logs, the event stream or saved step output, because Tamtree removes it at each of those points.
 - Outgoing HTTP goes through the SDK's safe HTTP client, which blocks requests aimed at internal addresses. Private address ranges are blocked in production by default.
 
+## Steps that send: dry runs
+
+Editor test runs are dry runs by default. A node that sends, posts, writes or charges says so in its manifest, and then has to honour a dry run itself:
+
+```python
+manifest = NodeManifest(
+    ...,
+    side_effecting=True,                    # it reaches the outside world
+    supports_dry_run=True,                  # it can build its request without sending it
+    safe_when={"method": ["GET", "HEAD"]},  # optional: settings under which it is harmless
+)
+```
+
+With `side_effecting=True` and `supports_dry_run=False` (the default), a dry run refuses the step before it runs. When `ctx.dry_run()` is true, build the request, report it, skip the call, and return your output's usual shape with `status: "dry_run"`. For HTTP calls the SDK does the first three:
+
+```python
+from tamtree_plugin_sdk.sent import SentLog, dry_run_json, send_or_dry_run
+
+sent = SentLog()
+response = await send_or_dry_run(ctx, sent, "POST", url, json=body)
+if response is None:  # a dry run: nothing went out
+    outputs.append({"json": dry_run_json(headers={}, body=None)})
+sent.report(ctx)      # shows on the step's Sent tab, marked as a dry run
+```
+
+For anything that is not HTTP, check `ctx.dry_run()` before the side effect and call `ctx.report_sent({...})` with what it would have done.
+
+In a dry run, the step's HTTP client refuses any method other than GET, HEAD and OPTIONS with `DryRunSendError`. A call that only gets a credential, such as an OAuth token exchange, can pass `extensions=AUTH_REQUEST` (from `tamtree_plugin_sdk.http_client`) to go through. Never mark a call that sends, writes or charges.
+
+To show where a live send goes in the editor's plan and confirm window, add a `describe_target` class method that reads the stored params and returns a few words, such as `"POST api.example.com"`. Return `None` when a param is an expression, because its value is only known when the step runs.
+
+```python
+@classmethod
+def describe_target(cls, params):
+    return f"POST {urlparse(params.get('url', '')).hostname or ''}".strip()
+```
+
+Test the dry run with `NodeTestKit(...).dry_run()` and `.responses([])`: any request then fails the test, and `kit.sent` holds what the step reported.
+
 ## Files
 
 Items carry named `BinaryRef` references. The file contents live in the object store, never inside a step's JSON. Use `ctx.get_binary` and `ctx.put_binary`.

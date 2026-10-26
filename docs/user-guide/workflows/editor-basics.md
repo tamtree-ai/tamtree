@@ -72,11 +72,34 @@ Some workflows are managed from code, for example written in Python and pushed w
 
 ## Run it to test
 
-Click **Run** on a pipeline, or **Test chat** on a crew. If you cannot see it, press ⌘. to show the full toolbar. A test run runs your draft for real, so a step that sends a message or changes data does so. You can watch it step by step.
+Click **Run draft** on a pipeline, or **Test chat** on a crew. If you cannot see it, press ⌘. to show the full toolbar. A test run runs your draft, and you can watch it step by step. Steps that reach the outside world, such as sending an email, calling an API with POST or uploading a file, run as a **dry run** unless you choose otherwise: they build their request and send nothing. The next section explains how to choose.
 
 - A status chip shows the run's progress, with a **Stop** button while it is running. When it finishes, the chip says **Run finished**.
 - The small button at the right of the chip (*Run details*) has **View details**, which opens the run's own page, and **Stop showing this run**.
 - The arrow next to **Run** (*Run options*) has **Test data…**, a shortcut that opens the trigger's settings at its test data. That is the data the trigger hands to the first step on a test run. There is only one place it is kept.
+
+### Choose which steps really send
+
+A step that sends, posts, writes or charges is a *side-effecting* step. In a dry run it does everything except the sending: it fills in its settings, builds the request, and shows it on its **Sent** tab. It then hands the next step a placeholder in place of a real response. A step after it that needs the real result, such as an upload that needs the audio file a dry-run step would have made, fails and says the step before it ran as a dry run.
+
+The **Sends** button next to **Run draft** says what the next run will do: **All dry**, a count such as **2 live · 1 dry**, or **All live**. The same button sits in a step's panel next to **Test step** and **Continue from here**, and beside **Run from here**. All of them share one setting for the workflow, so a step you set Live in its panel also sends when you click **Run draft**. The run buttons repeat it in their label, for example **Run draft · dry** or **Run draft · 2 send**.
+
+Click **Sends** to see and change it:
+
+1. Under **This run**, it lists every step that button will run, in order. Steps that send nothing are grouped on one line, marked *uses pin*, *mocked* or *runs first* where that applies.
+2. Each side-effecting step has a **Dry | Live** switch and shows where a live send goes, such as `POST api.example.com` or `s3://your-bucket`.
+3. **All dry** and **All live** set every step at once. In a step's panel, **Live up to here** makes that step and every step it depends on live, and keeps everything after it dry. Use it to make real audio without uploading it yet.
+
+The setting lasts until you close the tab, and starts as all dry. When a test case is picked, the case's own list of live steps applies instead, and changing it here edits the case.
+
+Hover over a run button, or open **Sends**, to see the plan on the canvas: steps the run will not touch fade, and each side-effecting step shows **Will send**, **Dry run** or **Can't dry-run**. A step that will get a dry-run step's placeholder says so under its name.
+
+!!! warning
+    Some steps cannot run as a dry run, such as the YouTube, Instagram, Facebook and TikTok uploads. In a dry run the run stops at the first of them. Set it Live, or mock it in a test case, to run past it.
+
+When a run will send for real, or has a step that cannot dry-run, Tamtree asks first. The window lists the steps that will send and where, and the steps that cannot dry-run, each with **Set Live**. It does not ask again in the same session for the same live steps.
+
+While the run goes, a banner at the top of the canvas says **Dry run · nothing is sent** or **Live · sending for real**, with how many steps send and how many stay dry. When the run ends it stops glowing and says what happened, such as **Dry run · nothing was sent**. Each side-effecting step shows **Dry run** or **Sent** under its name, and the run's chip says **Dry run** or a count such as **2 sent · 1 dry**.
 
 ### Run part of a workflow
 

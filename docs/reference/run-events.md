@@ -11,7 +11,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 |---|---|---|
 | `token` | `TokenEvent` | `step_id`, `delta`, `member` |
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
-| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash` |
+| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables`, `error_line`, `code_hash`, `dry_run` |
 | `think` | `ThinkEvent` | `iteration`, `summary`, `member` |
 | `act` | `ActEvent` | `iteration`, `act_type`, `target` |
 | `observe` | `ObserveEvent` | `iteration`, `summary`, `member` |
@@ -72,6 +72,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `variables` | `dict[str, Any] \| None` | no |
 | `error_line` | `int \| None` | no |
 | `code_hash` | `str \| None` | no |
+| `dry_run` | `bool \| None` | no |
 
 ### `think`
 

@@ -9,7 +9,8 @@
  * anything else is a string.
  */
 
-import type { CaseIssue, EvalAssertion, FlowCase, FlowFixture } from '../lib/evals';
+import { type NodeInstance, type NodeManifest, isSideEffecting } from '../editor/types';
+import type { CaseIssue, EvalAssertion, FixtureMock, FlowCase, FlowFixture } from '../lib/evals';
 
 /** The check types the editor writes; any other type is kept as it is. */
 export const EDITABLE_CHECKS = ['equals', 'contains', 'not_contains', 'regex'] as const;
@@ -31,6 +32,18 @@ export interface CheckRow {
   value: string;
 }
 
+/** A stub row. A pin saved from a run also carries what the form doesn't
+ *  edit as text (send-plan S10–S14): its record, whether it replays, and
+ *  Keep in Evals — written back as they are, so saving here keeps them. */
+export interface StubRow {
+  step: string;
+  port: string;
+  items: string;
+  recorded?: NonNullable<FixtureMock['recorded']>;
+  replay?: boolean;
+  inEvals?: boolean;
+}
+
 export interface CaseForm {
   name: string;
   payload: string;
@@ -39,7 +52,7 @@ export interface CaseForm {
   checks: CheckRow[];
   /** Checks of a type this editor doesn't write (judge, item_count…): kept. */
   otherChecks: EvalAssertion[];
-  stubs: Array<{ step: string; port: string; items: string }>;
+  stubs: StubRow[];
   /** Side-effecting steps allowed to really run (not shown; a fix can drop one). */
   live: string[];
 }
@@ -112,6 +125,9 @@ export function formFromCase(testCase: FlowCase): CaseForm {
       step,
       port: mock.port,
       items: pretty(mock.items.map((item) => (item as { json?: unknown }).json ?? item)),
+      ...(mock.recorded ? { recorded: mock.recorded } : {}),
+      ...(mock.replay === false ? { replay: false } : {}),
+      ...(mock.in_evals ? { inEvals: true } : {}),
     })),
     live: fixture?.live ?? [],
   };
@@ -164,7 +180,13 @@ export function caseFromForm(
     if (!stub.step) continue;
     const items = parseJson(stub.items, `The stub for ${stub.step}`);
     if (!items.ok) return items;
-    mocks[stub.step] = { port: stub.port || 'main', items: asItems(items.value) };
+    mocks[stub.step] = {
+      port: stub.port || 'main',
+      items: asItems(items.value),
+      ...(stub.recorded ? { recorded: stub.recorded } : {}),
+      ...(stub.replay === false ? { replay: false } : {}),
+      ...(stub.inEvals ? { in_evals: true } : {}),
+    };
   }
 
   const checks: EvalAssertion[] = [];
@@ -189,7 +211,8 @@ export function caseFromForm(
       mocks,
       variables,
       overrides,
-      live: form.live.filter((step) => !(step in mocks)),
+      // A step may be live only while it doesn't replay (an unpinned one may).
+      live: form.live.filter((step) => !(step in mocks) || mocks[step].replay === false),
       ...(base?.basis ? { basis: restamp(base.basis, [...Object.keys(mocks), ...Object.keys(overrides)], stepTypes) } : {}),
     },
     assertions: [...checks, ...form.otherChecks],
@@ -291,4 +314,37 @@ export function keepStepNow(
     ...overrides.filter((row) => row.step !== step),
     ...Object.entries(params).map(([param, value]) => ({ step, param, value: valueText(value) })),
   ];
+}
+
+/** send-plan D8: whether an Evals run replays a stub. A pin saved from a run
+ *  (it has a record) replays there only on a step that sends something, or
+ *  when kept in Evals; a stub with no record always does. Mirrors the
+ *  server's `replayed_in_evals`. */
+export function replaysInEvals(
+  stub: StubRow,
+  node: NodeInstance | undefined,
+  manifest: NodeManifest | undefined,
+): boolean {
+  if (!stub.step || stub.replay === false) return false;
+  if (!stub.recorded || stub.inEvals || !node || !manifest) return true;
+  return isSideEffecting(manifest, node.params ?? {});
+}
+
+/** How many of the draft's steps an Evals run of the case really runs: every
+ *  step but the trigger and the stubs it replays ("tests 4 of 6 steps"). */
+export function evalsCoverage(
+  stubs: StubRow[],
+  nodes: NodeInstance[],
+  manifests: ReadonlyMap<string, NodeManifest>,
+): { tested: number; total: number } {
+  const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
+  const replayed = new Set(
+    stubs
+      .filter((stub) => {
+        const node = steps.find((candidate) => candidate.id === stub.step);
+        return node !== undefined && replaysInEvals(stub, node, manifests.get(node.type));
+      })
+      .map((stub) => stub.step),
+  );
+  return { tested: steps.length - replayed.size, total: steps.length };
 }

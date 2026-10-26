@@ -21,23 +21,33 @@ class PlanStepOut:
     `live` really sends, `dry_run` builds the request and skips the call,
     `blocked` fails before executing because it can do neither safely.
 
+    Send plan S3: `target` is what a live send of the step reaches, from its
+    node's optional `describe_target(params)` (`"POST api.example.com"`,
+    `"s3://bucket"`), filled for side-effecting steps that run. `fed_by_dry_run`
+    names the running `dry_run` steps that feed this one directly over a data
+    edge: its input will be their placeholder, not a real response.
+
         Attributes:
             how (PlanStepOutHow):
             name (str):
             node_id (str):
             node_type (str):
+            fed_by_dry_run (Union[Unset, list[str]]):
             from_run_id (Union[None, Unset, str]):
             mode (Union[None, PlanStepOutModeType0, Unset]):
             side_effecting (Union[Unset, bool]):  Default: False.
+            target (Union[None, Unset, str]):
     """
 
     how: PlanStepOutHow
     name: str
     node_id: str
     node_type: str
+    fed_by_dry_run: Union[Unset, list[str]] = UNSET
     from_run_id: Union[None, Unset, str] = UNSET
     mode: Union[None, PlanStepOutModeType0, Unset] = UNSET
     side_effecting: Union[Unset, bool] = False
+    target: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +58,10 @@ class PlanStepOut:
         node_id = self.node_id
 
         node_type = self.node_type
+
+        fed_by_dry_run: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.fed_by_dry_run, Unset):
+            fed_by_dry_run = self.fed_by_dry_run
 
         from_run_id: Union[None, Unset, str]
         if isinstance(self.from_run_id, Unset):
@@ -65,6 +79,12 @@ class PlanStepOut:
 
         side_effecting = self.side_effecting
 
+        target: Union[None, Unset, str]
+        if isinstance(self.target, Unset):
+            target = UNSET
+        else:
+            target = self.target
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -75,12 +95,16 @@ class PlanStepOut:
                 "node_type": node_type,
             }
         )
+        if fed_by_dry_run is not UNSET:
+            field_dict["fed_by_dry_run"] = fed_by_dry_run
         if from_run_id is not UNSET:
             field_dict["from_run_id"] = from_run_id
         if mode is not UNSET:
             field_dict["mode"] = mode
         if side_effecting is not UNSET:
             field_dict["side_effecting"] = side_effecting
+        if target is not UNSET:
+            field_dict["target"] = target
 
         return field_dict
 
@@ -94,6 +118,8 @@ class PlanStepOut:
         node_id = d.pop("node_id")
 
         node_type = d.pop("node_type")
+
+        fed_by_dry_run = cast(list[str], d.pop("fed_by_dry_run", UNSET))
 
         def _parse_from_run_id(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -123,14 +149,25 @@ class PlanStepOut:
 
         side_effecting = d.pop("side_effecting", UNSET)
 
+        def _parse_target(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        target = _parse_target(d.pop("target", UNSET))
+
         plan_step_out = cls(
             how=how,
             name=name,
             node_id=node_id,
             node_type=node_type,
+            fed_by_dry_run=fed_by_dry_run,
             from_run_id=from_run_id,
             mode=mode,
             side_effecting=side_effecting,
+            target=target,
         )
 
         plan_step_out.additional_properties = d

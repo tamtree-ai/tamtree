@@ -6,6 +6,7 @@ import asyncio
 import base64
 import datetime
 import os
+from collections.abc import Mapping
 from email.message import EmailMessage
 from typing import Any, ClassVar
 from urllib.parse import urlparse
@@ -38,6 +39,7 @@ from tamtree_nodes.connectors._helpers import (
 )
 from tamtree_nodes.functions.aws_identity import aws_credentials_for
 from tamtree_nodes.google_sheets import GOOGLE_CONNECTIONS, sheets_token
+from tamtree_nodes.targets import s3_target
 
 __all__ = [
     "GitHubCreateIssueNode",
@@ -656,6 +658,11 @@ MAX_LIST_OBJECTS = 10_000
 
 class S3PutObjectNode(ProgrammaticNode):
     name: ClassVar[str] = "tamtree.s3_put_object"
+
+    @classmethod
+    def describe_target(cls, params: Mapping[str, Any]) -> str | None:
+        """Send plan S3: the bucket a live run writes to."""
+        return s3_target(params.get("bucket"))
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_put_object",
         outputs=[

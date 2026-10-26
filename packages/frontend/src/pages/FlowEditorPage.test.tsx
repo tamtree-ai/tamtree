@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import { AUTOSAVE_DEBOUNCE_MS } from '../editor/SaveStatus';
+import { resetSendPlanCache } from '../editor/send-plan';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
 import type { StudioFlow } from '../lib/flows';
@@ -282,6 +283,8 @@ function renderEditor() {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
+  resetSendPlanCache();
 });
 
 // -- phase-4 T4.7: focus mode ------------------------------------------------
@@ -1134,7 +1137,8 @@ describe('FlowEditorPage test data', () => {
         expect.arrayContaining([expect.stringContaining('/test-run')]),
       ),
     );
-    expect(testRunBody()).toBeUndefined();
+    // Send plan S2: every editor run is guarded; all dry by default (D1).
+    expect(testRunBody()).toEqual({ dry_run: true });
   });
 
   it('starts the run from the case chosen in Test with', async () => {
@@ -1155,7 +1159,66 @@ describe('FlowEditorPage test data', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
 
-    await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-7' }));
+    // The case brings its own live list (the server adds it); the session's is not sent (D2).
+    await waitFor(() => expect(testRunBody()).toEqual({ case_id: 'case-7', dry_run: true }));
+  });
+
+  /* Send plan S2 (D1): the toolbar Run is guarded like every other run button
+     and carries the flow's one send setting — the steps in it send for real. */
+  /* Send plan S6: a run that will send for real asks first, in one dialog that
+     names the live steps; nothing starts until it is confirmed. */
+  it('asks before a run that sends for real, then starts it', async () => {
+    sessionStorage.setItem('tamtree:send-plan:flow-1', JSON.stringify(['voice']));
+    resetSendPlanCache();
+    stubApi(flow('pipeline'));
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const base = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/run-plan')
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                plan: [
+                  {
+                    node_id: 'voice',
+                    node_type: 't',
+                    name: 'HTTP Request',
+                    how: 'run',
+                    from_run_id: null,
+                    side_effecting: true,
+                    mode: 'live',
+                    target: 'POST openrouter.ai',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : base(input, init),
+    );
+    renderEditor();
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('send-confirm')).toHaveTextContent('POST openrouter.ai');
+    expect(testRunBody()).toBeUndefined();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send for real' }));
+    await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true, live: ['voice'] }));
+  });
+
+  it('runs the draft with the flow’s send setting, all dry by default', async () => {
+    sessionStorage.setItem('tamtree:send-plan:flow-1', JSON.stringify(['voice']));
+    resetSendPlanCache();
+    stubApi(flow('pipeline'));
+    renderEditor();
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
+
+    await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true, live: ['voice'] }));
   });
 
   it('sends no payload when the trigger has no test data', async () => {
@@ -1169,7 +1232,8 @@ describe('FlowEditorPage test data', () => {
         expect.arrayContaining([expect.stringContaining('/test-run')]),
       ),
     );
-    expect(testRunBody()).toBeUndefined();
+    // Send plan S2: every editor run is guarded; all dry by default (D1).
+    expect(testRunBody()).toEqual({ dry_run: true });
   });
 
   /* One test control on the toolbar: Tests ▾ took over Test with's picker. With

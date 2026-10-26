@@ -18,6 +18,11 @@ const FIXTURE = {
   scope: { kind: 'flow' },
   trigger: { items: [] },
   overrides: { gate: { title: 'Refund?', timeout_s: 60 } },
+  mocks: {
+    code_1: { port: 'main', items: [{ json: { sum: 20 } }], recorded: { params: { code: '1 + 19' } } },
+    unpinned: { port: 'main', items: [], recorded: { params: { code: 'x' } }, replay: false },
+    stub: { port: 'main', items: [] },
+  },
 };
 
 function wrapper(url: string) {
@@ -49,6 +54,15 @@ describe('useCaseStepConfig (test-case-configuration K9)', () => {
     await waitFor(() => expect(result.current.testCase?.id).toBe('c1'));
     expect(result.current.keeps('gate')).toBe(true);
     expect(result.current.keeps('agent')).toBe(false);
+  });
+
+  it('gives a replayed pin’s record, and nothing for an unpinned step or a bare stub (send-plan S11)', async () => {
+    const { result } = renderHook(() => useCaseStepConfig('f1', true), { wrapper: wrapper('/flows/f1?case=c1') });
+    await waitFor(() => expect(result.current.testCase?.id).toBe('c1'));
+    expect(result.current.pinRecord('code_1')).toEqual({ code: '1 + 19' });
+    expect(result.current.pinRecord('unpinned')).toBeNull();
+    expect(result.current.pinRecord('stub')).toBeNull();
+    expect(result.current.pinRecord('gate')).toBeNull();
   });
 
   it('has no case when none is picked', async () => {

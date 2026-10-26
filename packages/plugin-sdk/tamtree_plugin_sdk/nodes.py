@@ -9,7 +9,8 @@ and both execute as an ordinary step. Subclass this when the operation is not a
 REST call, or needs a library, or transforms data on the way through.
 """
 
-from typing import ClassVar
+from collections.abc import Mapping
+from typing import Any, ClassVar
 
 from tamtree_plugin_sdk.context import ExecutionContext
 from tamtree_plugin_sdk.items import Item
@@ -26,6 +27,16 @@ class ProgrammaticNode:
     """
 
     manifest: ClassVar[NodeManifest]
+
+    @classmethod
+    def describe_target(cls, params: Mapping[str, Any]) -> str | None:
+        """2.11.0 (send plan): what a live run of a side-effecting step with
+        these stored params reaches, in a few words the editor shows before it
+        starts — `"POST api.example.com"`, `"s3://media-bucket"`. Optional: the
+        default `None` makes the editor show the step's name only. Read params
+        only; a value that is an expression is known at run time, not here, so
+        say less rather than guess."""
+        return None
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         raise NotImplementedError(f"{type(self).__name__}.execute")

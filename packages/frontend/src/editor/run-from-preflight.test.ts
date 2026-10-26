@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nodeRefs, runFirstNotice, stepsRunFirst } from './run-from-preflight';
+import { downstreamReaders, nodeRefs, stepsRunFirst, upstreamOf } from './run-from-preflight';
 import type { NodeManifest, PortSpec } from './types';
 
 const port = (name: string, type: PortSpec['type'] = 'main'): PortSpec => ({
@@ -99,19 +99,28 @@ describe('nodeRefs', () => {
   });
 });
 
-describe('runFirstNotice', () => {
-  it('says nothing when only a trigger runs first', () => {
-    expect(runFirstNotice(['trigger'], TYPES, MANIFESTS)).toBeUndefined();
-    expect(runFirstNotice([], TYPES, MANIFESTS)).toBeUndefined();
+
+describe('upstreamOf', () => {
+  it('walks every dependency back, pins included, and leaves out what comes after', () => {
+    expect(upstreamOf('call', TYPES, MANIFESTS, EDGES)).toEqual(['fetch', 'trigger']);
+    expect(upstreamOf('fetch', TYPES, MANIFESTS, EDGES)).toEqual(['trigger']);
+    expect(upstreamOf('trigger', TYPES, MANIFESTS, EDGES)).toEqual([]);
   });
 
-  it('names the steps that run first, leaving the trigger out', () => {
-    expect(runFirstNotice(['fetch', 'trigger'], TYPES, MANIFESTS)).toBe(
-      'fetch has no data yet, so it runs first.',
-    );
-    const types = new Map([...TYPES, ['side', 't.action']]);
-    expect(runFirstNotice(['fetch', 'side'], types, MANIFESTS)).toBe(
-      'fetch, side have no data yet, so they run first.',
-    );
+  it('does not count a model attachment as data the step waits on', () => {
+    expect(upstreamOf('call', TYPES, MANIFESTS, EDGES)).not.toContain('model');
+  });
+});
+
+describe('downstreamReaders (send-plan D9)', () => {
+  it('walks every step that uses the output forward, references included', () => {
+    expect(downstreamReaders('fetch', TYPES, MANIFESTS, EDGES)).toEqual(['after', 'call']);
+    expect(downstreamReaders('after', TYPES, MANIFESTS, EDGES)).toEqual([]);
+    const params = new Map<string, unknown>([['after', { body: '{{ $node("trigger").json.id }}' }]]);
+    expect(downstreamReaders('trigger', TYPES, MANIFESTS, [], params)).toEqual(['after']);
+  });
+
+  it('does not follow a model attachment', () => {
+    expect(downstreamReaders('model', TYPES, MANIFESTS, EDGES)).toEqual([]);
   });
 });

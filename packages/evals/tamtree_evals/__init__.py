@@ -23,10 +23,12 @@ from tamtree_evals.assertions import (
 from tamtree_evals.fixture import (
     FixtureBasis,
     FixtureMock,
+    FixtureRecord,
     FixtureScope,
     FixtureTrigger,
     FlowFixture,
     fixture_node_ids,
+    replayed_mocks,
     stale_steps,
     stale_variables,
 )
@@ -42,6 +44,7 @@ __all__ = [
     "EvalContext",
     "FixtureBasis",
     "FixtureMock",
+    "FixtureRecord",
     "FixtureScope",
     "FixtureTrigger",
     "FlowFixture",
@@ -53,6 +56,7 @@ __all__ = [
     "fixture_node_ids",
     "mentioned_steps",
     "parse_assertions",
+    "replayed_mocks",
     "stale_steps",
     "stale_variables",
     "suite_score",

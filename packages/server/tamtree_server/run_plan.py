@@ -11,7 +11,7 @@ the server can look up: which steps the source run recorded, and the `$vars`
 snapshot to start from.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from tamtree_engine import (
     RunOptions,
     ScopedPlan,
     StepMock,
+    data_edges,
     scoped_plan,
     side_effect_mode,
     step_output_key,
@@ -58,7 +59,13 @@ class PlanStepOut(BaseModel):
     past run's recorded output stands in; or it is outside the scope).
     `mode` is filled for steps that run and touch the outside world (1.5):
     `live` really sends, `dry_run` builds the request and skips the call,
-    `blocked` fails before executing because it can do neither safely."""
+    `blocked` fails before executing because it can do neither safely.
+
+    Send plan S3: `target` is what a live send of the step reaches, from its
+    node's optional `describe_target(params)` (`"POST api.example.com"`,
+    `"s3://bucket"`), filled for side-effecting steps that run. `fed_by_dry_run`
+    names the running `dry_run` steps that feed this one directly over a data
+    edge: its input will be their placeholder, not a real response."""
 
     node_id: str
     node_type: str
@@ -67,6 +74,12 @@ class PlanStepOut(BaseModel):
     from_run_id: str | None = None
     side_effecting: bool = False
     mode: Literal["live", "dry_run", "blocked"] | None = None
+    target: str | None = None
+    fed_by_dry_run: list[str] = []
+
+
+TargetDescriber = Callable[[str, Mapping[str, Any]], str | None]
+"""`(node_type, params) -> target`: a node's `describe_target`, looked up by the caller."""
 
 
 def plan_steps(
@@ -77,6 +90,7 @@ def plan_steps(
     source_run_id: str | None = None,
     guarded: bool = False,
     live: Collection[str] = (),
+    describe_target: TargetDescriber | None = None,
 ) -> list[PlanStepOut]:
     """The plan as the editor shows it, in the flow's execution order. A step
     that runs and touches the outside world carries its guard `mode` (1.5,
@@ -84,6 +98,7 @@ def plan_steps(
     and confirms when any step is `live`."""
     nodes = {node.id: node for node in definition.nodes}
     order = [node_id for node_id in definition.nodes_in_order if node_id in nodes] or list(nodes)
+    modes: dict[str, str | None] = {}
     out: list[PlanStepOut] = []
     for node_id in order:
         node = nodes[node_id]
@@ -95,6 +110,12 @@ def plan_steps(
             if manifest is not None and how == "run"
             else None
         )
+        modes[node_id] = mode
+        target = (
+            describe_target(node.type, node.params)
+            if describe_target is not None and side_effecting and how == "run"
+            else None
+        )
         out.append(
             PlanStepOut(
                 node_id=node_id,
@@ -104,8 +125,16 @@ def plan_steps(
                 from_run_id=source_run_id if how == "recorded" else None,
                 side_effecting=side_effecting,
                 mode=mode,
+                target=target,
             )
         )
+    feeders: dict[str, list[str]] = {}
+    for connection in data_edges(definition, manifests):
+        if modes.get(connection.from_node) == "dry_run":
+            feeders.setdefault(connection.to_node, []).append(connection.from_node)
+    for step in out:
+        if step.how == "run" and step.node_id in feeders:
+            step.fed_by_dry_run = sorted(set(feeders[step.node_id]))
     return out
 
 

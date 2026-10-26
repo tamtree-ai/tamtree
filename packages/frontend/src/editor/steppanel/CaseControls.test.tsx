@@ -103,3 +103,62 @@ describe('CaseControls (5.1/5.2)', () => {
     expect(screen.queryByRole('button', { name: /Save as test case|Update/ })).not.toBeInTheDocument();
   });
 });
+
+/* send-plan S13 / D10: a pin saved from a run keeps its recording when
+   unpinned, and can be pinned again. */
+describe('CaseControls recorded pins (send-plan S13)', () => {
+  const RECORDED = {
+    port: 'main',
+    items: [{ json: { text: 'Dear Bo' } }],
+    recorded: { params: { prompt: 'old', model: 'm' }, at_run: 'r1', definition_hash: 'h' },
+  };
+  const withMock = (mock: Record<string, unknown>) => ({ ...CASE, fixture: { ...FIXTURE, mocks: { draft: mock } } });
+  const serve = (testCase: unknown) =>
+    getFlowSuites.mockResolvedValue({
+      own: { suite: { id: 's1' }, cases: [testCase], run_only: false, threshold: null },
+      gates: [],
+    });
+
+  beforeEach(() => {
+    getFlowSuites.mockReset();
+    updateEvalCase.mockReset().mockResolvedValue(CASE);
+  });
+
+  it('Unpin keeps the recording, not replayed', async () => {
+    serve(withMock(RECORDED));
+    renderControls();
+    fireEvent.click(await screen.findByRole('button', { name: 'Unpin' }));
+    await waitFor(() => expect(updateEvalCase).toHaveBeenCalled());
+    expect(updateEvalCase.mock.calls[0][2].fixture.mocks.draft).toEqual({ ...RECORDED, replay: false });
+  });
+
+  it('Unpin removes a pin with no recording, as before', async () => {
+    serve(withMock({ port: 'main', items: [] }));
+    renderControls();
+    fireEvent.click(await screen.findByRole('button', { name: 'Unpin' }));
+    await waitFor(() => expect(updateEvalCase).toHaveBeenCalled());
+    expect(updateEvalCase.mock.calls[0][2].fixture.mocks).toEqual({});
+  });
+
+  it('an unpinned step offers Pin again: the recording, or this attempt with its settings', async () => {
+    serve(withMock({ ...RECORDED, replay: false }));
+    renderControls({
+      attempt: { ...attempt, config: { prompt: 'new' } },
+      paramDefaults: { model: 'm' },
+    });
+    expect(await screen.findByTestId('unpinned-note')).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByTestId('pin-again'), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'The recorded output' }));
+    await waitFor(() => expect(updateEvalCase).toHaveBeenCalledTimes(1));
+    expect(updateEvalCase.mock.calls[0][2].fixture.mocks.draft).toEqual({ ...RECORDED, replay: true });
+
+    fireEvent.pointerDown(screen.getByTestId('pin-again'), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: "This attempt's output, with its settings" }));
+    await waitFor(() => expect(updateEvalCase).toHaveBeenCalledTimes(2));
+    expect(updateEvalCase.mock.calls[1][2].fixture.mocks.draft).toEqual({
+      port: 'main',
+      items: RESULT.ports.main,
+      recorded: { params: { model: 'm', prompt: 'new' }, at_run: null, definition_hash: null },
+    });
+  });
+});

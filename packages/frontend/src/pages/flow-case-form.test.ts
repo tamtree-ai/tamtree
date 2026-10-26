@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import type { NodeInstance, NodeManifest } from '../editor/types';
 import type { FlowCase } from '../lib/evals';
 import {
   caseFromForm,
   effectiveParams,
   emptyForm,
+  evalsCoverage,
   fixForm,
   formFromCase,
   issueResolved,
@@ -159,5 +161,56 @@ describe('test case configuration (test-case-configuration K6/K7)', () => {
 
     const variable = { kind: 'variable_undeclared' as const, variable: 'tier', message: '', fix: 'remove_variable' as const };
     expect(issueResolved(fixForm(form, variable), variable)).toBe(true);
+  });
+});
+
+/* send-plan S14 (D8): pins saved from a run on the case page. */
+describe('recorded pins on the case page', () => {
+  const RECORDED = { params: { code: '1 + 19' }, at_run: 'r1', definition_hash: 'h' };
+  const PINNED: FlowCase = {
+    ...CASE,
+    fixture: {
+      ...CASE.fixture!,
+      live: ['send'],
+      mocks: {
+        code: { port: 'main', items: [{ json: { sum: 20 } }], recorded: RECORDED, in_evals: true },
+        send: { port: 'main', items: [{ json: { id: 'm1' } }], recorded: RECORDED, replay: false },
+      },
+    },
+  };
+
+  it('keeps a pin’s record, its unpinning and Keep in Evals when saved here', () => {
+    const result = caseFromForm(formFromCase(PINNED), PINNED.fixture);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.fixture.mocks).toEqual(PINNED.fixture!.mocks);
+    // An unpinned step may run live; it doesn't replay.
+    expect(result.fixture.live).toEqual(['send']);
+  });
+
+  it('counts the steps an Evals run really runs', () => {
+    const manifests = new Map<string, NodeManifest>([
+      ['t.trigger', { name: 't.trigger', kind: 'trigger', params: [] } as unknown as NodeManifest],
+      ['t.code', { name: 't.code', kind: 'action', params: [] } as unknown as NodeManifest],
+      [
+        't.send',
+        { name: 't.send', kind: 'action', params: [], side_effecting: true } as unknown as NodeManifest,
+      ],
+    ]);
+    const nodes = [
+      { id: 'start', type: 't.trigger', params: {} },
+      { id: 'code', type: 't.code', params: {} },
+      { id: 'send', type: 't.send', params: {} },
+    ] as unknown as NodeInstance[];
+    const stub = (step: string, extra = {}) => ({ step, port: 'main', items: '{}', recorded: RECORDED, ...extra });
+    // Recorded pins: `send` sends, so it replays; `code` runs.
+    expect(evalsCoverage([stub('code'), stub('send')], nodes, manifests)).toEqual({ tested: 1, total: 2 });
+    expect(evalsCoverage([stub('code', { inEvals: true }), stub('send')], nodes, manifests)).toEqual({
+      tested: 0,
+      total: 2,
+    });
+    // A hand-written stub always replays; an unpinned one never does.
+    expect(evalsCoverage([{ step: 'code', port: 'main', items: '{}' }], nodes, manifests).tested).toBe(1);
+    expect(evalsCoverage([stub('send', { replay: false })], nodes, manifests).tested).toBe(2);
   });
 });

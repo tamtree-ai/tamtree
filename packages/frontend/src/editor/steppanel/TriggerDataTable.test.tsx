@@ -34,6 +34,14 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     );
   });
 
+  it('says above the table, with the read-only band, that a past run’s values are locked', () => {
+    table({ items: [{ json: { topic: 'group chats' } }], origin: { kind: 'run', runId: 'run-0000b8e1fe' } });
+    const band = screen.getByTestId('read-only-band');
+    expect(band).toHaveTextContent('Read-only view');
+    expect(band).toHaveTextContent('Run #b8e1fe’s input, picked in Tests.');
+    expect(band.compareDocumentPosition(screen.getByText('group chats')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('edits a case from this flow’s tests in place, and says where it saves', () => {
     const onChange = vi.fn();
     table({ items: [{ json: { topic: 'gravity' } }], origin: CASE, onChange });

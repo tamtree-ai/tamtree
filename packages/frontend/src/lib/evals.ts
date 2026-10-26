@@ -70,12 +70,30 @@ export interface CaseIssue {
 /** K1: which of a run's step settings a saved case keeps. */
 export type KeepConfig = 'all' | 'differences' | 'none' | Record<string, 'all' | string[]>;
 
+/** A step's pinned output in a case (server `FixtureMock`). */
+export interface FixtureMock {
+  port: string;
+  items: Array<Record<string, unknown>>;
+  /** send-plan S10: the settings that made the output, saved from a run. A
+   *  record, never run; the editor compares it with the draft. */
+  recorded?: {
+    params: Record<string, unknown>;
+    at_run?: string | null;
+    definition_hash?: string | null;
+  } | null;
+  /** D10: false = unpinned. The output and record stay; the step runs. */
+  replay?: boolean;
+  /** D8: Keep in Evals. An Evals run replays a recorded pin only on a step
+   *  that sends something, or when this is true. */
+  in_evals?: boolean;
+}
+
 /** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */
 export interface FlowFixture {
   v: 1;
   scope: { kind: 'flow' | 'step' | 'from'; node?: string | null };
   trigger?: { node?: string | null; items: Array<Record<string, unknown>> } | null;
-  mocks?: Record<string, { port: string; items: Array<Record<string, unknown>> }>;
+  mocks?: Record<string, FixtureMock>;
   variables?: Record<string, unknown>;
   /** Step settings this case runs with instead of the flow's: `{step: {param: value}}`. */
   overrides?: Record<string, Record<string, unknown>>;
@@ -240,6 +258,9 @@ export interface SeededCase extends EvalCase {
    *  (kept or not), and the steps whose settings couldn't be kept. */
   config_differences?: Record<string, string[]>;
   config_not_kept?: string[];
+  /** send-plan S10: every step's settings as the run ran them, which the
+   *  save dialog offers to keep as overrides (none are kept by default). */
+  config_ran?: Record<string, Record<string, unknown>>;
 }
 
 export const seedFlowCaseFromRun = (
@@ -248,7 +269,7 @@ export const seedFlowCaseFromRun = (
   body: {
     /** Always the whole flow; the flow-tests route defaults it. */
     scope?: FlowFixture['scope'];
-    mock?: 'side_effecting' | 'none' | string[];
+    mock?: 'all' | 'side_effecting' | 'none' | string[];
     suggest_checks?: boolean;
     keep_config?: KeepConfig;
     case_id?: string;

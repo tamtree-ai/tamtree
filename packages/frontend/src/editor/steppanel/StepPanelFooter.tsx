@@ -24,8 +24,18 @@
  */
 
 import { Copy, History, Play, RotateCw, Trash2 } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { Button } from '../../components/ui';
+import {
+  type SendPlanSteps,
+  useCaseSendPlan,
+  usePlanFor,
+  usePlanPreview,
+  useSendPlan,
+} from '../send-plan';
+import { useTestWith } from '../use-test-with';
+import { SendPlanFor } from '../SendPlanControl';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
 import { DraftSaveLine } from '../SaveStatus';
@@ -38,9 +48,9 @@ export interface StepPanelFooterProps {
   runLabel?: string;
   runFromDisabled?: boolean;
   runFromDisabledReason?: string;
-  /** Earlier steps with no data that this run will run first, named. Said
-   *  before the press because they may have side effects of their own. */
-  runFromNotice?: string;
+  /** Send plan S4 (D5): the Sends control beside the button. Its This run list
+   *  names the earlier steps that run first, which a notice here used to. */
+  sendPlan?: { flowId: string; nodeId: string; steps: SendPlanSteps };
   /** How many steps after this one a run from here would re-run. `0` means
    *  this is a leaf, and the strip says so rather than printing "0 steps". */
   downstreamCount?: number;
@@ -75,12 +85,53 @@ function lastRunLine(state?: NodeRunState): string | null {
   return `Last run succeeded${took}`;
 }
 
+type PreviewHover = (active: boolean) => void;
+
+/** S5: while Run from here is hovered or focused, its plan is on the canvas.
+ *  Mounted only with a Sends control, so a footer without one needs no router
+ *  or query client. */
+function RunFromPreview({
+  sendPlan,
+  children,
+}: {
+  sendPlan: NonNullable<StepPanelFooterProps['sendPlan']>;
+  children: (hover: PreviewHover) => ReactNode;
+}) {
+  return children(useRunFromPreview(sendPlan));
+}
+
+function useRunFromPreview(sendPlan: StepPanelFooterProps['sendPlan']): PreviewHover {
+  const [hovered, setHovered] = useState(false);
+  const flowId = sendPlan?.flowId ?? '';
+  const { live } = useSendPlan(flowId, useCaseSendPlan(sendPlan?.flowId).picked);
+  const { selection } = useTestWith();
+  const plan = usePlanFor(
+    {
+      flowId,
+      scope: 'from',
+      startNodeId: sendPlan?.nodeId,
+      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+      live,
+    },
+    hovered && Boolean(sendPlan),
+  );
+  const preview = usePlanPreview();
+  useEffect(() => {
+    if (hovered && sendPlan) preview(plan.data ?? null);
+  }, [hovered, plan.data, preview, sendPlan]);
+  return (active: boolean) => {
+    setHovered(active);
+    if (!active) preview(null);
+  };
+}
+
 export function StepPanelFooter({
   onRunFrom,
   runLabel = 'Run from here',
   runFromDisabled,
   runFromDisabledReason,
-  runFromNotice,
+  sendPlan,
   downstreamCount,
   upstreamName,
   runState,
@@ -191,6 +242,36 @@ export function StepPanelFooter({
     );
   }
 
+  const runButton = (previewHover: PreviewHover) => (
+    <Button
+      variant="run"
+      icon={<Play className="size-3.5 fill-current" aria-hidden />}
+      onClick={onRunFrom}
+      disabled={runFromDisabled || readOnly}
+      // Focus counts as hover here: the dim is an explanation of what the
+      // button is about to do, and a keyboard user is owed it too.
+      onMouseEnter={() => {
+        onScopeHover?.(true);
+        previewHover(true);
+      }}
+      onMouseLeave={() => {
+        onScopeHover?.(false);
+        previewHover(false);
+      }}
+      onFocus={() => {
+        onScopeHover?.(true);
+        previewHover(true);
+      }}
+      onBlur={() => {
+        onScopeHover?.(false);
+        previewHover(false);
+      }}
+      className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
+    >
+      {runLabel}
+    </Button>
+  );
+
   return (
     <footer className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 py-2.5">
       {runFromDisabled && (
@@ -198,28 +279,22 @@ export function StepPanelFooter({
           {runFromDisabledReason ?? "This step can't be run from here right now"}
         </p>
       )}
-      {!runFromDisabled && runFromNotice && (
-        <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
-          {runFromNotice}
-        </p>
-      )}
 
       <div className="flex items-center gap-2">
-        <Button
-          variant="run"
-          icon={<Play className="size-3.5 fill-current" aria-hidden />}
-          onClick={onRunFrom}
-          disabled={runFromDisabled || readOnly}
-          // Focus counts as hover here: the dim is an explanation of what the
-          // button is about to do, and a keyboard user is owed it too.
-          onMouseEnter={() => onScopeHover?.(true)}
-          onMouseLeave={() => onScopeHover?.(false)}
-          onFocus={() => onScopeHover?.(true)}
-          onBlur={() => onScopeHover?.(false)}
-          className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
-        >
-          {runLabel}
-        </Button>
+        {sendPlan ? (
+          <RunFromPreview sendPlan={sendPlan}>{(previewHover) => runButton(previewHover)}</RunFromPreview>
+        ) : (
+          runButton(() => undefined)
+        )}
+        {sendPlan && (
+          <SendPlanFor
+            request={{ flowId: sendPlan.flowId, scope: 'from', startNodeId: sendPlan.nodeId }}
+            sending={sendPlan.steps.sending}
+            blocked={sendPlan.steps.blocked}
+            upTo={sendPlan.steps.upTo}
+            scopeLabel="Run from here"
+          />
+        )}
         {onSettingsHistory && (
           <Button
             variant="secondary"

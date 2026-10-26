@@ -411,6 +411,47 @@
   animation: tamtree-dry-run-glow var(--motion-duration-breathe) ease-in-out infinite;
 }
 
+/* Send plan S7a: the run-mode banner. While a run is going, the pill on the
+   canvas breathes in the run's colour — teal for a dry run, the sending red
+   when anything sends for real — so the mode is the first thing seen. It
+   stops, in place, when the run ends. */
+@keyframes tamtree-sending-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 1px rgba(var(--sending-rgb), 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(var(--sending-rgb), 0.95));
+  }
+}
+.tamtree-sending-glow {
+  animation: tamtree-sending-glow var(--motion-duration-breathe) ease-in-out infinite;
+}
+@keyframes tamtree-banner-dry {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.35), 0 0 8px rgba(var(--dry-run-rgb), 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.6), 0 0 22px rgba(var(--dry-run-rgb), 0.45);
+  }
+}
+@keyframes tamtree-banner-sending {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.35), 0 0 8px rgba(var(--sending-rgb), 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.65), 0 0 22px rgba(var(--sending-rgb), 0.45);
+  }
+}
+.tamtree-banner-dry {
+  animation: tamtree-banner-dry var(--motion-duration-breathe) ease-in-out infinite;
+}
+.tamtree-banner-sending {
+  animation: tamtree-banner-sending var(--motion-duration-breathe) ease-in-out infinite;
+}
+
 /* A step spliced into an existing connection, and the connections it was wired
    with. Both are *entrances*, not loops: they run once, on the frame the graph
    changed, and exist so an edit that rearranges three things at once reads as
@@ -502,6 +543,18 @@
   .tamtree-dry-run-glow {
     animation: none;
     filter: drop-shadow(0 0 4px rgba(var(--dry-run-rgb), 0.9));
+  }
+  .tamtree-sending-glow {
+    animation: none;
+    filter: drop-shadow(0 0 4px rgba(var(--sending-rgb), 0.9));
+  }
+  .tamtree-banner-dry {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.55), 0 0 16px rgba(var(--dry-run-rgb), 0.35);
+  }
+  .tamtree-banner-sending {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.6), 0 0 16px rgba(var(--sending-rgb), 0.35);
   }
   /* The dot keeps its resting opacity and scale — still "running" by colour
      and position, just not breathing. */

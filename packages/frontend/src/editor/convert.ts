@@ -86,11 +86,21 @@ export interface TamtreeNodeData {
    *  built its request and sent nothing (`NodeRunState.dryRun`). Undefined
    *  outside a run and on every step that ran for real. */
   runDryRun?: boolean;
+  /** Send plan S7: in the run on screen this side-effecting step sent for
+   *  real — the other half of `runDryRun`, so the canvas states both. */
+  runSent?: boolean;
   /** C5: the inspector's "Run from here" is hovered and this step is **not** in
    *  the scope that run would touch. The dim is the count in the footer drawn
    *  on the graph — the count says how many, this says which. Undefined (not
    *  `false`) when nothing is hovered, so the common case adds no node data. */
   outOfScope?: boolean;
+  /** Send plan S5: what this step will do to the outside world in the run a
+   *  hovered button (or open Sends control) would start — a forecast, drawn
+   *  dashed, never glowing. Undefined outside a preview and on steps that send
+   *  nothing. */
+  sendForecast?: 'send' | 'dry' | 'blocked';
+  /** Send plan S5: the dry-run steps whose placeholder this step will get. */
+  placeholderFrom?: string[];
   /** B1: what a *pending composer proposal* would do to this step — or, for
    *  `applied`, what the turn the user just approved did to it. Undefined (not
    *  a `'none'` member) when there is no proposal, so the common case adds no

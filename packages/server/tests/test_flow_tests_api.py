@@ -18,10 +18,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import draft_definition_key, step_output_key
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_kernel import PluginRegistry
+from tamtree_evals import FlowFixture
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
+from tamtree_server.case_seeding import checked_step, replayed_in_evals
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -165,9 +167,11 @@ async def _seed_draft_run(
     flow: dict[str, Any],
     *,
     with_post: bool = False,
+    post_failed: bool = False,
 ) -> str:
     """A finished draft run of `flow`: its snapshot and two recorded steps
-    (three with `with_post`, its side-effecting last step)."""
+    (three with `with_post`, its side-effecting last step; with `post_failed`
+    that step failed, leaving no output, and so did the run)."""
     async with admin_engine.begin() as conn:
         ws = str(
             (
@@ -180,9 +184,14 @@ async def _seed_draft_run(
         await conn.execute(
             text(
                 "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status, trigger_type)"
-                " VALUES (:id, :ws, :flow, 0, 'succeeded', 'api')"
+                " VALUES (:id, :ws, :flow, 0, :status, 'api')"
             ),
-            {"id": run_id, "ws": ws, "flow": flow["id"]},
+            {
+                "id": run_id,
+                "ws": ws,
+                "flow": flow["id"],
+                "status": "failed" if post_failed else "succeeded",
+            },
         )
         for index, (node, doc) in enumerate(
             [
@@ -191,13 +200,15 @@ async def _seed_draft_run(
                 *([("post", {"main": [{"json": {"status": 202}}]})] if with_post else []),
             ]
         ):
-            ref = step_output_key(ws, run_id, node)
-            await store.put_json(ref, doc)
+            failed = post_failed and node == "post"
+            ref = None if failed else step_output_key(ws, run_id, node)
+            if ref is not None:
+                await store.put_json(ref, doc)
             await conn.execute(
                 text(
                     "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                     " node_type, status, output_ref, variables)"
-                    " VALUES (:run, :ws, :i, :node, 't', 'succeeded', :ref,"
+                    " VALUES (:run, :ws, :i, :node, 't', :status, :ref,"
                     " CAST(:vars AS jsonb))"
                 ),
                 {
@@ -205,6 +216,7 @@ async def _seed_draft_run(
                     "ws": ws,
                     "i": index,
                     "node": node,
+                    "status": "failed" if failed else "succeeded",
                     "ref": ref,
                     "vars": json.dumps({"tier": "gold"}),
                 },
@@ -284,6 +296,116 @@ async def test_seed_a_flow_case_from_a_run(
     )
     assert updated.status_code == 201, updated.text
     assert [a["type"] for a in updated.json()["assertions"]] == ["step_status", "equals"]
+
+
+async def test_seed_a_flow_case_from_a_failed_run(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """A failed run is a fair case to save: the step that failed left no
+    output, so it isn't mocked (the case runs it), and the steps before it
+    are mocked as they ran."""
+    flow = await _flow(api)
+    run_id = await _seed_draft_run(
+        api, admin_engine, object_store, flow, with_post=True, post_failed=True
+    )
+
+    seeded = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"name": "Failed send", "mock": ["greet", "post"]},
+        headers=CSRF,
+    )
+    assert seeded.status_code == 201, seeded.text
+    fixture = seeded.json()["fixture"]
+    assert set(fixture["mocks"]) == {"greet"}
+
+
+async def test_a_case_saved_from_a_run_pins_every_output_and_records_its_settings(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """send-plan S10: by default every step that succeeded is pinned (the
+    trigger's items are the case's trigger, a failed step runs), each pin
+    records the settings that made its output, and nothing is overridden.
+    The suggested checks read past the pins Evals doesn't replay (D8): only
+    a step that sends something stays stubbed there."""
+    flow = await _flow(api)
+    run_id = await _seed_draft_run(
+        api, admin_engine, object_store, flow, with_post=True, post_failed=True
+    )
+    changed = json.loads(json.dumps(DEFINITION))
+    changed["nodes"][1]["params"] = {"fields": {"greeting": "bonjour"}}
+    assert (
+        await api.put(f"/api/flows/{flow['id']}", json={"definition": changed}, headers=CSRF)
+    ).status_code == 200
+
+    seeded = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"suggest_checks": True},
+        headers=CSRF,
+    )
+    assert seeded.status_code == 201, seeded.text
+    body = seeded.json()
+    fixture = body["fixture"]
+    assert set(fixture["mocks"]) == {"greet"}
+    greet = fixture["mocks"]["greet"]
+    assert greet["items"] == [{"json": {"greeting": "hello"}}]
+    assert greet.get("replay", True) is True  # left out while pinned
+    assert greet["recorded"]["params"]["fields"] == {"greeting": "hello"}
+    assert greet["recorded"]["at_run"] == run_id
+    assert greet["recorded"]["definition_hash"] == fixture["basis"]["definition_hash"]
+    assert fixture["overrides"] == {}
+    assert body["config_differences"] == {"greet": ["fields"]}
+    # What the dialog offers to keep: every step's settings as they ran.
+    assert body["config_ran"]["greet"]["fields"] == {"greeting": "hello"}
+    assert body["config_ran"]["post"]["method"] == "POST"
+    # `greet` is pinned but sends nothing, so Evals runs it: the checks read it.
+    assert body["checked_step"] == body["output_step"] == "greet"
+    assert body["suggested_checks"] == [{"type": "equals", "path": "greeting", "value": "hello"}]
+
+
+async def test_an_unpinned_step_keeps_its_recording_and_may_run_live(
+    api: httpx.AsyncClient,
+) -> None:
+    """send-plan D10: `replay: false` keeps the output and its record in the
+    case without replaying it, so the step can also be allowed live."""
+    flow = await _flow(api)
+    fixture = {
+        **FLOW_FIXTURE,
+        "mocks": {"post": {"items": [{"json": {"status": 202}}], "replay": False}},
+        "live": ["post"],
+    }
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": fixture}, headers=CSRF
+    )
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["fixture"]["mocks"]["post"]["replay"] is False
+    replaying = {**fixture, "mocks": {"post": {"items": []}}}
+    refused = await api.post(
+        f"/api/flows/{flow['id']}/test-cases", json={"fixture": replaying}, headers=CSRF
+    )
+    assert refused.status_code == 422, refused.text
+
+
+async def test_an_unpinned_step_runs_in_the_plan(api: httpx.AsyncClient) -> None:
+    """send-plan S13: the editor's plan replays a case's pin, and runs a step
+    the case unpinned (`replay: false`) as if it had no mock."""
+    flow = await _flow(api)
+    plans: dict[bool, dict[str, str]] = {}
+    for replay in (True, False):
+        mock: dict[str, Any] = {"items": [{"json": {"greeting": "hi"}}], "replay": replay}
+        fixture = {**FLOW_FIXTURE, "mocks": {"greet": mock}}
+        saved = await api.post(
+            f"/api/flows/{flow['id']}/test-cases",
+            json={"name": f"replay {replay}", "fixture": fixture},
+            headers=CSRF,
+        )
+        assert saved.status_code == 201, saved.text
+        plan = await api.post(
+            f"/api/flows/{flow['id']}/run-plan", json={"case_id": saved.json()["id"]}, headers=CSRF
+        )
+        assert plan.status_code == 200, plan.text
+        plans[replay] = {step["node_id"]: step["how"] for step in plan.json()["plan"]}
+    assert plans[True]["greet"] != "run"
+    assert plans[False]["greet"] == "run"
 
 
 async def test_draft_pins_become_the_default_case_and_merge_after(api: httpx.AsyncClient) -> None:
@@ -385,15 +507,45 @@ async def test_checks_saved_from_a_run_never_read_a_stub(
         {"type": "equals", "path": "greeting", "value": "hello", "step": "greet"}
     ]
 
-    # Every step before it stubbed too: nothing is under test, nothing suggested.
-    all_stubbed = await api.post(
+    # send-plan D8: `greet` pinned too still runs in Evals (it sends
+    # nothing), so the checks still read it.
+    both = await api.post(
         f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
         json={"suggest_checks": True, "mock": ["greet", "post"]},
         headers=CSRF,
     )
-    assert all_stubbed.status_code == 201, all_stubbed.text
-    assert all_stubbed.json()["checked_step"] is None
-    assert all_stubbed.json()["suggested_checks"] == []
+    assert both.status_code == 201, both.text
+    assert set(both.json()["fixture"]["mocks"]) == {"greet", "post"}
+    assert both.json()["checked_step"] == "greet"
+
+
+def test_keep_in_evals_can_leave_nothing_under_test() -> None:
+    """send-plan D8: a recorded pin on a step that sends nothing runs in
+    Evals unless marked Keep in Evals; with every step before the output
+    kept, nothing is under test. A stub with no record always replays."""
+    registry = PluginRegistry()
+    registry.discover()
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    definition = FlowDefinition.model_validate(DEFINITION)
+    recorded = {"params": {}}
+
+    def fixture(greet: dict[str, Any]) -> FlowFixture:
+        return FlowFixture.model_validate(
+            {
+                **FLOW_FIXTURE,
+                "mocks": {"greet": {"items": [], **greet}, "post": {"recorded": recorded}},
+            }
+        )
+
+    runs = replayed_in_evals(fixture({"recorded": recorded}), definition, manifests)
+    assert runs == {"post"}
+    assert checked_step(definition, manifests, "post", runs) == "greet"
+    kept = replayed_in_evals(
+        fixture({"recorded": recorded, "in_evals": True}), definition, manifests
+    )
+    assert kept == {"greet", "post"}
+    assert checked_step(definition, manifests, "post", kept) is None
+    assert replayed_in_evals(fixture({}), definition, manifests) == {"greet", "post"}
 
 
 async def test_the_template_is_a_valid_suite_naming_the_flow(api: httpx.AsyncClient) -> None:
@@ -506,9 +658,9 @@ async def test_an_import_with_problems_writes_nothing_and_names_each(
 async def test_a_case_saved_from_a_run_keeps_the_settings_it_ran_with(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
 ) -> None:
-    """test-case-configuration K1: by default every step's settings are kept
-    as the run ran them; `differences` keeps only what the workflow has
-    changed since; the response says what differs either way."""
+    """test-case-configuration K1: `all` keeps every step's settings as the
+    run ran them; `differences` keeps only what the workflow has changed
+    since; the response says what differs either way."""
     flow = await _flow(api)
     run_id = await _seed_draft_run(api, admin_engine, object_store, flow)
     changed = json.loads(json.dumps(DEFINITION))
@@ -518,7 +670,9 @@ async def test_a_case_saved_from_a_run_keeps_the_settings_it_ran_with(
     ).status_code == 200
 
     everything = await api.post(
-        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}", json={}, headers=CSRF
+        f"/api/flows/{flow['id']}/test-cases/from-run/{run_id}",
+        json={"keep_config": "all"},
+        headers=CSRF,
     )
     assert everything.status_code == 201, everything.text
     body = everything.json()

@@ -18,7 +18,10 @@ from urllib.parse import urlparse, urlunparse
 import httpx
 
 __all__ = [
+    "AUTH_REQUEST",
+    "AUTH_REQUEST_EXTENSION",
     "DEFAULT_MAX_RESPONSE_BYTES",
+    "DryRunSendError",
     "EgressPolicyError",
     "PinnedEgressTransport",
     "ResponseTooLargeError",
@@ -28,6 +31,25 @@ __all__ = [
     "get_bounded",
     "request_bounded",
 ]
+
+
+#: 2.11.0 (send plan D6): pass as `extensions=AUTH_REQUEST` on a call that only
+#: obtains a credential (an OAuth token exchange, a service-account assertion),
+#: so a dry run lets it through: building the request a dry run reports can
+#: need a token, and getting one changes nothing outside Tamtree. Never mark a
+#: call that sends, writes or charges. A plain `httpx.AsyncClient` passes the
+#: key through to its transport and ignores it.
+AUTH_REQUEST_EXTENSION = "tamtree.auth_request"
+AUTH_REQUEST: dict[str, Any] = {AUTH_REQUEST_EXTENSION: True}
+
+#: Methods a dry run may still call: they read, they do not change anything.
+_DRY_RUN_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class DryRunSendError(RuntimeError):
+    """A step in a dry run tried to send (send plan D6). The node declares
+    `supports_dry_run` but called out instead of building its request and
+    skipping the call — a bug in the node, stopped before anything went out."""
 
 
 #: Built-in type names whose spelling differs from their `auth_kind`, for the
@@ -243,8 +265,12 @@ class SafeHttpClient:
         egress_allowlist: list[str] | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
         max_response_bytes: int = _DEFAULT_MAX_BYTES,
+        dry_run: bool = False,
     ) -> None:
         self._block_private = block_private
+        # Send plan D6: the backstop behind `supports_dry_run`. In a dry run
+        # only reads and marked credential calls (`AUTH_REQUEST`) go out.
+        self._dry_run = dry_run
         self._allowlist = list(egress_allowlist or [])
         self._timeout = timeout
         self._max_bytes = max_response_bytes
@@ -286,6 +312,14 @@ class SafeHttpClient:
         credential that belongs to one origin (a bearer token, a signed body)
         opts out rather than hand it to wherever the far side points.
         """
+        if self._dry_run and method.upper() not in _DRY_RUN_SAFE_METHODS:
+            marked = (kwargs.get("extensions") or {}).get(AUTH_REQUEST_EXTENSION)
+            if not marked:
+                raise DryRunSendError(
+                    f"this is a dry run, but the step tried to send {method.upper()} "
+                    f"{httpx.URL(str(url)).host}. Nothing was sent. The step says it can "
+                    "dry-run, so this is a bug in it: report it, or set the step Live."
+                )
         limit = self._max_bytes if max_response_bytes is None else max_response_bytes
         current = httpx.URL(str(url))
         for hop in range(_MAX_REDIRECTS + 1):
@@ -353,6 +387,7 @@ class SafeHttpClient:
         # httpcore's `server_hostname`, fixing both without moving the dial off
         # the validated IP.
         extensions = dict(kwargs.pop("extensions", {}) or {})
+        extensions.pop(AUTH_REQUEST_EXTENSION, None)  # ours, not httpcore's
         extensions.setdefault("sni_hostname", host)
         return httpx.Request(method, pinned_url, headers=headers, extensions=extensions, **kwargs)
 

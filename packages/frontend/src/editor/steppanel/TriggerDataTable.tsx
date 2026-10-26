@@ -73,6 +73,7 @@ import {
 import { TypeGlyph } from '../schema-types';
 import { parseTestData } from '../test-data';
 import type { PinnedItem } from '../types';
+import { ReadOnlyBand, useReadOnly } from './read-only';
 import { StepCard } from './StepCard';
 import { sampleText } from './InputCard';
 import type { SchemaFieldSpec, TestDataOrigin } from './DataStrip';
@@ -158,6 +159,7 @@ export function TriggerDataTable({
   const [mode, setMode] = useState<KvMode>('rows');
   const [adding, setAdding] = useState(false);
   const valuesEditable = Boolean(onChange);
+  const panelReadOnly = useReadOnly();
   const fieldsEditable = Boolean(schemaField && onSchemaChange);
   const values = (items[0]?.json ?? {}) as Record<string, unknown>;
   const declared = rowsFromSchema(schema);
@@ -243,6 +245,13 @@ export function TriggerDataTable({
         </span>
       }
     >
+      {/* A past run's values can't change. Say so before the boxes, with the
+          panel's own read-only band, unless the whole panel already shows it. */}
+      {origin.kind === 'run' && !panelReadOnly && (
+        <ReadOnlyBand
+          note={`Run #${(origin.runId ?? '').slice(-6)}’s input, picked in Tests. Pick nothing in Tests to use your own values, or save the run as a test case to edit a copy.`}
+        />
+      )}
       {mode === 'json' ? (
         <JsonView
           /* Re-seed when the table changes under it: a field added, a value
@@ -658,13 +667,8 @@ function Footer({
       </p>
     );
   }
-  if (origin.kind === 'run') {
-    return (
-      <p className={line}>
-        <span>Recorded by run #{(origin.runId ?? '').slice(-6)}, picked in Tests.</span>
-      </p>
-    );
-  }
+  // A past run's values are explained above the table (`ReadOnlyBand`).
+  if (origin.kind === 'run') return null;
   if (!editable) return null;
   return (
     <p className={line}>

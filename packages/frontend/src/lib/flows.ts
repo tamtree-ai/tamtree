@@ -1068,13 +1068,21 @@ export interface PlanStep {
   from_run_id: string | null;
   side_effecting: boolean;
   mode: 'live' | 'dry_run' | 'blocked' | null;
+  /** Send plan S3: what a live send of the step reaches (`POST host`, `s3://bucket`). */
+  target?: string | null;
+  /** Send plan S3: the running dry-run steps feeding this one — its input is their placeholder. */
+  fed_by_dry_run?: string[];
 }
 
-export const getRunPlan = (flowId: string, startNodeId: string, options: TestRunOptions = {}) =>
+export const getRunPlan = (
+  flowId: string,
+  startNodeId: string | undefined,
+  options: TestRunOptions = {},
+) =>
   api<{ plan: PlanStep[] }>(`/api/flows/${flowId}/run-plan`, {
     method: 'POST',
     body: {
-      start_node_id: startNodeId,
+      ...(startNodeId ? { start_node_id: startNodeId } : {}),
       ...(options.scope ? { scope: options.scope } : {}),
       ...(options.sourceRunId ? { source_run_id: options.sourceRunId } : {}),
       ...(options.caseId ? { case_id: options.caseId } : {}),

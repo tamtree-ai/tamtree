@@ -20,6 +20,7 @@ import {
   Moon,
   MoreHorizontal,
   Play,
+  Send,
   Settings,
   Share2,
   Sun,
@@ -59,6 +60,21 @@ import {
 } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
+import { SendGateContext, type GateRequest, useSendGateState } from '../editor/SendConfirmDialog';
+import { SendPlanFor } from '../editor/SendPlanControl';
+import { plannedMode, type RunSendMode } from '../editor/run-mode';
+import {
+  cannotDryRun,
+  PlanPreviewContext,
+  planSentence,
+  readSendPlan,
+  sendingSteps,
+  sendSummary,
+  useCaseSendPlan,
+  usePlanFor,
+  useSendPlan,
+  withSendPlan,
+} from '../editor/send-plan';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
@@ -130,6 +146,7 @@ import {
   type TestRunOptions,
   updateFlow,
   waitingDigestItems,
+  type PlanStep,
   type StudioFlow,
 } from '../lib/flows';
 import { getJudgeProfile, judgeUnusable } from '../lib/guardrails';
@@ -1067,6 +1084,11 @@ export function FlowEditorPage() {
         runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
       }
       const explicitCase = Boolean(runOptions?.caseId);
+      /* Send plan S2: every editor run is guarded and carries the flow's one
+         send setting, whichever button started it — the steps in it send for
+         real, every other side-effecting step dry-runs. A picked case owns the
+         setting instead (D2): its own live list is added by the server. */
+      runOptions = withSendPlan(runOptions ?? {}, explicitCase ? [] : readSendPlan(id));
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -1125,6 +1147,36 @@ export function FlowEditorPage() {
     },
   });
 
+  /* Send plan S6: every run button asks the gate first. It plans the run the
+     button would start and opens the one dialog when something will send for
+     real (once per live set, D3) or cannot dry-run (always, D7). */
+  const { gate, dialog: sendConfirm, lastPlan } = useSendGateState(id);
+  /* S7a: each run this session started, by id, with the mode its plan said
+     it would run in — so the canvas banner is right from the first event. */
+  const [runModes, setRunModes] = useState<Record<string, RunSendMode>>({});
+  const gatedRun = useCallback(
+    async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
+      const selection = testWithRef.current;
+      const options = typeof target === 'object' ? target.options : undefined;
+      const caseId = options?.caseId ?? (selection.kind === 'case' ? selection.caseId : undefined);
+      const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
+      const request: GateRequest = {
+        scope: options?.scope ?? (startNodeId ? 'from' : 'flow'),
+        ...(startNodeId ? { startNodeId } : {}),
+        ...(caseId ? { caseId } : {}),
+        ...(options?.sourceRunId ? { sourceRunId: options.sourceRunId } : {}),
+      };
+      if (!(await gate(request))) return;
+      const planned = plannedMode(lastPlan.current);
+      run.mutate(target, {
+        onSuccess: ({ started }) => {
+          if (planned) setRunModes((current) => ({ ...current, [started.id]: planned }));
+        },
+      });
+    },
+    [gate, run, lastPlan],
+  );
+
   /* P0: the canvas's own Stop, for the test run it just started — same endpoint
      the run detail page uses. The stream carries the eventual `cancelled`
      status back through `applyRunEvent`; this call only requests it.
@@ -1181,6 +1233,38 @@ export function FlowEditorPage() {
   }, [flow]);
   // Read at run time, from the router rather than `window.location`.
   const { selection: testWith, clear: clearTestWith } = useTestWith();
+  /* Send plan S4: the toolbar's Sends control and Run's label read the flow's
+     one send setting (or a picked case's, D2) — the same the step panel does. */
+  const sendSteps = useMemo(() => {
+    const nodes = editorDefinition?.nodes ?? [];
+    return { sending: sendingSteps(nodes, manifests), blocked: cannotDryRun(nodes, manifests) };
+  }, [editorDefinition, manifests]);
+  const caseSendPlan = useCaseSendPlan(id);
+  const toolbarSendPlan = useSendPlan(id, caseSendPlan.picked);
+  const toolbarLive = sendSummary(toolbarSendPlan.live, sendSteps.sending).live;
+  /* S5: the run plan a hovered run button (or an open Sends control) would
+     execute, painted on the canvas. The toolbar's Run fetches its own on hover
+     or focus; controls deeper in the editor hand theirs up the context. */
+  const [planPreview, setPlanPreview] = useState<PlanStep[] | null>(null);
+  const [runHover, setRunHover] = useState(false);
+  const toolbarPlan = usePlanFor(
+    {
+      flowId: id,
+      scope: 'flow',
+      ...(testWith.kind === 'case' ? { caseId: testWith.caseId } : {}),
+      ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
+      live: toolbarSendPlan.live,
+      revision: flowQuery.dataUpdatedAt,
+    },
+    runHover && sendSteps.sending.length > 0,
+  );
+  useEffect(() => {
+    if (runHover) setPlanPreview(toolbarPlan.data ?? null);
+  }, [runHover, toolbarPlan.data]);
+  const endRunHover = useCallback(() => {
+    setRunHover(false);
+    setPlanPreview(null);
+  }, []);
   /* The canvas mode strip names a chosen case. The same query Test with makes,
      so it is one request between them. */
   const flowSuites = useQuery({
@@ -1514,6 +1598,7 @@ export function FlowEditorPage() {
       {(progress || pinnedRun.data || run.isError) && (
         <RunChip
           progress={editorRun.live}
+          sending={sendSteps.sending}
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
@@ -1526,7 +1611,7 @@ export function FlowEditorPage() {
              edit mode, since it is a run of the draft. */
           onRerun={
             viewing && affordance.kind === 'test_run' && !run.isPending && !running
-              ? () => run.mutate(undefined)
+              ? () => void gatedRun(undefined)
               : undefined
           }
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
@@ -1606,14 +1691,29 @@ export function FlowEditorPage() {
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
         {!readOnlyView && (
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-1">
+          {affordance.kind === 'test_run' && (
+            <SendPlanFor
+              request={{
+                flowId: id,
+                scope: 'flow',
+                ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
+                revision: flowQuery.dataUpdatedAt,
+              }}
+              sending={sendSteps.sending}
+              blocked={sendSteps.blocked}
+              scopeLabel={affordance.label}
+            />
+          )}
           <Tooltip
             content={
               affordance.kind !== 'test_run'
                 ? affordance.label
-                : flow!.published_version > 0
-                  ? `Runs the draft, not the live v${flow!.published_version}`
-                  : 'Runs the draft'
+                : runHover && toolbarPlan.data
+                  ? planSentence(toolbarPlan.data)
+                  : flow!.published_version > 0
+                    ? `Runs the draft, not the live v${flow!.published_version}`
+                    : 'Runs the draft'
             }
           >
           <Button
@@ -1621,18 +1721,38 @@ export function FlowEditorPage() {
             onClick={() =>
               affordance.kind === 'test_chat'
                 ? setChatFocusSignal((signal) => signal + 1)
-                : run.mutate(undefined)
+                : void gatedRun(undefined)
             }
             disabled={!affordance.enabled || lockedOut}
+            onMouseEnter={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
+            onMouseLeave={affordance.kind === 'test_run' ? endRunHover : undefined}
+            onFocus={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
+            onBlur={affordance.kind === 'test_run' ? endRunHover : undefined}
+            // Send plan S4: a run that will send for real looks it (D1).
+            className={cn(
+              affordance.kind === 'test_run' &&
+                toolbarLive > 0 &&
+                'bg-danger text-ink-inv hover:bg-danger active:bg-danger',
+            )}
             icon={
               affordance.kind === 'test_run' ? (
-                <Play className="h-4 w-4 fill-current" aria-hidden />
+                toolbarLive > 0 ? (
+                  <Send className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" aria-hidden />
+                )
               ) : (
                 <MessageSquare className="h-4 w-4" aria-hidden />
               )
             }
           >
             {affordance.label}
+            {affordance.kind === 'test_run' && sendSteps.sending.length > 0 && (
+              // The Sends control beside it names the mode for assistive tech.
+              <span className="font-medium opacity-85" aria-hidden>
+                · {toolbarLive > 0 ? `${toolbarLive} send` : 'dry'}
+              </span>
+            )}
           </Button>
           </Tooltip>
         </div>
@@ -1796,6 +1916,8 @@ export function FlowEditorPage() {
   );
 
   return (
+    <PlanPreviewContext.Provider value={setPlanPreview}>
+    <SendGateContext.Provider value={gate}>
     <div className="flex h-full flex-col">
       {!focusMode && (
         <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
@@ -1879,6 +2001,8 @@ export function FlowEditorPage() {
             }}
           >
           <FlowCanvas
+            planPreview={planPreview}
+            runSendMode={editorRun.runId ? (runModes[editorRun.runId] ?? null) : null}
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
                afterwards — so navigating editor→editor (which does NOT remount
@@ -1910,6 +2034,8 @@ export function FlowEditorPage() {
             /* V2: the run's own definition while viewing it; see `canvasDefinition`. */
             definition={canvasDefinition}
             readOnly={readOnlyView || lockedOut}
+            /* W1: viewing a run, the header carries Save as test case. */
+            saveRunAsCase={!readOnlyView && flow!.flow_type !== 'crew'}
             /* P2c: the draft's §6.7 variables, for the step panel's "This run"
                group. Read the same way the settings dialog reads them — the live
                draft when there is one, the loaded definition otherwise — because
@@ -1933,12 +2059,12 @@ export function FlowEditorPage() {
             // behind the same helper as the header button means a crew editor has
             // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
             onRunFrom={draftOnly(
-              affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
+              affordance.kind === 'test_run' ? (nodeId) => void gatedRun(nodeId) : undefined
             )}
             // The whole-draft run, for ⌘K. Behind the same affordance helper, so
             // a crew editor still has no route to `startTestRun` at all — not
             // from a control and not from a keystroke.
-            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined)}
+            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => void gatedRun(undefined) : undefined)}
             /* Step Workbench 4.2: Test step sends the draft as edited; Continue
                from here is a real run of the step and everything after it, on
                the Test with source, dry-run unless sent for real (D8, D11). */
@@ -1961,24 +2087,22 @@ export function FlowEditorPage() {
             onRefreshInput={draftOnly(
               affordance.kind === 'test_run'
                 ? (sourceId, sourceRunId) =>
-                    run.mutate({
+                    void gatedRun({
                       startNodeId: sourceId,
-                      options: { scope: 'step', sourceRunId, dryRun: true },
+                      options: { scope: 'step', sourceRunId },
                     })
                 : undefined
             )}
             onContinueFrom={draftOnly(
               affordance.kind === 'test_run'
-                ? (nodeId, mode) => {
+                ? (nodeId) => {
                     const selection = selectionFrom(new URLSearchParams(window.location.search));
-                    run.mutate({
+                    void gatedRun({
                       startNodeId: nodeId,
                       options: {
                         scope: 'from',
                         ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
                         ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
-                        dryRun: mode !== 'live',
-                        live: mode === 'live' ? [nodeId] : [],
                       },
                     });
                   }
@@ -1994,7 +2118,7 @@ export function FlowEditorPage() {
               affordance.kind === 'test_run'
                 ? (nodeId) =>
                     cancelTestRun.mutateAsync(progress!.runId).then(
-                      () => run.mutate(nodeId),
+                      () => void gatedRun(nodeId),
                       // A refused cancel already surfaced through `setRefusal`;
                       // starting a second run on top of one we failed to stop
                       // would be the worse of the two outcomes.
@@ -2287,6 +2411,9 @@ export function FlowEditorPage() {
           if (stoppableRunId) cancelTestRun.mutate(stoppableRunId);
         }}
       />
+      {sendConfirm}
     </div>
+    </SendGateContext.Provider>
+    </PlanPreviewContext.Provider>
   );
 }

@@ -8,6 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { type FlowCase, flowSuitesKey, getFlowSuites } from '../lib/evals';
+import { replayedRecord } from './case-pins';
 import { useTestWith } from './use-test-with';
 
 export interface CaseStepConfig {
@@ -15,6 +16,9 @@ export interface CaseStepConfig {
   testCase: FlowCase | null;
   /** Whether the picked case keeps its own settings for `step`. */
   keeps: (step: string) => boolean;
+  /** send-plan S11: the settings that made `step`'s pinned output, while the
+   *  picked case replays it (null: not pinned, unpinned, or no record). */
+  pinRecord: (step: string) => Record<string, unknown> | null;
 }
 
 /** Which case Test with has loaded: the picked one, or none. */
@@ -39,5 +43,6 @@ export function useCaseStepConfig(flowId: string | undefined, enabled: boolean):
   return {
     testCase,
     keeps: (step) => Object.keys(overrides[step] ?? {}).length > 0,
+    pinRecord: (step) => replayedRecord(testCase?.fixture?.mocks?.[step]),
   };
 }

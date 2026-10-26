@@ -52,6 +52,7 @@ from tamtree_server.case_seeding import (
     kept_config,
     load_run_definition,
     merge_assertions,
+    replayed_in_evals,
     suggest_flow_checks,
 )
 from tamtree_server.case_template import case_template, template_filename
@@ -168,11 +169,14 @@ class SeedFromRun(BaseModel):
     # step emitted on, `$vars` before the scope) instead of a conversation
     # input. `mock` picks which steps inside the scope are mocked.
     scope: dict[str, Any] | None = None
-    mock: MockChoice = "side_effecting"
+    #: send-plan S10: every step that succeeded is pinned, with the settings
+    #: that made its output recorded beside it.
+    mock: MockChoice = "all"
     #: test-case-configuration K1: which of the run's step settings the case
-    #: keeps — all of them (the default), those that differ from the
-    #: workflow's, none, or per step.
-    keep_config: KeepConfig = "all"
+    #: keeps as overrides — none (the default since send-plan S10: the pins'
+    #: records say what ran), all of them, those that differ from the
+    #: workflow's, or per step.
+    keep_config: KeepConfig = "none"
     suggest_checks: bool = False
     #: Update this case instead of creating one ("Update <case>", Q5).
     case_id: str | None = None
@@ -192,6 +196,9 @@ class SeededEvalCaseOut(EvalCaseOut):
     #: workflow no longer has them, or they are another kind of step now).
     config_differences: dict[str, list[str]] = Field(default_factory=dict)
     config_not_kept: list[str] = Field(default_factory=list)
+    #: send-plan S10: every step's settings as the run ran them, what the
+    #: save dialog offers to keep as overrides (none are by default).
+    config_ran: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class JudgeProfileOut(BaseModel):
@@ -983,6 +990,16 @@ async def _seed_workflow_case_from_run(
                 manifests,
                 body.keep_config,
             )
+            ran = (
+                kept
+                if body.keep_config == "all"
+                else kept_config(
+                    definition,
+                    draft.definition if draft is not None else None,
+                    manifests,
+                    "all",
+                )
+            )
             fixture = await fixture_from_run(
                 conn,
                 deps.object_store,
@@ -1016,7 +1033,12 @@ async def _seed_workflow_case_from_run(
             ).first()
             output_step = str(last.node_id) if last is not None and last.node_id else None
             reads = (
-                checked_step(definition, manifests, output_step, set(fixture.mocks))
+                checked_step(
+                    definition,
+                    manifests,
+                    output_step,
+                    replayed_in_evals(fixture, definition, manifests),
+                )
                 if output_step is not None
                 else None
             )
@@ -1057,6 +1079,7 @@ async def _seed_workflow_case_from_run(
         checked_step=reads,
         config_differences=kept.differences,
         config_not_kept=kept.not_kept,
+        config_ran=ran.overrides,
     )
 
 

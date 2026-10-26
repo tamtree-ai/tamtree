@@ -33,6 +33,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 import jwt
+from tamtree_plugin_sdk.http_client import AUTH_REQUEST
 
 __all__ = [
     "BOT_KEY_ENV",
@@ -97,6 +98,8 @@ async def key_token(http: Any, key: Mapping[str, Any], scopes: Sequence[str]) ->
     response = await http.post(
         audience,
         data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+        # Only obtains a token, so a dry run may make it (send plan D6).
+        extensions=AUTH_REQUEST,
     )
     if response.status_code != 200:
         raise GoogleIdentityUnavailable(
@@ -194,6 +197,7 @@ async def bot_token(http: Any, *, email: str, workspace_id: str, scopes: Sequenc
         ":generateAccessToken",
         json={"scope": list(scopes), "lifetime": "3600s"},
         headers={"Authorization": f"Bearer {platform}"},
+        extensions=AUTH_REQUEST,
     )
     if response.status_code != 200:
         # A bot made seconds ago can take a minute to be usable; Google says 404.

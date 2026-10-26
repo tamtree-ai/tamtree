@@ -15,7 +15,7 @@ import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { CaseIssuesNotice, issueText } from '../components/evals/CaseIssuesNotice';
-import { Button, Input, Modal, Textarea } from '../components/ui';
+import { Button, Checkbox, Input, Modal, Textarea } from '../components/ui';
 import type { NodeInstance, NodeManifest } from '../editor/types';
 import { api } from '../lib/api';
 import {
@@ -35,9 +35,11 @@ import {
   type EditableCheck,
   caseFromForm,
   emptyForm,
+  evalsCoverage,
   fixForm,
   formFromCase,
   issueResolved,
+  replaysInEvals,
   valueText,
 } from './flow-case-form';
 
@@ -128,6 +130,11 @@ export function FlowCaseEditor({
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
     staleTime: 5 * 60_000,
   });
+  const manifestMap = new Map((manifests.data?.items ?? []).map((manifest) => [manifest.name, manifest]));
+  const manifestOf = (step: string) => {
+    const node = nodeById(step);
+    return node ? manifestMap.get(node.type) : undefined;
+  };
   // The run the case was saved from, to show what it ran with — when the run
   // is still stored (retention may have purged it).
   const sourceRunId = testCase?.source_run_id ?? null;
@@ -375,6 +382,16 @@ export function FlowCaseEditor({
             title="Stubs"
             detail="Steps that don't run in this test and return this output instead — for paid or external calls."
           />
+          {/* send-plan D8: a case saved from a run pins every step; Evals
+              replays only the pins on steps that send, so say what it tests. */}
+          {form.stubs.some((stub) => stub.recorded) && flow.isSuccess && manifestMap.size > 0 && (
+            <p className="mb-3 text-xs text-ink-2" data-testid="evals-coverage">
+              {(() => {
+                const { tested, total } = evalsCoverage(form.stubs, nodes, manifestMap);
+                return `In Evals this case tests ${tested} of ${total} steps. Pins on steps that send something replay there; the other steps run, unless you keep their pin in Evals.`;
+              })()}
+            </p>
+          )}
           <div className="flex flex-col gap-3">
             {form.stubs.map((stub, index) => (
               <div key={`stub-${index}`} className="flex flex-col gap-1.5">
@@ -406,6 +423,22 @@ export function FlowCaseEditor({
                 {stubIssue(stub.step) && (
                   <p className="text-xs text-danger-ink">{issueText(stubIssue(stub.step)?.message ?? '')}</p>
                 )}
+                {stub.recorded && stub.replay === false && (
+                  <p className="text-xs text-ink-3">
+                    Unpinned: this step runs in every test. Its recorded output is kept to compare and to pin again.
+                  </p>
+                )}
+                {stub.recorded &&
+                  stub.replay !== false &&
+                  !replaysInEvals({ ...stub, inEvals: false }, nodeById(stub.step), manifestOf(stub.step)) && (
+                    <Checkbox
+                      checked={Boolean(stub.inEvals)}
+                      onChange={(event) => setRow('stubs', index, { inEvals: event.target.checked })}
+                      label="Keep in Evals"
+                      description="Evals runs this step by default, to test it. Keep the pin to replay its output there too."
+                      data-testid="keep-in-evals"
+                    />
+                  )}
                 <Textarea
                   aria-label={`Output of ${stub.step || 'stub'} (JSON)`}
                   rows={4}

@@ -8,7 +8,10 @@ import httpx
 import pytest
 from tamtree_kernel.errors import ErrorCategory, classify
 from tamtree_plugin_sdk.http_client import (
+    AUTH_REQUEST,
+    AUTH_REQUEST_EXTENSION,
     DEFAULT_MAX_RESPONSE_BYTES,
+    DryRunSendError,
     EgressPolicyError,
     ResponseTooLargeError,
     SafeHttpClient,
@@ -578,3 +581,65 @@ async def test_pinned_transport_allows_private_when_the_deployment_does(
     async with httpx.AsyncClient(transport=transport) as client:
         await client.get("http://127.0.0.1:8765/mcp")
     assert inner.seen[0].url.host == "127.0.0.1"
+
+
+# -- send plan D6: the dry-run backstop -------------------------------------------
+
+
+class _Reached(Exception):
+    """The guard let the call through to the pinning step."""
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+async def test_a_dry_run_refuses_a_send(method: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = SafeHttpClient(dry_run=True)
+
+    async def reached(*_args: object, **_kwargs: object) -> None:
+        raise _Reached
+
+    monkeypatch.setattr(client, "_pin_request", reached)
+    with pytest.raises(DryRunSendError, match=f"{method} api.example.com"):
+        await client.request(method, "https://api.example.com/orders", json={"a": 1})
+
+
+@pytest.mark.parametrize(
+    ("method", "extensions"),
+    [("GET", None), ("HEAD", None), ("POST", AUTH_REQUEST)],
+)
+async def test_a_dry_run_lets_reads_and_marked_credential_calls_through(
+    method: str, extensions: dict[str, object] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = SafeHttpClient(dry_run=True)
+
+    async def reached(*_args: object, **_kwargs: object) -> None:
+        raise _Reached
+
+    monkeypatch.setattr(client, "_pin_request", reached)
+    kwargs = {"extensions": extensions} if extensions else {}
+    with pytest.raises(_Reached):
+        await client.request(method, "https://oauth2.googleapis.com/token", **kwargs)
+
+
+async def test_outside_a_dry_run_a_send_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = SafeHttpClient()
+
+    async def reached(*_args: object, **_kwargs: object) -> None:
+        raise _Reached
+
+    monkeypatch.setattr(client, "_pin_request", reached)
+    with pytest.raises(_Reached):
+        await client.request("POST", "https://api.example.com/orders")
+
+
+async def test_the_marker_is_not_handed_to_the_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = SafeHttpClient(dry_run=True, block_private=False)
+
+    async def resolve(_host: str, _port: int) -> list[tuple[socket.AddressFamily, str]]:
+        return [(socket.AF_INET, "93.184.216.34")]
+
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", resolve)
+    request = await client._pin_request(
+        "POST", httpx.URL("https://oauth2.googleapis.com/token"), extensions=AUTH_REQUEST
+    )
+    assert AUTH_REQUEST_EXTENSION not in request.extensions
+    assert request.extensions["sni_hostname"] == "oauth2.googleapis.com"

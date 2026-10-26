@@ -520,6 +520,63 @@ async def test_a_case_that_no_longer_fits_the_draft_is_refused_before_any_run(
     assert made == 0
 
 
+async def test_an_eval_run_replays_only_pins_on_steps_that_send(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """send-plan D8: of the pins a case saved from a run, an Evals run replays
+    those on steps that send something and those marked Keep in Evals; the
+    rest run, so the case tests them. An unpinned step runs."""
+    ws = await _seed_workspace(admin_engine)
+    flow_id = await _seed_flow(admin_engine, ws)
+    recorded = {"params": {}, "at_run": "r1"}
+    store = InMemoryObjectStore()
+    snapshot_key = f"ws/{ws}/eval-runs/z/definition.json"
+    await store.put_json(snapshot_key, ROUTE_AND_SEND)
+    gateway = _gateway(engine_role_engine, registry, store)
+    staged: list[set[str]] = []
+    for route_in_evals, send_replay in ((False, True), (True, False)):
+        case_id = await _seed_fixture_case(
+            admin_engine,
+            ws,
+            {
+                "v": 1,
+                "trigger": {"items": []},
+                "mocks": {
+                    "route": {"port": "true", "items": [{"json": {}}], "recorded": recorded}
+                    | ({"in_evals": True} if route_in_evals else {}),
+                    "send": {"items": [{"json": {"id": "m1"}}], "recorded": recorded}
+                    | ({} if send_replay else {"replay": False}),
+                },
+            },
+            [],
+        )
+        suite_id = await _scalar(
+            admin_engine, "SELECT suite_id FROM eval_cases WHERE id = :id", case_id
+        )
+        eval_run_id = str(uuid7())
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO eval_runs (id, workspace_id, suite_id, flow_id, flow_version,"
+                    " definition_ref) VALUES (:id, :ws, :suite, :flow, 0, :ref)"
+                ),
+                {
+                    "id": eval_run_id,
+                    "ws": ws,
+                    "suite": suite_id,
+                    "flow": flow_id,
+                    "ref": snapshot_key,
+                },
+            )
+        run_id = await gateway.create_case_run(
+            ws, eval_run_id=eval_run_id, case_id=case_id, flow_id=flow_id, flow_version=0
+        )
+        assert isinstance(run_id, str)
+        options = await store.get_json(run_options_key(ws, run_id))
+        staged.append(set((options or {}).get("mocks", {})))
+    assert staged == [{"send"}, {"route"}]
+
+
 async def _scalar(engine: AsyncEngine, sql: str, value: str) -> str:
     async with engine.begin() as conn:
         return str((await conn.execute(text(sql), {"id": value})).scalar_one())

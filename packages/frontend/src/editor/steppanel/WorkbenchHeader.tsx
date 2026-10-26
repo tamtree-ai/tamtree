@@ -2,59 +2,44 @@
  * Step Workbench 4.2 (Q3, D8, D11): the drawer header's run controls.
  *
  * **Test step** (⌘↵) is primary and ephemeral: it calls the Test step
- * endpoint, leaves no run, and becomes an attempt in the Output pane.
- * **Continue from here** (⇧⌘↵) is secondary and is a real run of this step and
- * everything after it, listed in the runs panel; it is hidden when nothing is
- * downstream. Both use the Test with selection. Hovering either shows the run
- * plan: which earlier steps run first or come from a run, and every step that
- * touches the outside world with its mode.
+ * endpoint, leaves no run, and becomes an attempt in the Output pane. Its ▾
+ * holds **Use pinned output** — where the step's data comes from, not whether
+ * anything sends. **Continue from here** (⇧⌘↵) is secondary and is a real run
+ * of this step and everything after it, listed in the runs panel; it is
+ * hidden when nothing is downstream. Both use the Test with selection.
  *
- * The test mode menu: **Dry run** (the default; side-effecting steps build
- * their request and skip the call), **Send for real** (confirmed once per
- * session, naming the step), **Use pinned output**.
+ * Send plan S4: the **Sends** control replaces the old Dry run / Send for
+ * real / Use pinned output menu. It is the flow's one send setting (or a
+ * picked case's, D2), shared with the toolbar's Run, with the step panel's
+ * extra preset **Live up to here**. Continue from here states the mode in its
+ * label. Hovering either run button shows the run plan in its title and on
+ * the canvas (S5); a run that sends for real or has a step that can't dry-run
+ * asks first, in the editor's one dialog (S6).
  */
-import { ChevronDown, Loader2, Pin, Play, Send, ShieldCheck, StepForward } from 'lucide-react';
+import { ChevronDown, Loader2, Pin, Play, Send, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
   Button,
-  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
   MenuTrigger,
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
-import { type PlanStep, type TestStepMode, getRunPlan } from '../../lib/flows';
+import type { PlanStep, TestStepMode } from '../../lib/flows';
+import { useSendGate } from '../SendConfirmDialog';
+import { SendPlanFor } from '../SendPlanControl';
+import {
+  planSentence,
+  sendSummary,
+  useCaseSendPlan,
+  usePlanFor,
+  usePlanPreview,
+  useSendPlan,
+  type SendPlanSteps,
+} from '../send-plan';
 import type { TestWithSelection } from '../use-test-with';
-
-const MODE_LABEL: Record<TestStepMode, string> = {
-  dry_run: 'Dry run',
-  live: 'Send for real',
-  pinned: 'Use pinned output',
-};
-
-/** Each mode's mark. "Send for real" is the one that matters to see, so it
- *  also takes the danger tint on the button that shows it. */
-const MODE_ICON: Record<TestStepMode, typeof Play> = { dry_run: ShieldCheck, live: Send, pinned: Pin };
-
-const confirmedKey = (nodeId: string) => `tamtree.workbench.live.${nodeId}`;
-
-function confirmedThisSession(nodeId: string): boolean {
-  try {
-    return sessionStorage.getItem(confirmedKey(nodeId)) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function rememberConfirmed(nodeId: string): void {
-  try {
-    sessionStorage.setItem(confirmedKey(nodeId), '1');
-  } catch {
-    // storage unavailable: the confirm asks again next time
-  }
-}
 
 /** The run plan as one line per step that matters, for the hover. */
 export function planSummary(plan: readonly PlanStep[]): string[] {
@@ -77,10 +62,11 @@ export interface WorkbenchHeaderProps {
   selection: TestWithSelection;
   hasDownstream: boolean;
   hasPin: boolean;
-  sideEffecting: boolean;
   testing: boolean;
+  /** Send plan S4: the flow's sending / can't-dry-run steps and this step's Live up to here. */
+  sendPlanSteps?: SendPlanSteps;
   onTestStep: (mode: TestStepMode) => void;
-  onContinue?: (mode: TestStepMode) => void;
+  onContinue?: () => void;
 }
 
 export function WorkbenchHeader({
@@ -90,46 +76,63 @@ export function WorkbenchHeader({
   selection,
   hasDownstream,
   hasPin,
-  sideEffecting,
   testing,
+  sendPlanSteps,
   onTestStep,
   onContinue,
 }: WorkbenchHeaderProps) {
-  const [mode, setMode] = useState<TestStepMode>('dry_run');
-  const [confirming, setConfirming] = useState<null | 'test' | 'continue'>(null);
-  const [plan, setPlan] = useState<{ scope: 'step' | 'from'; lines: string[] } | null>(null);
-
-  const source =
-    selection.kind === 'case'
-      ? { caseId: selection.caseId }
-      : selection.kind === 'run'
-        ? { sourceRunId: selection.runId }
-        : {};
-
-  const loadPlan = useCallback(
-    (scope: 'step' | 'from') => {
-      void getRunPlan(flowId, nodeId, {
-        scope,
-        ...source,
-        dryRun: mode !== 'live',
-        live: mode === 'live' ? [nodeId] : [],
-      })
-        .then((result) => setPlan({ scope, lines: planSummary(result.plan) }))
-        .catch(() => setPlan(null));
+  const { picked } = useCaseSendPlan(flowId);
+  const { live } = useSendPlan(flowId, picked);
+  const liveCount = sendSummary(live, sendPlanSteps?.sending ?? []).live;
+  const gate = useSendGate();
+  /* S5: hovering or focusing a run button fetches its plan, paints it on the
+     canvas and gives the button its one-line title. */
+  const [hovered, setHovered] = useState<'step' | 'from' | null>(null);
+  const plan = usePlanFor(
+    {
+      flowId,
+      scope: hovered ?? 'step',
+      startNodeId: nodeId,
+      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+      live,
     },
-    [flowId, nodeId, mode, selection],
+    hovered !== null,
   );
+  const preview = usePlanPreview();
+  useEffect(() => {
+    if (hovered) preview(plan.data ?? null);
+  }, [hovered, plan.data, preview]);
+  const hover = (scope: 'step' | 'from' | null) => {
+    setHovered(scope);
+    if (!scope) preview(null);
+  };
+  const hoverProps = (scope: 'step' | 'from') => ({
+    onMouseEnter: () => hover(scope),
+    onMouseLeave: () => hover(null),
+    onFocus: () => hover(scope),
+    onBlur: () => hover(null),
+  });
 
   const run = useCallback(
-    (which: 'test' | 'continue') => {
-      if (mode === 'live' && !confirmedThisSession(nodeId)) {
-        setConfirming(which);
+    async (which: 'test' | 'continue', mode: TestStepMode = 'dry_run') => {
+      // Continue from here is a run: the editor's run path asks the gate (S6).
+      if (which === 'continue') {
+        onContinue?.();
         return;
       }
-      if (which === 'test') onTestStep(mode);
-      else onContinue?.(mode);
+      // Test step is not a run, so it asks here — unless it only reads the pin.
+      const go =
+        mode === 'pinned' ||
+        (await gate({
+          scope: 'step',
+          startNodeId: nodeId,
+          ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+          ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+        }));
+      if (go) onTestStep(mode);
     },
-    [mode, nodeId, onTestStep, onContinue],
+    [gate, nodeId, selection, onTestStep, onContinue],
   );
 
   useEffect(() => {
@@ -139,9 +142,9 @@ export function WorkbenchHeader({
       if (event.defaultPrevented) return;
       event.preventDefault();
       if (event.shiftKey) {
-        if (hasDownstream && onContinue) run('continue');
+        if (hasDownstream && onContinue) void run('continue');
       } else if (!testing) {
-        run('test');
+        void run('test');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -149,87 +152,80 @@ export function WorkbenchHeader({
   }, [hasDownstream, onContinue, run, testing]);
 
   const planTitle = (scope: 'step' | 'from') =>
-    plan?.scope === scope && plan.lines.length > 0 ? plan.lines.join('\n') : undefined;
+    hovered === scope && plan.data ? planSentence(plan.data) : undefined;
 
-  const ModeIcon = MODE_ICON[mode];
   return (
     <div className="flex items-center gap-2" data-testid="workbench-header">
-      <Menu>
-        <MenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="test-mode"
-            title="How Test step runs: dry run, for real, or from the pin"
-            className={cn('gap-1.5', mode === 'live' && 'bg-danger-soft text-danger-ink hover:bg-danger-soft')}
-          >
-            {/* D8: while a dry-run test is going, the shield glows — the
-                result coming back is a placeholder, not a response. */}
-            <ModeIcon
-              className={cn(
-                'h-4 w-4',
-                mode === 'dry_run' && testing && 'tamtree-dry-run-glow text-dry-run',
-              )}
-              aria-hidden
-            />
-            <span className="@max-[720px]/bar:sr-only">{MODE_LABEL[mode]}</span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
-          </Button>
-        </MenuTrigger>
-        <MenuContent align="end">
-          <MenuItem onSelect={() => setMode('dry_run')}>
-            Dry run
-            {!sideEffecting && <span className="ml-auto text-xs text-ink-3">no effect here</span>}
-          </MenuItem>
-          <MenuItem onSelect={() => setMode('live')}>Send for real</MenuItem>
-          <MenuItem disabled={!hasPin} onSelect={() => setMode('pinned')}>
-            Use pinned output
-            {!hasPin && <span className="ml-auto text-xs text-ink-3">no pin</span>}
-          </MenuItem>
-        </MenuContent>
-      </Menu>
-      <Button
-        size="sm"
-        onClick={() => run('test')}
-        disabled={testing}
-        onMouseEnter={() => loadPlan('step')}
-        onFocus={() => loadPlan('step')}
-        title={planTitle('step') ?? 'Test this step (⌘↵)'}
-        data-testid="test-step"
-      >
-        {testing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
-        Test step
-      </Button>
+      {sendPlanSteps && (
+        <SendPlanFor
+          request={{
+            flowId,
+            scope: hasDownstream && onContinue ? 'from' : 'step',
+            startNodeId: nodeId,
+            ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+          }}
+          sending={sendPlanSteps.sending}
+          blocked={sendPlanSteps.blocked}
+          upTo={sendPlanSteps.upTo}
+          scopeLabel={hasDownstream && onContinue ? `Continue from ${stepName}` : `Test ${stepName}`}
+        />
+      )}
+      <span className="inline-flex">
+        <Button
+          size="sm"
+          onClick={() => void run('test')}
+          disabled={testing}
+          {...hoverProps('step')}
+          title={planTitle('step') ?? 'Test this step (⌘↵)'}
+          data-testid="test-step"
+          className="rounded-r-none"
+        >
+          {testing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
+          Test step
+        </Button>
+        <Menu>
+          <MenuTrigger asChild>
+            <Button
+              size="sm"
+              aria-label="More ways to test this step"
+              data-testid="test-step-menu"
+              disabled={testing}
+              className="rounded-l-none border-l border-white/25 px-1.5"
+            >
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem disabled={!hasPin} onSelect={() => void run('test', 'pinned')}>
+              <Pin className="h-4 w-4" aria-hidden />
+              Use pinned output
+              {!hasPin && <span className="ml-auto text-xs text-ink-3">no pin</span>}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
       {hasDownstream && onContinue && (
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => run('continue')}
-          onMouseEnter={() => loadPlan('from')}
-          onFocus={() => loadPlan('from')}
+          onClick={() => void run('continue')}
+          {...hoverProps('from')}
           title={planTitle('from') ?? 'Run this step and everything after it (⇧⌘↵)'}
           data-testid="continue-from-here"
+          className={cn(liveCount > 0 && 'text-danger-ink')}
         >
-          <StepForward className="h-4 w-4" aria-hidden />
+          {liveCount > 0 ? <Send className="h-4 w-4" aria-hidden /> : <StepForward className="h-4 w-4" aria-hidden />}
           {/* A narrow bar keeps the icon; the name stays for screen readers. */}
           <span className="@max-[860px]/bar:sr-only">Continue from here</span>
+          {/* Only where something can send: a flow that touches nothing outside
+              Tamtree has no mode to state, as on the toolbar's Run. */}
+          {(sendPlanSteps?.sending.length ?? 0) > 0 && (
+            <span className="font-medium opacity-80 @max-[860px]/bar:hidden" aria-hidden>
+              · {liveCount > 0 ? `${liveCount} send` : 'dry'}
+            </span>
+          )}
         </Button>
       )}
-      <ConfirmDialog
-        isOpen={confirming !== null}
-        onClose={() => setConfirming(null)}
-        onConfirm={() => {
-          rememberConfirmed(nodeId);
-          const which = confirming;
-          setConfirming(null);
-          if (which === 'test') onTestStep('live');
-          else if (which === 'continue') onContinue?.('live');
-        }}
-        title={`Send for real from "${stepName}"?`}
-        description={`"${stepName}" will really send, charge or write — this is not a dry run. You won't be asked again for this step in this session.`}
-        confirmLabel="Send for real"
-        danger
-      />
     </div>
   );
 }

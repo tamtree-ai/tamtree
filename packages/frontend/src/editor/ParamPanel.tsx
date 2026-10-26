@@ -111,6 +111,7 @@ import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
+import type { SendPlanSteps } from './send-plan';
 import { StepPanelNav } from './steppanel/StepPanelNav';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
@@ -1649,8 +1650,8 @@ export interface ParamPanelProps {
   /** Why "Run from here" is unavailable, said out loud on the disabled button.
    *  A control that refuses without explaining is worse than no control. */
   runFromDisabledReason?: string;
-  /** Earlier steps a run from here will run first, named (see the footer). */
-  runFromNotice?: string;
+  /** Send plan S4: the Sends control beside Run from here (see the footer). */
+  sendPlanSteps?: SendPlanSteps;
   /** §17.10 per-node settings (retries, on_error, timeout) — the Advanced
    *  section's "Error handling & retries" group. Omit and the group is hidden
    *  (non-canvas callers that can't persist a settings change). */
@@ -1725,8 +1726,9 @@ export interface ParamPanelProps {
    *  views switch, text selects — but nothing can be changed. Not `inert`: that
    *  hid the settings it was meant to protect. See `steppanel/read-only`. */
   readOnly?: boolean;
-  /** Why `readOnly`, in a line above the fields. The Composer's by default. */
-  readOnlyNote?: string;
+  /** Why `readOnly`, in a line above the fields. The Composer's by default;
+   *  a pinned step's carries its Edit action (send-plan S12). */
+  readOnlyNote?: ReactNode;
   /** test-case-configuration K9: whose settings the panel edits while a test
    *  case is loaded (`CaseScopeBand`), above the fields. */
   caseBand?: ReactNode;
@@ -1758,7 +1760,7 @@ export function ParamPanel({
   onRunFrom,
   runFromDisabled,
   runFromDisabledReason,
-  runFromNotice,
+  sendPlanSteps,
   onSettingsChange,
   onNoteInput,
   onNoteCommit,
@@ -2701,8 +2703,9 @@ export function ParamPanel({
           <ReadOnlyBand note={readOnlyNote} />
         </div>
       )}
-      {/* H3: in the workbench the case chip in the bar carries this choice. */}
-      {caseBand && !readOnly && !inWorkbench && <div className="px-4 pt-2">{caseBand}</div>}
+      {/* H3: the canvas leaves the band out where the workbench's case chip
+          carries this choice. */}
+      {caseBand && !readOnly && <div className="px-4 pt-2">{caseBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
@@ -3098,7 +3101,11 @@ export function ParamPanel({
         runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
-        runFromNotice={runFromNotice}
+        sendPlan={
+          !inWorkbench && !isCloudFunction && flowId && instance && sendPlanSteps
+            ? { flowId, nodeId: instance.id, steps: sendPlanSteps }
+            : undefined
+        }
         downstreamCount={downstreamCount}
         upstreamName={upstreamNames[0] ?? null}
         runState={runState}

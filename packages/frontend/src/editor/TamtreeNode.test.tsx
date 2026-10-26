@@ -386,6 +386,40 @@ describe('state precedence', () => {
     expect(chip.querySelector('svg')!.getAttribute('class')).toContain('tamtree-dry-run-glow');
   });
 
+  it('forecasts what a hovered run will do: dashed, never glowing (send plan S5)', () => {
+    const send = renderNode({ sendForecast: 'send' });
+    expect(screen.getByTestId('tile-forecast')).toHaveAccessibleName('Will send for real');
+    expect(screen.getByTestId('tile-forecast')).toHaveTextContent('Will send');
+    send.unmount();
+
+    const dry = renderNode({ sendForecast: 'dry', placeholderFrom: undefined });
+    const chip = screen.getByTestId('tile-forecast');
+    expect(chip).toHaveTextContent('Dry run');
+    expect(chip.className).toContain('border-dashed');
+    expect(chip.querySelector('svg')!.getAttribute('class')).not.toContain('tamtree-dry-run-glow');
+    dry.unmount();
+
+    const blocked = renderNode({ sendForecast: 'blocked' });
+    expect(screen.getByTestId('tile-forecast')).toHaveAccessibleName("Can't dry-run: the run stops here");
+    blocked.unmount();
+
+    renderNode({ placeholderFrom: ['voice'] });
+    expect(screen.getByTestId('tile-placeholder')).toHaveTextContent('Gets placeholder from voice');
+  });
+
+  it('says a step sent for real, quietly, and then shows no forecast (send plan S7)', () => {
+    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runSent: true, sendForecast: 'send' });
+    expect(screen.getByTestId('tile-sent')).toHaveAccessibleName('Sent for real');
+    expect(screen.getByTestId('tile-sent').querySelector('svg')!.getAttribute('class')).not.toContain('glow');
+    expect(screen.queryByTestId('tile-forecast')).toBeNull();
+  });
+
+  it('shows what did happen over what will, never both', () => {
+    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runDryRun: true, sendForecast: 'dry' });
+    expect(screen.getByTestId('tile-dry-run')).toBeInTheDocument();
+    expect(screen.queryByTestId('tile-forecast')).toBeNull();
+  });
+
   it('keeps the category border when linted, and still paints run outcomes', () => {
     const idle = renderNode({ lintMessage: 'x' });
     // The hairline is the category ink at 30%, so `currentColor` is what the

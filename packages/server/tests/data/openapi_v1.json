@@ -14540,8 +14540,16 @@
         "type": "object"
       },
       "PlanStepOut": {
-        "description": "One step of the run plan: how it gets its output in this run.\n\n`how` is the planner's answer (it runs; its pin, a test case's mock, or a\npast run's recorded output stands in; or it is outside the scope).\n`mode` is filled for steps that run and touch the outside world (1.5):\n`live` really sends, `dry_run` builds the request and skips the call,\n`blocked` fails before executing because it can do neither safely.",
+        "description": "One step of the run plan: how it gets its output in this run.\n\n`how` is the planner's answer (it runs; its pin, a test case's mock, or a\npast run's recorded output stands in; or it is outside the scope).\n`mode` is filled for steps that run and touch the outside world (1.5):\n`live` really sends, `dry_run` builds the request and skips the call,\n`blocked` fails before executing because it can do neither safely.\n\nSend plan S3: `target` is what a live send of the step reaches, from its\nnode's optional `describe_target(params)` (`\"POST api.example.com\"`,\n`\"s3://bucket\"`), filled for side-effecting steps that run. `fed_by_dry_run`\nnames the running `dry_run` steps that feed this one directly over a data\nedge: its input will be their placeholder, not a real response.",
         "properties": {
+          "fed_by_dry_run": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fed By Dry Run",
+            "type": "array"
+          },
           "from_run_id": {
             "anyOf": [
               {
@@ -14596,6 +14604,17 @@
             "default": false,
             "title": "Side Effecting",
             "type": "boolean"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           }
         },
         "required": [
@@ -17365,13 +17384,14 @@
                 "type": "object"
               }
             ],
-            "default": "all",
+            "default": "none",
             "title": "Keep Config"
           },
           "mock": {
             "anyOf": [
               {
                 "enum": [
+                  "all",
                   "side_effecting",
                   "none"
                 ],
@@ -17384,7 +17404,7 @@
                 "type": "array"
               }
             ],
-            "default": "side_effecting",
+            "default": "all",
             "title": "Mock"
           },
           "name": {
@@ -17493,6 +17513,14 @@
             },
             "title": "Config Not Kept",
             "type": "array"
+          },
+          "config_ran": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Config Ran",
+            "type": "object"
           },
           "fixture": {
             "anyOf": [

@@ -76,6 +76,7 @@ import {
   listRuns,
   listTriggerHealth,
   publishFlow,
+  type PlanStep,
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
@@ -131,7 +132,10 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
-import { runFirstNotice, stepsRunFirst } from './run-from-preflight';
+import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
+import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
+import { runModeBanner, type RunSendMode } from './run-mode';
+import { RunModeBanner } from './RunModeBanner';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -251,7 +255,6 @@ import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { useTestWith } from './use-test-with';
 import { flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { type Rail, railFor } from './steppanel/step-rail';
-import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
@@ -287,6 +290,8 @@ import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
+import { effectiveParams, pinDrift, pinNote } from './case-pins';
+import { CasePinNote } from './steppanel/CasePinEdit';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
@@ -534,7 +539,7 @@ export interface EditorSidePanelProps {
   /** Step Workbench 4.2: the draft as edited, for Test step. */
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
-  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  onContinueFrom?: (nodeId: string) => void;
   /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
   rail?: Rail;
   /** Step Workbench 4.4: put a whole config back, as one undo entry. */
@@ -572,6 +577,10 @@ export interface EditorSidePanelProps {
   /** Workbench redesign H3: the same choice as `caseBand`, as data, for the
    *  workbench's case chip. */
   caseScope?: CaseScope;
+  /** send-plan S11: the picked case replays this step's pinned output. The
+   *  panel shows the settings that made it, read-only, with `note` in its
+   *  band; the workbench's test controls stay (unlike `composerBusy`). */
+  casePin?: { params: Record<string, unknown>; note: ReactNode };
   /** Persisted flow id. */
   flowId: string;
   /** The selected node, or null when nothing is selected. */
@@ -624,7 +633,8 @@ export interface EditorSidePanelProps {
    *  its parent, and saying so beats a control that is simply missing. */
   runFromDisabledReason?: string;
   /** Earlier steps with no data that "Run from here" will run first. */
-  runFromNotice?: string;
+  /** Send plan S4: the flow's sending / can't-dry-run steps and this step's Live up to here. */
+  sendPlanSteps?: SendPlanSteps;
   /** The flow this step belongs to, when that is *not* the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. A step panel that looks
    *  identical whichever document you are editing is how somebody edits the
@@ -1174,6 +1184,7 @@ export function EditorSidePanel({
   readOnlyNote,
   caseBand,
   caseScope,
+  casePin,
   flowId,
   selected,
   selectedId,
@@ -1199,7 +1210,7 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
-  runFromNotice,
+  sendPlanSteps,
   belongsToFlow,
   runPending,
   variables,
@@ -1315,12 +1326,24 @@ export function EditorSidePanel({
     onPanelOpenChange?.(stepPanel && inspectorOpen);
   }, [stepPanel, inspectorOpen, onPanelOpenChange]);
 
+  /* send-plan S11: a pinned step's panel shows the case's record, not the
+     draft. The guard stops typing, not a field that writes on mount (a code
+     editor settling its value), and any such write would put the record over
+     the draft. So the record's panel writes nothing at all. */
+  const ignoreEdit = () => {};
   const inspector = (
     <ParamPanel
-      readOnly={composerBusy}
-      readOnlyNote={readOnlyNote}
-      caseBand={caseBand}
-      instance={selected?.data.instance ?? null}
+      readOnly={composerBusy || Boolean(casePin)}
+      readOnlyNote={(!composerBusy && casePin?.note) || readOnlyNote}
+      /* K9 / H3: in the workbench the case chip in its bar says when the case
+         keeps its own settings, so the band is left out there, unless the flow
+         bar is hidden: the bar then carries the Tests menu, which doesn't. */
+      caseBand={stepPanel && !flowBarHidden ? undefined : caseBand}
+      instance={
+        casePin && selected?.data.instance
+          ? { ...selected.data.instance, params: casePin.params }
+          : (selected?.data.instance ?? null)
+      }
       manifest={selected?.data.manifest ?? null}
       health={selected?.data.health}
       flowId={flowId}
@@ -1342,10 +1365,10 @@ export function EditorSidePanel({
             }
           : undefined
       }
-      onChange={onParamChange}
-      onInput={onParamInput}
+      onChange={casePin ? ignoreEdit : onParamChange}
+      onInput={casePin ? ignoreEdit : onParamInput}
       onCommit={onParamCommit}
-      onCredentialChange={onCredentialChange}
+      onCredentialChange={casePin ? ignoreEdit : onCredentialChange}
       /* CF4.1 — crew-specific, and here is why, so the next reader does not
          file it as drift: "Run from here" is a partial *test run*, and a crew
          has no test run at all. Its executions are conversations (the header
@@ -1363,8 +1386,8 @@ export function EditorSidePanel({
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
-      runFromNotice={runFromNotice}
-      onSettingsChange={onSettingsChange}
+      sendPlanSteps={sendPlanSteps}
+      onSettingsChange={casePin ? ignoreEdit : onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
       variables={variables}
@@ -1547,16 +1570,13 @@ export function EditorSidePanel({
                   flowId={flowId && !showCrewChat && !composerBusy ? flowId : undefined}
                   stepName={selectedId}
                   params={selected?.data.instance?.params}
+                  paramDefaults={effectiveParams(selected?.data.manifest, {})}
                   hasDownstream={(downstreamCount ?? 0) > 0}
-                  sideEffecting={
-                    selected?.data.manifest
-                      ? isSideEffecting(selected.data.manifest, selected.data.instance?.params ?? {})
-                      : false
-                  }
                   getDefinition={getDefinition}
+                  sendPlanSteps={sendPlanSteps}
                   onContinue={
                     onContinueFrom && !belongsToFlow
-                      ? (mode) => onContinueFrom(selectedId, mode)
+                      ? () => onContinueFrom(selectedId)
                       : undefined
                   }
                   rail={rail}
@@ -1613,6 +1633,13 @@ export interface ChildDraft {
 }
 
 export interface FlowCanvasProps {
+  /** Send plan S5: the plan of the run button being hovered, focused or whose
+   *  Sends control is open — dims what the run won't touch and forecasts each
+   *  send on its tile. Null when nothing previews. */
+  planPreview?: PlanStep[] | null;
+  /** Send plan S7a: the run on screen's planned mode, when this session
+   *  started it (read before it started, so the banner is right at once). */
+  runSendMode?: RunSendMode | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
    *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
    *  Absent: docked on a pinned run, else collapsed. */
@@ -1689,7 +1716,7 @@ export interface FlowCanvasProps {
     triggers: string[];
   }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
-  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  onContinueFrom?: (nodeId: string) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -1735,9 +1762,17 @@ export interface FlowCanvasProps {
    *  not offered. The page withholds `onDefinitionChange` alongside this, so the
    *  run's graph can never reach the draft. */
   readOnly?: boolean;
+  /** flow-test-management R5: the run drawer offers **Save as test case** for
+   *  a finished pinned run. The page turns it off where its header carries the
+   *  button instead (viewing a run, W1) and for a crew. Not tied to `readOnly`:
+   *  a case is saved from the run, not the draft, so a draft someone else is
+   *  editing doesn't take it away. */
+  saveRunAsCase?: boolean;
 }
 
 function FlowCanvasInner({
+  planPreview,
+  runSendMode,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -1774,6 +1809,7 @@ function FlowCanvasInner({
   restoreViewport,
   canvasOverlay,
   readOnly = false,
+  saveRunAsCase = false,
 }: FlowCanvasProps) {
   const initial = useMemo(() => flowToGraph(definition, manifests), [definition, manifests]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
@@ -2953,6 +2989,14 @@ function FlowCanvasInner({
         // D8: undefined rather than `false`, like `runStale`, so a step that
         // ran for real adds nothing to the node data.
         const runDryRun = state?.dryRun || undefined;
+        // Send plan S7: a side-effecting step that finished without a dry run sent.
+        const runSent =
+          (state?.status === 'succeeded' &&
+            !state.dryRun &&
+            node.data.manifest !== null &&
+            node.data.manifest !== undefined &&
+            isSideEffecting(node.data.manifest, node.data.instance.params)) ||
+          undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
@@ -2960,7 +3004,8 @@ function FlowCanvasInner({
           node.data.startedAt === startedAt &&
           node.data.runWaiting === runWaiting &&
           node.data.runStale === runStale &&
-          node.data.runDryRun === runDryRun
+          node.data.runDryRun === runDryRun &&
+          node.data.runSent === runSent
         ) {
           return node;
         }
@@ -2975,6 +3020,7 @@ function FlowCanvasInner({
             runWaiting,
             runStale,
             runDryRun,
+            runSent,
           },
         };
       }),
@@ -5766,10 +5812,20 @@ function FlowCanvasInner({
         : [],
     [selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams],
   );
-  const runFromNotice = useMemo(
-    () => runFirstNotice(runFirst, nodeTypes, manifests),
-    [runFirst, nodeTypes, manifests],
-  );
+  /* Send plan S4: what the Sends controls need from the graph. The Run-from
+     notice that named the steps above is gone (D5): the control's This run
+     list names them, from the server's plan. */
+  const sendPlanSteps = useMemo((): SendPlanSteps => {
+    const instances = nodes.map((node) => node.data.instance);
+    const sending = sendingSteps(instances, manifests);
+    return {
+      sending,
+      blocked: cannotDryRun(instances, manifests),
+      upTo: selectedId
+        ? liveUpTo(selectedId, sending, { nodeTypes, manifests, edges, params: nodeParams })
+        : [],
+    };
+  }, [nodes, manifests, selectedId, nodeTypes, edges, nodeParams]);
 
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while
@@ -5796,16 +5852,33 @@ function FlowCanvasInner({
      about?" — and two mechanisms writing `outOfScope` would fight over any
      frame in which both are set. `runScope` wins, because it is the one whose
      button the pointer is physically resting on. */
+  /* Send plan S5 joins it too, for the same reason: a hovered run button's
+     plan (or an open Sends control's) is the server's answer to the same
+     question, and it carries each send's forecast. It wins over C5's local
+     walk, because it is the plan the run will actually execute. */
+  const preview = useMemo(() => (planPreview ? previewOf(planPreview) : null), [planPreview]);
+  const runBanner = useMemo(
+    () => runModeBanner(live, sendPlanSteps.sending, runSendMode),
+    [live, sendPlanSteps.sending, runSendMode],
+  );
   useEffect(() => {
-    const scope = runScope ?? changeScope;
+    const scope = preview?.scope ?? runScope ?? changeScope;
     setNodes((current) =>
       current.map((node) => {
         const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
-        if (node.data.outOfScope === outOfScope) return node;
-        return { ...node, data: { ...node.data, outOfScope } };
+        const sendForecast = preview?.forecast.get(node.id);
+        const placeholderFrom = preview?.placeholderFrom.get(node.id);
+        if (
+          node.data.outOfScope === outOfScope &&
+          node.data.sendForecast === sendForecast &&
+          node.data.placeholderFrom === placeholderFrom
+        ) {
+          return node;
+        }
+        return { ...node, data: { ...node.data, outOfScope, sendForecast, placeholderFrom } };
       }),
     );
-  }, [runScope, changeScope, setNodes]);
+  }, [preview, runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the params of the step **the panel
      is on**, not of whatever the canvas has selected, and re-emits (autosave
@@ -5877,6 +5950,33 @@ function FlowCanvasInner({
     },
     [panelId, setNodes],
   );
+  /* send-plan S11–S12: a step whose output the picked case replays shows the
+     settings that made it, read-only, with how many the draft has changed and
+     an Edit that unpins it (and the pinned steps reading it) or restores the
+     record to the draft. */
+  const pinRecord = caseConfig.testCase && panelId && selected ? caseConfig.pinRecord(panelId) : null;
+  const casePin =
+    pinRecord && caseConfig.testCase && selected && panelId
+      ? {
+          params: pinRecord,
+          note: (
+            <CasePinNote
+              flowId={flowId}
+              testCase={caseConfig.testCase}
+              step={panelId}
+              record={pinRecord}
+              manifest={selected.data.manifest}
+              draftParams={selected.data.instance?.params}
+              readers={downstreamReaders(panelId, nodeTypes, manifests, edges, nodeParams)}
+              note={pinNote(
+                caseConfig.testCase.name || 'Test case',
+                pinDrift(pinRecord, selected.data.manifest, selected.data.instance?.params),
+              )}
+              onRestore={onRestoreConfig}
+            />
+          ),
+        }
+      : undefined;
   const onParamCommit = useCallback(() => {
     if (!typedSinceCommit.current) return;
     typedSinceCommit.current = false;
@@ -6548,8 +6648,7 @@ function FlowCanvasInner({
             )}
             {/* flow-test-management R5: a test case is saved from a whole
                 run — its input, and its final output as suggested checks. */}
-            {/* W1: not while viewing — the header carries it in Save's slot. */}
-            {flowId && runTree.context.runFinished && !readOnly && (
+            {flowId && runTree.context.runFinished && saveRunAsCase && (
               <SaveRunAsCase flowId={flowId} runId={pinnedRunId} />
             )}
             {onTestRun && !runPending ? (
@@ -6968,6 +7067,11 @@ function FlowCanvasInner({
             )}
           </div>
         )}
+        {/* Send plan S7a: the run's mode for the whole flow, in the strip the
+            composer and propose pills use — which win it when they are up. */}
+        {runBanner && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+          <RunModeBanner banner={runBanner} className={focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS} />
+        )}
         {composerBusy && (
           <div
             className={cn(
@@ -7384,6 +7488,7 @@ function FlowCanvasInner({
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         caseBand={caseBand}
         caseScope={caseScope}
+        casePin={casePin}
         flowId={flowId}
         selected={selected}
         selectedId={panelId}
@@ -7421,7 +7526,7 @@ function FlowCanvasInner({
             ? `This step belongs to ${selectedChild.childName}. Run the workflow that calls it.`
             : undefined
         }
-        runFromNotice={selectedChild ? undefined : runFromNotice}
+        sendPlanSteps={selectedChild ? undefined : sendPlanSteps}
         runPending={runPending}
         /* §6: the **child's** variables when a child's step is selected. This is
            the one that fails silently — a panel offering the parent's list looks

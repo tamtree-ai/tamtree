@@ -297,7 +297,9 @@ test('B10: a case keeps the settings it ran with, and says when it no longer fit
   await page.getByLabel('Test case name').fill('Ada, as it ran');
   await page.getByRole('button', { name: 'Save test case' }).click();
   const keep = page.getByTestId('keep-config');
-  await expect(keep.getByRole('radio', { name: /Keep everything as it ran/ })).toBeChecked();
+  // send-plan S10: the case pins the run's outputs and keeps no settings
+  // unless asked; a deliberate override is still a choice here.
+  await expect(keep.getByRole('radio', { name: /Follow the workflow/ })).toBeChecked();
   await expect(keep).toContainText('1 step now set up differently');
   await keep.getByRole('radio', { name: /Keep only what differs/ }).click();
   await shot(page, 'b10-1-keep-config');

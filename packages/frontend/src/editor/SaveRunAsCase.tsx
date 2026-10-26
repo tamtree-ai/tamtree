@@ -6,9 +6,11 @@
  * drops. The new case appears in Test with; it isn't selected, because
  * choosing a case clears `?run=`, which would close the run on screen.
  *
- * test-case-configuration K5: the case is saved keeping every step's settings
- * as the run ran them; the second step also says which of them it keeps
- * (`KeepConfigSection`), written back when the dialog closes.
+ * send-plan S10: the case pins every step's output as the run made it, with
+ * the settings that made it recorded beside each pin, and keeps no settings
+ * as overrides. The second step can still keep some deliberately
+ * (`KeepConfigSection`, test-case-configuration K5), written back when the
+ * dialog closes.
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -38,6 +40,12 @@ export function stubNote(saved: SeededCase): string | null {
     return `${output} is stubbed in this case, so a check on it would only read its stub back. These checks read ${checked}, the nearest step before it that really runs.`;
   }
   return `Every step that leads to ${output} is stubbed in this case, so nothing is under test. Unstub a step on the test case before adding checks.`;
+}
+
+/** Every step's settings as the run ran them: what the dialog offers to keep
+ *  (a server before send-plan S10 kept them all, as the case's overrides). */
+function ranConfig(saved: SeededCase): Record<string, Record<string, unknown>> {
+  return saved.config_ran ?? saved.fixture?.overrides ?? {};
 }
 
 /** The drawer header's entry point: a button and its dialog. */
@@ -94,7 +102,7 @@ export function SaveRunAsCaseDialog({
       setSaved(result);
       setKeep(result.suggested_checks.map(() => true));
       setSelection(
-        selectionFor('all', result.fixture?.overrides ?? {}, result.config_differences ?? {}),
+        selectionFor('none', ranConfig(result), result.config_differences ?? {}),
       );
       await refresh();
     },
@@ -110,9 +118,8 @@ export function SaveRunAsCaseDialog({
       const chosen = withChecks
         ? (saved.suggested_checks.filter((_, index) => keep[index]) as EvalAssertion[])
         : [];
-      const all = saved.fixture?.overrides ?? {};
-      const overrides = overridesFor(selection, all);
-      const narrowed = JSON.stringify(overrides) !== JSON.stringify(all);
+      const overrides = overridesFor(selection, ranConfig(saved));
+      const narrowed = JSON.stringify(overrides) !== JSON.stringify(saved.fixture?.overrides ?? {});
       if (chosen.length > 0 || (narrowed && saved.fixture)) {
         await updateEvalCase(saved.suite_id, saved.id, {
           ...(chosen.length > 0 ? { assertions: [...saved.assertions, ...chosen] } : {}),
@@ -140,8 +147,8 @@ export function SaveRunAsCaseDialog({
       title={saved ? `Saved “${saved.name}”` : 'Save this run as a test case'}
       description={
         saved
-          ? 'The test case is saved. Choose which step settings it keeps and what it checks when it reruns this run’s input.'
-          : 'The case reruns the whole workflow with this run’s input, and keeps every step’s settings as they ran. You can change that next, or on the test case later.'
+          ? 'The test case is saved. Choose what it checks when it reruns this run’s input, and any step settings it should keep as its own.'
+          : 'The case reruns the whole workflow with this run’s input and pins every step’s output as it ran, with the settings that made it. A step you unpin later runs with the workflow’s settings.'
       }
       footer={
         saved ? (
@@ -175,7 +182,7 @@ export function SaveRunAsCaseDialog({
       {saved?.fixture && (
         <div className="mb-4">
           <KeepConfigSection
-            overrides={saved.fixture.overrides ?? {}}
+            overrides={ranConfig(saved)}
             differences={saved.config_differences ?? {}}
             notKept={saved.config_not_kept ?? []}
             selection={selection}

@@ -28,10 +28,12 @@
  *
  * ## JSON, and why applying it describes fields (B)
  *
- * Applying the JSON view saves the values, and any key the trigger does not
- * describe yet is added to its fields, typed from the value. A key dropped from
- * the JSON only drops its value: removing a *field* is the row menu's decision,
- * so a test case cannot quietly empty the trigger's field list.
+ * The JSON view is the table as one object: every field is a key, with `null`
+ * where it has no value. It commits on blur like a field input, so each view
+ * shows the other's changes at once. A new key is added to the fields, typed
+ * from its value; `null` or "" means no value. A key dropped from the JSON
+ * only drops its value: removing a *field* is the row menu's decision, so a
+ * test case cannot quietly empty the trigger's field list.
  */
 
 import { Check, FlaskConical, ListPlus, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
@@ -63,7 +65,7 @@ import {
   type SchemaRow,
 } from '../schema-rows';
 import { TypeGlyph } from '../schema-types';
-import { parseTestData, testDataToText } from '../test-data';
+import { parseTestData } from '../test-data';
 import type { PinnedItem } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { sampleText } from './InputCard';
@@ -179,14 +181,21 @@ export function TriggerDataTable({
     setAdding(false);
   };
 
-  /** Apply the JSON view: the values, plus a field for every new key. */
-  const applyJson = (next: PinnedItem[]) => {
-    onChange?.(next.length > 0 ? next : null);
-    const sample = next[0]?.json;
-    if (!sample || !fieldsEditable) return;
+  /** The JSON view committed: every key is a field (new ones are described),
+   *  and every non-null value is a value. A key set to `null` or "" has no
+   *  value, as a cleared input has none; a field is removed from its row menu,
+   *  never by leaving it out of the JSON. */
+  const commitJson = (payload: Record<string, unknown>) => {
+    const next = Object.fromEntries(
+      Object.entries(payload).filter(([, value]) => value !== null && value !== ''),
+    );
+    writeValues(next);
+    if (!fieldsEditable) return;
     const known = new Set(declared.map((field) => field.name));
-    if (Object.keys(sample).every((name) => known.has(name))) return;
-    writeFields(mergeImported(declared, rowsFromSample(sample)));
+    const added = Object.keys(payload).filter((name) => !known.has(name));
+    if (added.length === 0) return;
+    const typed = rowsFromSample(Object.fromEntries(added.map((name) => [name, payload[name] ?? ''])));
+    writeFields(mergeImported(declared, typed));
   };
 
   const accessory = (
@@ -216,11 +225,12 @@ export function TriggerDataTable({
 
       {view === 'json' ? (
         <JsonView
-          /* Re-seed when the stored payload changes under it. */
-          key={JSON.stringify(items)}
-          items={items}
+          /* Re-seed when the table changes under it: a field added, a value
+             committed, a case refetched. */
+          key={rowsAsJson(rows)}
+          rows={rows}
           editable={valuesEditable}
-          onApply={applyJson}
+          onCommit={commitJson}
         />
       ) : rows.length === 0 && !adding ? (
         <CompactEmpty
@@ -582,50 +592,52 @@ function NewFieldRow({
   );
 }
 
-/** The whole payload as one JSON object. Applied, not saved per keystroke: a
- *  half-typed object is not a payload. */
+/** The table as JSON: every field, with `null` where it has no value yet. */
+function rowsAsJson(rows: Row[]): string {
+  if (rows.length === 0) return '';
+  return JSON.stringify(
+    Object.fromEntries(rows.map((row) => [row.name, row.value === undefined ? null : row.value])),
+    null,
+    2,
+  );
+}
+
+/** The same table, as one JSON object: a field is a key, its value the value.
+ *  It commits when the box loses focus, as a field input does, so switching
+ *  views always shows the other one up to date. A half-typed object is kept in
+ *  the box and not committed. */
 function JsonView({
-  items,
+  rows,
   editable,
-  onApply,
+  onCommit,
 }: {
-  items: PinnedItem[];
+  rows: Row[];
   editable: boolean;
-  onApply: (items: PinnedItem[]) => void;
+  onCommit: (payload: Record<string, unknown>) => void;
 }) {
-  const stored = testDataToText(items);
+  const stored = rowsAsJson(rows);
   const [text, setText] = useState(stored);
   const parsed = parseTestData(text);
-  const changed = text !== stored;
+  const commit = () => {
+    if (!parsed.ok || text === stored) return;
+    onCommit(parsed.items[0]?.json ?? {});
+  };
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1.5">
       <Textarea
         aria-label="Data as JSON"
-        rows={7}
+        rows={Math.min(14, Math.max(5, text.split('\n').length + 1))}
         spellCheck={false}
         readOnly={!editable}
         className="font-mono text-xs leading-relaxed"
         placeholder={editable ? '{\n  "topic": "group chats"\n}' : undefined}
         value={text}
         onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
       />
-      {editable && (
-        <div className="flex items-center justify-end gap-2">
-          {!parsed.ok && <p className="flex-1 text-xs leading-snug text-warn-ink">{parsed.problem}</p>}
-          {changed && (
-            <Button variant="ghost" size="sm" onClick={() => setText(stored)}>
-              Reset
-            </Button>
-          )}
-          <Button
-            size="sm"
-            disabled={!parsed.ok || !changed}
-            onClick={() => parsed.ok && onApply(parsed.items)}
-          >
-            Apply
-          </Button>
-        </div>
+      {editable && !parsed.ok && (
+        <p className="text-xs leading-snug text-warn-ink">{parsed.problem} It isn’t saved yet.</p>
       )}
     </div>
   );

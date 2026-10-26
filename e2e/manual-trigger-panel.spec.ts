@@ -144,15 +144,16 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
     .toBe('Nobody reads the pinned message');
   await shot(page, '4b-case-edited');
 
-  // 4c. The JSON view is the same payload; applying a new key describes it.
+  // 4c. The JSON view is the same table; a new key, committed on switching
+  //     back, becomes a field with its value.
   await drawer
     .getByRole('group', { name: 'Data view' })
     .getByRole('button', { name: 'JSON' })
     .click();
+  await expect(drawer.getByLabel('Data as JSON')).toHaveValue(/Nobody reads the pinned message/);
   await drawer
     .getByLabel('Data as JSON')
     .fill('{"topic": "group chats", "description": "Nobody reads the pinned message", "cast": 4}');
-  await drawer.getByRole('button', { name: 'Apply' }).click();
   await drawer
     .getByRole('group', { name: 'Data view' })
     .getByRole('button', { name: 'Fields' })

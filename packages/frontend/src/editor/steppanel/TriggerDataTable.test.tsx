@@ -69,7 +69,16 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     expect(screen.getByRole('textbox', { name: 'extra' })).toHaveValue('kept');
   });
 
-  it('applies the JSON view as values, and describes the keys it adds', () => {
+  it('shows every field in the JSON view, with null where it has no value', () => {
+    table({ items: [{ json: { topic: 'x' } }], onChange: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(JSON.parse((screen.getByLabelText('Data as JSON') as HTMLTextAreaElement).value)).toEqual({
+      topic: 'x',
+      description: null,
+    });
+  });
+
+  it('commits the JSON view on blur, and describes the keys it adds', () => {
     const onChange = vi.fn();
     const onSchemaChange = vi.fn();
     table({
@@ -80,9 +89,9 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
     fireEvent.change(screen.getByLabelText('Data as JSON'), {
-      target: { value: '{"topic": "x", "seats": 3}' },
+      target: { value: '{"topic": "x", "description": null, "seats": 3}' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.blur(screen.getByLabelText('Data as JSON'));
     expect(onChange).toHaveBeenCalledWith([{ json: { topic: 'x', seats: 3 } }]);
     const schema = onSchemaChange.mock.calls[0]?.[0] as { properties: Record<string, unknown> };
     expect(Object.keys(schema.properties)).toEqual(['topic', 'description', 'seats']);
@@ -93,15 +102,24 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     table({ items: [{ json: { topic: 'x' } }], onChange: vi.fn(), onSchemaChange });
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
     fireEvent.change(screen.getByLabelText('Data as JSON'), { target: { value: '{"topic": "y"}' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.blur(screen.getByLabelText('Data as JSON'));
     expect(onSchemaChange).not.toHaveBeenCalled();
   });
 
-  it('shows the JSON read-only, with no Apply, when it can’t be edited', () => {
+  it('shows the JSON read-only when it can’t be edited', () => {
     table({ items: [{ json: { topic: 'x' } }], origin: { kind: 'run', runId: 'run-123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
     expect(screen.getByLabelText('Data as JSON')).toHaveAttribute('readonly');
-    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+  });
+
+  it('keeps half-typed JSON in the box and saves nothing', () => {
+    const onChange = vi.fn();
+    table({ items: [{ json: { topic: 'x' } }], onChange });
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    fireEvent.change(screen.getByLabelText('Data as JSON'), { target: { value: '{"topic": ' } });
+    fireEvent.blur(screen.getByLabelText('Data as JSON'));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/It isn’t saved yet/)).toBeInTheDocument();
   });
 
   it('offers Save as test case once there are typed values', () => {

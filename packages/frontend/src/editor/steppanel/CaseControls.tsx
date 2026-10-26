@@ -17,7 +17,7 @@
  *   including checks on what the step sent.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ListChecks, Pin } from 'lucide-react';
+import { ChevronDown, ListChecks, Pencil, Pin, PinOff } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -190,15 +190,23 @@ export function CaseControls({
             <Pin className="h-3 w-3" aria-hidden /> Pinned
             <button
               type="button"
-              className="ml-3 underline"
+              aria-label="Edit"
+              title="Edit the pinned output"
+              className="ml-2 rounded-sm p-0.5 hover:bg-brand-soft-2"
               onClick={() =>
                 setEditing(JSON.stringify(caseMock?.items ?? [], null, 2))
               }
             >
-              Edit
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
             </button>
-            <button type="button" className="ml-2.5 underline" onClick={unpin}>
-              Unpin
+            <button
+              type="button"
+              aria-label="Unpin"
+              title="Unpin: the step runs in tests"
+              className="ml-0.5 rounded-sm p-0.5 hover:bg-brand-soft-2"
+              onClick={unpin}
+            >
+              <PinOff className="h-3.5 w-3.5" aria-hidden />
             </button>
           </span>
         ) : unpinned && caseMock ? (

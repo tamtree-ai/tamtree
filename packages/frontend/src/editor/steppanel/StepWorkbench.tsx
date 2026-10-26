@@ -13,7 +13,7 @@
  *   the step sent, or in a dry run would have sent) and Logs, with status,
  *   items, duration and cost.
  */
-import { useMutation, useQueries, useQuery } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Braces,
   Check,
@@ -1393,9 +1393,21 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
     enabled: Boolean(runId),
   });
   const step = steps.data?.items.find((row) => row.node_id === nodeId);
+  const status = step?.status ?? null;
+  /* A run started from the panel (Continue from here) is open before this
+     step has run, so the output read then is empty. The step rows refresh as
+     the run goes; the output is read again when this step's status moves. */
+  const queryClient = useQueryClient();
+  const seenStatus = useRef(status);
+  useEffect(() => {
+    if (seenStatus.current === status) return;
+    seenStatus.current = status;
+    if (runId && status && status !== 'running') {
+      void queryClient.invalidateQueries({ queryKey: ['node-output', runId, nodeId] });
+    }
+  }, [queryClient, runId, nodeId, status]);
   const ports = output.data?.ports ?? {};
   const count = Object.values(ports).reduce((total, items) => total + items.length, 0);
-  const status = step?.status ?? null;
   const parts: string[] = [];
   if (status === 'succeeded') parts.push('✓');
   if (status === 'failed') parts.push('✗ failed');

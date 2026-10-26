@@ -12,7 +12,7 @@
  * order. Steps that send nothing collapse into one muted line per stretch,
  * marked when they run first, use a pin, are mocked or come from a past run.
  * Each side-effecting step has a **Dry | Live** switch and what a live send
- * reaches; a step that cannot dry-run offers its fixes instead. A step fed by
+ * reaches; a step that cannot dry-run offers Set Live instead. A step fed by
  * a dry step says it gets that step's placeholder. Opening the control also
  * paints the same plan on the canvas (`onOpenChange`).
  *
@@ -20,7 +20,7 @@
  * test case's live list (D2) — every run button reads the same one.
  */
 
-import { ChevronDown, Lock, Pin, Send, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ChevronDown, Lock, Send, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '../components/ui';
@@ -57,8 +57,6 @@ export interface SendPlanControlProps {
   caseName?: string | null;
   /** The step panel's "Live up to here" list; the preset shows only when given. */
   upTo?: readonly string[] | null;
-  /** A blocked step's fix: pin its output so it does not run. */
-  onPin?: (nodeId: string) => void;
   onOpenChange?: (open: boolean) => void;
   className?: string;
 }
@@ -156,7 +154,6 @@ export function SendPlanControl({
   startNodeId,
   caseName,
   upTo,
-  onPin,
   onOpenChange,
   className,
 }: SendPlanControlProps) {
@@ -285,12 +282,6 @@ export function SendPlanControl({
                         <Send className="h-3 w-3" aria-hidden />
                         Set Live
                       </Button>
-                      {onPin && (
-                        <Button variant="secondary" size="sm" onClick={() => onPin(step.node_id)}>
-                          <Pin className="h-3 w-3" aria-hidden />
-                          Pin output
-                        </Button>
-                      )}
                     </span>
                   ) : (
                     <DryLiveSwitch
@@ -307,7 +298,7 @@ export function SendPlanControl({
           {caseName
             ? 'Applies to every run button while this test case is picked.'
             : 'Applies to every run button in this flow, for this session.'}
-          {label.blocked > 0 && ' A step that can’t dry-run stops the run unless it is set Live or pinned.'}
+          {label.blocked > 0 && ' A step that can’t dry-run stops the run unless it is set Live, or mocked in a test case.'}
         </p>
       </PopoverContent>
     </Popover>
@@ -315,7 +306,7 @@ export function SendPlanControl({
 }
 
 export interface SendPlanForProps
-  extends Pick<SendPlanControlProps, 'sending' | 'blocked' | 'scopeLabel' | 'upTo' | 'onPin' | 'className'> {
+  extends Pick<SendPlanControlProps, 'sending' | 'blocked' | 'scopeLabel' | 'upTo' | 'className'> {
   request: Omit<PlanRequest, 'live' | 'caseId'>;
   /** The open control's plan, for the canvas preview; null when it closes. */
   onPreview?: (plan: PlanStep[] | null) => void;

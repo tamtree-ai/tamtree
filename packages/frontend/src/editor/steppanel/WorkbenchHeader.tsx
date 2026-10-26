@@ -12,14 +12,15 @@
  * real / Use pinned output menu. It is the flow's one send setting (or a
  * picked case's, D2), shared with the toolbar's Run, with the step panel's
  * extra preset **Live up to here**. Continue from here states the mode in its
- * label. Hovering either run button still shows the run plan in its title.
+ * label. Hovering either run button shows the run plan in its title and on
+ * the canvas (S5); a run that sends for real or has a step that can't dry-run
+ * asks first, in the editor's one dialog (S6).
  */
 import { ChevronDown, Loader2, Pin, Play, Send, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
   Button,
-  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
@@ -27,6 +28,7 @@ import {
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import type { PlanStep, TestStepMode } from '../../lib/flows';
+import { useSendGate } from '../SendConfirmDialog';
 import { SendPlanFor } from '../SendPlanControl';
 import {
   planSentence,
@@ -38,24 +40,6 @@ import {
   type SendPlanSteps,
 } from '../send-plan';
 import type { TestWithSelection } from '../use-test-with';
-
-const confirmedKey = (nodeId: string) => `tamtree.workbench.live.${nodeId}`;
-
-function confirmedThisSession(nodeId: string): boolean {
-  try {
-    return sessionStorage.getItem(confirmedKey(nodeId)) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function rememberConfirmed(nodeId: string): void {
-  try {
-    sessionStorage.setItem(confirmedKey(nodeId), '1');
-  } catch {
-    // storage unavailable: the confirm asks again next time
-  }
-}
 
 /** The run plan as one line per step that matters, for the hover. */
 export function planSummary(plan: readonly PlanStep[]): string[] {
@@ -99,9 +83,8 @@ export function WorkbenchHeader({
 }: WorkbenchHeaderProps) {
   const { picked } = useCaseSendPlan(flowId);
   const { live } = useSendPlan(flowId, picked);
-  const thisLive = live.includes(nodeId);
   const liveCount = sendSummary(live, sendPlanSteps?.sending ?? []).live;
-  const [confirming, setConfirming] = useState<null | 'test' | 'continue'>(null);
+  const gate = useSendGate();
   /* S5: hovering or focusing a run button fetches its plan, paints it on the
      canvas and gives the button its one-line title. */
   const [hovered, setHovered] = useState<'step' | 'from' | null>(null);
@@ -132,16 +115,24 @@ export function WorkbenchHeader({
   });
 
   const run = useCallback(
-    (which: 'test' | 'continue', mode: TestStepMode = 'dry_run') => {
-      // Until S6's one dialog: a step set Live still asks once per session.
-      if (mode !== 'pinned' && thisLive && !confirmedThisSession(nodeId)) {
-        setConfirming(which);
+    async (which: 'test' | 'continue', mode: TestStepMode = 'dry_run') => {
+      // Continue from here is a run: the editor's run path asks the gate (S6).
+      if (which === 'continue') {
+        onContinue?.();
         return;
       }
-      if (which === 'test') onTestStep(mode);
-      else onContinue?.();
+      // Test step is not a run, so it asks here — unless it only reads the pin.
+      const go =
+        mode === 'pinned' ||
+        (await gate({
+          scope: 'step',
+          startNodeId: nodeId,
+          ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+          ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+        }));
+      if (go) onTestStep(mode);
     },
-    [thisLive, nodeId, onTestStep, onContinue],
+    [gate, nodeId, selection, onTestStep, onContinue],
   );
 
   useEffect(() => {
@@ -151,9 +142,9 @@ export function WorkbenchHeader({
       if (event.defaultPrevented) return;
       event.preventDefault();
       if (event.shiftKey) {
-        if (hasDownstream && onContinue) run('continue');
+        if (hasDownstream && onContinue) void run('continue');
       } else if (!testing) {
-        run('test');
+        void run('test');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -182,7 +173,7 @@ export function WorkbenchHeader({
       <span className="inline-flex">
         <Button
           size="sm"
-          onClick={() => run('test')}
+          onClick={() => void run('test')}
           disabled={testing}
           {...hoverProps('step')}
           title={planTitle('step') ?? 'Test this step (⌘↵)'}
@@ -205,7 +196,7 @@ export function WorkbenchHeader({
             </Button>
           </MenuTrigger>
           <MenuContent align="end">
-            <MenuItem disabled={!hasPin} onSelect={() => run('test', 'pinned')}>
+            <MenuItem disabled={!hasPin} onSelect={() => void run('test', 'pinned')}>
               <Pin className="h-4 w-4" aria-hidden />
               Use pinned output
               {!hasPin && <span className="ml-auto text-xs text-ink-3">no pin</span>}
@@ -217,7 +208,7 @@ export function WorkbenchHeader({
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => run('continue')}
+          onClick={() => void run('continue')}
           {...hoverProps('from')}
           title={planTitle('from') ?? 'Run this step and everything after it (⇧⌘↵)'}
           data-testid="continue-from-here"
@@ -231,21 +222,6 @@ export function WorkbenchHeader({
           </span>
         </Button>
       )}
-      <ConfirmDialog
-        isOpen={confirming !== null}
-        onClose={() => setConfirming(null)}
-        onConfirm={() => {
-          rememberConfirmed(nodeId);
-          const which = confirming;
-          setConfirming(null);
-          if (which === 'test') onTestStep('dry_run');
-          else if (which === 'continue') onContinue?.();
-        }}
-        title={`Send for real from "${stepName}"?`}
-        description={`"${stepName}" will really send, charge or write — this is not a dry run. You won't be asked again for this step in this session.`}
-        confirmLabel="Send for real"
-        danger
-      />
     </div>
   );
 }

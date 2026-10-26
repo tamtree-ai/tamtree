@@ -95,15 +95,12 @@ describe('SendPlanControl', () => {
     expect(within(popover).getByTestId('send-row-s3')).toHaveTextContent('Gets placeholder from voice');
   });
 
-  it('offers the fixes for a step that cannot dry-run (D7)', () => {
-    const onPin = vi.fn();
-    const { onChange, popover } = open({ onPin });
+  it('offers Set Live for a step that cannot dry-run (D7)', () => {
+    const { onChange, popover } = open();
     const yt = within(popover).getByTestId('send-row-yt');
     expect(yt).toHaveTextContent("Can't dry-run · POST youtube.googleapis.com");
     fireEvent.click(within(yt).getByRole('button', { name: /set live/i }));
     expect(onChange).toHaveBeenCalledWith(['yt']);
-    fireEvent.click(within(yt).getByRole('button', { name: /pin output/i }));
-    expect(onPin).toHaveBeenCalledWith('yt');
   });
 
   it('applies the presets', () => {

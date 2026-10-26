@@ -138,19 +138,23 @@ describe('useSendPlan', () => {
     expect(result.current.source).toBe('session');
   });
 
-  it('shares one setting between every reader of a flow, and keeps flows apart', () => {
+  it('shares one setting between every reader of a flow, and keeps flows apart', async () => {
     const toolbar = renderHook(() => useSendPlan('flow-1'));
     const panel = renderHook(() => useSendPlan('flow-1'));
     const other = renderHook(() => useSendPlan('flow-2'));
-    act(() => panel.result.current.setLive(['voice']));
+    await act(async () => {
+      await panel.result.current.setLive(['voice']);
+    });
     expect(toolbar.result.current.live).toEqual(['voice']);
     expect(readSendPlan('flow-1')).toEqual(['voice']);
     expect(other.result.current.live).toEqual([]);
   });
 
-  it('survives a reload through sessionStorage', () => {
+  it('survives a reload through sessionStorage', async () => {
     const { result } = renderHook(() => useSendPlan('flow-1'));
-    act(() => result.current.setLive(['s3', 'voice']));
+    await act(async () => {
+      await result.current.setLive(['s3', 'voice']);
+    });
     resetSendPlanCache();
     expect(readSendPlan('flow-1')).toEqual(['s3', 'voice']);
   });
@@ -163,12 +167,14 @@ describe('useSendPlan', () => {
     spy.mockRestore();
   });
 
-  it('hands the setting to a picked case, and writes to the case, not the session', () => {
+  it('hands the setting to a picked case, and writes to the case, not the session', async () => {
     const save = vi.fn();
     const { result } = renderHook(() => useSendPlan('flow-1', { live: ['upload'], save }));
     expect(result.current.live).toEqual(['upload']);
     expect(result.current.source).toBe('case');
-    act(() => result.current.setLive(['voice', 'upload']));
+    await act(async () => {
+      await result.current.setLive(['voice', 'upload']);
+    });
     expect(save).toHaveBeenCalledWith(['upload', 'voice']);
     expect(readSendPlan('flow-1')).toEqual([]);
   });

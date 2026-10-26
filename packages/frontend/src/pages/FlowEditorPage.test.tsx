@@ -1165,6 +1165,51 @@ describe('FlowEditorPage test data', () => {
 
   /* Send plan S2 (D1): the toolbar Run is guarded like every other run button
      and carries the flow's one send setting — the steps in it send for real. */
+  /* Send plan S6: a run that will send for real asks first, in one dialog that
+     names the live steps; nothing starts until it is confirmed. */
+  it('asks before a run that sends for real, then starts it', async () => {
+    sessionStorage.setItem('tamtree:send-plan:flow-1', JSON.stringify(['voice']));
+    resetSendPlanCache();
+    stubApi(flow('pipeline'));
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const base = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/run-plan')
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                plan: [
+                  {
+                    node_id: 'voice',
+                    node_type: 't',
+                    name: 'HTTP Request',
+                    how: 'run',
+                    from_run_id: null,
+                    side_effecting: true,
+                    mode: 'live',
+                    target: 'POST openrouter.ai',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : base(input, init),
+    );
+    renderEditor();
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft$/ }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('send-confirm')).toHaveTextContent('POST openrouter.ai');
+    expect(testRunBody()).toBeUndefined();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send for real' }));
+    await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true, live: ['voice'] }));
+  });
+
   it('runs the draft with the flow’s send setting, all dry by default', async () => {
     sessionStorage.setItem('tamtree:send-plan:flow-1', JSON.stringify(['voice']));
     resetSendPlanCache();

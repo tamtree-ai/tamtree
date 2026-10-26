@@ -86,14 +86,15 @@ export interface CaseSendPlan {
   /** The picked case's `fixture.live`. */
   live: readonly string[];
   /** Write a new list to the case (S4 wires this to the case's fixture). */
-  save?: (live: string[]) => void;
+  save?: (live: string[]) => Promise<unknown>;
 }
 
 export interface SendPlanState {
   live: readonly string[];
   /** `case` while a picked test case owns the setting (D2). */
   source: 'session' | 'case';
-  setLive: (live: readonly string[]) => void;
+  /** Resolves once the setting is stored (at once for the session; after the case saves). */
+  setLive: (live: readonly string[]) => Promise<void>;
 }
 
 /** The flow's send setting; a picked case's list stands in for it (D2). */
@@ -107,8 +108,8 @@ export function useSendPlan(flowId: string, picked?: CaseSendPlan | null): SendP
   const hasCase = Boolean(picked);
   const save = picked?.save;
   const setLive = useCallback(
-    (live: readonly string[]) => {
-      if (hasCase) save?.([...new Set(live)].sort());
+    async (live: readonly string[]) => {
+      if (hasCase) await save?.([...new Set(live)].sort());
       else write(flowId, live);
     },
     [flowId, hasCase, save],
@@ -290,7 +291,7 @@ export function useCaseSendPlan(flowId: string | undefined): {
       updateEvalCase(testCase!.suite_id, testCase!.id, { fixture: { ...fixture!, live } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId ?? '') }),
   });
-  const save = update.mutate;
+  const save = update.mutateAsync;
   const liveKey = (fixture?.live ?? []).join('\n');
   const picked = useMemo(
     () => (fixture ? { live: liveKey ? liveKey.split('\n') : [], save } : null),

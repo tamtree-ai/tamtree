@@ -60,6 +60,7 @@ import {
 } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
+import { SendGateContext, type GateRequest, useSendGateState } from '../editor/SendConfirmDialog';
 import { SendPlanFor } from '../editor/SendPlanControl';
 import {
   cannotDryRun,
@@ -1145,6 +1146,27 @@ export function FlowEditorPage() {
     },
   });
 
+  /* Send plan S6: every run button asks the gate first. It plans the run the
+     button would start and opens the one dialog when something will send for
+     real (once per live set, D3) or cannot dry-run (always, D7). */
+  const { gate, dialog: sendConfirm } = useSendGateState(id);
+  const gatedRun = useCallback(
+    async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
+      const selection = testWithRef.current;
+      const options = typeof target === 'object' ? target.options : undefined;
+      const caseId = options?.caseId ?? (selection.kind === 'case' ? selection.caseId : undefined);
+      const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
+      const request: GateRequest = {
+        scope: options?.scope ?? (startNodeId ? 'from' : 'flow'),
+        ...(startNodeId ? { startNodeId } : {}),
+        ...(caseId ? { caseId } : {}),
+        ...(options?.sourceRunId ? { sourceRunId: options.sourceRunId } : {}),
+      };
+      if (await gate(request)) run.mutate(target);
+    },
+    [gate, run],
+  );
+
   /* P0: the canvas's own Stop, for the test run it just started — same endpoint
      the run detail page uses. The stream carries the eventual `cancelled`
      status back through `applyRunEvent`; this call only requests it.
@@ -1578,7 +1600,7 @@ export function FlowEditorPage() {
              edit mode, since it is a run of the draft. */
           onRerun={
             viewing && affordance.kind === 'test_run' && !run.isPending && !running
-              ? () => run.mutate(undefined)
+              ? () => void gatedRun(undefined)
               : undefined
           }
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
@@ -1688,7 +1710,7 @@ export function FlowEditorPage() {
             onClick={() =>
               affordance.kind === 'test_chat'
                 ? setChatFocusSignal((signal) => signal + 1)
-                : run.mutate(undefined)
+                : void gatedRun(undefined)
             }
             disabled={!affordance.enabled || lockedOut}
             onMouseEnter={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
@@ -1884,6 +1906,7 @@ export function FlowEditorPage() {
 
   return (
     <PlanPreviewContext.Provider value={setPlanPreview}>
+    <SendGateContext.Provider value={gate}>
     <div className="flex h-full flex-col">
       {!focusMode && (
         <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
@@ -2022,12 +2045,12 @@ export function FlowEditorPage() {
             // behind the same helper as the header button means a crew editor has
             // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
             onRunFrom={draftOnly(
-              affordance.kind === 'test_run' ? (nodeId) => run.mutate(nodeId) : undefined
+              affordance.kind === 'test_run' ? (nodeId) => void gatedRun(nodeId) : undefined
             )}
             // The whole-draft run, for ⌘K. Behind the same affordance helper, so
             // a crew editor still has no route to `startTestRun` at all — not
             // from a control and not from a keystroke.
-            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined)}
+            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => void gatedRun(undefined) : undefined)}
             /* Step Workbench 4.2: Test step sends the draft as edited; Continue
                from here is a real run of the step and everything after it, on
                the Test with source, dry-run unless sent for real (D8, D11). */
@@ -2050,7 +2073,7 @@ export function FlowEditorPage() {
             onRefreshInput={draftOnly(
               affordance.kind === 'test_run'
                 ? (sourceId, sourceRunId) =>
-                    run.mutate({
+                    void gatedRun({
                       startNodeId: sourceId,
                       options: { scope: 'step', sourceRunId },
                     })
@@ -2060,7 +2083,7 @@ export function FlowEditorPage() {
               affordance.kind === 'test_run'
                 ? (nodeId) => {
                     const selection = selectionFrom(new URLSearchParams(window.location.search));
-                    run.mutate({
+                    void gatedRun({
                       startNodeId: nodeId,
                       options: {
                         scope: 'from',
@@ -2081,7 +2104,7 @@ export function FlowEditorPage() {
               affordance.kind === 'test_run'
                 ? (nodeId) =>
                     cancelTestRun.mutateAsync(progress!.runId).then(
-                      () => run.mutate(nodeId),
+                      () => void gatedRun(nodeId),
                       // A refused cancel already surfaced through `setRefusal`;
                       // starting a second run on top of one we failed to stop
                       // would be the worse of the two outcomes.
@@ -2374,7 +2397,9 @@ export function FlowEditorPage() {
           if (stoppableRunId) cancelTestRun.mutate(stoppableRunId);
         }}
       />
+      {sendConfirm}
     </div>
+    </SendGateContext.Provider>
     </PlanPreviewContext.Provider>
   );
 }

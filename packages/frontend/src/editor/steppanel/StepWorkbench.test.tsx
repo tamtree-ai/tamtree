@@ -127,7 +127,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(screen.getByTestId('attempt-nav')).toHaveTextContent('1 / 2');
   });
 
-  it('sets the step Live from the Sends control, for every run button, and asks once', async () => {
+  it('sets the step Live from the Sends control, for every run button', async () => {
     testStep.mockResolvedValue(result({ dry_run: false, sent: { kind: 'email' } }));
     getRunPlan.mockResolvedValue({
       plan: [
@@ -142,9 +142,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(screen.getByTestId('send-plan')).toHaveTextContent('Live up to here');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByTestId('test-step'));
-    expect(await screen.findByText('Send for real from "send"?')).toBeInTheDocument();
-    expect(testStep).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
+    // No editor gate here (S6's dialog is the page's); the step runs Live.
     await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
     expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'dry_run', live: ['send'] });
   });

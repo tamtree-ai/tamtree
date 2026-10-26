@@ -86,9 +86,9 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
   await shot(page, '1-no-case');
 
   // 2. Typed values commit on blur and land in the draft as the trigger's pin.
-  await drawer.getByRole('textbox', { name: 'topic' }).fill('group chats');
-  await drawer.getByRole('textbox', { name: 'description' }).fill('Everyone replies at once');
-  await drawer.getByRole('textbox', { name: 'description' }).press('Enter');
+  await drawer.getByRole('textbox', { name: 'topic', exact: true }).fill('group chats');
+  await drawer.getByRole('textbox', { name: 'description', exact: true }).fill('Everyone replies at once');
+  await drawer.getByRole('textbox', { name: 'description', exact: true }).press('Enter');
   await expect
     .poll(
       async () => {
@@ -112,13 +112,13 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
   // After a run the editor tests with that run's data: read-only, its run named.
   await openTrigger(page);
   await expect(drawer.getByText(/^Run #/)).toBeVisible({ timeout: 15_000 });
-  await expect(drawer.getByRole('textbox', { name: 'topic' })).toHaveCount(0);
+  await expect(drawer.getByRole('textbox', { name: 'topic', exact: true })).toHaveCount(0);
   await shot(page, '3-run-picked');
 
   // 4. Back to nothing picked; Save as test case creates the case and picks it.
   await page.goto(`/flows/${flowId}/edit`);
   await openTrigger(page);
-  await expect(drawer.getByRole('textbox', { name: 'topic' })).toHaveValue('group chats');
+  await expect(drawer.getByRole('textbox', { name: 'topic', exact: true })).toHaveValue('group chats');
   await drawer.getByRole('button', { name: 'Save as test case' }).click();
   await expect(drawer.getByText('Test case: group chats')).toBeVisible({ timeout: 15_000 });
   await expect(drawer.getByText('Changes save to this test case.')).toBeVisible();
@@ -126,7 +126,7 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
   await shot(page, '4-case-picked');
 
   // 4b. The case is this flow's own, so its values edit in place and save to it.
-  const description = drawer.getByRole('textbox', { name: 'description' });
+  const description = drawer.getByRole('textbox', { name: 'description', exact: true });
   await expect(description).toHaveValue('Everyone replies at once');
   await description.fill('Nobody reads the pinned message');
   await description.press('Enter');
@@ -158,7 +158,7 @@ test('the Manual Trigger panel: purpose, typed values, a picked case', async ({ 
     .getByRole('group', { name: 'Data view' })
     .getByRole('button', { name: 'Fields' })
     .click();
-  await expect(drawer.getByRole('spinbutton', { name: 'cast' })).toHaveValue('4', {
+  await expect(drawer.getByRole('spinbutton', { name: 'cast', exact: true })).toHaveValue('4', {
     timeout: 15_000,
   });
   await shot(page, '4c-json-applied');

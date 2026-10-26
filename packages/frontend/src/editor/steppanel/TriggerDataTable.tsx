@@ -3,15 +3,20 @@
  * two views: a table of fields and values, and the whole thing as JSON
  * (manual-trigger-panel).
  *
- * ## One table, not a table and a field editor
+ * ## The Set Fields layout, not a dialect of it
  *
- * The trigger panel used to stack a "Test data" strip over a "Fields it sends
- * to later steps" editor: the same payload twice, once as values and once as a
- * shape. A field was added in the lower section and given its value in the
- * upper one, and a field with no name yet showed in one and not the other.
- * Here a row *is* a field: its type glyph (the type menu), its name, its value,
- * and a ⋯ menu for the rest of what the field editor did — edit the name and
- * description, "Always sent", remove. "+ Add field" adds a row in place.
+ * The rows are `KeyValueEditor`'s rows: the same bordered table with a `Name |
+ * Value` header, the name and the value each in a bordered box, a ⋯ menu, and
+ * "+ Add field" as the table's last line; the card header carries the count
+ * and the shared `KvModeTabs` switch. It is not `KeyValueEditor` itself because
+ * that value box is an expression field — ƒx and the Insert data picker — and a
+ * trigger's values are literal test data at the very start of the flow, with
+ * nothing upstream to insert. So the markup and tokens are borrowed exactly and
+ * the value box is a plain input. Keep the two in step.
+ *
+ * A row *is* a field: it also carries what the old field editor did, in its ⋯
+ * menu (type, "Always sent", description, remove), and the name renames in
+ * place, as a Set field's does.
  *
  * ## Where the values come from, and where an edit goes (D1, A)
  *
@@ -24,9 +29,9 @@
  *
  * The caller decides by passing `onChange` or not. The fields are the
  * workflow's (`input_schema`), editable whenever `onSchemaChange` is passed,
- * whatever the values' source. Each value commits on blur, not per keystroke.
+ * whatever the values' source. Every box commits on blur, not per keystroke.
  *
- * ## JSON, and why applying it describes fields (B)
+ * ## JSON (B)
  *
  * The JSON view is the table as one object: every field is a key, with `null`
  * where it has no value. It commits on blur like a field input, so each view
@@ -36,13 +41,13 @@
  * test case cannot quietly empty the trigger's field list.
  */
 
-import { Check, FlaskConical, ListPlus, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { FlaskConical, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { useState, type FocusEvent } from 'react';
 import { Link } from 'react-router';
 
 import {
-  Button,
   Checkbox,
+  CountChip,
   Input,
   Menu,
   MenuCheckboxItem,
@@ -53,21 +58,22 @@ import {
   Textarea,
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
-import { TypePicker } from '../SchemaBuilder';
+import { KvModeTabs, type KvMode } from '../KeyValueEditor';
 import {
   coerceExample,
   emptyRow,
   mergeImported,
+  ROW_TYPES,
   rowsFromSample,
   rowsFromSchema,
   schemaFromRows,
   type RowType,
   type SchemaRow,
 } from '../schema-rows';
-import { TypeGlyph } from '../schema-types';
+import { TYPE_META } from '../schema-types';
 import { parseTestData } from '../test-data';
 import type { PinnedItem } from '../types';
-import { CompactEmpty, StepCard } from './StepCard';
+import { StepCard } from './StepCard';
 import { sampleText } from './InputCard';
 import type { SchemaFieldSpec, TestDataOrigin } from './DataStrip';
 
@@ -99,6 +105,15 @@ interface Row {
   /** The declared field, or undefined for a key only the payload carries. */
   field?: SchemaRow;
 }
+
+/** `KeyValueEditor`'s boxes, so a trigger row and a Set row are one look. */
+const NAME_BOX =
+  'touch-target min-h-[34px] min-w-0 flex-1 px-2 py-1 font-mono text-sm font-semibold focus:shadow-none @[480px]/kv:w-[30%] @[480px]/kv:max-w-56 @[480px]/kv:flex-none';
+const VALUE_BOX = 'touch-target min-h-[34px] min-w-0 flex-1 px-2 py-1 text-sm focus:shadow-none';
+const STATIC_BOX =
+  'flex min-h-[34px] items-center truncate rounded-sm border border-line-2 bg-surface-2/50 px-2 py-1 text-sm';
+const MENU_BUTTON =
+  'touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink';
 
 /** The declared fields first, in their order, then any key the payload carries
  *  that the declaration never mentions — a declaration describes, it does not
@@ -140,7 +155,7 @@ export function TriggerDataTable({
   saving,
   saveError,
 }: TriggerDataTableProps) {
-  const [view, setView] = useState<'fields' | 'json'>('fields');
+  const [mode, setMode] = useState<KvMode>('rows');
   const [adding, setAdding] = useState(false);
   const valuesEditable = Boolean(onChange);
   const fieldsEditable = Boolean(schemaField && onSchemaChange);
@@ -148,6 +163,7 @@ export function TriggerDataTable({
   const declared = rowsFromSchema(schema);
   const rows = tableRows(declared, values);
   const hasValues = Object.keys(values).length > 0;
+  const names = new Set(rows.map((row) => row.name));
 
   const writeValues = (next: Record<string, unknown>) =>
     onChange?.(Object.keys(next).length > 0 ? [{ json: next }] : null);
@@ -198,32 +214,35 @@ export function TriggerDataTable({
     writeFields(mergeImported(declared, typed));
   };
 
-  const accessory = (
-    <span
-      className={cn(
-        'flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium',
-        origin.kind === 'none' ? 'bg-surface-2 text-ink-2' : 'bg-brand-soft text-brand-ink',
-      )}
-    >
-      {origin.kind !== 'none' && <FlaskConical className="size-3" aria-hidden />}
-      {originChip(origin)}
-    </span>
-  );
-
-  const names = new Set(rows.map((row) => row.name));
+  const emptyHint =
+    origin.kind === 'case'
+      ? `“${origin.caseName ?? 'This test case'}” starts with no data.`
+      : origin.kind === 'run'
+        ? 'This run started with no data.'
+        : 'No fields yet — add one to send it to later steps.';
 
   return (
-    <StepCard title="Data it sends" accessory={accessory}>
-      <div className="flex items-center gap-1" role="group" aria-label="Data view">
-        <ViewButton active={view === 'fields'} onClick={() => setView('fields')}>
-          Fields
-        </ViewButton>
-        <ViewButton active={view === 'json'} onClick={() => setView('json')}>
-          JSON
-        </ViewButton>
-      </div>
-
-      {view === 'json' ? (
+    <StepCard
+      title="Data it sends"
+      description={
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium',
+            origin.kind === 'none' ? 'bg-surface-2 text-ink-2' : 'bg-brand-soft text-brand-ink',
+          )}
+        >
+          {origin.kind !== 'none' && <FlaskConical className="size-3" aria-hidden />}
+          {originChip(origin)}
+        </span>
+      }
+      accessory={
+        <span className="flex items-center gap-2">
+          <CountChip count={rows.length} label={rows.length === 1 ? 'field' : 'fields'} />
+          <KvModeTabs mode={mode} onModeChange={setMode} rowsLabel="Fields" ariaLabel="Data view" />
+        </span>
+      }
+    >
+      {mode === 'json' ? (
         <JsonView
           /* Re-seed when the table changes under it: a field added, a value
              committed, a case refetched. */
@@ -232,65 +251,46 @@ export function TriggerDataTable({
           editable={valuesEditable}
           onCommit={commitJson}
         />
-      ) : rows.length === 0 && !adding ? (
-        <CompactEmpty
-          icon={ListPlus}
-          action={
-            fieldsEditable || valuesEditable ? (
-              <span className="flex items-center gap-2">
-                {fieldsEditable && (
-                  <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
-                    + Add field
-                  </Button>
-                )}
-                {valuesEditable && (
-                  <button
-                    type="button"
-                    className="touch-target text-xs font-medium text-brand-ink hover:underline"
-                    onClick={() => setView('json')}
-                  >
-                    or edit as JSON
-                  </button>
-                )}
-              </span>
-            ) : undefined
-          }
-        >
-          {origin.kind === 'case'
-            ? `“${origin.caseName ?? 'This test case'}” starts with no data.`
-            : origin.kind === 'run'
-              ? 'This run started with no data.'
-              : 'No fields yet.'}
-        </CompactEmpty>
       ) : (
-        <div className="flex flex-col gap-2">
-          <ul className="divide-y divide-line rounded-btn border border-line">
-            {rows.map((row) => (
-              <FieldRow
-                key={row.name}
-                row={row}
-                takenNames={names}
-                valueEditable={valuesEditable}
-                fieldEditable={fieldsEditable}
-                onValue={(value) => writeValue(row.name, value)}
-                onPatch={(patch) => patchField(row.name, patch)}
-                onRemove={() => removeField(row.name)}
-                onDescribe={() => describe(row)}
-              />
-            ))}
-            {adding && (
-              <NewFieldRow
-                takenNames={names}
-                withValue={valuesEditable}
-                onAdd={addField}
-                onCancel={() => setAdding(false)}
-              />
-            )}
-          </ul>
+        <div className="@container/kv overflow-hidden rounded-lg border border-line bg-surface">
+          {rows.length === 0 && !adding ? (
+            <p className="border-b border-line px-3 py-2.5 text-sm text-ink-3">{emptyHint}</p>
+          ) : (
+            <>
+              <div
+                aria-hidden
+                className="hidden gap-1.5 bg-surface-2/50 px-2 py-1 text-xs font-semibold text-ink-3 @[480px]/kv:flex"
+              >
+                <span className="w-[30%] max-w-56 font-mono">Name</span>
+                <span>Value</span>
+              </div>
+              {rows.map((row) => (
+                <FieldRow
+                  key={row.name}
+                  row={row}
+                  takenNames={names}
+                  valueEditable={valuesEditable}
+                  fieldEditable={fieldsEditable}
+                  onValue={(value) => writeValue(row.name, value)}
+                  onPatch={(patch) => patchField(row.name, patch)}
+                  onRemove={() => removeField(row.name)}
+                  onDescribe={() => describe(row)}
+                />
+              ))}
+              {adding && (
+                <NewFieldRow
+                  takenNames={names}
+                  withValue={valuesEditable}
+                  onAdd={addField}
+                  onCancel={() => setAdding(false)}
+                />
+              )}
+            </>
+          )}
           {fieldsEditable && !adding && (
             <button
               type="button"
-              className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              className="touch-row flex w-full items-center px-3 py-2 text-left text-sm font-semibold text-brand-ink hover:bg-brand-soft/40"
               onClick={() => setAdding(true)}
             >
               + Add field
@@ -317,34 +317,7 @@ export function TriggerDataTable({
   );
 }
 
-function ViewButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'touch-target rounded-sm border px-2 py-1 text-xs font-semibold transition-colors',
-        active
-          ? 'border-brand-soft-2 bg-brand-soft text-brand-ink'
-          : 'border-transparent text-ink-3 hover:bg-surface-2',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** One field: type glyph, name, value, ⋯. "Edit field" opens the name and
- *  description in place under it. */
+/** One field, as a Set Fields row: name box, value box, ⋯. */
 function FieldRow({
   row,
   takenNames,
@@ -364,164 +337,172 @@ function FieldRow({
   onRemove: () => void;
   onDescribe: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
   const field = row.field;
+  const [describing, setDescribing] = useState(false);
 
   return (
-    <li className="flex flex-col gap-1.5 px-2.5 py-1.5">
-      <div className="flex min-w-0 items-center gap-2">
+    <div className="group/kvrow border-b border-line">
+      <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 px-2 py-1.5 @[480px]/kv:flex-nowrap">
         {field && fieldEditable ? (
-          <TypePicker type={row.type} label={row.name} onChange={(type) => onPatch({ type })} />
+          <NameInput
+            key={row.name}
+            name={row.name}
+            takenNames={takenNames}
+            onRename={(name) => onPatch({ name })}
+          />
         ) : (
-          <span className="shrink-0" aria-hidden>
-            <TypeGlyph type={row.type} compact />
-          </span>
-        )}
-        <span className="flex w-[34%] shrink-0 flex-col">
-          <code className="truncate font-mono text-xs text-ink" title={row.name}>
+          <code className={cn(STATIC_BOX, 'font-mono font-semibold text-ink', NAME_BOX)} title={row.name}>
             {row.name}
           </code>
-          {field?.required && <span className="text-xs text-ink-3">always sent</span>}
-        </span>
-        <span className="min-w-0 flex-1">
+        )}
+        <div className="order-last flex min-w-0 basis-full flex-col gap-0.5 @[480px]/kv:order-none @[480px]/kv:flex-1 @[480px]/kv:basis-auto">
           {valueEditable ? (
             <ValueInput
               /* Re-seed the draft when the stored value changes under it (undo,
-                 another tab), not on every render. */
+                 another tab, a case refetched), not on every render. */
               key={`${row.type}:${JSON.stringify(row.value) ?? ''}`}
               row={row}
               onCommit={onValue}
             />
           ) : (
             <span
-              className="block truncate font-mono text-xs text-ink-2"
+              className={cn(STATIC_BOX, 'font-mono text-xs text-ink-2')}
               title={typeof row.value === 'string' ? row.value : undefined}
             >
               {sampleText(row.value)}
             </span>
           )}
-        </span>
+          {field?.description && !describing && (
+            <p className="px-0.5 text-xs leading-snug text-ink-3">{field.description}</p>
+          )}
+          {describing && field && (
+            <DescriptionInput
+              value={field.description}
+              onDone={(description) => {
+                if (description !== field.description) onPatch({ description });
+                setDescribing(false);
+              }}
+            />
+          )}
+        </div>
         {(fieldEditable || valueEditable) && (
-          <Menu>
-            <MenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`More actions for ${row.name}`}
-                className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
-              >
-                <MoreHorizontal className="size-4" aria-hidden />
-              </button>
-            </MenuTrigger>
-            <MenuContent align="end">
-              {field && fieldEditable && (
-                <>
+          <span className="flex min-h-[34px] items-center">
+            <Menu>
+              <MenuTrigger asChild>
+                <button type="button" aria-label={`More actions for ${row.name}`} className={MENU_BUTTON}>
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </button>
+              </MenuTrigger>
+              <MenuContent align="end">
+                {field && fieldEditable && (
+                  <>
+                    {ROW_TYPES.map((type) => (
+                      <MenuCheckboxItem
+                        key={type}
+                        className="touch-row"
+                        checked={row.type === type}
+                        onCheckedChange={() => onPatch({ type })}
+                      >
+                        {TYPE_META[type].label}
+                      </MenuCheckboxItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuCheckboxItem
+                      className="touch-row"
+                      checked={field.required}
+                      onCheckedChange={(checked) => onPatch({ required: checked })}
+                    >
+                      Always sent
+                    </MenuCheckboxItem>
+                    <MenuItem className="touch-row" onSelect={() => setDescribing(true)}>
+                      {field.description ? 'Edit description' : 'Add description'}
+                    </MenuItem>
+                    <MenuSeparator />
+                  </>
+                )}
+                {!field && fieldEditable && (
+                  <MenuItem className="touch-row" onSelect={onDescribe}>
+                    Add to fields
+                  </MenuItem>
+                )}
+                {(field ? fieldEditable : valueEditable) && (
                   <MenuItem
                     className="touch-row"
-                    icon={<Pencil className="size-4" aria-hidden />}
-                    onSelect={() => setEditing(true)}
+                    danger
+                    icon={<Trash2 className="size-4" aria-hidden />}
+                    onSelect={onRemove}
                   >
-                    Edit field
+                    {field ? 'Remove field' : 'Remove value'}
                   </MenuItem>
-                  <MenuCheckboxItem
-                    className="touch-row"
-                    checked={field.required}
-                    onCheckedChange={(checked) => onPatch({ required: checked })}
-                  >
-                    Always sent
-                  </MenuCheckboxItem>
-                  <MenuSeparator />
-                </>
-              )}
-              {!field && fieldEditable && (
-                <MenuItem className="touch-row" onSelect={onDescribe}>
-                  Add to fields
-                </MenuItem>
-              )}
-              {(field ? fieldEditable : valueEditable) && (
-                <MenuItem
-                  className="touch-row"
-                  danger
-                  icon={<Trash2 className="size-4" aria-hidden />}
-                  onSelect={onRemove}
-                >
-                  {field ? 'Remove field' : 'Remove value'}
-                </MenuItem>
-              )}
-            </MenuContent>
-          </Menu>
+                )}
+              </MenuContent>
+            </Menu>
+          </span>
         )}
-      </div>
-      {field?.description && !editing && (
-        <p className="pl-8 text-xs leading-snug text-ink-3">{field.description}</p>
-      )}
-      {editing && field && (
-        <FieldEditor
-          field={field}
-          takenNames={takenNames}
-          onSave={(patch) => {
-            onPatch(patch);
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      )}
-    </li>
-  );
-}
-
-/** The name and description of one field, edited in place. */
-function FieldEditor({
-  field,
-  takenNames,
-  onSave,
-  onCancel,
-}: {
-  field: SchemaRow;
-  takenNames: ReadonlySet<string>;
-  onSave: (patch: Partial<SchemaRow>) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState(field.name);
-  const [description, setDescription] = useState(field.description);
-  const trimmed = name.trim();
-  const clash = trimmed !== field.name && takenNames.has(trimmed);
-
-  return (
-    <div className="flex flex-col gap-2 rounded-btn bg-surface-2 p-2.5">
-      <Input
-        autoFocus
-        aria-label="Field name"
-        className="touch-target font-mono text-sm"
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <Input
-        aria-label="Field description"
-        className="touch-target text-sm"
-        placeholder="What it holds (optional)"
-        value={description}
-        onChange={(event) => setDescription(event.target.value)}
-      />
-      {clash && <p className="text-xs text-danger-ink">Another field already has that name.</p>}
-      <div className="flex justify-end gap-1.5">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          disabled={!trimmed || clash}
-          icon={<Check className="size-3.5" aria-hidden />}
-          onClick={() => onSave({ name: trimmed, description: description.trim() })}
-        >
-          Save
-        </Button>
       </div>
     </div>
   );
 }
 
-/** "+ Add field": a row in the table with the name focused. Nothing is written
- *  until the row has a name, so a nameless field never half-exists. */
+/** The name, renamed in place. A clash or an empty name is refused and the
+ *  box goes back to the name it had. */
+function NameInput({
+  name,
+  takenNames,
+  onRename,
+}: {
+  name: string;
+  takenNames: ReadonlySet<string>;
+  onRename: (name: string) => void;
+}) {
+  const [text, setText] = useState(name);
+  const trimmed = text.trim();
+  const clash = trimmed !== name && takenNames.has(trimmed);
+  const commit = () => {
+    if (!trimmed || clash) return setText(name);
+    if (trimmed !== name) onRename(trimmed);
+  };
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5 @[480px]/kv:w-[30%] @[480px]/kv:max-w-56 @[480px]/kv:flex-none">
+      <Input
+        aria-label={`Name of ${name}`}
+        className={cn(NAME_BOX, '@[480px]/kv:w-full @[480px]/kv:max-w-none')}
+        value={text}
+        spellCheck={false}
+        aria-invalid={clash || undefined}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+      {clash && <span className="text-xs text-danger-ink">Another field has that name.</span>}
+    </span>
+  );
+}
+
+function DescriptionInput({ value, onDone }: { value: string; onDone: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <Input
+      autoFocus
+      aria-label="Field description"
+      placeholder="What it holds"
+      className="touch-target min-h-[30px] px-2 py-1 text-xs focus:shadow-none"
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => onDone(text.trim())}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') onDone(value);
+      }}
+    />
+  );
+}
+
+/** "+ Add field": a row in the table with the name focused, as a Set field's.
+ *  It is written once focus leaves the row with a name in it (or on Enter), so
+ *  a nameless field never half-exists; leaving it empty drops it. */
 function NewFieldRow({
   takenNames,
   withValue,
@@ -537,58 +518,52 @@ function NewFieldRow({
   const [value, setValue] = useState('');
   const trimmed = name.trim();
   const clash = takenNames.has(trimmed);
-  const add = () => {
-    if (!trimmed || clash) return;
-    onAdd(trimmed, withValue && value !== '' ? value : undefined);
+  const finish = () => {
+    if (trimmed && !clash) onAdd(trimmed, withValue && value !== '' ? value : undefined);
+    else if (!trimmed && value === '') onCancel();
+  };
+  const onRowBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) finish();
+  };
+  const keys = (event: React.KeyboardEvent) => {
+    if (event.key === 'Enter') finish();
+    if (event.key === 'Escape') onCancel();
   };
 
   return (
-    <li className="flex flex-col gap-1 px-2.5 py-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0" aria-hidden>
-          <TypeGlyph type="string" compact />
-        </span>
+    <div className="group/kvrow border-b border-line" onBlur={onRowBlur}>
+      <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 px-2 py-1.5 @[480px]/kv:flex-nowrap">
         <Input
           autoFocus
           aria-label="New field name"
-          placeholder="field_name"
-          className="touch-target w-[34%] shrink-0 font-mono text-sm"
+          placeholder="field name"
+          className={NAME_BOX}
           value={name}
+          spellCheck={false}
+          aria-invalid={clash || undefined}
           onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') add();
-            if (event.key === 'Escape') onCancel();
-          }}
+          onKeyDown={keys}
         />
-        {withValue ? (
-          <Input
-            aria-label="New field value"
-            placeholder="Type a value"
-            className="touch-target min-w-0 flex-1 text-sm"
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') add();
-              if (event.key === 'Escape') onCancel();
-            }}
-          />
-        ) : (
-          <span className="flex-1" />
-        )}
-        <Button size="sm" disabled={!trimmed || clash} onClick={add}>
-          Add
-        </Button>
-        <button
-          type="button"
-          aria-label="Cancel new field"
-          className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
-          onClick={onCancel}
-        >
-          <X className="size-4" aria-hidden />
-        </button>
+        <div className="order-last flex min-w-0 basis-full @[480px]/kv:order-none @[480px]/kv:flex-1 @[480px]/kv:basis-auto">
+          {withValue && (
+            <Input
+              aria-label="New field value"
+              placeholder="Type a value"
+              className={VALUE_BOX}
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              onKeyDown={keys}
+            />
+          )}
+        </div>
+        <span className="flex min-h-[34px] items-center">
+          <button type="button" aria-label="Cancel new field" className={MENU_BUTTON} onClick={onCancel}>
+            <X className="size-4" aria-hidden />
+          </button>
+        </span>
       </div>
-      {clash && <p className="text-xs text-danger-ink">Another field already has that name.</p>}
-    </li>
+      {clash && <p className="px-2.5 pb-1.5 text-sm text-danger-ink">Another field has that name.</p>}
+    </div>
   );
 }
 
@@ -718,7 +693,7 @@ function ValueInput({ row, onCommit }: { row: Row; onCommit: (value: unknown) =>
 
   if (row.type === 'boolean') {
     return (
-      <span className="touch-check">
+      <span className="touch-check flex min-h-[34px] items-center">
         <Checkbox
           aria-label={row.name}
           checked={row.value === true}
@@ -754,7 +729,7 @@ function ValueInput({ row, onCommit }: { row: Row; onCommit: (value: unknown) =>
       <Input
         aria-label={row.name}
         type={numeric ? 'number' : 'text'}
-        className={cn('touch-target text-sm', nested && 'font-mono text-xs')}
+        className={cn(VALUE_BOX, nested && 'font-mono text-xs')}
         placeholder={nested ? (row.type === 'array' ? '[]' : '{}') : 'Type a value'}
         value={text}
         aria-invalid={invalid || undefined}
@@ -764,9 +739,7 @@ function ValueInput({ row, onCommit }: { row: Row; onCommit: (value: unknown) =>
           if (event.key === 'Enter') event.currentTarget.blur();
         }}
       />
-      {invalid && (
-        <span className="mt-0.5 block text-xs text-warn-ink">Not JSON yet, so this field isn’t set.</span>
-      )}
+      {invalid && <span className="text-xs text-warn-ink">Not JSON yet, so this field isn’t set.</span>}
     </>
   );
 }

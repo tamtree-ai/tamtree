@@ -129,42 +129,62 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
     expect(onSaveAsCase).toHaveBeenCalled();
   });
 
-  it('with no fields, offers to add one or edit as JSON — no paste box', () => {
+  it('with no fields, says so and offers + Add field — no paste box', () => {
     table({
       schema: undefined,
       schemaField: { label: 'Fields', value: null },
       onChange: vi.fn(),
       onSchemaChange: vi.fn(),
     });
-    expect(screen.getByText('No fields yet.')).toBeInTheDocument();
+    expect(screen.getByText('No fields yet — add one to send it to later steps.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Add field' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Sample payload')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'or edit as JSON' }));
-    expect(screen.getByLabelText('Data as JSON')).toBeInTheDocument();
   });
 
-  it('adds a field as a row in the table, with its value', () => {
+  it('adds a field as a row in the table, with its value, on Enter', () => {
     const onChange = vi.fn();
     const onSchemaChange = vi.fn();
     table({ schemaField: { label: 'Fields', value: SCHEMA }, onChange, onSchemaChange });
     fireEvent.click(screen.getByRole('button', { name: '+ Add field' }));
     fireEvent.change(screen.getByLabelText('New field name'), { target: { value: 'seats' } });
     fireEvent.change(screen.getByLabelText('New field value'), { target: { value: 'three' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.keyDown(screen.getByLabelText('New field value'), { key: 'Enter' });
     const schema = onSchemaChange.mock.calls[0]?.[0] as { properties: Record<string, unknown> };
     expect(Object.keys(schema.properties)).toEqual(['topic', 'description', 'seats']);
     expect(onChange).toHaveBeenCalledWith([{ json: { seats: 'three' } }]);
   });
 
-  it('refuses a new field whose name is taken', () => {
+  it('renames a field in place and carries its value', () => {
+    const onChange = vi.fn();
+    const onSchemaChange = vi.fn();
     table({
+      items: [{ json: { topic: 'x' } }],
       schemaField: { label: 'Fields', value: SCHEMA },
-      onChange: vi.fn(),
-      onSchemaChange: vi.fn(),
+      onChange,
+      onSchemaChange,
     });
+    const name = screen.getByLabelText('Name of topic');
+    fireEvent.change(name, { target: { value: 'subject' } });
+    fireEvent.blur(name);
+    const schema = onSchemaChange.mock.calls[0]?.[0] as { properties: Record<string, unknown> };
+    expect(Object.keys(schema.properties)).toEqual(['subject', 'description']);
+    expect(onChange).toHaveBeenCalledWith([{ json: { subject: 'x' } }]);
+  });
+
+  it('shows the count and the shared Fields | JSON switch in the header', () => {
+    table({ onChange: vi.fn() });
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Data view' })).toBeInTheDocument();
+  });
+
+  it('refuses a new field whose name is taken', () => {
+    const onSchemaChange = vi.fn();
+    table({ schemaField: { label: 'Fields', value: SCHEMA }, onChange: vi.fn(), onSchemaChange });
     fireEvent.click(screen.getByRole('button', { name: '+ Add field' }));
     fireEvent.change(screen.getByLabelText('New field name'), { target: { value: 'topic' } });
-    expect(screen.getByText('Another field already has that name.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    expect(screen.getByText('Another field has that name.')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByLabelText('New field name'), { key: 'Enter' });
+    expect(onSchemaChange).not.toHaveBeenCalled();
   });
 
   it('keeps editing the fields even when the values are read-only', () => {

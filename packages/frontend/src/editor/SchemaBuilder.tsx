@@ -468,7 +468,7 @@ function FieldRow({
 
 /** Opens the type menu from the leading glyph — one affordance, not glyph plus
  *  a second text chip repeating the same type (plan3.4 §4.3). */
-export function TypePicker({
+function TypePicker({
   type,
   label,
   onChange,

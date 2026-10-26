@@ -290,6 +290,7 @@ import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
+import { pinDrift, pinNote } from './case-pins';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
@@ -575,6 +576,10 @@ export interface EditorSidePanelProps {
   /** Workbench redesign H3: the same choice as `caseBand`, as data, for the
    *  workbench's case chip. */
   caseScope?: CaseScope;
+  /** send-plan S11: the picked case replays this step's pinned output. The
+   *  panel shows the settings that made it, read-only, with `note` in its
+   *  band; the workbench's test controls stay (unlike `composerBusy`). */
+  casePin?: { params: Record<string, unknown>; note: ReactNode };
   /** Persisted flow id. */
   flowId: string;
   /** The selected node, or null when nothing is selected. */
@@ -1178,6 +1183,7 @@ export function EditorSidePanel({
   readOnlyNote,
   caseBand,
   caseScope,
+  casePin,
   flowId,
   selected,
   selectedId,
@@ -1321,13 +1327,17 @@ export function EditorSidePanel({
 
   const inspector = (
     <ParamPanel
-      readOnly={composerBusy}
-      readOnlyNote={readOnlyNote}
+      readOnly={composerBusy || Boolean(casePin)}
+      readOnlyNote={(!composerBusy && casePin?.note) || readOnlyNote}
       /* K9 / H3: in the workbench the case chip in its bar says when the case
          keeps its own settings, so the band is left out there, unless the flow
          bar is hidden: the bar then carries the Tests menu, which doesn't. */
       caseBand={stepPanel && !flowBarHidden ? undefined : caseBand}
-      instance={selected?.data.instance ?? null}
+      instance={
+        casePin && selected?.data.instance
+          ? { ...selected.data.instance, params: casePin.params }
+          : (selected?.data.instance ?? null)
+      }
       manifest={selected?.data.manifest ?? null}
       health={selected?.data.health}
       flowId={flowId}
@@ -5103,6 +5113,19 @@ function FlowCanvasInner({
     caseConfig.testCase && panelId && selected
       ? { kept: caseConfig.keeps(panelId), editHref: caseEditHref(caseConfig.testCase) }
       : undefined;
+  /* send-plan S11: a step whose output the picked case replays shows the
+     settings that made it, read-only, and how many the draft has changed. */
+  const pinRecord = caseConfig.testCase && panelId && selected ? caseConfig.pinRecord(panelId) : null;
+  const casePin =
+    pinRecord && caseConfig.testCase && selected
+      ? {
+          params: pinRecord,
+          note: pinNote(
+            caseConfig.testCase.name || 'Test case',
+            pinDrift(pinRecord, selected.data.manifest, selected.data.instance?.params),
+          ),
+        }
+      : undefined;
   const caseBand =
     caseConfig.testCase && panelId && selected && caseConfig.keeps(panelId) ? (
       <CaseScopeBand
@@ -7444,6 +7467,7 @@ function FlowCanvasInner({
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         caseBand={caseBand}
         caseScope={caseScope}
+        casePin={casePin}
         flowId={flowId}
         selected={selected}
         selectedId={panelId}

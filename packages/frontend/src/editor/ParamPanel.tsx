@@ -1726,8 +1726,9 @@ export interface ParamPanelProps {
    *  views switch, text selects — but nothing can be changed. Not `inert`: that
    *  hid the settings it was meant to protect. See `steppanel/read-only`. */
   readOnly?: boolean;
-  /** Why `readOnly`, in a line above the fields. The Composer's by default. */
-  readOnlyNote?: string;
+  /** Why `readOnly`, in a line above the fields. The Composer's by default;
+   *  a pinned step's carries its Edit action (send-plan S12). */
+  readOnlyNote?: ReactNode;
   /** test-case-configuration K9: whose settings the panel edits while a test
    *  case is loaded (`CaseScopeBand`), above the fields. */
   caseBand?: ReactNode;

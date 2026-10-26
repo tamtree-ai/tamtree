@@ -212,11 +212,16 @@ export function CaseControls({
         ) : unpinned && caseMock ? (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="sm" variant="ghost" data-testid="pin-again" className="gap-0.5 px-1.5">
-                <Pin className="h-4 w-4" aria-hidden />
+              {/* The Pinned chip's shape, neutral while unpinned. */}
+              <button
+                type="button"
+                data-testid="pin-again"
+                className="flex items-center gap-1 rounded-full border border-line-2 bg-surface px-2.5 py-0.5 text-xs font-[650] text-ink-2 hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+              >
+                <Pin className="h-3 w-3" aria-hidden />
                 Pin again
-                <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
-              </Button>
+                <ChevronDown className="h-3 w-3" aria-hidden />
+              </button>
             </MenuTrigger>
             <MenuContent align="end">
               <MenuItem title="The output saved in the test case" onSelect={() => writePin.mutate({ ...caseMock, replay: true })}>

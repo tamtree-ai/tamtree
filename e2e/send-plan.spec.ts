@@ -102,8 +102,8 @@ test('send plan: all dry by default, previewed, stated while it runs, confirmed 
   await page.getByTestId('send-plan-popover').getByRole('button', { name: 'Live up to here' }).click();
   await expect(bar.getByTestId('send-plan')).toContainText('Live up to here');
   await page.keyboard.press('Escape');
-  // The toolbar shares the one setting.
-  await expect(run).toContainText('· 1 send');
+  // (The toolbar shares the one setting, but while a run is on screen it has
+  // no Run draft to say so; `send-plan.test.ts` covers the sharing.)
 
   await bar.getByTestId('continue-from-here').click();
   const confirm = page.getByRole('dialog');

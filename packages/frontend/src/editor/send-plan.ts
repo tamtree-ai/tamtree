@@ -1,0 +1,174 @@
+/**
+ * Send plan (S1/S2): which side-effecting steps really send in an editor run.
+ *
+ * One setting per flow, shared by every run button in the editor — the
+ * toolbar's Run, Run again, Run from here, Continue from here, Test step and
+ * Refresh input all read it. A step listed in `live` sends for real; every
+ * other side-effecting step dry-runs (builds its request, sends nothing, hands
+ * on a placeholder) or, when its node cannot dry-run, is refused before it
+ * executes. Which steps a button *runs* is the button's scope; whether each of
+ * those *sends* is this.
+ *
+ * - **Default: all dry** (D1). An empty list, so a step added after the choice
+ *   is dry too, and "All live" is the explicit list of every side-effecting
+ *   step at the time it was picked.
+ * - **Lives in the browser, per flow, for the session** (D2) — never in the
+ *   draft, so one author's choice cannot silently apply to a collaborator.
+ * - **A picked test case owns it** (D2): the case's `fixture.live` is the
+ *   setting while the case is picked, for every run button.
+ *
+ * Every editor run is sent as `dry_run: true` + `live` (`withSendPlan`). The
+ * server unions `live` with a picked case's own list, and the engine guard
+ * (`side_effect_mode`) decides per step.
+ */
+
+import { useCallback, useSyncExternalStore } from 'react';
+
+import type { TestRunOptions } from '../lib/flows';
+import { upstreamOf, type PreflightEdge } from './run-from-preflight';
+import { isSideEffecting, type NodeManifest } from './types';
+
+const storageKey = (flowId: string) => `tamtree:send-plan:${flowId}`;
+
+const EMPTY: readonly string[] = Object.freeze([]);
+
+/* One in-memory copy per flow, so the toolbar and the step panel see a change
+   in the same render; sessionStorage only carries it across a reload. */
+const cache = new Map<string, readonly string[]>();
+const listeners = new Map<string, Set<() => void>>();
+
+function read(flowId: string): readonly string[] {
+  const cached = cache.get(flowId);
+  if (cached) return cached;
+  let live: readonly string[] = EMPTY;
+  try {
+    const raw = sessionStorage.getItem(storageKey(flowId));
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed)) live = Object.freeze(parsed.filter((id) => typeof id === 'string'));
+  } catch {
+    // storage unavailable or garbled: all dry, the safe default
+  }
+  cache.set(flowId, live);
+  return live;
+}
+
+function write(flowId: string, live: readonly string[]): void {
+  const next = Object.freeze([...new Set(live)].sort());
+  cache.set(flowId, next);
+  try {
+    sessionStorage.setItem(storageKey(flowId), JSON.stringify(next));
+  } catch {
+    // storage unavailable: the setting lasts until the page reloads
+  }
+  for (const listener of listeners.get(flowId) ?? []) listener();
+}
+
+function subscribe(flowId: string, listener: () => void): () => void {
+  const set = listeners.get(flowId) ?? new Set();
+  set.add(listener);
+  listeners.set(flowId, set);
+  return () => set.delete(listener);
+}
+
+/** The steps that really send, outside a hook (a mutation reads it at press time). */
+export const readSendPlan = (flowId: string): readonly string[] => read(flowId);
+
+/** Test seam: forget the in-memory copies. */
+export function resetSendPlanCache(): void {
+  cache.clear();
+}
+
+export interface CaseSendPlan {
+  /** The picked case's `fixture.live`. */
+  live: readonly string[];
+  /** Write a new list to the case (S4 wires this to the case's fixture). */
+  save?: (live: string[]) => void;
+}
+
+export interface SendPlanState {
+  live: readonly string[];
+  /** `case` while a picked test case owns the setting (D2). */
+  source: 'session' | 'case';
+  setLive: (live: readonly string[]) => void;
+}
+
+/** The flow's send setting; a picked case's list stands in for it (D2). */
+export function useSendPlan(flowId: string, picked?: CaseSendPlan | null): SendPlanState {
+  const session = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribe(flowId, listener), [flowId]),
+    () => read(flowId),
+    () => EMPTY,
+  );
+  const save = picked?.save;
+  const setLive = useCallback(
+    (live: readonly string[]) => {
+      if (picked) save?.([...new Set(live)].sort());
+      else write(flowId, live);
+    },
+    // `picked` is re-created per render; whether it exists and its writer are what matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [flowId, Boolean(picked), save],
+  );
+  return picked
+    ? { live: picked.live, source: 'case', setLive }
+    : { live: session, source: 'session', setLive };
+}
+
+/** The steps of a definition that touch the outside world, in its order. */
+export function sendingSteps(
+  nodes: ReadonlyArray<{ id: string; type: string; params?: Record<string, unknown> }>,
+  manifests: ReadonlyMap<string, NodeManifest>,
+): string[] {
+  return nodes
+    .filter((node) => {
+      const manifest = manifests.get(node.type);
+      return manifest !== undefined && isSideEffecting(manifest, node.params ?? {});
+    })
+    .map((node) => node.id);
+}
+
+/** Preset: nothing sends. */
+export const allDry = (): string[] => [];
+
+/** Preset: every side-effecting step sends (as an explicit list; see the module note). */
+export const allLive = (sending: readonly string[]): string[] => [...sending];
+
+/** Preset (step panel): this step and everything it depends on send; everything after stays dry. */
+export function liveUpTo(
+  nodeId: string,
+  sending: readonly string[],
+  graph: {
+    nodeTypes: ReadonlyMap<string, string>;
+    manifests: ReadonlyMap<string, NodeManifest>;
+    edges: readonly PreflightEdge[];
+    params?: ReadonlyMap<string, unknown>;
+  },
+): string[] {
+  const upTo = new Set([
+    nodeId,
+    ...upstreamOf(nodeId, graph.nodeTypes, graph.manifests, graph.edges, graph.params),
+  ]);
+  return sending.filter((id) => upTo.has(id));
+}
+
+/** S2: the one request shape for every editor run — always guarded, with the live list. */
+export const withSendPlan = (
+  options: TestRunOptions,
+  live: readonly string[],
+): TestRunOptions => ({ ...options, dryRun: true, live: [...live] });
+
+export interface SendSummary {
+  kind: 'none' | 'all_dry' | 'mixed' | 'all_live';
+  live: number;
+  dry: number;
+}
+
+/** What the closed control says: counts over the flow's side-effecting steps. */
+export function sendSummary(live: readonly string[], sending: readonly string[]): SendSummary {
+  const liveSet = new Set(live);
+  const liveCount = sending.filter((id) => liveSet.has(id)).length;
+  const dry = sending.length - liveCount;
+  const kind =
+    sending.length === 0 ? 'none' : liveCount === 0 ? 'all_dry' : dry === 0 ? 'all_live' : 'mixed';
+  return { kind, live: liveCount, dry };
+}

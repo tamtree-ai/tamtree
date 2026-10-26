@@ -22,6 +22,7 @@ const FIXTURE = {
     draft_reminder: { port: 'main', items: [{ json: { text: 'x' } }], recorded: { params: {} } },
     already: { port: 'main', items: [], replay: false },
   },
+  overrides: { code_1: { code: '1 + 19' }, draft_reminder: { text: 'x' }, other: { a: 1 } },
 };
 const CASE = { id: 'c1', suite_id: 's1', name: 'hhhhhhh', fixture: FIXTURE } as unknown as FlowCase;
 
@@ -77,6 +78,8 @@ describe('CasePinNote', () => {
     expect(body.fixture.mocks.code_1).toEqual({ ...FIXTURE.mocks.code_1, replay: false });
     expect(body.fixture.mocks.draft_reminder.replay).toBe(false);
     expect(body.fixture.mocks.draft_reminder.items).toEqual([{ json: { text: 'x' } }]);
+    // Their kept settings go too, so the draft's apply; another step's stay.
+    expect(body.fixture.overrides).toEqual({ other: { a: 1 } });
     await waitFor(() => expect(screen.queryByTestId('case-pin-edit-dialog')).toBeNull());
   });
 

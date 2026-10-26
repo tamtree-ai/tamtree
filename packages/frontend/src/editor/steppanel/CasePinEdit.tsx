@@ -10,8 +10,9 @@
  * - that edits change the workflow, not the test case.
  *
  * **Use my draft settings** unpins the step and those after it (`replay:
- * false`: the output and record stay in the case, D10), and the panel turns
- * editable because the step no longer replays. **Put these settings back in
+ * false`: the output and record stay in the case, D10), drops any settings the
+ * case kept for them, and the panel turns editable because the step no longer
+ * replays. **Put these settings back in
  * the draft** restores the recorded settings, so the pin is valid again.
  */
 
@@ -67,11 +68,15 @@ export function CasePinNote({
     mutationFn: async () => {
       if (!testCase.fixture) return;
       const next = { ...mocks };
+      // "Use my draft settings": a setting the case kept for these steps
+      // would still win over the draft's, so it goes with the pin.
+      const overrides = { ...(testCase.fixture.overrides ?? {}) };
       for (const id of [step, ...following]) {
         if (next[id]) next[id] = { ...next[id], replay: false };
+        delete overrides[id];
       }
       await updateEvalCase(testCase.suite_id, testCase.id, {
-        fixture: { ...testCase.fixture, mocks: next },
+        fixture: { ...testCase.fixture, mocks: next, overrides },
       });
       await queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId) });
     },

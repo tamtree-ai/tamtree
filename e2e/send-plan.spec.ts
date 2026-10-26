@@ -96,14 +96,16 @@ test('send plan: all dry by default, previewed, stated while it runs, confirmed 
   await page.keyboard.press('Enter');
   const bench = page.getByTestId('step-workbench');
   await expect(bench).toBeVisible();
-  await bench.getByTestId('send-plan').click();
+  // The run controls sit in the workbench's bar, above its panes.
+  const bar = page.getByTestId('workbench-bar');
+  await bar.getByTestId('send-plan').click();
   await page.getByTestId('send-plan-popover').getByRole('button', { name: 'Live up to here' }).click();
-  await expect(bench.getByTestId('send-plan')).toContainText('Live up to here');
+  await expect(bar.getByTestId('send-plan')).toContainText('Live up to here');
   await page.keyboard.press('Escape');
   // The toolbar shares the one setting.
   await expect(run).toContainText('· 1 send');
 
-  await bench.getByTestId('continue-from-here').click();
+  await bar.getByTestId('continue-from-here').click();
   const confirm = page.getByRole('dialog');
   await expect(confirm).toContainText('Send for real?');
   await expect(confirm.getByTestId('send-confirm')).toContainText('voice');

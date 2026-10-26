@@ -27,12 +27,12 @@ import {
   GitCompare,
   ListTree,
   Loader2,
-  type LucideIcon,
   MousePointerClick,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pin,
   Play,
   Rows3,
   ScrollText,
@@ -40,6 +40,7 @@ import {
   Table2,
   TriangleAlert,
   X,
+  type LucideIcon,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -94,6 +95,7 @@ import { WorkbenchHeader } from './WorkbenchHeader';
 import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls, useCaseMock } from './CaseControls';
+import type { FixtureMock } from '../../lib/evals';
 import { shortRunId } from '../use-editor-run';
 import { type SendPlanSteps, useCaseSendPlan, useSendPlan } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
@@ -349,11 +351,15 @@ export function StepWorkbench({
             detail: 'This step’s input from that run is out of date, so its output there may not be what it produces now. Test step to see.',
           }
       : null;
+  /* send-plan S13: with a case picked and no attempt or run on screen, the
+     step's pin is its output — replayed, or (unpinned) only recorded. */
+  const casePinned =
+    !shown && !runId && caseMock ? caseOutput(caseMock, caseMockCase?.name || 'the test case') : null;
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData
       ? triggerOutput(triggerData)
-      : runOutput;
+      : (casePinned ?? runOutput);
 
   const keep = (result: StepTestResult, ranNode: string) => {
     if (!flowId) return;
@@ -467,7 +473,7 @@ export function StepWorkbench({
     settings: '',
     output: output.summary,
   };
-  const hasOutput = Boolean(runId) || Boolean(shown) || Boolean(triggerData);
+  const hasOutput = Boolean(runId) || Boolean(shown) || Boolean(triggerData) || Boolean(casePinned);
   const outputCount = Object.values(output.ports).reduce((sum, items) => sum + items.length, 0);
   // The count beside each side pane's title: the same fact, said the same way.
   // I1: a count pill beside each side pane's title ("Input 2"), with what
@@ -749,6 +755,26 @@ function triggerOutput(data: StepData): OutputState {
     durationMs: null,
     costUsd: null,
     summary: `${ORIGIN_LABEL[data.origin]} · ${count} item${count === 1 ? '' : 's'}`,
+  };
+}
+
+/** A case's pin as the Output pane reads it (send-plan S13): what tests
+ *  replay, or, unpinned, the recording kept to compare and pin again. */
+function caseOutput(mock: FixtureMock, caseName: string): OutputState {
+  const count = mock.items.length;
+  const items = `${count} item${count === 1 ? '' : 's'}`;
+  return {
+    loading: false,
+    ports: { [mock.port]: mock.items as Array<{ json: Record<string, unknown> }> },
+    sent: null,
+    logs: null,
+    status: mock.replay === false ? 'case_recording' : 'case_pin',
+    durationMs: null,
+    costUsd: null,
+    summary:
+      mock.replay === false
+        ? `Recorded in “${caseName}”, not replayed · ${items}`
+        : `Pinned in “${caseName}” · ${items}`,
   };
 }
 
@@ -1551,7 +1577,11 @@ function OutputPane({
           ? { text: 'Needs a real run', tone: 'bg-warn-soft text-warn-ink', Icon: CircleAlert }
           : state.status === 'test_data'
             ? { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
-            : { text: state.status ?? '', tone: 'bg-surface-2 text-ink-2', Icon: null };
+            : state.status === 'case_pin'
+              ? { text: 'Pinned', tone: 'bg-brand-soft text-brand-ink', Icon: Pin }
+              : state.status === 'case_recording'
+                ? { text: 'Recorded · not replayed', tone: 'bg-surface-2 text-ink-2', Icon: Pin }
+                : { text: state.status ?? '', tone: 'bg-surface-2 text-ink-2', Icon: null };
   return (
     <div className="flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="output-status">
@@ -1611,6 +1641,12 @@ function OutputPane({
       {changedSinceRun && (
         <p className={`rounded-btn border ${noticeBox('warn')} px-2 py-1.5 text-xs text-warn-ink`} data-testid="changed-since-run">
           ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
+        </p>
+      )}
+      {state.status === 'case_recording' && (
+        <p className="text-xs text-ink-3" data-testid="case-recording-note">
+          Tests run this step now. This is the output the test case recorded; Test step to see what it produces,
+          and Compare to set the two side by side.
         </p>
       )}
       {controls && state.status !== 'test_data' && (

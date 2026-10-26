@@ -1326,6 +1326,11 @@ export function EditorSidePanel({
     onPanelOpenChange?.(stepPanel && inspectorOpen);
   }, [stepPanel, inspectorOpen, onPanelOpenChange]);
 
+  /* send-plan S11: a pinned step's panel shows the case's record, not the
+     draft. The guard stops typing, not a field that writes on mount (a code
+     editor settling its value), and any such write would put the record over
+     the draft. So the record's panel writes nothing at all. */
+  const ignoreEdit = () => {};
   const inspector = (
     <ParamPanel
       readOnly={composerBusy || Boolean(casePin)}
@@ -1360,10 +1365,10 @@ export function EditorSidePanel({
             }
           : undefined
       }
-      onChange={onParamChange}
-      onInput={onParamInput}
+      onChange={casePin ? ignoreEdit : onParamChange}
+      onInput={casePin ? ignoreEdit : onParamInput}
       onCommit={onParamCommit}
-      onCredentialChange={onCredentialChange}
+      onCredentialChange={casePin ? ignoreEdit : onCredentialChange}
       /* CF4.1 — crew-specific, and here is why, so the next reader does not
          file it as drift: "Run from here" is a partial *test run*, and a crew
          has no test run at all. Its executions are conversations (the header
@@ -1382,7 +1387,7 @@ export function EditorSidePanel({
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
       sendPlanSteps={sendPlanSteps}
-      onSettingsChange={onSettingsChange}
+      onSettingsChange={casePin ? ignoreEdit : onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
       variables={variables}

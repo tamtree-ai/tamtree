@@ -71,7 +71,8 @@ export function runModeBanner(
   }
 
   const { sent, dried } = ranMode(progress, sending);
-  if (sent.length + dried.length === 0 && !(planned && planned.live.length + planned.dry.length > 0)) return null;
+  const failedLive = sending.some((id) => progress.nodes[id]?.status === 'failed' && !progress.nodes[id]?.dryRun);
+  if (sent.length + dried.length === 0 && !failedLive && !(planned && planned.live.length + planned.dry.length > 0)) return null;
   const failedAt = Object.entries(progress.nodes).find(([, node]) => node.status === 'failed')?.[0];
   const meta =
     progress.status === 'failed'
@@ -79,6 +80,18 @@ export function runModeBanner(
       : progress.status === 'cancelled'
         ? 'stopped'
         : `${settled} step${settled === 1 ? '' : 's'}`;
+  // Nothing sent is not the same as a dry run: a live step that failed sent
+  // nothing either. `dry_run` is stamped on a failed step too, so its absence
+  // there means the step was going for real.
+  if (sent.length === 0 && (failedLive || (planned?.live.length ?? 0) > 0)) {
+    return {
+      tone: 'sending',
+      text: 'Live · nothing was sent',
+      dryNote: dried.length > 0 ? `· ${dried.length} dry` : null,
+      meta,
+      running,
+    };
+  }
   if (sent.length === 0) return { tone: 'dry', text: 'Dry run · nothing was sent', dryNote: null, meta, running };
   return {
     tone: 'sending',

@@ -92,6 +92,19 @@ describe('runModeBanner once the run has ended', () => {
       running: false,
     });
   });
+
+  it('does not call a live run that failed at its send a dry run', () => {
+    const failed = progress({ voice: done({ status: 'failed', stepStatus: 'failed' }) }, { status: 'failed' });
+    expect(runModeBanner(failed, SENDING)).toMatchObject({
+      tone: 'sending',
+      text: 'Live · nothing was sent',
+      meta: 'stopped at voice',
+    });
+    const early = progress({ topic: done({ status: 'failed', stepStatus: 'failed' }) }, { status: 'failed' });
+    expect(runModeBanner(early, SENDING, { live: ['voice'], dry: [] })).toMatchObject({
+      text: 'Live · nothing was sent',
+    });
+  });
 });
 
 describe('runChipTag', () => {

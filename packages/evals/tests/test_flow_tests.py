@@ -13,6 +13,7 @@ from tamtree_evals import (
     FlowFixture,
     RunResult,
     StepResult,
+    applied_overrides,
     evaluate_case,
     mentioned_steps,
     parse_assertions,
@@ -153,3 +154,25 @@ def test_a_deleted_step_makes_the_case_stale() -> None:
         }
     )
     assert stale_steps(fixture, {"send", "route"}) == ["also_gone", "gone", "renamed"]
+
+
+def test_an_unpinned_step_runs_with_the_draft_settings() -> None:
+    """send-plan D10: a step unpinned from its recording runs with the draft's
+    settings, so a setting the case kept for it is not laid over them. A kept
+    setting on a step with no recorded pin still applies (D11)."""
+    record = {"params": {"code": "1 + 19"}, "at_run": "r1", "definition_hash": "h"}
+    fixture = FlowFixture.model_validate(
+        {
+            "trigger": {"items": []},
+            "mocks": {
+                "code": {"items": [{"json": {"sum": 20}}], "recorded": record, "replay": False},
+                "draft": {"items": [{"json": {}}], "recorded": record},
+            },
+            "overrides": {
+                "code": {"code": "1 + 19"},
+                "draft": {"prompt": "p"},
+                "post": {"url": "u"},
+            },
+        }
+    )
+    assert applied_overrides(fixture) == {"draft": {"prompt": "p"}, "post": {"url": "u"}}

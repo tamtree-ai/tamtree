@@ -42,7 +42,13 @@ export function useCaseStepConfig(flowId: string | undefined, enabled: boolean):
   const overrides = testCase?.fixture?.overrides ?? {};
   return {
     testCase,
-    keeps: (step) => Object.keys(overrides[step] ?? {}).length > 0,
+    // A step unpinned from its recording runs with the draft's settings, so
+    // its kept ones no longer apply (send-plan D10).
+    keeps: (step) => {
+      const mock = testCase?.fixture?.mocks?.[step];
+      if (mock?.replay === false && mock.recorded) return false;
+      return Object.keys(overrides[step] ?? {}).length > 0;
+    },
     pinRecord: (step) => replayedRecord(testCase?.fixture?.mocks?.[step]),
   };
 }

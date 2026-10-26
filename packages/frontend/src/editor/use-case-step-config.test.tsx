@@ -17,7 +17,7 @@ const FIXTURE = {
   v: 1,
   scope: { kind: 'flow' },
   trigger: { items: [] },
-  overrides: { gate: { title: 'Refund?', timeout_s: 60 } },
+  overrides: { gate: { title: 'Refund?', timeout_s: 60 }, unpinned: { code: 'x' } },
   mocks: {
     code_1: { port: 'main', items: [{ json: { sum: 20 } }], recorded: { params: { code: '1 + 19' } } },
     unpinned: { port: 'main', items: [], recorded: { params: { code: 'x' } }, replay: false },
@@ -54,6 +54,8 @@ describe('useCaseStepConfig (test-case-configuration K9)', () => {
     await waitFor(() => expect(result.current.testCase?.id).toBe('c1'));
     expect(result.current.keeps('gate')).toBe(true);
     expect(result.current.keeps('agent')).toBe(false);
+    // Unpinned from its recording, the step runs with the draft's settings.
+    expect(result.current.keeps('unpinned')).toBe(false);
   });
 
   it('gives a replayed pin’s record, and nothing for an unpinned step or a bare stub (send-plan S11)', async () => {

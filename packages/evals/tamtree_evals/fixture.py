@@ -148,6 +148,20 @@ def replayed_mocks(fixture: FlowFixture) -> dict[str, FixtureMock]:
     return {node_id: mock for node_id, mock in fixture.mocks.items() if mock.replay}
 
 
+def applied_overrides(fixture: FlowFixture) -> dict[str, dict[str, Any]]:
+    """The kept settings a run lays over the draft: every step's but those of a
+    step unpinned from its recording (`replay: false`, send-plan D10), which
+    runs with the draft's settings — its kept ones stay in the record."""
+    unpinned = {
+        node_id
+        for node_id, mock in fixture.mocks.items()
+        if not mock.replay and mock.recorded is not None
+    }
+    return {
+        step: dict(params) for step, params in fixture.overrides.items() if step not in unpinned
+    }
+
+
 def fixture_node_ids(fixture: FlowFixture) -> set[str]:
     """Every step id the fixture names."""
     named = set(fixture.mocks) | set(fixture.live) | set(fixture.overrides)

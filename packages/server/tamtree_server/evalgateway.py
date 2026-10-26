@@ -45,6 +45,7 @@ from tamtree_evals import (
     RunResult,
     StepResult,
     ToolCall,
+    applied_overrides,
     mentioned_steps,
     replayed_mocks,
     suite_score,
@@ -272,7 +273,7 @@ class PgEvalGateway:
                     if node in replayed
                 },
                 variables=fixture.variables,
-                overrides=fixture.overrides,
+                overrides=applied_overrides(fixture),
                 live=fixture.live,
                 dry_run=True,
             )

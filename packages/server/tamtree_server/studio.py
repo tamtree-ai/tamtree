@@ -2798,6 +2798,14 @@ def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMoc
     }
 
 
+def _fixture_overrides(fixture: Any) -> dict[str, dict[str, Any]]:
+    """A case's kept settings as run options, minus those of the steps it
+    unpinned from a recording: they run with the draft's (send-plan D10)."""
+    from tamtree_evals import applied_overrides  # only called with a case's fixture
+
+    return applied_overrides(fixture)
+
+
 def _target_describer(registry: Any) -> TargetDescriber:
     """Send plan S3: each node's optional `describe_target(params)` (SDK 2.11.0),
     looked up by node type. A node without it, or whose hook fails or answers
@@ -2896,7 +2904,7 @@ async def _plan_test_run(
                 source_run_id=body.source_run_id if body is not None else None,
                 mocks=_fixture_mocks(fixture, start_node_id) if fixture is not None else None,
                 variables=fixture.variables if fixture is not None else None,
-                overrides=fixture.overrides if fixture is not None else None,
+                overrides=_fixture_overrides(fixture) if fixture is not None else None,
                 live=[
                     *(body.live if body is not None else ()),
                     *(fixture.live if fixture is not None else ()),
@@ -3207,7 +3215,7 @@ async def test_step(
                 source_run_id=body.source.run_id if body.source is not None else None,
                 mocks=_fixture_mocks(case_fixture, node_id) if case_fixture is not None else None,
                 variables=case_fixture.variables if case_fixture is not None else None,
-                overrides=case_fixture.overrides if case_fixture is not None else None,
+                overrides=_fixture_overrides(case_fixture) if case_fixture is not None else None,
                 live=live,
                 dry_run=True,
             )

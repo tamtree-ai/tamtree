@@ -186,18 +186,18 @@ export function CaseControls({
     <div className="flex flex-col gap-2" data-testid="case-controls">
       <div className="flex items-center gap-1">
         {pinned ? (
-          <span className="flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-[650] text-brand-ink" data-testid="pinned-chip">
+          <span className="flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-[650] text-brand-ink" data-testid="pinned-chip">
             <Pin className="h-3 w-3" aria-hidden /> Pinned
             <button
               type="button"
-              className="ml-1 underline"
+              className="ml-3 underline"
               onClick={() =>
                 setEditing(JSON.stringify(caseMock?.items ?? [], null, 2))
               }
             >
               Edit
             </button>
-            <button type="button" className="underline" onClick={unpin}>
+            <button type="button" className="ml-2.5 underline" onClick={unpin}>
               Unpin
             </button>
           </span>

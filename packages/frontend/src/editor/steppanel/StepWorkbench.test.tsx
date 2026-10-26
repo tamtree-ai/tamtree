@@ -51,11 +51,14 @@ function result(overrides: Partial<StepTestResult> = {}): StepTestResult {
   };
 }
 
-function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
+function renderBench(
+  props: Partial<Parameters<typeof StepWorkbench>[0]> = {},
+  url = '/flows/f1?case=c1',
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/flows/f1?case=c1']}>
+      <MemoryRouter initialEntries={[url]}>
         <StepWorkbench
           nodeId="send"
           upstreamSteps={[]}
@@ -64,7 +67,6 @@ function renderBench(props: Partial<Parameters<typeof StepWorkbench>[0]> = {}) {
           stepName="send"
           params={{ to: '{{ $json.email }}' }}
           hasDownstream
-          sideEffecting
           getDefinition={() => ({ nodes: [] })}
           onContinue={vi.fn()}
           {...props}
@@ -125,20 +127,40 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(screen.getByTestId('attempt-nav')).toHaveTextContent('1 / 2');
   });
 
-  it('asks once before sending for real, naming the step, and makes it Live for every run button', async () => {
+  it('sets the step Live from the Sends control, for every run button, and asks once', async () => {
     testStep.mockResolvedValue(result({ dry_run: false, sent: { kind: 'email' } }));
-    renderBench();
-    // Radix opens its menu on pointer-down (a click alone does nothing in jsdom).
-    fireEvent.pointerDown(screen.getByTestId('test-mode'), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /send for real/i }));
+    getRunPlan.mockResolvedValue({
+      plan: [
+        { node_id: 'send', node_type: 't', name: 'Send', how: 'run', from_run_id: null, side_effecting: true, mode: 'dry_run', target: 'POST api.example.com' },
+      ],
+    });
+    renderBench({ sendPlanSteps: { sending: ['send'], blocked: [], upTo: ['send'] } }, '/flows/f1');
+    expect(screen.getByTestId('send-plan')).toHaveTextContent('All dry');
+    fireEvent.click(screen.getByTestId('send-plan'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Live: send' }));
+    expect(readSendPlan('f1')).toEqual(['send']);
+    expect(screen.getByTestId('send-plan')).toHaveTextContent('Live up to here');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByTestId('test-step'));
     expect(await screen.findByText('Send for real from "send"?')).toBeInTheDocument();
     expect(testStep).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
     await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
-    // Send plan S2: Send for real puts the step in the flow's send setting.
     expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'dry_run', live: ['send'] });
-    expect(readSendPlan('f1')).toEqual(['send']);
+  });
+
+  it('tests from the pin through the Test step menu', async () => {
+    testStep.mockResolvedValue(result({ pinned: true }));
+    renderBench({ pinnedData: { send: [{ json: { ok: true } }] } as never });
+    fireEvent.pointerDown(screen.getByTestId('test-step-menu'), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /use pinned output/i }));
+    await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
+    expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'pinned' });
+  });
+
+  it('says what Continue from here will do', () => {
+    renderBench({ sendPlanSteps: { sending: ['send'], blocked: [], upTo: ['send'] } }, '/flows/f1');
+    expect(screen.getByTestId('continue-from-here')).toHaveTextContent('· dry');
   });
 
   it('carries the attempt to the next step, which reads it as its input', async () => {

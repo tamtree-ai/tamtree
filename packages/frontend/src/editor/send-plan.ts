@@ -22,12 +22,15 @@
  * (`side_effect_mode`) decides per step.
  */
 
-import { useQuery } from '@tanstack/react-query';
-import { useCallback, useSyncExternalStore } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
+import { flowSuitesKey, getFlowSuites, updateEvalCase } from '../lib/evals';
 import { getRunPlan, type PlanStep, type TestRunOptions } from '../lib/flows';
 import { upstreamOf, type PreflightEdge } from './run-from-preflight';
 import { isSideEffecting, type NodeManifest } from './types';
+import { loadedCase } from './use-case-step-config';
+import { useTestWith } from './use-test-with';
 
 const storageKey = (flowId: string) => `tamtree:send-plan:${flowId}`;
 
@@ -128,6 +131,32 @@ export function sendingSteps(
     .map((node) => node.id);
 }
 
+/** The side-effecting steps whose node cannot dry-run (D7): left dry, they are
+ *  refused before they execute, and the run stops there. */
+export function cannotDryRun(
+  nodes: ReadonlyArray<{ id: string; type: string; params?: Record<string, unknown> }>,
+  manifests: ReadonlyMap<string, NodeManifest>,
+): string[] {
+  return nodes
+    .filter((node) => {
+      const manifest = manifests.get(node.type);
+      return (
+        manifest !== undefined &&
+        isSideEffecting(manifest, node.params ?? {}) &&
+        !manifest.supports_dry_run
+      );
+    })
+    .map((node) => node.id);
+}
+
+/** What a Sends control needs from the graph (S4). */
+export interface SendPlanSteps {
+  sending: string[];
+  blocked: string[];
+  /** The selected step's "Live up to here" list (step panel only). */
+  upTo: string[];
+}
+
 /** Preset: nothing sends. */
 export const allDry = (): string[] => [];
 
@@ -157,6 +186,21 @@ export const withSendPlan = (
   options: TestRunOptions,
   live: readonly string[],
 ): TestRunOptions => ({ ...options, dryRun: true, live: [...live] });
+
+/** The preset the list still matches, for the closed control; null once edited by hand. */
+export function presetName(
+  live: readonly string[],
+  sending: readonly string[],
+  upTo?: readonly string[] | null,
+): 'All dry' | 'All live' | 'Live up to here' | null {
+  const same = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+  const inFlow = live.filter((id) => sending.includes(id));
+  if (inFlow.length === 0) return 'All dry';
+  if (upTo && upTo.length > 0 && same(inFlow, upTo)) return 'Live up to here';
+  if (same(inFlow, sending)) return 'All live';
+  return null;
+}
 
 export interface SendSummary {
   kind: 'none' | 'all_dry' | 'mixed' | 'all_live';
@@ -221,5 +265,36 @@ export function usePlanFor(request: PlanRequest, enabled: boolean) {
       ).plan,
     enabled: enabled && Boolean(flowId),
     staleTime: 30_000,
+    // A switch flipped in the open control refetches; keep the rows meanwhile.
+    placeholderData: keepPreviousData,
   });
+}
+
+/** D2: the picked test case's live list, written back to the case. Null when
+ *  no case of this flow is picked — the session setting applies then. */
+export function useCaseSendPlan(flowId: string | undefined): {
+  picked: CaseSendPlan | null;
+  caseName: string | null;
+} {
+  const { selection } = useTestWith();
+  const queryClient = useQueryClient();
+  const suites = useQuery({
+    queryKey: flowSuitesKey(flowId ?? ''),
+    queryFn: () => getFlowSuites(flowId as string),
+    enabled: Boolean(flowId) && selection.kind === 'case',
+  });
+  const testCase = loadedCase(suites.data?.own?.cases ?? [], selection);
+  const fixture = testCase?.fixture ?? null;
+  const update = useMutation({
+    mutationFn: (live: string[]) =>
+      updateEvalCase(testCase!.suite_id, testCase!.id, { fixture: { ...fixture!, live } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: flowSuitesKey(flowId ?? '') }),
+  });
+  const save = update.mutate;
+  const liveKey = (fixture?.live ?? []).join('\n');
+  const picked = useMemo(
+    () => (fixture ? { live: liveKey ? liveKey.split('\n') : [], save } : null),
+    [fixture, liveKey, save],
+  );
+  return { picked, caseName: testCase?.name ?? null };
 }

@@ -94,7 +94,7 @@ import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
-import { useSendPlan } from '../send-plan';
+import { type SendPlanSteps, useCaseSendPlan, useSendPlan } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import { RECORD_KEY, recordLocation, resultPhrase } from './result-phrase';
@@ -146,11 +146,12 @@ export interface StepWorkbenchProps {
   /** The step's params now, for the attempt's config snapshot. */
   params?: Record<string, unknown>;
   hasDownstream?: boolean;
-  sideEffecting?: boolean;
   /** The draft as edited, unsaved changes included. */
   getDefinition?: () => unknown;
   /** Continue from here: a real `scope=from` run, started by the editor. */
-  onContinue?: (mode: TestStepMode) => void;
+  onContinue?: () => void;
+  /** Send plan S4: what the header's Sends control needs from the graph. */
+  sendPlanSteps?: SendPlanSteps;
   /** 4.3: the steps either side, and how to move to one. */
   rail?: Rail;
   onMoveTo?: (nodeId: string) => void;
@@ -197,9 +198,9 @@ export function StepWorkbench({
   stepName,
   params,
   hasDownstream = false,
-  sideEffecting = false,
   getDefinition,
   onContinue,
+  sendPlanSteps,
   rail,
   onMoveTo,
   onRestoreConfig,
@@ -253,7 +254,7 @@ export function StepWorkbench({
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
   // Send plan S1: the flow's one send setting, shared with the toolbar's Run.
-  const sendPlan = useSendPlan(flowId ?? '');
+  const sendPlan = useSendPlan(flowId ?? '', useCaseSendPlan(flowId).picked);
   const testWithLabel =
     selection.kind === 'case'
       ? `"${caseName ?? 'the selected case'}"`
@@ -361,7 +362,8 @@ export function StepWorkbench({
         // Send plan S2: the step sends when it is in the flow's send setting,
         // which travels as `live`; the mode only says whether to use the pin.
         mode: mode === 'pinned' ? 'pinned' : 'dry_run',
-        live: [...sendPlan.live],
+        // A picked case brings its own live list, which the server adds (D2).
+        live: selection.kind === 'case' ? [] : [...sendPlan.live],
         ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
         source: testSource,
@@ -561,10 +563,8 @@ export function StepWorkbench({
                 selection={selection}
                 hasDownstream={hasDownstream}
                 hasPin={Boolean(pinnedData?.[nodeId]?.length)}
-                sideEffecting={sideEffecting}
                 testing={test.isPending}
-                live={sendPlan.live}
-                onLiveChange={sendPlan.setLive}
+                sendPlanSteps={sendPlanSteps}
                 onTestStep={(mode) => test.mutate(mode)}
                 onContinue={onContinue}
               />

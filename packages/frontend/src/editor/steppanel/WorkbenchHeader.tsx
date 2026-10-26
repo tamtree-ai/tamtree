@@ -2,24 +2,19 @@
  * Step Workbench 4.2 (Q3, D8, D11): the drawer header's run controls.
  *
  * **Test step** (⌘↵) is primary and ephemeral: it calls the Test step
- * endpoint, leaves no run, and becomes an attempt in the Output pane.
- * **Continue from here** (⇧⌘↵) is secondary and is a real run of this step and
- * everything after it, listed in the runs panel; it is hidden when nothing is
- * downstream. Both use the Test with selection. Hovering either shows the run
- * plan: which earlier steps run first or come from a run, and every step that
- * touches the outside world with its mode.
+ * endpoint, leaves no run, and becomes an attempt in the Output pane. Its ▾
+ * holds **Use pinned output** — where the step's data comes from, not whether
+ * anything sends. **Continue from here** (⇧⌘↵) is secondary and is a real run
+ * of this step and everything after it, listed in the runs panel; it is
+ * hidden when nothing is downstream. Both use the Test with selection.
  *
- * The test mode menu: **Dry run** (the default; side-effecting steps build
- * their request and skip the call), **Send for real** (confirmed once per
- * session, naming the step), **Use pinned output**.
- *
- * Send plan S2: Dry run / Send for real no longer set a one-off mode. They
- * take this step out of, or put it into, the flow's one send setting
- * (`live`), which every run button reads — the toolbar's Run included. Use
- * pinned output stays local: it is where the data comes from, not whether
- * anything sends. (S4 replaces this menu with the Sends control.)
+ * Send plan S4: the **Sends** control replaces the old Dry run / Send for
+ * real / Use pinned output menu. It is the flow's one send setting (or a
+ * picked case's, D2), shared with the toolbar's Run, with the step panel's
+ * extra preset **Live up to here**. Continue from here states the mode in its
+ * label. Hovering either run button still shows the run plan in its title.
  */
-import { ChevronDown, Loader2, Pin, Play, Send, ShieldCheck, StepForward } from 'lucide-react';
+import { ChevronDown, Loader2, Pin, Play, Send, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import {
@@ -32,17 +27,9 @@ import {
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { type PlanStep, type TestStepMode, getRunPlan } from '../../lib/flows';
+import { SendPlanFor } from '../SendPlanControl';
+import { sendSummary, useCaseSendPlan, useSendPlan, type SendPlanSteps } from '../send-plan';
 import type { TestWithSelection } from '../use-test-with';
-
-const MODE_LABEL: Record<TestStepMode, string> = {
-  dry_run: 'Dry run',
-  live: 'Send for real',
-  pinned: 'Use pinned output',
-};
-
-/** Each mode's mark. "Send for real" is the one that matters to see, so it
- *  also takes the danger tint on the button that shows it. */
-const MODE_ICON: Record<TestStepMode, typeof Play> = { dry_run: ShieldCheck, live: Send, pinned: Pin };
 
 const confirmedKey = (nodeId: string) => `tamtree.workbench.live.${nodeId}`;
 
@@ -83,13 +70,11 @@ export interface WorkbenchHeaderProps {
   selection: TestWithSelection;
   hasDownstream: boolean;
   hasPin: boolean;
-  sideEffecting: boolean;
   testing: boolean;
-  /** The flow's send setting (send plan S1): the steps that really send. */
-  live: readonly string[];
-  onLiveChange: (live: readonly string[]) => void;
+  /** Send plan S4: the flow's sending / can't-dry-run steps and this step's Live up to here. */
+  sendPlanSteps?: SendPlanSteps;
   onTestStep: (mode: TestStepMode) => void;
-  onContinue?: (mode: TestStepMode) => void;
+  onContinue?: () => void;
 }
 
 export function WorkbenchHeader({
@@ -99,20 +84,15 @@ export function WorkbenchHeader({
   selection,
   hasDownstream,
   hasPin,
-  sideEffecting,
   testing,
-  live,
-  onLiveChange,
+  sendPlanSteps,
   onTestStep,
   onContinue,
 }: WorkbenchHeaderProps) {
-  const [usePin, setUsePin] = useState(false);
-  const mode: TestStepMode = usePin ? 'pinned' : live.includes(nodeId) ? 'live' : 'dry_run';
-  const setMode = (next: TestStepMode) => {
-    setUsePin(next === 'pinned');
-    if (next === 'live' && !live.includes(nodeId)) onLiveChange([...live, nodeId]);
-    if (next === 'dry_run') onLiveChange(live.filter((id) => id !== nodeId));
-  };
+  const { picked } = useCaseSendPlan(flowId);
+  const { live } = useSendPlan(flowId, picked);
+  const thisLive = live.includes(nodeId);
+  const liveCount = sendSummary(live, sendPlanSteps?.sending ?? []).live;
   const [confirming, setConfirming] = useState<null | 'test' | 'continue'>(null);
   const [plan, setPlan] = useState<{ scope: 'step' | 'from'; lines: string[] } | null>(null);
 
@@ -129,7 +109,7 @@ export function WorkbenchHeader({
         scope,
         ...source,
         dryRun: true,
-        live: [...live],
+        live: selection.kind === 'case' ? [] : [...live],
       })
         .then((result) => setPlan({ scope, lines: planSummary(result.plan) }))
         .catch(() => setPlan(null));
@@ -138,15 +118,16 @@ export function WorkbenchHeader({
   );
 
   const run = useCallback(
-    (which: 'test' | 'continue') => {
-      if (mode === 'live' && !confirmedThisSession(nodeId)) {
+    (which: 'test' | 'continue', mode: TestStepMode = 'dry_run') => {
+      // Until S6's one dialog: a step set Live still asks once per session.
+      if (mode !== 'pinned' && thisLive && !confirmedThisSession(nodeId)) {
         setConfirming(which);
         return;
       }
       if (which === 'test') onTestStep(mode);
-      else onContinue?.(mode);
+      else onContinue?.();
     },
-    [mode, nodeId, onTestStep, onContinue],
+    [thisLive, nodeId, onTestStep, onContinue],
   );
 
   useEffect(() => {
@@ -168,55 +149,57 @@ export function WorkbenchHeader({
   const planTitle = (scope: 'step' | 'from') =>
     plan?.scope === scope && plan.lines.length > 0 ? plan.lines.join('\n') : undefined;
 
-  const ModeIcon = MODE_ICON[mode];
   return (
     <div className="flex items-center gap-2" data-testid="workbench-header">
-      <Menu>
-        <MenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid="test-mode"
-            title="How Test step runs: dry run, for real, or from the pin"
-            className={cn('gap-1.5', mode === 'live' && 'bg-danger-soft text-danger-ink hover:bg-danger-soft')}
-          >
-            {/* D8: while a dry-run test is going, the shield glows — the
-                result coming back is a placeholder, not a response. */}
-            <ModeIcon
-              className={cn(
-                'h-4 w-4',
-                mode === 'dry_run' && testing && 'tamtree-dry-run-glow text-dry-run',
-              )}
-              aria-hidden
-            />
-            <span className="@max-[720px]/bar:sr-only">{MODE_LABEL[mode]}</span>
-            <ChevronDown className="h-3.5 w-3.5 opacity-60" aria-hidden />
-          </Button>
-        </MenuTrigger>
-        <MenuContent align="end">
-          <MenuItem onSelect={() => setMode('dry_run')}>
-            Dry run
-            {!sideEffecting && <span className="ml-auto text-xs text-ink-3">no effect here</span>}
-          </MenuItem>
-          <MenuItem onSelect={() => setMode('live')}>Send for real</MenuItem>
-          <MenuItem disabled={!hasPin} onSelect={() => setMode('pinned')}>
-            Use pinned output
-            {!hasPin && <span className="ml-auto text-xs text-ink-3">no pin</span>}
-          </MenuItem>
-        </MenuContent>
-      </Menu>
-      <Button
-        size="sm"
-        onClick={() => run('test')}
-        disabled={testing}
-        onMouseEnter={() => loadPlan('step')}
-        onFocus={() => loadPlan('step')}
-        title={planTitle('step') ?? 'Test this step (⌘↵)'}
-        data-testid="test-step"
-      >
-        {testing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
-        Test step
-      </Button>
+      {sendPlanSteps && (
+        <SendPlanFor
+          request={{
+            flowId,
+            scope: hasDownstream && onContinue ? 'from' : 'step',
+            startNodeId: nodeId,
+            ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+          }}
+          sending={sendPlanSteps.sending}
+          blocked={sendPlanSteps.blocked}
+          upTo={sendPlanSteps.upTo}
+          scopeLabel={hasDownstream && onContinue ? `Continue from ${stepName}` : `Test ${stepName}`}
+        />
+      )}
+      <span className="inline-flex">
+        <Button
+          size="sm"
+          onClick={() => run('test')}
+          disabled={testing}
+          onMouseEnter={() => loadPlan('step')}
+          onFocus={() => loadPlan('step')}
+          title={planTitle('step') ?? 'Test this step (⌘↵)'}
+          data-testid="test-step"
+          className="rounded-r-none"
+        >
+          {testing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
+          Test step
+        </Button>
+        <Menu>
+          <MenuTrigger asChild>
+            <Button
+              size="sm"
+              aria-label="More ways to test this step"
+              data-testid="test-step-menu"
+              disabled={testing}
+              className="rounded-l-none border-l border-white/25 px-1.5"
+            >
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem disabled={!hasPin} onSelect={() => run('test', 'pinned')}>
+              <Pin className="h-4 w-4" aria-hidden />
+              Use pinned output
+              {!hasPin && <span className="ml-auto text-xs text-ink-3">no pin</span>}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </span>
       {hasDownstream && onContinue && (
         <Button
           variant="secondary"
@@ -226,10 +209,14 @@ export function WorkbenchHeader({
           onFocus={() => loadPlan('from')}
           title={planTitle('from') ?? 'Run this step and everything after it (⇧⌘↵)'}
           data-testid="continue-from-here"
+          className={cn(liveCount > 0 && 'text-danger-ink')}
         >
-          <StepForward className="h-4 w-4" aria-hidden />
+          {liveCount > 0 ? <Send className="h-4 w-4" aria-hidden /> : <StepForward className="h-4 w-4" aria-hidden />}
           {/* A narrow bar keeps the icon; the name stays for screen readers. */}
           <span className="@max-[860px]/bar:sr-only">Continue from here</span>
+          <span className="font-medium opacity-80 @max-[860px]/bar:hidden" aria-hidden>
+            · {liveCount > 0 ? `${liveCount} send` : 'dry'}
+          </span>
         </Button>
       )}
       <ConfirmDialog
@@ -239,8 +226,8 @@ export function WorkbenchHeader({
           rememberConfirmed(nodeId);
           const which = confirming;
           setConfirming(null);
-          if (which === 'test') onTestStep('live');
-          else if (which === 'continue') onContinue?.('live');
+          if (which === 'test') onTestStep('dry_run');
+          else if (which === 'continue') onContinue?.();
         }}
         title={`Send for real from "${stepName}"?`}
         description={`"${stepName}" will really send, charge or write — this is not a dry run. You won't be asked again for this step in this session.`}

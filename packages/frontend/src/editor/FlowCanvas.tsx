@@ -131,7 +131,8 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
-import { runFirstNotice, stepsRunFirst } from './run-from-preflight';
+import { stepsRunFirst } from './run-from-preflight';
+import { cannotDryRun, liveUpTo, sendingSteps, type SendPlanSteps } from './send-plan';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -251,7 +252,6 @@ import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { useTestWith } from './use-test-with';
 import { flowSuitesKey, getFlowSuites } from '../lib/evals';
 import { type Rail, railFor } from './steppanel/step-rail';
-import type { TestStepMode } from '../lib/flows';
 import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
@@ -534,7 +534,7 @@ export interface EditorSidePanelProps {
   /** Step Workbench 4.2: the draft as edited, for Test step. */
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
-  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  onContinueFrom?: (nodeId: string) => void;
   /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
   rail?: Rail;
   /** Step Workbench 4.4: put a whole config back, as one undo entry. */
@@ -624,7 +624,8 @@ export interface EditorSidePanelProps {
    *  its parent, and saying so beats a control that is simply missing. */
   runFromDisabledReason?: string;
   /** Earlier steps with no data that "Run from here" will run first. */
-  runFromNotice?: string;
+  /** Send plan S4: the flow's sending / can't-dry-run steps and this step's Live up to here. */
+  sendPlanSteps?: SendPlanSteps;
   /** The flow this step belongs to, when that is *not* the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. A step panel that looks
    *  identical whichever document you are editing is how somebody edits the
@@ -1199,7 +1200,7 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
-  runFromNotice,
+  sendPlanSteps,
   belongsToFlow,
   runPending,
   variables,
@@ -1363,7 +1364,7 @@ export function EditorSidePanel({
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
-      runFromNotice={runFromNotice}
+      sendPlanSteps={sendPlanSteps}
       onSettingsChange={onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
@@ -1548,15 +1549,11 @@ export function EditorSidePanel({
                   stepName={selectedId}
                   params={selected?.data.instance?.params}
                   hasDownstream={(downstreamCount ?? 0) > 0}
-                  sideEffecting={
-                    selected?.data.manifest
-                      ? isSideEffecting(selected.data.manifest, selected.data.instance?.params ?? {})
-                      : false
-                  }
                   getDefinition={getDefinition}
+                  sendPlanSteps={sendPlanSteps}
                   onContinue={
                     onContinueFrom && !belongsToFlow
-                      ? (mode) => onContinueFrom(selectedId, mode)
+                      ? () => onContinueFrom(selectedId)
                       : undefined
                   }
                   rail={rail}
@@ -1689,7 +1686,7 @@ export interface FlowCanvasProps {
     triggers: string[];
   }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
-  onContinueFrom?: (nodeId: string, mode: TestStepMode) => void;
+  onContinueFrom?: (nodeId: string) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -5766,10 +5763,20 @@ function FlowCanvasInner({
         : [],
     [selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams],
   );
-  const runFromNotice = useMemo(
-    () => runFirstNotice(runFirst, nodeTypes, manifests),
-    [runFirst, nodeTypes, manifests],
-  );
+  /* Send plan S4: what the Sends controls need from the graph. The Run-from
+     notice that named the steps above is gone (D5): the control's This run
+     list names them, from the server's plan. */
+  const sendPlanSteps = useMemo((): SendPlanSteps => {
+    const instances = nodes.map((node) => node.data.instance);
+    const sending = sendingSteps(instances, manifests);
+    return {
+      sending,
+      blocked: cannotDryRun(instances, manifests),
+      upTo: selectedId
+        ? liveUpTo(selectedId, sending, { nodeTypes, manifests, edges, params: nodeParams })
+        : [],
+    };
+  }, [nodes, manifests, selectedId, nodeTypes, edges, nodeParams]);
 
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while
@@ -7421,7 +7428,7 @@ function FlowCanvasInner({
             ? `This step belongs to ${selectedChild.childName}. Run the workflow that calls it.`
             : undefined
         }
-        runFromNotice={selectedChild ? undefined : runFromNotice}
+        sendPlanSteps={selectedChild ? undefined : sendPlanSteps}
         runPending={runPending}
         /* §6: the **child's** variables when a child's step is selected. This is
            the one that fails silently — a panel offering the parent's list looks

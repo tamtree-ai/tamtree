@@ -26,6 +26,8 @@
 import { Copy, History, Play, RotateCw, Trash2 } from 'lucide-react';
 
 import { Button } from '../../components/ui';
+import type { SendPlanSteps } from '../send-plan';
+import { SendPlanFor } from '../SendPlanControl';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
 import { DraftSaveLine } from '../SaveStatus';
@@ -38,9 +40,9 @@ export interface StepPanelFooterProps {
   runLabel?: string;
   runFromDisabled?: boolean;
   runFromDisabledReason?: string;
-  /** Earlier steps with no data that this run will run first, named. Said
-   *  before the press because they may have side effects of their own. */
-  runFromNotice?: string;
+  /** Send plan S4 (D5): the Sends control beside the button. Its This run list
+   *  names the earlier steps that run first, which a notice here used to. */
+  sendPlan?: { flowId: string; nodeId: string; steps: SendPlanSteps };
   /** How many steps after this one a run from here would re-run. `0` means
    *  this is a leaf, and the strip says so rather than printing "0 steps". */
   downstreamCount?: number;
@@ -80,7 +82,7 @@ export function StepPanelFooter({
   runLabel = 'Run from here',
   runFromDisabled,
   runFromDisabledReason,
-  runFromNotice,
+  sendPlan,
   downstreamCount,
   upstreamName,
   runState,
@@ -198,11 +200,6 @@ export function StepPanelFooter({
           {runFromDisabledReason ?? "This step can't be run from here right now"}
         </p>
       )}
-      {!runFromDisabled && runFromNotice && (
-        <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
-          {runFromNotice}
-        </p>
-      )}
 
       <div className="flex items-center gap-2">
         <Button
@@ -220,6 +217,15 @@ export function StepPanelFooter({
         >
           {runLabel}
         </Button>
+        {sendPlan && (
+          <SendPlanFor
+            request={{ flowId: sendPlan.flowId, scope: 'from', startNodeId: sendPlan.nodeId }}
+            sending={sendPlan.steps.sending}
+            blocked={sendPlan.steps.blocked}
+            upTo={sendPlan.steps.upTo}
+            scopeLabel="Run from here"
+          />
+        )}
         {onSettingsHistory && (
           <Button
             variant="secondary"

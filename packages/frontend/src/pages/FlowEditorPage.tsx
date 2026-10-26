@@ -20,6 +20,7 @@ import {
   Moon,
   MoreHorizontal,
   Play,
+  Send,
   Settings,
   Share2,
   Sun,
@@ -59,7 +60,16 @@ import {
 } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
-import { readSendPlan, withSendPlan } from '../editor/send-plan';
+import { SendPlanFor } from '../editor/SendPlanControl';
+import {
+  cannotDryRun,
+  readSendPlan,
+  sendingSteps,
+  sendSummary,
+  useCaseSendPlan,
+  useSendPlan,
+  withSendPlan,
+} from '../editor/send-plan';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
@@ -1187,6 +1197,14 @@ export function FlowEditorPage() {
   }, [flow]);
   // Read at run time, from the router rather than `window.location`.
   const { selection: testWith, clear: clearTestWith } = useTestWith();
+  /* Send plan S4: the toolbar's Sends control and Run's label read the flow's
+     one send setting (or a picked case's, D2) — the same the step panel does. */
+  const sendSteps = useMemo(() => {
+    const nodes = editorDefinition?.nodes ?? [];
+    return { sending: sendingSteps(nodes, manifests), blocked: cannotDryRun(nodes, manifests) };
+  }, [editorDefinition, manifests]);
+  const caseSendPlan = useCaseSendPlan(id);
+  const toolbarLive = sendSummary(useSendPlan(id, caseSendPlan.picked).live, sendSteps.sending).live;
   /* The canvas mode strip names a chosen case. The same query Test with makes,
      so it is one request between them. */
   const flowSuites = useQuery({
@@ -1612,7 +1630,20 @@ export function FlowEditorPage() {
             split button is for. A crew has no test run, so it gets the plain
             button and no menu. */}
         {!readOnlyView && (
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-1">
+          {affordance.kind === 'test_run' && (
+            <SendPlanFor
+              request={{
+                flowId: id,
+                scope: 'flow',
+                ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
+                revision: flowQuery.dataUpdatedAt,
+              }}
+              sending={sendSteps.sending}
+              blocked={sendSteps.blocked}
+              scopeLabel={affordance.label}
+            />
+          )}
           <Tooltip
             content={
               affordance.kind !== 'test_run'
@@ -1630,15 +1661,31 @@ export function FlowEditorPage() {
                 : run.mutate(undefined)
             }
             disabled={!affordance.enabled || lockedOut}
+            // Send plan S4: a run that will send for real looks it (D1).
+            className={cn(
+              affordance.kind === 'test_run' &&
+                toolbarLive > 0 &&
+                'bg-danger text-ink-inv hover:bg-danger active:bg-danger',
+            )}
             icon={
               affordance.kind === 'test_run' ? (
-                <Play className="h-4 w-4 fill-current" aria-hidden />
+                toolbarLive > 0 ? (
+                  <Send className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" aria-hidden />
+                )
               ) : (
                 <MessageSquare className="h-4 w-4" aria-hidden />
               )
             }
           >
             {affordance.label}
+            {affordance.kind === 'test_run' && sendSteps.sending.length > 0 && (
+              // The Sends control beside it names the mode for assistive tech.
+              <span className="font-medium opacity-85" aria-hidden>
+                · {toolbarLive > 0 ? `${toolbarLive} send` : 'dry'}
+              </span>
+            )}
           </Button>
           </Tooltip>
         </div>

@@ -144,21 +144,3 @@ export function stepsRunFirst(
   }
   return [...upstream].sort();
 }
-
-/** The footer's sentence for those steps. A trigger is left out: it only
- *  passes the test data through, so naming it would warn about nothing. */
-export function runFirstNotice(
-  runFirst: readonly string[],
-  nodeTypes: ReadonlyMap<string, string>,
-  manifests: ReadonlyMap<string, NodeManifest>,
-): string | undefined {
-  const named = runFirst.filter((id) => {
-    const type = nodeTypes.get(id);
-    return (type ? manifests.get(type) : undefined)?.kind !== 'trigger';
-  });
-  if (named.length === 0) return undefined;
-  const names = named.join(', ');
-  return named.length === 1
-    ? `${names} has no data yet, so it runs first.`
-    : `${names} have no data yet, so they run first.`;
-}

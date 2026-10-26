@@ -82,6 +82,10 @@ function firstPort(ports: Ports): { port: string; items: Array<Record<string, un
   return entry ? { port: entry[0], items: entry[1] } : { port: 'main', items: [] };
 }
 
+/** Pin and Pin again: the Pinned chip's shape, neutral while not pinned. */
+const PIN_PILL =
+  'flex items-center gap-1 rounded-full border border-line-2 bg-surface px-2.5 py-0.5 text-xs font-[650] text-ink-2 hover:border-transparent hover:bg-brand-soft hover:text-brand-ink';
+
 export function CaseControls({
   flowId,
   nodeId,
@@ -212,11 +216,10 @@ export function CaseControls({
         ) : unpinned && caseMock ? (
           <Menu>
             <MenuTrigger asChild>
-              {/* The Pinned chip's shape, neutral while unpinned. */}
               <button
                 type="button"
                 data-testid="pin-again"
-                className="flex items-center gap-1 rounded-full border border-line-2 bg-surface px-2.5 py-0.5 text-xs font-[650] text-ink-2 hover:border-transparent hover:bg-brand-soft hover:text-brand-ink"
+                className={PIN_PILL}
               >
                 <Pin className="h-3 w-3" aria-hidden />
                 Pin again
@@ -242,10 +245,17 @@ export function CaseControls({
         ) : (
           <Menu>
             <MenuTrigger asChild>
-              <Button size="sm" variant="ghost" data-testid="pin-output" aria-label="Pin output" title="Pin output: reuse it instead of running the step" className="gap-0.5 px-1.5">
-                <Pin className="h-4 w-4" aria-hidden />
-                <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
-              </Button>
+              <button
+                type="button"
+                data-testid="pin-output"
+                aria-label="Pin output"
+                title="Pin output: reuse it instead of running the step"
+                className={PIN_PILL}
+              >
+                <Pin className="h-3 w-3" aria-hidden />
+                Pin
+                <ChevronDown className="h-3 w-3" aria-hidden />
+              </button>
             </MenuTrigger>
             <MenuContent align="end">
               {attempt && (

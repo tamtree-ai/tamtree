@@ -99,15 +99,15 @@ export function useSendPlan(flowId: string, picked?: CaseSendPlan | null): SendP
     () => read(flowId),
     () => EMPTY,
   );
+  // `picked` is re-created per render; whether it exists and its writer are what matter.
+  const hasCase = Boolean(picked);
   const save = picked?.save;
   const setLive = useCallback(
     (live: readonly string[]) => {
-      if (picked) save?.([...new Set(live)].sort());
+      if (hasCase) save?.([...new Set(live)].sort());
       else write(flowId, live);
     },
-    // `picked` is re-created per render; whether it exists and its writer are what matter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flowId, Boolean(picked), save],
+    [flowId, hasCase, save],
   );
   return picked
     ? { live: picked.live, source: 'case', setLive }

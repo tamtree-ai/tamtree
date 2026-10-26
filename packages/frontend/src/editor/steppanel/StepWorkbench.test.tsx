@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepTestResult } from '../../lib/flows';
+import { readSendPlan, resetSendPlanCache } from '../send-plan';
 
 const testStep = vi.fn();
 const getRunPlan = vi.fn();
@@ -87,7 +88,11 @@ describe('StepWorkbench (3.3-4.4)', () => {
     getStepContract.mockReset();
     getStepContract.mockRejectedValue(new Error('not mocked'));
   });
-  afterEach(() => clearAttempts());
+  afterEach(() => {
+    clearAttempts();
+    sessionStorage.clear();
+    resetSendPlanCache();
+  });
 
   it('Test step runs on the Test with case, as a dry run, and keeps the attempt', async () => {
     testStep.mockResolvedValue(result());
@@ -98,6 +103,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     await waitFor(() => expect(screen.getByTestId('attempt-nav')).toHaveTextContent('attempt 1 of 1'));
     expect(testStep).toHaveBeenCalledWith('f1', 'send', {
       mode: 'dry_run',
+      live: [],
       definition: { nodes: [] },
       source: { case_id: 'c1' },
     });
@@ -119,7 +125,7 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(screen.getByTestId('attempt-nav')).toHaveTextContent('1 / 2');
   });
 
-  it('asks once before sending for real, naming the step', async () => {
+  it('asks once before sending for real, naming the step, and makes it Live for every run button', async () => {
     testStep.mockResolvedValue(result({ dry_run: false, sent: { kind: 'email' } }));
     renderBench();
     // Radix opens its menu on pointer-down (a click alone does nothing in jsdom).
@@ -130,7 +136,9 @@ describe('StepWorkbench (3.3-4.4)', () => {
     expect(testStep).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send for real' }));
     await waitFor(() => expect(testStep).toHaveBeenCalledTimes(1));
-    expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'live' });
+    // Send plan S2: Send for real puts the step in the flow's send setting.
+    expect(testStep.mock.calls[0][2]).toMatchObject({ mode: 'dry_run', live: ['send'] });
+    expect(readSendPlan('f1')).toEqual(['send']);
   });
 
   it('carries the attempt to the next step, which reads it as its input', async () => {

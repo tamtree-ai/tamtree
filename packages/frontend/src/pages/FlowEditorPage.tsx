@@ -59,6 +59,7 @@ import {
 } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
+import { readSendPlan, withSendPlan } from '../editor/send-plan';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
@@ -1067,6 +1068,11 @@ export function FlowEditorPage() {
         runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
       }
       const explicitCase = Boolean(runOptions?.caseId);
+      /* Send plan S2: every editor run is guarded and carries the flow's one
+         send setting, whichever button started it — the steps in it send for
+         real, every other side-effecting step dry-runs. A picked case owns the
+         setting instead (D2): its own live list is added by the server. */
+      runOptions = withSendPlan(runOptions ?? {}, explicitCase ? [] : readSendPlan(id));
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -1963,13 +1969,13 @@ export function FlowEditorPage() {
                 ? (sourceId, sourceRunId) =>
                     run.mutate({
                       startNodeId: sourceId,
-                      options: { scope: 'step', sourceRunId, dryRun: true },
+                      options: { scope: 'step', sourceRunId },
                     })
                 : undefined
             )}
             onContinueFrom={draftOnly(
               affordance.kind === 'test_run'
-                ? (nodeId, mode) => {
+                ? (nodeId) => {
                     const selection = selectionFrom(new URLSearchParams(window.location.search));
                     run.mutate({
                       startNodeId: nodeId,
@@ -1977,8 +1983,6 @@ export function FlowEditorPage() {
                         scope: 'from',
                         ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
                         ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
-                        dryRun: mode !== 'live',
-                        live: mode === 'live' ? [nodeId] : [],
                       },
                     });
                   }

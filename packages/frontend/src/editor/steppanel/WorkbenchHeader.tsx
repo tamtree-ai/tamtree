@@ -12,6 +12,12 @@
  * The test mode menu: **Dry run** (the default; side-effecting steps build
  * their request and skip the call), **Send for real** (confirmed once per
  * session, naming the step), **Use pinned output**.
+ *
+ * Send plan S2: Dry run / Send for real no longer set a one-off mode. They
+ * take this step out of, or put it into, the flow's one send setting
+ * (`live`), which every run button reads — the toolbar's Run included. Use
+ * pinned output stays local: it is where the data comes from, not whether
+ * anything sends. (S4 replaces this menu with the Sends control.)
  */
 import { ChevronDown, Loader2, Pin, Play, Send, ShieldCheck, StepForward } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -79,6 +85,9 @@ export interface WorkbenchHeaderProps {
   hasPin: boolean;
   sideEffecting: boolean;
   testing: boolean;
+  /** The flow's send setting (send plan S1): the steps that really send. */
+  live: readonly string[];
+  onLiveChange: (live: readonly string[]) => void;
   onTestStep: (mode: TestStepMode) => void;
   onContinue?: (mode: TestStepMode) => void;
 }
@@ -92,10 +101,18 @@ export function WorkbenchHeader({
   hasPin,
   sideEffecting,
   testing,
+  live,
+  onLiveChange,
   onTestStep,
   onContinue,
 }: WorkbenchHeaderProps) {
-  const [mode, setMode] = useState<TestStepMode>('dry_run');
+  const [usePin, setUsePin] = useState(false);
+  const mode: TestStepMode = usePin ? 'pinned' : live.includes(nodeId) ? 'live' : 'dry_run';
+  const setMode = (next: TestStepMode) => {
+    setUsePin(next === 'pinned');
+    if (next === 'live' && !live.includes(nodeId)) onLiveChange([...live, nodeId]);
+    if (next === 'dry_run') onLiveChange(live.filter((id) => id !== nodeId));
+  };
   const [confirming, setConfirming] = useState<null | 'test' | 'continue'>(null);
   const [plan, setPlan] = useState<{ scope: 'step' | 'from'; lines: string[] } | null>(null);
 
@@ -111,13 +128,13 @@ export function WorkbenchHeader({
       void getRunPlan(flowId, nodeId, {
         scope,
         ...source,
-        dryRun: mode !== 'live',
-        live: mode === 'live' ? [nodeId] : [],
+        dryRun: true,
+        live: [...live],
       })
         .then((result) => setPlan({ scope, lines: planSummary(result.plan) }))
         .catch(() => setPlan(null));
     },
-    [flowId, nodeId, mode, selection],
+    [flowId, nodeId, live, selection],
   );
 
   const run = useCallback(

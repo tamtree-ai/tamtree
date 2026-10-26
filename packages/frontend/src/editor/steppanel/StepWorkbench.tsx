@@ -94,6 +94,7 @@ import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls } from './CaseControls';
 import { shortRunId } from '../use-editor-run';
+import { useSendPlan } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import { RECORD_KEY, recordLocation, resultPhrase } from './result-phrase';
@@ -251,6 +252,8 @@ export function StepWorkbench({
   const { selection } = useTestWith();
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
+  // Send plan S1: the flow's one send setting, shared with the toolbar's Run.
+  const sendPlan = useSendPlan(flowId ?? '');
   const testWithLabel =
     selection.kind === 'case'
       ? `"${caseName ?? 'the selected case'}"`
@@ -355,7 +358,10 @@ export function StepWorkbench({
   const test = useMutation({
     mutationFn: (mode: TestStepMode) =>
       testStep(flowId!, nodeId, {
-        mode,
+        // Send plan S2: the step sends when it is in the flow's send setting,
+        // which travels as `live`; the mode only says whether to use the pin.
+        mode: mode === 'pinned' ? 'pinned' : 'dry_run',
+        live: [...sendPlan.live],
         ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
         source: testSource,
@@ -557,6 +563,8 @@ export function StepWorkbench({
                 hasPin={Boolean(pinnedData?.[nodeId]?.length)}
                 sideEffecting={sideEffecting}
                 testing={test.isPending}
+                live={sendPlan.live}
+                onLiveChange={sendPlan.setLive}
                 onTestStep={(mode) => test.mutate(mode)}
                 onContinue={onContinue}
               />

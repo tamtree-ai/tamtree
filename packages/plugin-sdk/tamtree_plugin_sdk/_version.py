@@ -728,6 +728,10 @@ from typing import Final
 # classmethod on a node (`ProgrammaticNode` carries a default returning `None`):
 # what a live run of a side-effecting step reaches, shown in the editor's run
 # plan and send confirm. The `Node` Protocol is unchanged and the server reads
-# the hook with `getattr`, so a node without it loads and plans as before;
-# `^2.0` pins load unchanged.
+# the hook with `getattr`, so a node without it loads and plans as before.
+# Also (send plan D6), the backstop behind `supports_dry_run`: `SafeHttpClient`
+# takes `dry_run` and then refuses any method but GET/HEAD/OPTIONS with
+# `DryRunSendError`, unless the call is marked `extensions=AUTH_REQUEST` (a
+# credential exchange that changes nothing outside Tamtree). A node that
+# honours `ctx.dry_run()` never meets it. `^2.0` pins load unchanged.
 CONTRACTS_VERSION: Final = "2.11.0"

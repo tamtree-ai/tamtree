@@ -4345,6 +4345,7 @@ class _NodeExecutionContext:
             self._http = SafeHttpClient(
                 block_private=self._egress_block_private,
                 egress_allowlist=self._egress_allowlist,
+                dry_run=self._dry_run,
             )
         return cast(httpx.AsyncClient, self._http)
 

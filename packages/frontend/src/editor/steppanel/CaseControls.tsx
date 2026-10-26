@@ -211,17 +211,17 @@ export function CaseControls({
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
-              <MenuItem onSelect={() => writePin.mutate({ ...caseMock, replay: true })}>
-                The recorded output
+              <MenuItem title="The output saved in the test case" onSelect={() => writePin.mutate({ ...caseMock, replay: true })}>
+                Old output
               </MenuItem>
               {attempt && (
-                <MenuItem onSelect={() => repinFrom(attempt.result.ports, attempt.config)}>
-                  This attempt's output, with its settings
+                <MenuItem title="This output, with the settings that made it" onSelect={() => repinFrom(attempt.result.ports, attempt.config)}>
+                  New output
                 </MenuItem>
               )}
               {!attempt && hasOutput && (
-                <MenuItem onSelect={() => repinFrom(ports, params)}>
-                  The output on screen, with the settings now
+                <MenuItem title="This output, with the settings that made it" onSelect={() => repinFrom(ports, params)}>
+                  New output
                 </MenuItem>
               )}
             </MenuContent>

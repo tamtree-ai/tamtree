@@ -165,12 +165,12 @@ describe('CaseControls recorded pins (send-plan S13)', () => {
     });
     expect(await screen.findByTestId('unpinned-note')).toBeInTheDocument();
     fireEvent.pointerDown(screen.getByTestId('pin-again'), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'The recorded output' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Old output' }));
     await waitFor(() => expect(updateEvalCase).toHaveBeenCalledTimes(1));
     expect(updateEvalCase.mock.calls[0][2].fixture.mocks.draft).toEqual({ ...RECORDED, replay: true });
 
     fireEvent.pointerDown(screen.getByTestId('pin-again'), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: "This attempt's output, with its settings" }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'New output' }));
     await waitFor(() => expect(updateEvalCase).toHaveBeenCalledTimes(2));
     expect(updateEvalCase.mock.calls[1][2].fixture.mocks.draft).toEqual({
       port: 'main',

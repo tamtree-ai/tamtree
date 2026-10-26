@@ -111,6 +111,19 @@ After a step has run successfully, click **Pin output** in its settings. The ste
 
 A trigger has a **Pinned start data** card instead, where **Add sample data** sets what it sends on test runs. This is the same test data that **Test data…** opens.
 
+### Test with a run saved as a test case
+
+**Save as test case** on a run keeps the run's input and pins the output of every step that succeeded. Each pin also keeps the settings that made it. A step that failed has no pin and runs.
+
+With that test case picked in **Tests**, a pinned step's settings show the settings that made its output, and you can't change them there. When the workflow has changed since, the panel says how many settings differ.
+
+To change a pinned step, click **Edit**. Tamtree lists the settings that differ and the pinned steps after it that use its output. Your edits change the workflow, not the test case. Then choose:
+
+- **Use my draft settings** unpins the step and those later steps, so they run with the workflow's settings. The test case keeps their recorded output: **Compare** in the step's output sets the new output against it, and **Pin again** pins it back.
+- **Put these settings back in the draft** copies the recorded settings into the workflow, so the pin still matches.
+
+In **Evals**, a test case saved from a run replays only the pins on steps that send something, so it tests every other step. The test case's page says how many steps it tests, and **Keep in Evals** replays a pin there too.
+
 ## Workflow settings
 
 Open the **More actions** menu (…) and choose **Workflow settings**. The window, titled *Flow settings*, holds:

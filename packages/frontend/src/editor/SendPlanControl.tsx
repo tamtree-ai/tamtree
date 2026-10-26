@@ -33,6 +33,7 @@ import {
   sendSummary,
   useCaseSendPlan,
   usePlanFor,
+  usePlanPreview,
   useSendPlan,
   type PlanRequest,
 } from './send-plan';
@@ -321,8 +322,10 @@ export interface SendPlanForProps
 }
 
 /** The control wired to the flow's send setting, a picked case and the plan. */
-export function SendPlanFor({ request, onPreview, ...rest }: SendPlanForProps) {
+export function SendPlanFor({ request, onPreview: onPreviewProp, ...rest }: SendPlanForProps) {
   const [open, setOpen] = useState(false);
+  const contextPreview = usePlanPreview();
+  const onPreview = onPreviewProp ?? contextPreview;
   const { picked, caseName } = useCaseSendPlan(request.flowId);
   const sendPlan = useSendPlan(request.flowId, picked);
   const { selection } = useTestWith();

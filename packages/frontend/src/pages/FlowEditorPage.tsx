@@ -63,10 +63,13 @@ import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-
 import { SendPlanFor } from '../editor/SendPlanControl';
 import {
   cannotDryRun,
+  PlanPreviewContext,
+  planSentence,
   readSendPlan,
   sendingSteps,
   sendSummary,
   useCaseSendPlan,
+  usePlanFor,
   useSendPlan,
   withSendPlan,
 } from '../editor/send-plan';
@@ -141,6 +144,7 @@ import {
   type TestRunOptions,
   updateFlow,
   waitingDigestItems,
+  type PlanStep,
   type StudioFlow,
 } from '../lib/flows';
 import { getJudgeProfile, judgeUnusable } from '../lib/guardrails';
@@ -1204,7 +1208,31 @@ export function FlowEditorPage() {
     return { sending: sendingSteps(nodes, manifests), blocked: cannotDryRun(nodes, manifests) };
   }, [editorDefinition, manifests]);
   const caseSendPlan = useCaseSendPlan(id);
-  const toolbarLive = sendSummary(useSendPlan(id, caseSendPlan.picked).live, sendSteps.sending).live;
+  const toolbarSendPlan = useSendPlan(id, caseSendPlan.picked);
+  const toolbarLive = sendSummary(toolbarSendPlan.live, sendSteps.sending).live;
+  /* S5: the run plan a hovered run button (or an open Sends control) would
+     execute, painted on the canvas. The toolbar's Run fetches its own on hover
+     or focus; controls deeper in the editor hand theirs up the context. */
+  const [planPreview, setPlanPreview] = useState<PlanStep[] | null>(null);
+  const [runHover, setRunHover] = useState(false);
+  const toolbarPlan = usePlanFor(
+    {
+      flowId: id,
+      scope: 'flow',
+      ...(testWith.kind === 'case' ? { caseId: testWith.caseId } : {}),
+      ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
+      live: toolbarSendPlan.live,
+      revision: flowQuery.dataUpdatedAt,
+    },
+    runHover && sendSteps.sending.length > 0,
+  );
+  useEffect(() => {
+    if (runHover) setPlanPreview(toolbarPlan.data ?? null);
+  }, [runHover, toolbarPlan.data]);
+  const endRunHover = useCallback(() => {
+    setRunHover(false);
+    setPlanPreview(null);
+  }, []);
   /* The canvas mode strip names a chosen case. The same query Test with makes,
      so it is one request between them. */
   const flowSuites = useQuery({
@@ -1648,9 +1676,11 @@ export function FlowEditorPage() {
             content={
               affordance.kind !== 'test_run'
                 ? affordance.label
-                : flow!.published_version > 0
-                  ? `Runs the draft, not the live v${flow!.published_version}`
-                  : 'Runs the draft'
+                : runHover && toolbarPlan.data
+                  ? planSentence(toolbarPlan.data)
+                  : flow!.published_version > 0
+                    ? `Runs the draft, not the live v${flow!.published_version}`
+                    : 'Runs the draft'
             }
           >
           <Button
@@ -1661,6 +1691,10 @@ export function FlowEditorPage() {
                 : run.mutate(undefined)
             }
             disabled={!affordance.enabled || lockedOut}
+            onMouseEnter={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
+            onMouseLeave={affordance.kind === 'test_run' ? endRunHover : undefined}
+            onFocus={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
+            onBlur={affordance.kind === 'test_run' ? endRunHover : undefined}
             // Send plan S4: a run that will send for real looks it (D1).
             className={cn(
               affordance.kind === 'test_run' &&
@@ -1849,6 +1883,7 @@ export function FlowEditorPage() {
   );
 
   return (
+    <PlanPreviewContext.Provider value={setPlanPreview}>
     <div className="flex h-full flex-col">
       {!focusMode && (
         <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
@@ -1932,6 +1967,7 @@ export function FlowEditorPage() {
             }}
           >
           <FlowCanvas
+            planPreview={planPreview}
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
                afterwards — so navigating editor→editor (which does NOT remount
@@ -2339,5 +2375,6 @@ export function FlowEditorPage() {
         }}
       />
     </div>
+    </PlanPreviewContext.Provider>
   );
 }

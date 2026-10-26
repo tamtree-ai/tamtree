@@ -13,6 +13,9 @@ import {
   allDry,
   allLive,
   liveUpTo,
+  planSentence,
+  presetName,
+  previewOf,
   readSendPlan,
   resetSendPlanCache,
   sendingSteps,
@@ -204,5 +207,63 @@ describe('usePlanFor', () => {
     const { result } = renderHook(() => usePlanFor(request, true), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(getRunPlan).toHaveBeenCalledWith('f1', undefined, { caseId: 'c1', dryRun: true, live: [] });
+  });
+});
+
+const plan = (overrides: Array<Partial<import('../lib/flows').PlanStep>>) =>
+  overrides.map((step, index) => ({
+    node_id: `s${index}`,
+    node_type: 't',
+    name: 'step',
+    how: 'run' as const,
+    from_run_id: null,
+    side_effecting: false,
+    mode: null,
+    ...step,
+  }));
+
+describe('previewOf', () => {
+  it('scopes to what runs or stands in, and forecasts each send', () => {
+    const preview = previewOf(
+      plan([
+        { node_id: 'topic', how: 'pinned' },
+        { node_id: 'voice', side_effecting: true, mode: 'dry_run' },
+        { node_id: 's3', side_effecting: true, mode: 'live', fed_by_dry_run: ['voice'] },
+        { node_id: 'yt', side_effecting: true, mode: 'blocked' },
+        { node_id: 'rejected', how: 'skipped' },
+      ]),
+    );
+    expect([...preview.scope]).toEqual(['topic', 'voice', 's3', 'yt']);
+    expect(Object.fromEntries(preview.forecast)).toEqual({ voice: 'dry', s3: 'send', yt: 'blocked' });
+    expect(preview.placeholderFrom.get('s3')).toEqual(['voice']);
+  });
+});
+
+describe('planSentence', () => {
+  it('says in one line how many steps run and what each send does', () => {
+    expect(
+      planSentence(
+        plan([
+          { node_id: 'topic' },
+          { node_id: 'voice', side_effecting: true, mode: 'live' },
+          { node_id: 's3', side_effecting: true, mode: 'live' },
+          { node_id: 'upload', side_effecting: true, mode: 'dry_run' },
+          { node_id: 'yt', side_effecting: true, mode: 'blocked' },
+          { node_id: 'gone', how: 'skipped' },
+        ]),
+      ),
+    ).toBe(
+      "Runs 5 steps · voice and s3 send for real · upload stays dry · yt can't dry-run, so the run stops there",
+    );
+    expect(planSentence(plan([{ node_id: 'a' }]))).toBe('Runs 1 step · nothing sends');
+  });
+});
+
+describe('presetName', () => {
+  it('names the preset the list still matches', () => {
+    expect(presetName([], ['a', 'b'])).toBe('All dry');
+    expect(presetName(['b', 'a'], ['a', 'b'])).toBe('All live');
+    expect(presetName(['a'], ['a', 'b'], ['a'])).toBe('Live up to here');
+    expect(presetName(['b'], ['a', 'b'], ['a'])).toBeNull();
   });
 });

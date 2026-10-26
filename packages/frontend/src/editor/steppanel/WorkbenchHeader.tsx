@@ -26,9 +26,17 @@ import {
   MenuTrigger,
 } from '../../components/ui';
 import { cn } from '../../lib/utils';
-import { type PlanStep, type TestStepMode, getRunPlan } from '../../lib/flows';
+import type { PlanStep, TestStepMode } from '../../lib/flows';
 import { SendPlanFor } from '../SendPlanControl';
-import { sendSummary, useCaseSendPlan, useSendPlan, type SendPlanSteps } from '../send-plan';
+import {
+  planSentence,
+  sendSummary,
+  useCaseSendPlan,
+  usePlanFor,
+  usePlanPreview,
+  useSendPlan,
+  type SendPlanSteps,
+} from '../send-plan';
 import type { TestWithSelection } from '../use-test-with';
 
 const confirmedKey = (nodeId: string) => `tamtree.workbench.live.${nodeId}`;
@@ -94,28 +102,34 @@ export function WorkbenchHeader({
   const thisLive = live.includes(nodeId);
   const liveCount = sendSummary(live, sendPlanSteps?.sending ?? []).live;
   const [confirming, setConfirming] = useState<null | 'test' | 'continue'>(null);
-  const [plan, setPlan] = useState<{ scope: 'step' | 'from'; lines: string[] } | null>(null);
-
-  const source =
-    selection.kind === 'case'
-      ? { caseId: selection.caseId }
-      : selection.kind === 'run'
-        ? { sourceRunId: selection.runId }
-        : {};
-
-  const loadPlan = useCallback(
-    (scope: 'step' | 'from') => {
-      void getRunPlan(flowId, nodeId, {
-        scope,
-        ...source,
-        dryRun: true,
-        live: selection.kind === 'case' ? [] : [...live],
-      })
-        .then((result) => setPlan({ scope, lines: planSummary(result.plan) }))
-        .catch(() => setPlan(null));
+  /* S5: hovering or focusing a run button fetches its plan, paints it on the
+     canvas and gives the button its one-line title. */
+  const [hovered, setHovered] = useState<'step' | 'from' | null>(null);
+  const plan = usePlanFor(
+    {
+      flowId,
+      scope: hovered ?? 'step',
+      startNodeId: nodeId,
+      ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
+      ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
+      live,
     },
-    [flowId, nodeId, live, selection],
+    hovered !== null,
   );
+  const preview = usePlanPreview();
+  useEffect(() => {
+    if (hovered) preview(plan.data ?? null);
+  }, [hovered, plan.data, preview]);
+  const hover = (scope: 'step' | 'from' | null) => {
+    setHovered(scope);
+    if (!scope) preview(null);
+  };
+  const hoverProps = (scope: 'step' | 'from') => ({
+    onMouseEnter: () => hover(scope),
+    onMouseLeave: () => hover(null),
+    onFocus: () => hover(scope),
+    onBlur: () => hover(null),
+  });
 
   const run = useCallback(
     (which: 'test' | 'continue', mode: TestStepMode = 'dry_run') => {
@@ -147,7 +161,7 @@ export function WorkbenchHeader({
   }, [hasDownstream, onContinue, run, testing]);
 
   const planTitle = (scope: 'step' | 'from') =>
-    plan?.scope === scope && plan.lines.length > 0 ? plan.lines.join('\n') : undefined;
+    hovered === scope && plan.data ? planSentence(plan.data) : undefined;
 
   return (
     <div className="flex items-center gap-2" data-testid="workbench-header">
@@ -170,8 +184,7 @@ export function WorkbenchHeader({
           size="sm"
           onClick={() => run('test')}
           disabled={testing}
-          onMouseEnter={() => loadPlan('step')}
-          onFocus={() => loadPlan('step')}
+          {...hoverProps('step')}
           title={planTitle('step') ?? 'Test this step (⌘↵)'}
           data-testid="test-step"
           className="rounded-r-none"
@@ -205,8 +218,7 @@ export function WorkbenchHeader({
           variant="secondary"
           size="sm"
           onClick={() => run('continue')}
-          onMouseEnter={() => loadPlan('from')}
-          onFocus={() => loadPlan('from')}
+          {...hoverProps('from')}
           title={planTitle('from') ?? 'Run this step and everything after it (⇧⌘↵)'}
           data-testid="continue-from-here"
           className={cn(liveCount > 0 && 'text-danger-ink')}

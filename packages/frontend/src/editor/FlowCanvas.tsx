@@ -76,6 +76,7 @@ import {
   listRuns,
   listTriggerHealth,
   publishFlow,
+  type PlanStep,
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
@@ -132,7 +133,7 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { stepsRunFirst } from './run-from-preflight';
-import { cannotDryRun, liveUpTo, sendingSteps, type SendPlanSteps } from './send-plan';
+import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
   frameMembership,
@@ -1610,6 +1611,10 @@ export interface ChildDraft {
 }
 
 export interface FlowCanvasProps {
+  /** Send plan S5: the plan of the run button being hovered, focused or whose
+   *  Sends control is open — dims what the run won't touch and forecasts each
+   *  send on its tile. Null when nothing previews. */
+  planPreview?: PlanStep[] | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
    *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
    *  Absent: docked on a pinned run, else collapsed. */
@@ -1735,6 +1740,7 @@ export interface FlowCanvasProps {
 }
 
 function FlowCanvasInner({
+  planPreview,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -5803,16 +5809,29 @@ function FlowCanvasInner({
      about?" — and two mechanisms writing `outOfScope` would fight over any
      frame in which both are set. `runScope` wins, because it is the one whose
      button the pointer is physically resting on. */
+  /* Send plan S5 joins it too, for the same reason: a hovered run button's
+     plan (or an open Sends control's) is the server's answer to the same
+     question, and it carries each send's forecast. It wins over C5's local
+     walk, because it is the plan the run will actually execute. */
+  const preview = useMemo(() => (planPreview ? previewOf(planPreview) : null), [planPreview]);
   useEffect(() => {
-    const scope = runScope ?? changeScope;
+    const scope = preview?.scope ?? runScope ?? changeScope;
     setNodes((current) =>
       current.map((node) => {
         const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
-        if (node.data.outOfScope === outOfScope) return node;
-        return { ...node, data: { ...node.data, outOfScope } };
+        const sendForecast = preview?.forecast.get(node.id);
+        const placeholderFrom = preview?.placeholderFrom.get(node.id);
+        if (
+          node.data.outOfScope === outOfScope &&
+          node.data.sendForecast === sendForecast &&
+          node.data.placeholderFrom === placeholderFrom
+        ) {
+          return node;
+        }
+        return { ...node, data: { ...node.data, outOfScope, sendForecast, placeholderFrom } };
       }),
     );
-  }, [runScope, changeScope, setNodes]);
+  }, [preview, runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the params of the step **the panel
      is on**, not of whatever the canvas has selected, and re-emits (autosave

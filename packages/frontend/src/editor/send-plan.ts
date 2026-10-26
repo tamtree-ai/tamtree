@@ -23,7 +23,7 @@
  */
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 
 import { flowSuitesKey, getFlowSuites, updateEvalCase } from '../lib/evals';
 import { getRunPlan, type PlanStep, type TestRunOptions } from '../lib/flows';
@@ -297,4 +297,56 @@ export function useCaseSendPlan(flowId: string | undefined): {
     [fixture, liveKey, save],
   );
   return { picked, caseName: testCase?.name ?? null };
+}
+
+/** S5: where a run button or an open Sends control hands its plan to the
+ *  canvas, which dims what the run won't touch and forecasts each send. The
+ *  editor page provides it; null clears the preview. */
+export const PlanPreviewContext = createContext<(plan: PlanStep[] | null) => void>(() => undefined);
+
+export const usePlanPreview = () => useContext(PlanPreviewContext);
+
+export interface PlanPreview {
+  /** Every step the run touches; the rest dim. */
+  scope: Set<string>;
+  forecast: Map<string, 'send' | 'dry' | 'blocked'>;
+  placeholderFrom: Map<string, string[]>;
+}
+
+/** The canvas's reading of a plan. */
+export function previewOf(plan: readonly PlanStep[]): PlanPreview {
+  const scope = new Set<string>();
+  const forecast = new Map<string, 'send' | 'dry' | 'blocked'>();
+  const placeholderFrom = new Map<string, string[]>();
+  for (const step of plan) {
+    if (step.how === 'skipped') continue;
+    scope.add(step.node_id);
+    if (step.how === 'run' && step.mode) {
+      forecast.set(step.node_id, step.mode === 'live' ? 'send' : step.mode === 'dry_run' ? 'dry' : 'blocked');
+    }
+    if (step.fed_by_dry_run && step.fed_by_dry_run.length > 0) {
+      placeholderFrom.set(step.node_id, step.fed_by_dry_run);
+    }
+  }
+  return { scope, forecast, placeholderFrom };
+}
+
+const list = (ids: string[]) =>
+  ids.length <= 2 ? ids.join(' and ') : `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`;
+
+/** The run button's one-line tooltip, from its plan: "Runs 6 steps · voice
+ *  sends for real · upload stays dry · post can't dry-run". */
+export function planSentence(plan: readonly PlanStep[]): string {
+  const ran = plan.filter((step) => step.how !== 'skipped');
+  const by = (mode: PlanStep['mode']) =>
+    ran.filter((step) => step.how === 'run' && step.mode === mode).map((step) => step.node_id);
+  const live = by('live');
+  const dry = by('dry_run');
+  const blocked = by('blocked');
+  const parts = [`Runs ${ran.length} step${ran.length === 1 ? '' : 's'}`];
+  if (live.length > 0) parts.push(`${list(live)} ${live.length === 1 ? 'sends' : 'send'} for real`);
+  if (dry.length > 0) parts.push(`${list(dry)} ${dry.length === 1 ? 'stays' : 'stay'} dry`);
+  if (live.length === 0 && dry.length === 0 && blocked.length === 0) parts.push('nothing sends');
+  if (blocked.length > 0) parts.push(`${list(blocked)} can't dry-run, so the run stops there`);
+  return parts.join(' · ');
 }

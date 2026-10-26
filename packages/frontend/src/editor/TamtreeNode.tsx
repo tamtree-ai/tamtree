@@ -72,7 +72,7 @@
 
 import { useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Pencil, Pin, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
+import { Layers, Lock, Pencil, Pin, Send, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -792,6 +792,45 @@ export const TamtreeNode = memo(function TamtreeNode({
           >
             <ShieldCheck className="tamtree-dry-run-glow h-3 w-3 shrink-0 text-dry-run" aria-hidden />
             {!collapsed && 'Dry run'}
+          </span>
+        )}
+
+        {/* Send plan S5: a hovered run button's forecast for this step. Dashed
+            or outlined and never glowing — it is what *will* happen; the
+            filled, glowing chip above is what *did*. A finished dry run's
+            chip wins, so the two never stack. */}
+        {!data.runDryRun && data.sendForecast && (
+          <span
+            role="img"
+            data-testid="tile-forecast"
+            aria-label={
+              data.sendForecast === 'send'
+                ? 'Will send for real'
+                : data.sendForecast === 'dry'
+                  ? 'Will run as a dry run'
+                  : "Can't dry-run: the run stops here"
+            }
+            className={cn(
+              'inline-flex max-w-[150px] items-center gap-1 rounded-full px-[7px] py-[1px] text-xs font-semibold',
+              data.sendForecast === 'send' && 'border border-danger-ring bg-danger-soft text-danger-ink',
+              data.sendForecast === 'dry' && 'border border-dashed border-dry-run bg-surface text-dry-run-ink',
+              data.sendForecast === 'blocked' && 'border border-warn bg-warn-soft text-warn-ink',
+            )}
+          >
+            {data.sendForecast === 'send' ? (
+              <Send className="h-3 w-3 shrink-0" aria-hidden />
+            ) : data.sendForecast === 'dry' ? (
+              <ShieldCheck className="h-3 w-3 shrink-0 text-dry-run" aria-hidden />
+            ) : (
+              <Lock className="h-3 w-3 shrink-0" aria-hidden />
+            )}
+            {!collapsed &&
+              (data.sendForecast === 'send' ? 'Will send' : data.sendForecast === 'dry' ? 'Dry run' : "Can't dry-run")}
+          </span>
+        )}
+        {data.placeholderFrom && data.placeholderFrom.length > 0 && !collapsed && (
+          <span data-testid="tile-placeholder" className="max-w-[150px] text-[11px] italic leading-tight text-ink-3">
+            Gets placeholder from {data.placeholderFrom.join(', ')}
           </span>
         )}
 

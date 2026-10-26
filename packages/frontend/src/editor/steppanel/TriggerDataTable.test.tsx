@@ -24,14 +24,36 @@ describe('TriggerDataTable (manual-trigger-panel)', () => {
       items: [{ json: { topic: 'gravity', description: 'time runs slower' } }],
       origin: { ...CASE, shared: true },
     });
-    expect(screen.getByText('Test case: Gravity fact')).toBeInTheDocument();
+    expect(screen.getByText('Test case: Gravity fact · read-only')).toBeInTheDocument();
     expect(screen.getByText('gravity')).toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.getByText(/belongs to another flow’s tests/)).toBeInTheDocument();
+    // The values are shown locked, never as inputs.
+    for (const box of screen.getAllByRole('textbox')) expect(box).toHaveAttribute('aria-readonly', 'true');
+    expect(screen.getByTestId('trigger-data-locked')).toHaveTextContent(/belongs to another flow’s tests/);
     expect(screen.getByRole('link', { name: 'Open in Evals' })).toHaveAttribute(
       'href',
       '/evals/s1?case=c1',
     );
+  });
+
+  it('says above the table that a past run’s values are locked, and offers the way out', () => {
+    const onEditCopy = vi.fn();
+    const onUseOwnValues = vi.fn();
+    table({
+      items: [{ json: { topic: 'group chats' } }],
+      origin: { kind: 'run', runId: 'run-0000b8e1fe' },
+      onEditCopy,
+      onUseOwnValues,
+    });
+    expect(screen.getByText('Run #b8e1fe · read-only')).toBeInTheDocument();
+    const notice = screen.getByTestId('trigger-data-locked');
+    expect(notice).toHaveTextContent('These are the values run #b8e1fe started with. A past run can’t be changed.');
+    // Said before the table, not after it.
+    expect(notice.compareDocumentPosition(screen.getByText('group chats')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'topic (read-only)' })).toHaveAttribute('aria-readonly', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit a copy as a test case' }));
+    expect(onEditCopy).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use your own values' }));
+    expect(onUseOwnValues).toHaveBeenCalled();
   });
 
   it('edits a case from this flow’s tests in place, and says where it saves', () => {

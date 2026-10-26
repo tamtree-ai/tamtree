@@ -27,6 +27,11 @@
  *   (`pinned_data[triggerId]`, draft only). A run with no case sends them; a
  *   picked case always wins over them on the server.
  *
+ * When the values can't be edited here, a notice above the table says so and
+ * offers the way out (`onEditCopy`, `onUseOwnValues`), the chip reads
+ * "· read-only", and the value boxes look locked: a read-only card that looks
+ * editable reads as a broken one.
+ *
  * The caller decides by passing `onChange` or not. The fields are the
  * workflow's (`input_schema`), editable whenever `onSchemaChange` is passed,
  * whatever the values' source. Every box commits on blur, not per keystroke.
@@ -41,7 +46,7 @@
  * test case cannot quietly empty the trigger's field list.
  */
 
-import { FlaskConical, Maximize2, Minimize2, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { FlaskConical, Lock, Maximize2, Minimize2, MoreHorizontal, Trash2, X } from 'lucide-react';
 import { useState, type FocusEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -93,6 +98,12 @@ export interface TriggerDataTableProps {
   onChange?: (items: PinnedItem[] | null) => void;
   /** Save the typed values as a new test case (nothing picked only). */
   onSaveAsCase?: () => void;
+  /** Read-only values: save them as a new test case of this flow and pick it,
+   *  so they can be edited there. */
+  onEditCopy?: () => void;
+  /** Read-only values: stop using the picked run or case, and edit this
+   *  trigger's own values instead. */
+  onUseOwnValues?: () => void;
   saving?: boolean;
   /** Why the last save failed. */
   saveError?: string | null;
@@ -152,6 +163,8 @@ export function TriggerDataTable({
   onSchemaChange,
   onChange,
   onSaveAsCase,
+  onEditCopy,
+  onUseOwnValues,
   saving,
   saveError,
 }: TriggerDataTableProps) {
@@ -234,6 +247,7 @@ export function TriggerDataTable({
         >
           {origin.kind !== 'none' && <FlaskConical className="size-3" aria-hidden />}
           {originChip(origin)}
+          {!valuesEditable && origin.kind !== 'none' && ' · read-only'}
         </span>
       }
       accessory={
@@ -243,6 +257,15 @@ export function TriggerDataTable({
         </span>
       }
     >
+      {!valuesEditable && origin.kind !== 'none' && (
+        <LockedNotice
+          origin={origin}
+          hasValues={hasValues}
+          onEditCopy={onEditCopy}
+          onUseOwnValues={onUseOwnValues}
+          saving={saving}
+        />
+      )}
       {mode === 'json' ? (
         <JsonView
           /* Re-seed when the table changes under it: a field added, a value
@@ -380,11 +403,15 @@ function FieldRow({
               typeControl={typeControl}
             />
           ) : (
-            <ValueBox typeControl={typeControl}>
+            <ValueBox typeControl={typeControl} locked>
               <span
-                className="flex min-h-[32px] items-center truncate px-2 font-mono text-xs text-ink-2"
+                role="textbox"
+                aria-readonly="true"
+                aria-label={`${row.name} (read-only)`}
+                className="flex min-h-[32px] items-center gap-1.5 truncate px-2 font-mono text-xs text-ink-3"
                 title={typeof row.value === 'string' ? row.value : undefined}
               >
+                <Lock className="size-3 shrink-0 text-ink-3" aria-hidden />
                 {sampleText(row.value)}
               </span>
             </ValueBox>
@@ -624,6 +651,61 @@ function JsonView({
   );
 }
 
+/** Above the table when the values can't be edited here: why, and the way
+ *  out. Said first, before the boxes, so nobody types into one first. */
+function LockedNotice({
+  origin,
+  hasValues,
+  onEditCopy,
+  onUseOwnValues,
+  saving,
+}: {
+  origin: TestDataOrigin & { shared?: boolean };
+  hasValues: boolean;
+  onEditCopy?: () => void;
+  onUseOwnValues?: () => void;
+  saving?: boolean;
+}) {
+  const why =
+    origin.kind === 'run'
+      ? `These are the values run #${(origin.runId ?? '').slice(-6)} started with. A past run can’t be changed.`
+      : origin.shared
+        ? 'This test case belongs to another flow’s tests, so it is edited there.'
+        : 'These values come from the test case picked in Tests.';
+  const action = 'touch-target font-semibold text-brand-ink hover:underline disabled:opacity-60';
+  return (
+    <div
+      role="note"
+      data-testid="trigger-data-locked"
+      className="flex flex-col gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-ink-2"
+    >
+      <p className="flex items-start gap-2">
+        <Lock className="mt-0.5 size-3.5 shrink-0 text-ink-3" aria-hidden />
+        <span>{why}</span>
+      </p>
+      {((onEditCopy && hasValues) || onUseOwnValues || (origin.shared && origin.editHref)) && (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 pl-[22px] text-xs">
+          {onEditCopy && hasValues && (
+            <button type="button" className={action} onClick={onEditCopy} disabled={saving}>
+              {saving ? 'Saving…' : 'Edit a copy as a test case'}
+            </button>
+          )}
+          {onUseOwnValues && (
+            <button type="button" className={action} onClick={onUseOwnValues}>
+              Use your own values
+            </button>
+          )}
+          {origin.shared && origin.editHref && (
+            <Link to={origin.editHref} className={action}>
+              Open in Evals
+            </Link>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** One sentence on where the values live, and the one thing to do about it. */
 function Footer({
   origin,
@@ -645,6 +727,8 @@ function Footer({
     </Link>
   );
   if (origin.kind === 'case') {
+    // A case that can't be edited here is explained above the table.
+    if (!editable) return null;
     return (
       <p className={line}>
         <span>
@@ -658,13 +742,8 @@ function Footer({
       </p>
     );
   }
-  if (origin.kind === 'run') {
-    return (
-      <p className={line}>
-        <span>Recorded by run #{(origin.runId ?? '').slice(-6)}, picked in Tests.</span>
-      </p>
-    );
-  }
+  // A past run's values are explained above the table (`LockedNotice`).
+  if (origin.kind === 'run') return null;
   if (!editable) return null;
   return (
     <p className={line}>
@@ -688,14 +767,24 @@ function Footer({
 function ValueBox({
   typeControl,
   expand,
+  locked,
   children,
 }: {
   typeControl: ReactNode;
   expand?: ReactNode;
+  /** A value that can't be changed here: muted, with no hover to invite typing. */
+  locked?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 overflow-hidden rounded-sm border border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus">
+    <div
+      className={cn(
+        'flex min-w-0 overflow-hidden rounded-sm border',
+        locked
+          ? 'border-line bg-surface-2'
+          : 'border-line-2 bg-surface transition-[border-color] hover:border-line-strong focus-within:border-focus',
+      )}
+    >
       <div className="min-w-0 flex-1">{children}</div>
       {/* Pinned to the first line in every height, as on a Set row: 2px
           centres a 28px button in this box's 32px line. */}

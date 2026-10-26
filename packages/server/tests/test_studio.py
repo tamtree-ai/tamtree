@@ -1707,6 +1707,59 @@ async def test_test_step_tests_with_a_case(api: httpx.AsyncClient) -> None:
     assert upstream["start"]["main"][0]["json"]["topic"] == "from the case"
 
 
+async def _topic_flow_with_typed_values_and_case(api: httpx.AsyncClient) -> tuple[str, str]:
+    """A topic flow whose trigger holds typed values (its pin), plus a case
+    with different trigger items."""
+    flow = await _create_topic_flow(api)
+    definition = dict(flow["definition"], pinned_data={"start": [{"json": {"topic": "typed"}}]})
+    updated = await api.put(
+        f"/api/flows/{flow['id']}", json={"definition": definition}, headers=CSRF
+    )
+    assert updated.status_code == 200, updated.text
+    saved = await api.post(
+        f"/api/flows/{flow['id']}/test-cases",
+        json={
+            "name": "from the case",
+            "fixture": {
+                "v": 1,
+                "scope": {"kind": "flow"},
+                "trigger": {"items": [{"json": {"topic": "from the case"}}]},
+            },
+        },
+        headers=CSRF,
+    )
+    assert saved.status_code == 201, saved.text
+    return flow["id"], saved.json()["id"]
+
+
+async def test_a_picked_case_wins_over_the_triggers_typed_values(api: httpx.AsyncClient) -> None:
+    """manual-trigger-panel D1: the trigger's pin is for runs with no case.
+    With a case picked, testing a later step runs the trigger on the case's
+    items instead of precompleting it from the pin."""
+    flow_id, case_id = await _topic_flow_with_typed_values_and_case(api)
+    tested = await api.post(
+        f"/api/flows/{flow_id}/nodes/greet/test-step",
+        json={"source": {"case_id": case_id}},
+        headers=CSRF,
+    )
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["ports"]["main"][0]["json"]["greeting"] == "from the case"
+    plan = await api.post(
+        f"/api/flows/{flow_id}/run-plan",
+        json={"case_id": case_id, "start_node_id": "greet", "scope": "from"},
+        headers=CSRF,
+    )
+    assert plan.status_code == 200, plan.text
+    assert {step["node_id"]: step["how"] for step in plan.json()["plan"]}["start"] != "pinned"
+
+
+async def test_with_no_case_the_triggers_typed_values_are_used(api: httpx.AsyncClient) -> None:
+    flow_id, _ = await _topic_flow_with_typed_values_and_case(api)
+    tested = await api.post(f"/api/flows/{flow_id}/nodes/greet/test-step", json={}, headers=CSRF)
+    assert tested.status_code == 200, tested.text
+    assert tested.json()["ports"]["main"][0]["json"]["greeting"] == "typed"
+
+
 async def test_test_step_with_a_case_runs_a_step_only_referenced_past_a_mock(
     api: httpx.AsyncClient,
 ) -> None:

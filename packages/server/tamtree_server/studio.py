@@ -2789,6 +2789,30 @@ def _fixture_mocks(fixture: Any, start_node_id: str | None) -> dict[str, StepMoc
     }
 
 
+def _case_owns_trigger(definition: FlowDefinition, manifests: Mapping[str, Any]) -> FlowDefinition:
+    """The draft as a run on a picked test case sees it: without any trigger's
+    pin. A trigger's pin holds the values typed on its panel for runs with no
+    case picked; once a case is picked, its trigger items (or its "no data")
+    are what the run starts with, so the pin must not precomplete the trigger
+    in a partial run or ride along anywhere else (manual-trigger-panel D1)."""
+    triggers = {
+        node.id
+        for node in definition.nodes
+        if (manifest := manifests.get(node.type)) is not None and manifest.kind == "trigger"
+    }
+    if not triggers & set(definition.pinned_data):
+        return definition
+    return definition.model_copy(
+        update={
+            "pinned_data": {
+                node_id: items
+                for node_id, items in definition.pinned_data.items()
+                if node_id not in triggers
+            }
+        }
+    )
+
+
 async def _load_test_draft(
     deps: V1Deps, ctx: WorkspaceContext, flow_id: str
 ) -> tuple[Any, FlowDefinition]:
@@ -2876,6 +2900,10 @@ async def run_plan(
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     _, definition = await _load_test_draft(deps, ctx, flow_id)
+    if body is not None and body.case_id is not None:
+        definition = _case_owns_trigger(
+            definition, {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+        )
     _, _, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
     return StudioRunPlanOut(plan=steps)
 
@@ -2897,6 +2925,10 @@ async def test_run(
         raise ApiError(500, "internal", "temporal is unavailable")
 
     flow, definition = await _load_test_draft(deps, ctx, flow_id)
+    if body is not None and body.case_id is not None:
+        definition = _case_owns_trigger(
+            definition, {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+        )
     async with _tx(deps, ctx.workspace_id) as conn:
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before the run
     await validate_definition_for_workspace(
@@ -3123,6 +3155,8 @@ async def test_step(
         if body.source is not None and body.source.case_id is not None
         else None
     )
+    if case_fixture is not None:
+        definition = _case_owns_trigger(definition, manifests)
 
     live = [
         *body.live,

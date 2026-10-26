@@ -124,10 +124,7 @@ class ManualTriggerNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.manual_trigger",
         display_name="Manual Trigger",
-        description=(
-            "Starts the flow when you run it from the editor or CLI. "
-            "Runs it with the test data you set on this step."
-        ),
+        description="Starts the flow only when you run it, from the editor or the CLI.",
         category="Triggers",
         kind="trigger",
         inputs=[],

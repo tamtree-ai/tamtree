@@ -1084,7 +1084,8 @@ export function FlowEditorPage() {
          use — so a test run and a real one reach the first step by one path. */
       const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
       // A test case brings its own trigger items (4.1). A chosen run's payload
-      // is its trigger's recorded output. Otherwise there is no input.
+      // is its trigger's recorded output. Otherwise it is the trigger's typed
+      // values, when it has any.
       let input: Record<string, unknown> | undefined;
       if (!explicitCase && selection.kind === 'run' && !runOptions?.sourceRunId && fixture) {
         const recorded = await queryClient
@@ -1095,6 +1096,11 @@ export function FlowEditorPage() {
           })
           .catch(() => undefined);
         input = testRunInput(recorded?.ports?.['main'] as PinnedItem[] | undefined);
+      } else if (!explicitCase && selection.kind === 'none' && !runOptions?.sourceRunId) {
+        // Nothing picked: the values typed on the trigger's panel, its pin
+        // (manual-trigger-panel D1). A whole-flow run never precompletes a
+        // trigger from its pin, so they travel as the request's input.
+        input = testRunInput(fixture?.items);
       }
       const started = await startTestRun(id, startNodeId, input, runOptions);
       return { started, definitionAtRun };

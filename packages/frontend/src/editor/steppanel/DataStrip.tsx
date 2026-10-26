@@ -64,10 +64,12 @@ import {
   Type,
   Zap,
 } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
+import { createFlowCase, flowSuitesKey, updateEvalCase } from '../../lib/evals';
 import { cn } from '../../lib/utils';
 import { SchemaBuilder } from '../SchemaBuilder';
 import { relativeTime } from '../../lib/format';
@@ -84,9 +86,11 @@ import {
   testDataToText,
 } from '../test-data';
 import type { PinnedItem, TestDataSource } from '../types';
+import { useTestWith } from '../use-test-with';
 import { useTriggerTestData } from '../use-trigger-test-data';
 import { CompactEmpty, StepCard } from './StepCard';
 import { flattenItem, sampleText } from './InputCard';
+import { TriggerDataTable } from './TriggerDataTable';
 
 /** The sentence that says how later steps read the test data. Kept as one
  *  string so the empty state, the editor footer, and the collapsed summary
@@ -725,24 +729,102 @@ function EvalsLink({ origin }: { origin?: TestDataOrigin }) {
 }
 
 /**
- * The trigger's strip, read from the Test with selection (O14) through
- * `useTriggerTestData`. Read-only: test cases and their data are managed on
- * the Evals page (evals-only test data), which the strip links to.
+ * The trigger's data, as `TriggerDataTable` (manual-trigger-panel), read
+ * through `useTriggerTestData`. Where an edit goes:
+ *
+ * - a case from this flow's own tests is picked → that case's trigger items,
+ *   the same `updateEvalCase` write Pin output → Edit makes (A);
+ * - a case from another flow's tests, or a past run → nowhere: read-only;
+ * - nothing picked → the trigger's pin (`typedItems`), through `onTypedChange`
+ *   (D1).
  */
-export function TriggerDataStrip(
-  props: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'>,
-) {
+export function TriggerDataStrip({
+  typedItems,
+  onTypedChange,
+  ...props
+}: Omit<DataStripProps, 'items' | 'onChange' | 'origin' | 'saveError'> & {
+  typedItems?: PinnedItem[];
+  onTypedChange?: (items: PinnedItem[] | null) => void;
+}) {
   const data = useTriggerTestData(props.flowId, props.nodeId);
+  const { chooseCase } = useTestWith();
+  const queryClient = useQueryClient();
+  const typed = typedItems ?? [];
+  const writeCase = useMutation({
+    mutationFn: async (items: PinnedItem[] | null) => {
+      const testCase = data.testCase;
+      if (!testCase) return;
+      const fixture = testCase.fixture ?? { v: 1 as const, scope: { kind: 'flow' as const } };
+      await updateEvalCase(testCase.suite_id, testCase.id, {
+        fixture: {
+          ...fixture,
+          trigger: {
+            ...(fixture.trigger ?? {}),
+            items: (items ?? []) as unknown as Array<Record<string, unknown>>,
+          },
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(props.flowId!) });
+    },
+  });
+  const onChange =
+    data.kind === 'none'
+      ? onTypedChange
+      : data.kind === 'case' && data.ownCase && props.flowId && onTypedChange
+        ? (items: PinnedItem[] | null) => writeCase.mutate(items)
+        : undefined;
+  const saveAsCase = useMutation({
+    mutationFn: () =>
+      createFlowCase(props.flowId!, {
+        name: caseNameFor(typed),
+        fixture: {
+          v: 1,
+          scope: { kind: 'flow' },
+          trigger: { items: typed as unknown as Array<Record<string, unknown>> },
+        },
+        source: 'manual',
+      }),
+    /* Picking the new case is the confirmation: the chip turns into
+       "Test case: <name>" and the values show read-only. */
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: flowSuitesKey(props.flowId!) });
+      chooseCase(created.id);
+    },
+  });
+
   return (
-    <DataStrip
-      {...props}
-      items={data.items}
+    <TriggerDataTable
+      items={data.kind === 'none' ? typed : data.items}
       origin={{
         kind: data.kind,
         caseName: data.caseName,
         runId: data.runId,
         editHref: data.editHref,
+        shared: data.kind === 'case' && !data.ownCase,
       }}
+      schema={props.schema}
+      schemaField={props.schemaField}
+      onSchemaChange={props.onSchemaChange}
+      onChange={onChange}
+      onSaveAsCase={props.flowId ? () => saveAsCase.mutate() : undefined}
+      saving={saveAsCase.isPending}
+      saveError={errorText(writeCase.error ?? saveAsCase.error)}
     />
   );
+}
+
+function errorText(error: unknown): string | null {
+  if (!error) return null;
+  return error instanceof Error ? error.message : 'Couldn’t save the test case.';
+}
+
+/** A new case's name, from the first short text value typed — "group chats"
+ *  reads better in Tests than a date. */
+function caseNameFor(items: PinnedItem[]): string {
+  const first = Object.values(items[0]?.json ?? {}).find(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  );
+  if (!first) return 'Typed values';
+  const trimmed = first.trim();
+  return trimmed.length > 40 ? `${trimmed.slice(0, 39)}…` : trimmed;
 }

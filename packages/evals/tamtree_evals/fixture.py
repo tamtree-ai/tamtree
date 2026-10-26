@@ -88,6 +88,10 @@ class FixtureMock(BaseModel):
     #: False: unpinned (send-plan D10). The output and its record stay in the
     #: case, for Compare and to pin again, but the step runs.
     replay: bool = Field(default=True, exclude_if=lambda value: value is True)
+    #: Keep in Evals (send-plan D8): an Evals run replays a recorded pin only
+    #: on a step that sends something, so the case tests the rest; true keeps
+    #: this one replayed there too. A stub with no record always replays.
+    in_evals: bool = Field(default=False, exclude_if=lambda value: value is False)
 
 
 class FixtureBasis(BaseModel):

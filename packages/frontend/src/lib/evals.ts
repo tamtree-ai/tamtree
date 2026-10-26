@@ -83,6 +83,9 @@ export interface FixtureMock {
   } | null;
   /** D10: false = unpinned. The output and record stay; the step runs. */
   replay?: boolean;
+  /** D8: Keep in Evals. An Evals run replays a recorded pin only on a step
+   *  that sends something, or when this is true. */
+  in_evals?: boolean;
 }
 
 /** Step Workbench 2.2: `FlowFixture` v1 (server `tamtree_evals.fixture`). */

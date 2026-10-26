@@ -18,10 +18,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import draft_definition_key, step_output_key
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_kernel import PluginRegistry
+from tamtree_evals import FlowFixture
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
+from tamtree_server.case_seeding import checked_step, replayed_in_evals
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -515,6 +517,35 @@ async def test_checks_saved_from_a_run_never_read_a_stub(
     assert both.status_code == 201, both.text
     assert set(both.json()["fixture"]["mocks"]) == {"greet", "post"}
     assert both.json()["checked_step"] == "greet"
+
+
+def test_keep_in_evals_can_leave_nothing_under_test() -> None:
+    """send-plan D8: a recorded pin on a step that sends nothing runs in
+    Evals unless marked Keep in Evals; with every step before the output
+    kept, nothing is under test. A stub with no record always replays."""
+    registry = PluginRegistry()
+    registry.discover()
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+    definition = FlowDefinition.model_validate(DEFINITION)
+    recorded = {"params": {}}
+
+    def fixture(greet: dict[str, Any]) -> FlowFixture:
+        return FlowFixture.model_validate(
+            {
+                **FLOW_FIXTURE,
+                "mocks": {"greet": {"items": [], **greet}, "post": {"recorded": recorded}},
+            }
+        )
+
+    runs = replayed_in_evals(fixture({"recorded": recorded}), definition, manifests)
+    assert runs == {"post"}
+    assert checked_step(definition, manifests, "post", runs) == "greet"
+    kept = replayed_in_evals(
+        fixture({"recorded": recorded, "in_evals": True}), definition, manifests
+    )
+    assert kept == {"greet", "post"}
+    assert checked_step(definition, manifests, "post", kept) is None
+    assert replayed_in_evals(fixture({}), definition, manifests) == {"greet", "post"}
 
 
 async def test_the_template_is_a_valid_suite_naming_the_flow(api: httpx.AsyncClient) -> None:

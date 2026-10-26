@@ -362,18 +362,27 @@ async def fixture_from_run(
 def replayed_in_evals(
     fixture: FlowFixture, definition: FlowDefinition, manifests: Mapping[str, NodeManifest]
 ) -> set[str]:
-    """The pins an Evals run replays (send-plan D8): those on steps that send
-    something. A case saved from a run pins every step; replaying them all
-    would pass its checks on the output by reading the pins back, testing
-    nothing. The editor replays every pin."""
+    """The pins an Evals run replays (send-plan D8). A case saved from a run
+    pins every step; replaying them all would pass its checks on the output
+    by reading the pins back, testing nothing. So a recorded pin replays only
+    on a step that sends something, or when marked Keep in Evals
+    (`in_evals`). A stub with no record — hand-written, or moved from the
+    draft — was chosen deliberately (a branch to take, a call to skip) and
+    always replays (D11). The editor replays every pin."""
     nodes = {node.id: node for node in definition.nodes}
     replayed: set[str] = set()
-    for node_id in replayed_mocks(fixture):
+    for node_id, mock in replayed_mocks(fixture).items():
         node = nodes.get(node_id)
         manifest = manifests.get(node.type) if node is not None else None
         # A step the flow no longer has, or doesn't know, stays a stub: its
         # case is stale and says so.
-        if node is None or manifest is None or manifest.is_side_effecting(node.params):
+        if (
+            mock.recorded is None
+            or mock.in_evals
+            or node is None
+            or manifest is None
+            or manifest.is_side_effecting(node.params)
+        ):
             replayed.add(node_id)
     return replayed
 

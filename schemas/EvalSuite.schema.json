@@ -370,6 +370,11 @@
     "FixtureMock": {
       "additionalProperties": false,
       "properties": {
+        "in_evals": {
+          "default": false,
+          "title": "In Evals",
+          "type": "boolean"
+        },
         "items": {
           "items": {
             "additionalProperties": true,

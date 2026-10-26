@@ -46,6 +46,7 @@ from tamtree_evals import (
     StepResult,
     ToolCall,
     mentioned_steps,
+    replayed_mocks,
     suite_score,
 )
 from tamtree_evals import evaluate_case as evals_evaluate_case
@@ -55,6 +56,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
 
 from tamtree_server.case_issues import case_issues, incompatible_message
+from tamtree_server.case_seeding import replayed_in_evals
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.usage_ledger import NS_EVAL, node_id, record_usage
 
@@ -243,11 +245,22 @@ class PgEvalGateway:
             # always guarded (D8): every side-effecting step not mocked or live
             # dry-runs, or is refused.
             fixture = FlowFixture.model_validate(raw_fixture)
-            refusal = await self._case_refusal(
-                workspace_id, fixture, flow_id, flow_version, definition_ref
+            definition = await self._case_definition(
+                workspace_id, flow_id, flow_version, definition_ref
             )
-            if refusal is not None:
-                return refusal
+            manifests = {name: impl.manifest for name, impl in self._registry.nodes().items()}
+            if definition is not None:
+                issues = case_issues(fixture, definition, manifests)
+                if issues:
+                    return CaseRunRefused(detail=incompatible_message(issues))
+            # send-plan D8: a pin saved from a run replays here only on a step
+            # that sends something, or marked Keep in Evals; a hand-written
+            # stub always does. Without the definition, every pin replays.
+            replayed = (
+                replayed_in_evals(fixture, definition, manifests)
+                if definition is not None
+                else set(replayed_mocks(fixture))
+            )
             items = fixture.trigger.items if fixture.trigger is not None else []
             await self._store.put_json(input_ref, {"main": items} if items else {})
             options = RunOptions(
@@ -256,6 +269,7 @@ class PgEvalGateway:
                 mocks={
                     node: StepMock(port=mock.port, items=mock.items)
                     for node, mock in fixture.mocks.items()
+                    if node in replayed
                 },
                 variables=fixture.variables,
                 overrides=fixture.overrides,
@@ -344,16 +358,17 @@ class PgEvalGateway:
             return str(existing.id)
         return run_id
 
-    async def _case_refusal(
+    async def _case_definition(
         self,
         workspace_id: str,
-        fixture: FlowFixture,
         flow_id: str,
         flow_version: int,
         definition_ref: Any,
-    ) -> CaseRunRefused | None:
-        """K4: the case's issues against the definition this eval run runs —
-        its draft snapshot, or the published version."""
+    ) -> FlowDefinition | None:
+        """The definition this eval run runs — its draft snapshot, or the
+        published version — that a case is checked against (K4) and whose
+        side-effecting steps keep their pins (send-plan D8). None when it
+        can't be read: the run reports what's wrong."""
         if flow_version == 0:
             doc = await self._store.get_json(str(definition_ref)) if definition_ref else None
         else:
@@ -371,12 +386,9 @@ class PgEvalGateway:
         if isinstance(doc, str):
             doc = json.loads(doc)
         try:
-            definition = FlowDefinition.model_validate(doc)
+            return FlowDefinition.model_validate(doc)
         except ValidationError:
-            return None  # nothing to check against: the run reports what's wrong
-        manifests = {name: impl.manifest for name, impl in self._registry.nodes().items()}
-        issues = case_issues(fixture, definition, manifests)
-        return CaseRunRefused(detail=incompatible_message(issues)) if issues else None
+            return None
 
     async def _audit_concurrency_skip(
         self, workspace_id: str, flow_id: str, *, eval_run_id: str, case_id: str

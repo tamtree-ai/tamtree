@@ -2702,8 +2702,9 @@ export function ParamPanel({
           <ReadOnlyBand note={readOnlyNote} />
         </div>
       )}
-      {/* H3: in the workbench the case chip in the bar carries this choice. */}
-      {caseBand && !readOnly && !inWorkbench && <div className="px-4 pt-2">{caseBand}</div>}
+      {/* H3: the canvas leaves the band out where the workbench's case chip
+          carries this choice. */}
+      {caseBand && !readOnly && <div className="px-4 pt-2">{caseBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The

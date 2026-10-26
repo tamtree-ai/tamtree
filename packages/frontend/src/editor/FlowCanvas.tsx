@@ -1323,7 +1323,10 @@ export function EditorSidePanel({
     <ParamPanel
       readOnly={composerBusy}
       readOnlyNote={readOnlyNote}
-      caseBand={caseBand}
+      /* K9 / H3: in the workbench the case chip in its bar says when the case
+         keeps its own settings, so the band is left out there, unless the flow
+         bar is hidden: the bar then carries the Tests menu, which doesn't. */
+      caseBand={stepPanel && !flowBarHidden ? undefined : caseBand}
       instance={selected?.data.instance ?? null}
       manifest={selected?.data.manifest ?? null}
       health={selected?.data.health}

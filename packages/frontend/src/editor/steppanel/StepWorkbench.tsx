@@ -331,9 +331,13 @@ export function StepWorkbench({
   const [testError, setTestError] = useState<string | null>(null);
   // 5.4: where ParamPanel portals its run banner; absent while Output is collapsed.
   const [bannerSlot, setBannerSlot] = useState<HTMLElement | null>(null);
-  // A new attempt is the one to look at.
-  useEffect(() => setAttemptIndex(0), [attempts.length]);
-  const shown = attempts[attemptIndex];
+  /* The newest evidence is the one to look at: a new attempt, or a run that
+     finished after the latest attempt (Continue from here kept showing an
+     older Test step). -1 shows the run. */
+  const runNewer =
+    Boolean(runId) && runOutput.finishedAt != null && (attempts[0]?.at ?? 0) < runOutput.finishedAt;
+  useEffect(() => setAttemptIndex(runNewer ? -1 : 0), [attempts.length, runNewer]);
+  const shown = attemptIndex >= 0 ? attempts[attemptIndex] : undefined;
   const triggerData = isTrigger ? flowData[nodeId] : undefined;
   /* W3: the run's output is what this pane would fall back to (no attempt
      shown), but the step — or one before it — changed since that run, so it is
@@ -1378,6 +1382,8 @@ interface OutputState {
   costUsd: number | null;
   error?: string | null;
   summary: string;
+  /** When the run's step finished (ms), to tell it from an older attempt. */
+  finishedAt?: number | null;
 }
 
 function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
@@ -1422,6 +1428,7 @@ function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
     durationMs: step?.duration_ms ?? null,
     costUsd: step?.cost_usd ?? null,
     summary: runId ? parts.join(' · ') : 'not run',
+    finishedAt: step?.finished_at ? Date.parse(step.finished_at) : null,
   };
 }
 

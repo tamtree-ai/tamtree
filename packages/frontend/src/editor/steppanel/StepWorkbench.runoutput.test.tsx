@@ -19,11 +19,43 @@ vi.mock('../../lib/evals', async (importActual) => ({
 }));
 
 const { StepWorkbench } = await import('./StepWorkbench');
-const { clearAttempts } = await import('./attempts');
+const { clearAttempts, recordAttempt } = await import('./attempts');
 
-const step = (status: string) => ({
-  items: [{ node_id: 'code_1', status, duration_ms: status === 'running' ? null : 64, logs: null, cost_usd: null }],
+const step = (status: string, finishedAt: string | null = null) => ({
+  items: [
+    {
+      node_id: 'code_1',
+      status,
+      duration_ms: status === 'running' ? null : 64,
+      finished_at: finishedAt,
+      logs: null,
+      cost_usd: null,
+    },
+  ],
 });
+
+function renderBench(client: QueryClient) {
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/flows/f1']}>
+        <StepWorkbench
+          nodeId="code_1"
+          upstreamSteps={[]}
+          isFirstStep
+          flowId="f1"
+          stepName="code_1"
+          params={{}}
+          hasDownstream
+          runId="run-1"
+          getDefinition={() => ({ nodes: [] })}
+          onContinue={vi.fn()}
+        >
+          <div>settings</div>
+        </StepWorkbench>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
 
 /* Continue from here opens the new run before this step has run: the output
    read then is empty, and the pane must read it again once the step is done. */
@@ -37,26 +69,7 @@ describe('StepWorkbench output of a run still going', () => {
 
   it('reads the output again when the step finishes', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/flows/f1']}>
-          <StepWorkbench
-            nodeId="code_1"
-            upstreamSteps={[]}
-            isFirstStep
-            flowId="f1"
-            stepName="code_1"
-            params={{}}
-            hasDownstream
-            runId="run-1"
-            getDefinition={() => ({ nodes: [] })}
-            onContinue={vi.fn()}
-          >
-            <div>settings</div>
-          </StepWorkbench>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderBench(client);
     expect(await screen.findByText(/0 items/)).toBeInTheDocument();
 
     getNodeOutput.mockResolvedValue({ ports: { main: [{ json: { sum: 20230 } }] }, sent: null });
@@ -66,5 +79,22 @@ describe('StepWorkbench output of a run still going', () => {
 
     expect(await screen.findByText(/1 item\b/)).toBeInTheDocument();
     expect(getNodeOutput).toHaveBeenCalledTimes(2);
+  });
+
+  /* Continue from here after some Test steps: the run finished after the
+     latest attempt, so it is the output on screen, not "Try 5/5". */
+  it('shows a run that finished after the latest attempt, not the attempt', async () => {
+    recordAttempt('f1', 'code_1', {
+      mode: 'dry_run',
+      config: {},
+      source: 'pins',
+      inputs: undefined,
+      result: { node_id: 'code_1', status: 'succeeded', ports: { main: [{ json: { sum: 20200050 } }] } },
+    } as never);
+    getNodeOutput.mockResolvedValue({ ports: { main: [{ json: { sum: 202000491 } }] }, sent: null });
+    getRunSteps.mockResolvedValue(step('succeeded', new Date(Date.now() + 60_000).toISOString()));
+    renderBench(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(await screen.findByText('202000491')).toBeInTheDocument();
+    expect(screen.queryByText('20200050')).toBeNull();
   });
 });

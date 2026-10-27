@@ -1174,7 +1174,7 @@ export function InsertPicker({
     // `FLOAT_INSET_PX` of clear ground before the visible card starts — the
     // same gutter the card keeps on every other side, shared rather than
     // added to a second time (design spec §A3: "sharing the `--inspector-w`
-    // gutter logic"). `z-[60]`, one above the code workspace's own `z-50`
+    // gutter logic"). `z-[70]`, one above the code workspace's own `z-[60]`
     // full-grid overlay (`CodeWorkspace.tsx`): the workspace is the other
     // opt-in caller, and while it is open its own `absolute inset-0` would
     // otherwise sit on top of the dock rather than under it.
@@ -1195,7 +1195,7 @@ export function InsertPicker({
               role="region"
               aria-label="Insert data"
               className={cn(
-                'pointer-events-auto absolute z-[60] flex min-h-0 flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
+                'pointer-events-auto absolute z-[70] flex min-h-0 flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
                 FLOAT_TOP_CLASS,
                 FLOAT_BOTTOM_CLASS,
               )}

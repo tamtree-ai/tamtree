@@ -10,6 +10,7 @@
  * Labelled Beta, because there is no eval evidence behind the output yet.
  */
 
+import { Sparkles } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
 import { diffLines, generateCode, type CodeGenMode, type DiffLine } from '../lib/codegen';
@@ -147,21 +148,31 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
   const isNewCode = !gen.currentCode.trim();
 
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-line-2 bg-surface-2 p-2.5">
-      <div className="flex items-center gap-1.5">
-        <span className="text-sm font-[650] text-ink">
-          {gen.mode === 'fix' ? 'Fix with AI' : 'Generate with AI'}
+    <section className="flex flex-col gap-2 border-b border-compose-ink/20 bg-compose-soft p-2.5">
+      <div className="flex items-center gap-2">
+        <Sparkles className="size-3.5 shrink-0 text-compose-ink" aria-hidden />
+        <span className="text-sm font-[650] text-compose-ink">
+          {gen.mode === 'fix'
+            ? 'Fix with AI'
+            : gen.result
+              ? 'Generated code'
+              : 'Describe what this step should do'}
         </span>
-        <span className="rounded-sm bg-compose-soft px-1.5 py-[1px] text-xs font-bold tracking-wide text-compose-ink uppercase">
+        <span className="rounded-sm bg-surface px-1.5 py-[1px] text-xs font-bold tracking-wide text-compose-ink uppercase">
           Beta
         </span>
+        <span className="flex-1" />
+        {/* Said once, truthfully: nothing is written until Apply. */}
+        {!gen.result && !isNewCode && (
+          <span className="text-xs text-ink-3">You review the changes before they apply</span>
+        )}
       </div>
 
       {!gen.result && (
         <>
           <textarea
             autoFocus
-            rows={2}
+            rows={3}
             value={gen.prompt}
             onChange={(event) => gen.setPrompt(event.target.value)}
             onKeyDown={(event) => {
@@ -175,16 +186,16 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
                 gen.close();
               }
             }}
-            placeholder="Describe what this step should do…"
+            placeholder="e.g. Add the two numbers from the trigger and return the sum as one item"
             aria-label="Describe what this step should do"
-            className="rounded-btn border border-line-2 bg-surface p-2 text-sm text-ink placeholder:text-ink-3"
+            className="rounded-btn border border-compose-ink/30 bg-surface p-2 text-sm text-ink placeholder:text-ink-3"
           />
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={gen.submit}
               disabled={gen.busy || !gen.prompt.trim()}
-              className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+              className="rounded-btn bg-compose-ink px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
             >
               {gen.busy ? 'Writing…' : 'Generate'}
             </button>
@@ -215,7 +226,7 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
             <button
               type="button"
               onClick={gen.apply}
-              className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover"
+              className="rounded-btn bg-compose-ink px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90"
             >
               {isNewCode ? 'Insert' : 'Apply'}
             </button>

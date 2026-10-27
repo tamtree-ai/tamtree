@@ -297,11 +297,13 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
-  it('offers Run code on the Code card title bar (CN3)', () => {
+  it('offers Run code on the Code field header row (CN3)', () => {
     panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
     openTab('Test'); // T1.5: running the step is what the Test tab is for
-    const title = screen.getByText('Code', { selector: 'span.block' });
-    const header = title.closest('div');
+    // The Code card has no title bar of its own: its field row reads
+    // `CODE * · language · Run code`, so the run trigger shares the row with
+    // the label.
+    const header = screen.getByText(FIELDS.code.label).closest('div');
     expect(header).not.toBeNull();
     expect(within(header!).getByRole('button', { name: /run code/i })).toBeInTheDocument();
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
@@ -558,7 +560,7 @@ describe('ParamPanel field rendering', () => {
     expect(card).not.toHaveAttribute('open');
     expect(within(card).getByText(shapeField.label)).toBeInTheDocument();
     // Not inside the Code card any more — two separate cards.
-    const codeCard = screen.getByText('Code', { selector: 'span.block' }).closest('section')!;
+    const codeCard = screen.getByRole('button', { name: /run code/i }).closest('section')!;
     expect(codeCard).not.toBe(card);
     expect(within(codeCard).queryByText(shapeField.label)).not.toBeInTheDocument();
   });

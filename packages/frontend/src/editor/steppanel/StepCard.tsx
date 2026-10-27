@@ -92,6 +92,12 @@ export interface StepCardProps {
    *  exists; a card that is always open should not pay for a twisty. */
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** Cards sharing a `group` behave as an accordion: opening one closes the
+   *  others (the native `<details name>` behaviour). */
+  group?: string;
+  /** Draw no header at all — the body's own first row is the title (the Code
+   *  step, whose field row already reads `CODE * · language · Run code`). */
+  headless?: boolean;
   className?: string;
   /** Padding-free body, for a card whose content is its own frame (a table). */
   flush?: boolean;
@@ -153,11 +159,39 @@ export function StepCard({
   accessory,
   collapsible,
   defaultOpen = false,
+  group,
+  headless,
   className,
   flush,
   children,
 }: StepCardProps) {
   const scale = usePanelScale();
+  if (headless) {
+    return (
+      <section
+        className={cn(
+          BODY_CLASS,
+          scale === 'workbench' ? 'border-t border-line pt-5 first:border-t-0 first:pt-0' : '',
+          className,
+        )}
+      >
+        {children}
+      </section>
+    );
+  }
+  if (group && collapsible) {
+    return (
+      <SettingsRow
+        title={title}
+        description={description}
+        accessory={accessory}
+        defaultOpen={defaultOpen}
+        group={group}
+      >
+        {children}
+      </SettingsRow>
+    );
+  }
   if (scale === 'workbench') {
     return (
       <FlatSection
@@ -206,6 +240,42 @@ export function StepCard({
       </div>
       <div className={cn(BODY_CLASS, !flush && 'px-3 py-3')}>{children}</div>
     </section>
+  );
+}
+
+/**
+ * One row of a joined settings list (the Code step's Output shape, Packages,
+ * Limits & access). The parent draws the frame and the dividers; the row is
+ * only a title, its one-line summary and a twisty, so closed it costs one
+ * quiet line. `group` makes sibling rows an accordion (`<details name>`).
+ */
+function SettingsRow({
+  title,
+  description,
+  accessory,
+  defaultOpen,
+  group,
+  children,
+}: Pick<StepCardProps, 'title' | 'description' | 'accessory' | 'defaultOpen' | 'children'> & {
+  group: string;
+}) {
+  return (
+    <details open={defaultOpen} name={group} className="group border-t border-line first:border-t-0">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-3.5 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-[650] text-ink">{title}</span>
+          {description && (
+            <span className="mt-0.5 block text-xs leading-snug text-ink-3">{description}</span>
+          )}
+        </span>
+        {accessory && <span className="shrink-0">{accessory}</span>}
+        <ChevronDown
+          aria-hidden
+          className="size-4 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
+        />
+      </summary>
+      <div className={cn(BODY_CLASS, 'px-3.5 pb-4')}>{children}</div>
+    </details>
   );
 }
 
@@ -352,7 +422,7 @@ export function InlineDisclosure({
           ? (event) => onOpenChange((event.currentTarget as HTMLDetailsElement).open)
           : undefined
       }
-      className="group border-t border-line pt-2.5"
+      className="group rounded-md border border-line-2 px-3 py-2.5"
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
         <ChevronDown

@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
   type MutableRefObject,
+  type ReactNode,
 } from 'react';
 
 import {
@@ -180,6 +181,15 @@ export interface CodePaneProps {
   label?: string;
   required?: boolean;
   onGenerate?: () => void;
+  /** The Generate-with-AI prompt box. Drawn between the toolbar row that opens
+   *  it and the editor it writes into, so the cause and the result are one
+   *  glance apart instead of a panel apart. */
+  generateSlot?: ReactNode;
+  /** The prompt box is open: the Generate button reads as pressed. */
+  generateOpen?: boolean;
+  /** Right end of the header row (`▶ Run code`), level with the label and
+   *  the language select. */
+  headerAccessory?: ReactNode;
   /** Design spec §B2: the compact language toggle in the card header.
    *  Omitted, the header has no language control at all — a non-Code caller,
    *  a test — rather than one that does nothing. */
@@ -272,6 +282,9 @@ export function CodePane({
   label,
   required,
   onGenerate,
+  generateSlot,
+  generateOpen,
+  headerAccessory,
   onLanguageChange,
   onSelectStep,
   errorMarker,
@@ -350,14 +363,8 @@ export function CodePane({
   );
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {(label || onGenerate || catalog || onLanguageChange) && (
-        // One left-to-right row: CODE * · language · Insert data · Generate.
-        // `▶ Run code` is not here — it is the card title's accessory, which
-        // is what frees this row to stay one line at the inspector's usual
-        // width. `flex-wrap` is only the 360px floor, and grouping label +
-        // language keeps Python from jumping to the far right when it wraps.
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="flex min-w-0 items-center gap-1.5">
             {label && (
               <Label>
@@ -386,6 +393,15 @@ export function CodePane({
               </Select>
             )}
           </span>
+        {headerAccessory && <span className="ml-auto shrink-0">{headerAccessory}</span>}
+      </div>
+      <div className="flex flex-col overflow-hidden rounded-md border border-line-2">
+      {(
+        // The editor card's toolbar: Insert data · Generate on the left, the
+        // editor's own view controls on the right. Everything that writes code
+        // lives on this one bar; the header row above it (CODE * · language ·
+        // Run code) is only the field's name and its run trigger.
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line-2 bg-surface-2 px-2.5 py-2">
           {catalog && (
             <InsertPicker
               flowId={flowId ?? ''}
@@ -409,7 +425,11 @@ export function CodePane({
               type="button"
               onClick={onGenerate}
               aria-label="Generate with AI"
-              className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold text-compose-ink hover:bg-compose-soft"
+              aria-expanded={generateOpen ?? false}
+              className={cn(
+                'touch-target flex items-center gap-1 rounded-btn border px-2 py-1 text-xs font-semibold text-compose-ink hover:bg-compose-soft',
+                generateOpen ? 'border-compose-ink bg-compose-soft' : 'border-compose-ink/30 bg-surface',
+              )}
             >
               ✦ Generate
               <span className="rounded-sm bg-compose-soft px-1 text-xs font-bold tracking-wide uppercase">
@@ -417,8 +437,36 @@ export function CodePane({
               </span>
             </button>
           )}
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setWrap((current) => !current)}
+            aria-pressed={wrap}
+            title={wrap ? 'Turn off soft wrap' : 'Soft-wrap long lines'}
+            className={cn(
+              'touch-target rounded-sm p-1 hover:bg-hover',
+              wrap ? 'text-brand-ink' : 'text-ink-3',
+            )}
+          >
+            <WrapText className="size-3.5" aria-hidden />
+            <span className="sr-only">Soft wrap</span>
+          </button>
+          <ChipsToggle on={chips} onToggle={() => setChips((current) => !current)} />
+          {onOpenWorkspace && (
+            <button
+              type="button"
+              onClick={onOpenWorkspace}
+              title="Open the code workspace (⌘E)"
+              className="touch-target rounded-sm p-1 text-ink-3 hover:bg-hover hover:text-ink-2"
+            >
+              <Maximize2 className="size-3.5" aria-hidden />
+              <span className="sr-only">Open the code workspace</span>
+            </button>
+          )}
+        </span>
         </div>
       )}
+      {generateSlot}
       <div
         style={{ height }}
         className={cn(!resizing && 'transition-[height] duration-short ease-standard')}
@@ -475,7 +523,7 @@ export function CodePane({
           what still tells the reader "the editor ended, this is new". Language
           doesn't repeat here: the header's own select (§B2) is now the one
           place it's said. */}
-      <div className="flex items-center gap-2 border-t border-line px-0.5 pt-1.5 text-xs text-ink-3">
+      <div className="flex items-center gap-2 border-t border-line-2 bg-surface-2 px-2.5 py-1.5 text-xs text-ink-3">
         <span className="shrink-0 font-mono tabular-nums" data-testid="code-caret">
           {caretLabel(caret)}
         </span>
@@ -491,33 +539,7 @@ export function CodePane({
             <span title={lastRun}>{lastRun}</span>
           ) : null}
         </span>
-        <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && uses.length === 0 && 'ml-auto')}>
-          <button
-            type="button"
-            onClick={() => setWrap((current) => !current)}
-            aria-pressed={wrap}
-            title={wrap ? 'Turn off soft wrap' : 'Soft-wrap long lines'}
-            className={cn(
-              'touch-target rounded-sm p-1 hover:bg-hover',
-              wrap ? 'text-brand-ink' : 'text-ink-3',
-            )}
-          >
-            <WrapText className="size-3.5" aria-hidden />
-            <span className="sr-only">Soft wrap</span>
-          </button>
-          <ChipsToggle on={chips} onToggle={() => setChips((current) => !current)} />
-          {onOpenWorkspace && (
-            <button
-              type="button"
-              onClick={onOpenWorkspace}
-              title="Open the code workspace (⌘E)"
-              className="touch-target rounded-sm p-1 text-ink-3 hover:bg-hover hover:text-ink-2"
-            >
-              <Maximize2 className="size-3.5" aria-hidden />
-              <span className="sr-only">Open the code workspace</span>
-            </button>
-          )}
-        </span>
+      </div>
       </div>
     </div>
   );

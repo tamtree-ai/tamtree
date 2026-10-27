@@ -210,6 +210,11 @@ interface FieldControlProps {
   codeOnRun?: () => void;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
+  /** The Generate-with-AI box, drawn inside the Code field under its toolbar. */
+  codeGenerateSlot?: ReactNode;
+  codeGenerateOpen?: boolean;
+  /** `▶ Run code`, drawn at the right of the Code field's header row. */
+  codeHeaderAccessory?: ReactNode;
   /** C3: the last run of this code, for the editor's status bar. */
   codeLastRun?: string;
   /** C3: `⌘E` — hand the whole editor to this step's code. */
@@ -463,6 +468,9 @@ function FieldControl(props: FieldControlProps) {
           label={field.label}
           required={field.required}
           onGenerate={props.codeOnGenerate}
+          generateSlot={props.codeGenerateSlot}
+          generateOpen={props.codeGenerateOpen}
+          headerAccessory={props.codeHeaderAccessory}
           onSelectStep={props.codeOnSelectStep}
           onLanguageChange={props.codeOnLanguageChange}
           errorMarker={props.codeErrorMarker}
@@ -2614,7 +2622,21 @@ export function ParamPanel({
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
                 codeOnGenerate={
-                  isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
+                  isCodeNode && !codeGen.disabled
+                    ? () => (codeGen.open ? codeGen.close() : codeGen.start('write'))
+                    : undefined
+                }
+                codeGenerateSlot={isCodeNode ? <CodeGenSection gen={codeGen} /> : undefined}
+                codeGenerateOpen={isCodeNode ? codeGen.open : undefined}
+                codeHeaderAccessory={
+                  isCodeNode ? (
+                    <CodeRunButton
+                      ref={runButtonRef}
+                      onRun={codeRun.run}
+                      running={codeRun.running}
+                      disabled={codeRun.disabled}
+                    />
+                  ) : undefined
                 }
                 codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
                 codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
@@ -2861,7 +2883,8 @@ export function ParamPanel({
               the inventory decides the whole order; a card dropped in after
               the loop would always be last, whether or not that is where it
               belongs. */}
-          {plan.cards.map(({ spec, fields }) => {
+          {(() => {
+          const renderCard = ({ spec, fields }: (typeof plan.cards)[number]) => {
             if (spec.extra === 'branches') {
               return (
                 <BranchesCard
@@ -2938,23 +2961,20 @@ export function ParamPanel({
             const kvCardSpec = kvCardField
               ? keyValueParam(manifest.name, kvCardField.name)
               : null;
+            const settingsGroup = isCodeNode && spec.collapsible;
+            const codeCard = isCodeNode && fields.some((field) => field.type === 'code');
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
                 title={spec.title}
                 icon={spec.icon}
                 description={valueSummary ?? spec.description}
+                headless={codeCard}
                 collapsible={spec.collapsible}
+                group={settingsGroup ? 'code-step-settings' : undefined}
                 defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
                 accessory={
-                  isCodeNode && fields.some((field) => field.type === 'code') ? (
-                    <CodeRunButton
-                      ref={runButtonRef}
-                      onRun={codeRun.run}
-                      running={codeRun.running}
-                      disabled={codeRun.disabled}
-                    />
-                  ) : kvCardField ? (
+                  codeCard ? undefined : kvCardField ? (
                     /* The mock's one header row: title, how many, and the view
                        switch. The count comes from the same pure converter the
                        editor's own rows do (`kvRowsFromValue`), so the number
@@ -2998,7 +3018,34 @@ export function ParamPanel({
                 )}
               </StepCard>
             );
-          })}
+          };
+          /* The Code step's reference cards (Output shape, Packages, Limits)
+             read as one joined list under a "Step settings" label, so the
+             first thing on the panel is the code and everything else is one
+             line each until asked for. */
+          const isSettingsCard = (entry: (typeof plan.cards)[number]) =>
+            isCodeNode && Boolean(entry.spec.collapsible);
+          const lead = plan.cards.filter((entry) => !isSettingsCard(entry));
+          const settings = plan.cards.filter(isSettingsCard);
+          return (
+            <>
+              {lead.map(renderCard)}
+              {settings.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <span className="text-xs font-bold tracking-wider text-ink-3 uppercase">
+                      Step settings
+                    </span>
+                    <span className="h-px flex-1 bg-line" aria-hidden />
+                  </div>
+                  <div className="flex flex-col overflow-hidden rounded-md border border-line-2 bg-surface">
+                    {settings.map(renderCard)}
+                  </div>
+                </div>
+              )}
+            </>
+          );
+          })()}
 
           {setupRows.length === 0 &&
           setupSettings.length === 0 &&
@@ -3028,7 +3075,6 @@ export function ParamPanel({
               )}
             </>
           )}
-          {isCodeNode && <CodeGenSection gen={codeGen} />}
 
           {/* D1's two cards used to sit here, at the foot: the webhook capture
               section and "What this step produced". Both are gone now, to two

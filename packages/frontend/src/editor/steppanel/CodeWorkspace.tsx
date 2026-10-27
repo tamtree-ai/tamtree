@@ -151,9 +151,9 @@ export interface CodeWorkspaceProps {
   /** Where to mount. The editor grid, in the product. Also the insert-data
    *  picker's own dock frame's mount point (design spec §A3: the ⌘E
    *  workspace is the dock's other opt-in caller) — the workspace's own
-   *  `z-50` full-grid overlay covers whatever else is portalled here, which
+   *  `z-[60]` full-grid overlay (above the step workbench drawer, which is `z-50`) covers whatever else is portalled here, which
    *  is why the dock renders one layer above it (`InsertPicker.tsx`'s own
-   *  comment on its `z-[60]`). */
+   *  comment on its `z-[70]`). */
   host?: HTMLElement | null;
   /** Told when the picker's `dock` frame opens or closes — see
    *  `CodePaneProps.onInsertDockOpenChange`. */
@@ -258,7 +258,7 @@ export function CodeWorkspace({
     <section
       aria-label={`Code workspace for ${stepName}`}
       className={cn(
-        'z-50 flex flex-col bg-surface',
+        'z-[60] flex flex-col bg-surface',
         // Against the editor grid when there is one, over the window when there
         // is not. `absolute` deliberately: the grid is the positioned ancestor
         // and clips to the editor, which is what "below the toolbar" means.

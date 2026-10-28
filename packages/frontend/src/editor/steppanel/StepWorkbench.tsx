@@ -33,6 +33,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pin,
+  History,
   Play,
   Rows3,
   ScrollText,
@@ -373,7 +374,7 @@ export function StepWorkbench({
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData
-      ? triggerOutput(triggerData)
+      ? triggerOutput(triggerData, selection.kind === 'run' ? selection.runId : undefined)
       : (casePinned ?? runOutput);
 
   const keep = (result: StepTestResult, ranNode: string) => {
@@ -759,7 +760,7 @@ export function StepWorkbench({
 }
 
 /** A trigger's test data as the Output pane reads it: what it hands on. */
-function triggerOutput(data: StepData): OutputState {
+function triggerOutput(data: StepData, runId?: string): OutputState {
   const count = Object.values(data.ports).reduce((sum, items) => sum + items.length, 0);
   return {
     loading: false,
@@ -767,6 +768,7 @@ function triggerOutput(data: StepData): OutputState {
     sent: null,
     logs: null,
     status: 'test_data',
+    fromRun: runId ? shortRunId(runId) : undefined,
     durationMs: null,
     costUsd: null,
     summary: `${ORIGIN_LABEL[data.origin]} · ${count} item${count === 1 ? '' : 's'}`,
@@ -1029,7 +1031,7 @@ function InputPane({
     <p className="text-sm text-ink-3">
       {loading
         ? 'Loading the input…'
-        : 'No data yet. Test the step before this one, or pick a past run in Test with.'}
+        : 'No data yet. Test the step before this one, or pick a run in Tests.'}
     </p>
   );
   return (
@@ -1395,6 +1397,8 @@ interface OutputState {
   summary: string;
   /** When the run's step finished (ms), to tell it from an older attempt. */
   finishedAt?: number | null;
+  /** A trigger's data that came from a run (D9): the run's short id. */
+  fromRun?: string;
 }
 
 function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
@@ -1606,7 +1610,10 @@ function OutputPane({
         : state.status === 'needs_run'
           ? { text: 'Needs a real run', tone: 'bg-warn-soft text-warn-ink', Icon: CircleAlert }
           : state.status === 'test_data'
-            ? { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
+            ? state.fromRun
+              ? // resume-plan D9: a run's data is never called test data.
+                { text: `From run #${state.fromRun}`, tone: 'bg-brand-soft text-brand-ink', Icon: History }
+              : { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
             : state.status === 'case_pin'
               ? // The case controls below carry Pinned, with Edit and Unpin.
                 { text: '', tone: '', Icon: null }

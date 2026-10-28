@@ -12,7 +12,7 @@
  * The plain draft has neither: the normal state should not look special, so
  * any frame at all reads as "this is not the editor as usual".
  */
-import { Eye, FlaskConical, History, X } from 'lucide-react';
+import { FlaskConical, History, X } from 'lucide-react';
 
 import { cn } from '../lib/utils';
 
@@ -125,8 +125,9 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
         }
       : mode.kind === 'run-data'
         ? {
-            Icon: Eye,
-            title: `Testing with ${mode.runLabel}’s data`,
+            Icon: History,
+            /* resume-plan D9: the canvas is the draft, fed by a run, not a test. */
+            title: `Draft on ${mode.runLabel}’s data`,
             /* A4: the canvas is the draft, and the run may have used another
                definition — say both, so an edit here is never mistaken for an
                edit to the version that ran. */

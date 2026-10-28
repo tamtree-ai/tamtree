@@ -21,11 +21,11 @@ vi.mock('../lib/flows', async (importActual) => ({
 
 const { TestWithMenu } = await import('./TestWithMenu');
 
-function renderMenu() {
+function renderMenu(entry = '/flows/f1') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/flows/f1']}>
+      <MemoryRouter initialEntries={[entry]}>
         <TestWithMenu flowId="f1" />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -64,11 +64,21 @@ describe('TestWithMenu (4.1)', () => {
     });
     renderMenu();
     const trigger = screen.getByTestId('test-with-trigger');
-    await waitFor(() => expect(trigger).toHaveTextContent('No test case'));
+    await waitFor(() => expect(trigger).toHaveTextContent('No data'));
     expect(trigger).not.toHaveTextContent('Default');
     openMenu();
     // It is listed as an ordinary case, to pick like any other.
     expect(await screen.findByText('Default')).toBeInTheDocument();
+  });
+
+  /* resume-plan D9: a run is never called a test. */
+  it('says "Data from" and names a run as a run, not a test case', async () => {
+    getFlowSuites.mockResolvedValue({ own: null, gates: [] });
+    renderMenu('/flows/f1?run=run-e8f61d');
+    const trigger = screen.getByTestId('test-with-trigger');
+    await waitFor(() => expect(trigger).toHaveTextContent('Run #e8f61d'));
+    expect(trigger).toHaveTextContent('Data from');
+    expect(trigger).not.toHaveTextContent('Test with');
   });
 
   it("lists the flow's cases with their last result, and no past runs", async () => {

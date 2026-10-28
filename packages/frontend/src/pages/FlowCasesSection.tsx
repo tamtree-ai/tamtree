@@ -421,7 +421,7 @@ export function FlowCasesSection({
           setConfirming(null);
         }}
         title={`Delete “${confirming?.name || 'this test case'}”?`}
-        description="It leaves this workflow's tests and the editor's Test with menu. Past run results keep their record of it."
+        description="It leaves this workflow's tests and the editor's Tests menu. Past run results keep their record of it."
         confirmLabel="Delete"
         danger
         isConfirming={remove.isPending}

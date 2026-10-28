@@ -834,13 +834,13 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     });
   }
 
-  it('views a linked run read-only: no Save, no Test with', async () => {
+  it('views a linked run read-only: no Save, no Data from', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1');
     expect(await screen.findByText('Read-only')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByTestId('save-status')).toBeNull();
-    expect(screen.queryByText('Test with')).toBeNull();
+    expect(screen.queryByText('Data from')).toBeNull();
     expect(screen.queryByTestId('editing-with-run')).toBeNull();
   });
 

@@ -288,6 +288,7 @@ import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
+import { RunDataBand } from './RunDataBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
 import { effectiveParams, pinDrift, pinNote } from './case-pins';
@@ -587,6 +588,8 @@ export interface EditorSidePanelProps {
   readOnlyNote?: string;
   /** test-case-configuration K9: the loaded test case's band on the step panel. */
   caseBand?: ReactNode;
+  /** The draft on a past run's data: the step panel's "not this run" band. */
+  runDataBand?: ReactNode;
   /** Workbench redesign H3: the same choice as `caseBand`, as data, for the
    *  workbench's case chip. */
   caseScope?: CaseScope;
@@ -1196,6 +1199,7 @@ export function EditorSidePanel({
   composerBusy,
   readOnlyNote,
   caseBand,
+  runDataBand,
   caseScope,
   casePin,
   flowId,
@@ -1362,6 +1366,9 @@ export function EditorSidePanel({
          keeps its own settings, so the band is left out there, unless the flow
          bar is hidden: the bar then carries the Tests menu, which doesn't. */
       caseBand={stepPanel && !flowBarHidden ? undefined : caseBand}
+      /* Unlike the case band, kept in the workbench too: nothing in its bar
+         says the run is not what these settings edit. */
+      runDataBand={runDataBand}
       instance={
         casePin && selected?.data.instance
           ? { ...selected.data.instance, params: casePin.params }
@@ -5235,6 +5242,12 @@ function FlowCanvasInner({
         editHref={caseEditHref(caseConfig.testCase)}
       />
     ) : undefined;
+  /* `?run=<id>&mode=edit`: the panel edits the draft, not the run it opened
+     from — said on the step itself, where the editing happens. */
+  const runDataBand =
+    editorRun.mode === 'edit' && pinnedRunId && panelId && selected ? (
+      <RunDataBand key={pinnedRunId} runId={pinnedRunId} onViewAsRan={() => editorRun.setMode('view')} />
+    ) : undefined;
 
   /* Bring a newly expanded frame into view, framed from the projection's own
      geometry rather than from the DOM.
@@ -7588,6 +7601,7 @@ function FlowCanvasInner({
         composerBusy={frozen}
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         caseBand={caseBand}
+        runDataBand={runDataBand}
         caseScope={caseScope}
         casePin={casePin}
         flowId={flowId}

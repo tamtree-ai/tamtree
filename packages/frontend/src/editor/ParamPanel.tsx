@@ -1738,6 +1738,9 @@ export interface ParamPanelProps {
   /** test-case-configuration K9: whose settings the panel edits while a test
    *  case is loaded (`CaseScopeBand`), above the fields. */
   caseBand?: ReactNode;
+  /** Editing the draft on a past run's data: says the run is not what is
+   *  being edited (`RunDataBand`), above the fields. */
+  runDataBand?: ReactNode;
   /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
    *  drawer header owns running (Test step, Continue from here) and the Output
    *  pane owns Pin output, so the panel's own copies are not drawn. */
@@ -1794,6 +1797,7 @@ export function ParamPanel({
   readOnly,
   readOnlyNote = 'The Composer is editing this flow — your changes are paused.',
   caseBand,
+  runDataBand,
   inWorkbench = false,
 }: ParamPanelProps) {
   // The dock is a column pinned against `--inspector-w`, placed for the old
@@ -2739,6 +2743,7 @@ export function ParamPanel({
       {/* H3: the canvas leaves the band out where the workbench's case chip
           carries this choice. */}
       {caseBand && !readOnly && <div className="px-4 pt-2">{caseBand}</div>}
+      {runDataBand && !readOnly && <div className="px-4 pt-2">{runDataBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The

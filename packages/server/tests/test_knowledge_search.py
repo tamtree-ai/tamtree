@@ -70,14 +70,22 @@ def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
 
 
 async def _seed_and_ingest(
-    admin: AsyncEngine, engine_role: AsyncEngine, registry: PluginRegistry
+    admin: AsyncEngine,
+    engine_role: AsyncEngine,
+    registry: PluginRegistry,
+    *,
+    ws: str | None = None,
+    body: bytes = b"apple banana cherry date elderberry fig grape honeydew kiwi lemon",
 ) -> tuple[str, str]:
-    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    async with admin.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
-            {"id": ws, "s": f"ws-{ws[:8]}"},
-        )
+    """A KB with one ingested document — in a new workspace, or in `ws`."""
+    kb, doc = str(uuid.uuid4()), str(uuid.uuid4())
+    if ws is None:
+        ws = str(uuid.uuid4())
+        async with admin.begin() as conn:
+            await conn.execute(
+                text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+                {"id": ws, "s": f"ws-{ws[:8]}"},
+            )
     backing = await memory_kb_columns(admin, ws)
     async with admin.begin() as conn:
         await conn.execute(
@@ -85,10 +93,10 @@ async def _seed_and_ingest(
                 "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
                 " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
                 " backing, vector_store, vector_store_connection_id)"
-                " VALUES (:id, :ws, 'KB', 'fake', 20, 0, 'hybrid',"
+                " VALUES (:id, :ws, :name, 'fake', 20, 0, 'hybrid',"
                 " :backing, :vector_store, :vector_store_connection_id)"
             ),
-            {"id": kb, "ws": ws, **backing},
+            {"id": kb, "ws": ws, "name": f"KB {kb[:8]}", **backing},
         )
         await conn.execute(
             text(
@@ -98,9 +106,7 @@ async def _seed_and_ingest(
             {"id": doc, "ws": ws, "kb": kb, "cfg": '{"content_ref": "REF"}'},
         )
     store = InMemoryObjectStore()
-    await store.put_bytes(
-        "REF", b"apple banana cherry date elderberry fig grape honeydew kiwi lemon"
-    )
+    await store.put_bytes("REF", body)
     plan = await PostgresKbStore(engine_role).prepare_ingest(ws, doc)
     await ServerIngestor(
         engine=engine_role, registry=registry, object_store=store, models=FakeModels()
@@ -366,6 +372,48 @@ async def test_allowlist_refuses_an_unlisted_base_before_retrieving(
     assert result.error is not None
     assert "doesn't have access to that knowledge base" in result.error
     assert "Support docs" in result.error  # what it *can* search
+
+
+async def test_kb_ids_searches_several_bases_as_one_list(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """D2: one call, several bases, one ranked list — each chunk naming its base."""
+    ws, fruit = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    _, more = await _seed_and_ingest(
+        admin_engine, engine_role_engine, registry, ws=ws, body=b"banana bread recipe"
+    )
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_ids": [fruit, more], "query": "banana"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert {chunk["kb_id"] for chunk in result.output["chunks"]} == {fruit, more}
+    assert result.output["chunk_ids"] == [chunk["id"] for chunk in result.output["chunks"]]
+
+
+async def test_kb_ids_refuses_when_any_base_is_outside_the_allowlist(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    spec = ToolSpec(
+        id="knowledge_search",
+        kind="native",
+        entrypoint=ENTRYPOINT,
+        config={"kb_ids": [kb], "kbs": [{"id": kb, "name": "KB", "description": ""}]},
+    )
+    result = await _runtime(engine_role_engine, registry).execute(
+        spec,
+        {"kb_ids": [kb, str(uuid.uuid4())], "query": "banana"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert not result.ok
+    assert result.error is not None and "doesn't have access" in result.error
 
 
 async def test_no_allowlist_keeps_the_pre_p23_behaviour(

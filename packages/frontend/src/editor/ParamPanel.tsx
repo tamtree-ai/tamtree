@@ -59,6 +59,7 @@ import {
   JsonControl,
   SelectControl,
   isFieldVisible,
+  loadOptionsMethod,
   parseJsonParam,
 } from '../components/fields/paramFields';
 import { ExpressionModeField } from './ExpressionModeField';
@@ -363,6 +364,58 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
 
 
 /** The single control for one field, dispatched on `field.type`. */
+/** A checklist of a `multi_options` field's choices: its static `options`, or
+ *  — D2, "Also search" on the knowledge nodes — the ones its
+ *  `load_options_method` loads. Its own component so the load is a hook. */
+function MultiOptionsChecklist({
+  field,
+  value,
+  onChange,
+}: {
+  field: ParamField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const loader = field.options?.length ? undefined : loadOptionsMethod(field.load_options_method);
+  const loaded = useQuery({
+    queryKey: ['load-options', field.load_options_method],
+    queryFn: () => loader!(),
+    enabled: Boolean(loader),
+  });
+  const options = field.options?.length ? field.options : (loaded.data ?? []);
+  const selected = Array.isArray(value) ? (value as unknown[]) : [];
+  if (loader && loaded.isPending) {
+    return <p className="text-sm text-ink-muted">Loading choices…</p>;
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      {options.map((option) => {
+        const checked = selected.includes(option.value);
+        return (
+          <label
+            key={option.value}
+            className="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
+          >
+            <input
+              type="checkbox"
+              className="accent-brand"
+              checked={checked}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...selected, option.value]
+                    : selected.filter((v) => v !== option.value),
+                )
+              }
+            />
+            {option.label}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 function FieldControl(props: FieldControlProps) {
   const { field, value, upstreamNames, onChange } = props;
   /* Before the switch, because it crosses types: a literal-only param is a
@@ -408,36 +461,8 @@ function FieldControl(props: FieldControlProps) {
     case 'options':
       return null; // routed to SelectControl by FieldRow; unreachable here
 
-    case 'multi_options': {
-      const selected = Array.isArray(value) ? (value as unknown[]) : [];
-      return (
-        <div className="flex flex-col gap-1.5">
-          {(field.options ?? []).map((option) => {
-            const checked = selected.includes(option.value);
-            return (
-              <label
-                key={option.value}
-                className="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
-              >
-                <input
-                  type="checkbox"
-                  className="accent-brand"
-                  checked={checked}
-                  onChange={(event) =>
-                    onChange(
-                      event.target.checked
-                        ? [...selected, option.value]
-                        : selected.filter((v) => v !== option.value),
-                    )
-                  }
-                />
-                {option.label}
-              </label>
-            );
-          })}
-        </div>
-      );
-    }
+    case 'multi_options':
+      return <MultiOptionsChecklist field={field} value={value} onChange={onChange} />;
 
     case 'json':
     case 'collection':

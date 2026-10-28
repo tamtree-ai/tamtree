@@ -104,6 +104,9 @@ class RetrievedChunk:
     #: 2.12.0: where the chunk came from, when the store knows more than the
     #: document's title. `None` from a store that records nothing beyond it.
     citation: Citation | None = None
+    #: 2.12.0: the knowledge base it came from. A federated search (`kb_ids`)
+    #: mixes several; `""` only from a retriever that predates the field.
+    kb_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,8 @@ class RetrievalUsed:
     #: `"no-rerank"` when the re-ranker could not run. Empty means the search
     #: ran as configured. A list because a search can fall short twice.
     degraded: list[str] = field(default_factory=list)
+    #: 2.12.0: the knowledge bases searched, in the order asked.
+    kb_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -156,6 +161,10 @@ class Retriever(Protocol):
     Tenant scoping is not the node's responsibility and not negotiable: the
     implementation scopes every query by `workspace_id`, so a stale or forged
     `kb_id` yields a "not found" error rather than another tenant's data (BC3).
+
+    2.12.0: `kb_ids` searches several knowledge bases as one and fuses the
+    results; when given, `kb_id` is ignored and may be `""`. `kb_id` stays the
+    way to search one, for this release at least.
     """
 
     async def search(
@@ -164,6 +173,7 @@ class Retriever(Protocol):
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,

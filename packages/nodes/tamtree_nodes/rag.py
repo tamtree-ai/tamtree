@@ -87,6 +87,17 @@ def _manifest() -> NodeManifest:
                     "description": "Which knowledge base to search.",
                 },
                 {
+                    "name": "kb_ids",
+                    "label": "Also search",
+                    "type": "multi_options",
+                    "default": [],
+                    "load_options_method": "listKnowledgeBases",
+                    "description": (
+                        "More knowledge bases to search with this one. Their matches are"
+                        " merged into one ranked list, each marked with where it came from."
+                    ),
+                },
+                {
                     "name": "query",
                     "label": "Question",
                     "type": "string",
@@ -238,11 +249,15 @@ class KnowledgeSearchNode:
                     "The question is empty — check the expression resolves on this item."
                 )
 
+            # D2: the bases ticked under "Also search" join this one. A retriever
+            # is asked for several only when there are several.
+            bases = _kb_ids(kb_id, ctx.param("kb_ids", item))
             try:
                 payload = await retriever.search(
                     ctx.workspace_id,
                     kb_id,
                     query,
+                    kb_ids=bases if len(bases) > 1 else None,
                     k=_as_k(ctx.param("top_k", item)),
                     mode=_as_mode(ctx.param("mode", item)),
                     alpha=_as_float(ctx.param("alpha", item)),
@@ -264,6 +279,12 @@ class KnowledgeSearchNode:
 
             results.extend(_shape(payload, item=item, kb_id=kb_id, query=query, ctx=ctx))
         return {"main": results}
+
+
+def _kb_ids(kb_id: str, extra: object) -> list[str]:
+    """The node's own base first, then any others it should search, once each."""
+    others = [str(entry).strip() for entry in extra] if isinstance(extra, list) else []
+    return list(dict.fromkeys([kb_id, *(entry for entry in others if entry)]))
 
 
 def _shape(
@@ -288,6 +309,11 @@ def _shape(
         "vector_store": payload.used.vector_store,
         "neighbor_radius": payload.used.neighbor_radius,
     }
+    # D2: a federated search's matches each name their own base; a one-base
+    # search's items keep exactly the shape they always had.
+    federated = len(getattr(payload.used, "kb_ids", [])) > 1
+    if federated:
+        used["kb_ids"] = list(payload.used.kb_ids)
     if str(ctx.param("output", item) or "items") == "single":
         return [
             Item.model_validate(
@@ -295,7 +321,7 @@ def _shape(
                     "json": {
                         "query": query,
                         "kb_id": kb_id,
-                        "chunks": [_chunk_json(chunk) for chunk in payload.chunks],
+                        "chunks": [_chunk_json(chunk, federated) for chunk in payload.chunks],
                         "chunk_ids": list(payload.chunk_ids),
                         "used": used,
                     },
@@ -306,7 +332,12 @@ def _shape(
     return [
         Item.model_validate(
             {
-                "json": {**_chunk_json(chunk), "kb_id": kb_id, "query": query, "used": used},
+                "json": {
+                    "kb_id": kb_id,
+                    **_chunk_json(chunk, federated),
+                    "query": query,
+                    "used": used,
+                },
                 "binary": item.binary,
             }
         )
@@ -314,7 +345,7 @@ def _shape(
     ]
 
 
-def _chunk_json(chunk: Any) -> dict[str, Any]:
+def _chunk_json(chunk: Any, federated: bool = False) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "text": chunk.text,
         "score": chunk.score,
@@ -329,6 +360,9 @@ def _chunk_json(chunk: Any) -> dict[str, Any]:
     # a downstream Filter can select on it when it is there.
     if chunk.is_context:
         payload["is_context"] = True
+    source = str(getattr(chunk, "kb_id", None) or "")
+    if federated and source:
+        payload["kb_id"] = source
     # Only present when a hybrid search was asked to explain itself, so omitted
     # rather than emitted as nulls that every downstream item would carry.
     if chunk.dense_rank is not None or chunk.keyword_rank is not None:

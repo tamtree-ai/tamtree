@@ -46,6 +46,7 @@ class SpyRetriever:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,

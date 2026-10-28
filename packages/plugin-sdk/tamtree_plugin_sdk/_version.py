@@ -775,4 +775,10 @@ from typing import Final
 # Studio's catalogue — `use_cases`, `requires_service` (`RequiredService`:
 # `docker_profile`, `cloud_docs_url`) and `cost_hint`. Defaulted, so every
 # manifest written before them validates unchanged.
+# Also in 2.12.0 (D1-D2): federated search. `Retriever.search` and
+# `ExecutionContext.knowledge_search` take an optional `kb_ids`, which searches
+# several knowledge bases as one ranked list; `RetrievedChunk` gains `kb_id` and
+# `RetrievalUsed` gains `kb_ids`. Keyword-only and defaulted, so a single-base
+# call is unchanged. A `Retriever` implementation must accept the keyword; the
+# server's `EngineRetriever` is the only one outside tests.
 CONTRACTS_VERSION: Final = "2.12.0"

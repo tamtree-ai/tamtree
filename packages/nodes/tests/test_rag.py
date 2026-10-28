@@ -251,11 +251,35 @@ async def test_explain_ranks_are_omitted_unless_present() -> None:
     assert "dense_rank" not in items[0].json_
 
 
+async def test_also_search_federates_and_marks_each_match_with_its_base() -> None:
+    """D2: the bases ticked under "Also search" are searched with the node's own,
+    as one list. Searched once, not once per base, and each match says where
+    it came from."""
+    ctx, retriever = _ctx(
+        params={"kb_ids": ["kb_policies", KB, ""], "output": "single"},
+        items=[Item.model_validate({"json": {}})],
+    )
+    retriever.seed(WS, "kb_policies", ["Refunds need a receipt."])
+    outputs = await KnowledgeSearchNode().execute(ctx)
+    (call,) = retriever.calls
+    assert call["kb_ids"] == [KB, "kb_policies"]
+    (item,) = outputs["main"]
+    assert {chunk["kb_id"] for chunk in item.json_["chunks"]} == {KB, "kb_policies"}
+
+
+async def test_without_also_search_the_call_is_unchanged() -> None:
+    _, retriever = await _run(params={"kb_ids": []})
+    (call,) = retriever.calls
+    assert "kb_ids" not in call
+
+
 def test_manifest_shape() -> None:
     manifest = KnowledgeSearchNode.manifest
     assert manifest.name == "tamtree.knowledge_search"
     params = {param.name: param for param in manifest.params}
     assert params["kb_id"].load_options_method == "listKnowledgeBases"
+    assert params["kb_ids"].type == "multi_options"
+    assert params["kb_ids"].load_options_method == "listKnowledgeBases"
     assert params["query"].default == "{{ $json['query'] }}"
     # The balance only applies where two ranked lists are fused.
     assert params["alpha"].display_options == {"show": {"mode": ["hybrid"]}}

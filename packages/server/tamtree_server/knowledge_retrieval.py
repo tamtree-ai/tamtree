@@ -39,7 +39,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
-from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider, RetrievalRequest
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
+from tamtree_plugin_sdk.pipeline import QueryVariant
+from tamtree_plugin_sdk.retrieval import Citation, StageTrace
 from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
 from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
@@ -53,7 +55,14 @@ from tamtree_server.knowledge_providers import (
     as_radius,
     resolve_provider,
 )
-from tamtree_server.retrieval_budget import RetrievalBudget, guarded
+from tamtree_server.retrieval_budget import RetrievalBudget
+from tamtree_server.retrieval_pipeline import (
+    MAX_K,
+    MIN_K,
+    RetrievalCall,
+    RetrievalPipeline,
+    Source,
+)
 
 #: Breakers for a registry with no host (an ephemeral registry, a test).
 _LOCAL_BREAKERS = BreakerBoard()
@@ -73,9 +82,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-MIN_K = 1
-MAX_K = 50
 
 
 class KnowledgeBaseNotFoundError(LookupError):
@@ -116,6 +122,10 @@ class RetrievedChunk:
     #: never ranked, so a UI that renders a match percentage here would be
     #: inventing one.
     is_context: bool = False
+    #: D1: where it came from (every chunk carries one) and, D2, which of a
+    #: federated search's knowledge bases.
+    citation: Citation | None = None
+    kb_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,10 @@ class UsedConfig:
     #: `rerank_unavailable`, `context_unavailable`, `dense-only`). The agent tool
     #: hands these to the model so it can say results may be incomplete.
     degradations: list[str] = field(default_factory=list)
+    #: D1: each retrieval stage that ran, in order.
+    stages: list[StageTrace] = field(default_factory=list)
+    #: D2: the knowledge bases searched.
+    kb_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -170,6 +184,14 @@ class KnowledgeRetrievalService:
         host = getattr(registry, "host", None)
         self._breakers: BreakerBoard = getattr(host, "breakers", None) or _LOCAL_BREAKERS
         self._budget: RetrievalBudget = getattr(host, "retrieval_budget", None) or RetrievalBudget()
+        self._pipeline = RetrievalPipeline(
+            engine=engine,
+            registry=registry,
+            models=models,
+            breakers=self._breakers,
+            budget=self._budget,
+            resolve_source=self._source,
+        )
 
     async def search(
         self,
@@ -177,6 +199,7 @@ class KnowledgeRetrievalService:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,
@@ -185,47 +208,40 @@ class KnowledgeRetrievalService:
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        variants: list[QueryVariant] | None = None,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
-        Raises `KnowledgeBaseNotFoundError` for a KB outside this workspace and
-        `KnowledgeBaseUnboundError` for one with no backing, and lets store
-        failures propagate — each caller decides how to surface them.
+        `kb_ids` (D2) searches several knowledge bases as one fused list; when
+        given, `kb_id` is ignored. Raises `KnowledgeBaseNotFoundError` for a KB
+        outside this workspace and `KnowledgeBaseUnboundError` for one with no
+        backing, and lets store failures propagate — each caller decides how
+        to surface them. The stages themselves are `RetrievalPipeline`'s.
         """
-        config = await self._load_config(workspace_id, kb_id)
-        # Per-call filters merge *over* the KB defaults (call keys win) rather
-        # than replacing them — a KB-level filter is a scoping rule, not a
-        # suggestion, so a caller narrows it without being able to shed it.
-        request = RetrievalRequest(
-            workspace_id=workspace_id,
-            kb_id=kb_id,
-            query=query,
-            k=_as_k(k, config.top_k),
-            filters={**config.filters, **_as_filters(filters)},
-            threshold=_as_threshold(threshold, config.min_score),
-            provider_options={
-                "mode": mode,
-                "alpha": alpha,
-                "neighbor_radius": neighbor_radius,
-                "rerank": rerank,
-                "explain": explain,
-            },
+        bases = list(dict.fromkeys(str(kb) for kb in kb_ids if kb)) if kb_ids else [kb_id]
+        payload = await self._pipeline.run(
+            workspace_id,
+            bases,
+            RetrievalCall(
+                query=query,
+                k=k,
+                mode=mode,
+                alpha=alpha,
+                filters=_as_filters(filters),
+                threshold=threshold,
+                neighbor_radius=neighbor_radius,
+                rerank=rerank,
+                explain=explain,
+                variants=list(variants or []),
+            ),
         )
-        provider = await self._provider(workspace_id, config)
-        if config.backing == "provider":
-            # B1/B2: a provider is the store; it gets the breaker and budget a
-            # vector store gets inside `VectorStoreProvider`.
-            payload = await guarded(
-                self._breakers,
-                self._budget.with_overrides(config.provider_config.get("budget")),
-                workspace_id=workspace_id,
-                key=f"provider:{config.provider}",
-                target=f"knowledge provider {config.provider}",
-                call=lambda: provider.search(request),
-            )
-        else:
-            payload = await provider.search(request)
-        return _to_result(payload, config)
+        return _to_result(payload)
+
+    async def _source(self, workspace_id: str, kb_id: str) -> Source:
+        config = await self._load_config(workspace_id, kb_id)
+        return Source(
+            kb_id=kb_id, config=config, provider=await self._provider(workspace_id, config)
+        )
 
     async def _provider(self, workspace_id: str, config: KbRetrievalConfig) -> KnowledgeProvider:
         """The `KnowledgeProvider` behind this KB's backing."""
@@ -291,8 +307,8 @@ class KnowledgeRetrievalService:
         )
 
 
-def _to_result(payload: SdkRetrievalPayload, config: KbRetrievalConfig) -> RetrievalResult:
-    """A provider's payload, flattened into the service's own shape."""
+def _to_result(payload: SdkRetrievalPayload) -> RetrievalResult:
+    """The pipeline's payload, flattened into the service's own shape."""
     used = payload.used
     return RetrievalResult(
         chunks=[
@@ -307,6 +323,8 @@ def _to_result(payload: SdkRetrievalPayload, config: KbRetrievalConfig) -> Retri
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
                 is_context=chunk.is_context,
+                citation=chunk.citation,
+                kb_id=chunk.kb_id,
             )
             for chunk in payload.chunks
         ],
@@ -317,26 +335,15 @@ def _to_result(payload: SdkRetrievalPayload, config: KbRetrievalConfig) -> Retri
             alpha=used.alpha,
             distance_metric=used.distance_metric,
             embed_profile=used.embed_profile,
-            vector_store=used.vector_store or (config.provider or ""),
+            vector_store=used.vector_store,
             neighbor_radius=used.neighbor_radius,
             reranked=used.reranked,
             degraded=", ".join(used.degraded) or None,
             degradations=list(used.degraded),
+            stages=list(used.stages),
+            kb_ids=list(used.kb_ids),
         ),
     )
-
-
-def _as_k(call_value: object, kb_default: object) -> int:
-    """The effective result count: the per-call `k` if numeric, else the KB's
-    `retriever_top_k`, clamped to [1, 50]. A non-numeric `k` (a bad tool arg)
-    falls back to the default rather than raising."""
-    for candidate in (call_value, kb_default):
-        if isinstance(candidate, (int, float, str)):
-            try:
-                return min(max(int(candidate), MIN_K), MAX_K)
-            except (TypeError, ValueError):
-                continue
-    return MIN_K
 
 
 def _as_filters(value: object) -> dict[str, Any]:
@@ -346,16 +353,6 @@ def _as_filters(value: object) -> dict[str, Any]:
     if isinstance(value, dict):
         return {str(key): item for key, item in value.items()}
     return {}
-
-
-def _as_threshold(call_value: object, kb_value: object) -> float | None:
-    """The effective score floor: the per-call `threshold` if given, else the
-    KB's `retriever_min_score`, else None (no floor). A non-numeric value is
-    ignored rather than failing the search."""
-    for candidate in (call_value, kb_value):
-        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
-            return float(candidate)
-    return None
 
 
 class EngineRetriever:
@@ -385,6 +382,7 @@ class EngineRetriever:
         kb_id: str,
         query: str,
         *,
+        kb_ids: list[str] | None = None,
         k: int | None = None,
         mode: str | None = None,
         alpha: float | None = None,
@@ -399,6 +397,7 @@ class EngineRetriever:
                 workspace_id,
                 kb_id,
                 query,
+                kb_ids=kb_ids,
                 k=k,
                 mode=mode,
                 alpha=alpha,
@@ -423,6 +422,8 @@ class EngineRetriever:
                     dense_rank=chunk.dense_rank,
                     keyword_rank=chunk.keyword_rank,
                     is_context=chunk.is_context,
+                    citation=chunk.citation,
+                    kb_id=chunk.kb_id,
                 )
                 for chunk in result.chunks
             ],
@@ -436,6 +437,8 @@ class EngineRetriever:
                 vector_store=result.used.vector_store,
                 neighbor_radius=result.used.neighbor_radius,
                 reranked=result.used.reranked,
+                stages=list(result.used.stages),
                 degraded=list(result.used.degradations),
+                kb_ids=list(result.used.kb_ids),
             ),
         )

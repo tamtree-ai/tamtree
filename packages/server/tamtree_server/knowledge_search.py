@@ -1,7 +1,8 @@
 """P6.2 managed `knowledge.search` tool (§17.6 ToolRuntime path).
 
 A native tool agents call as `knowledge.search(kb_id, query, k, mode, threshold,
-filters)`. Since P1.2 this module owns only the *tool* concerns — argument
+filters)` — or, D2, with `kb_ids` to search several bases as one fused list.
+Since P1.2 this module owns only the *tool* concerns — argument
 coercion, and turning outcomes into a `ToolResult` an agent can read — while the
 retrieval itself lives in `KnowledgeRetrievalService` (D-K10), shared with the
 search endpoint, the RAG flow node and agent wiring.
@@ -62,24 +63,29 @@ class KnowledgeSearchRuntime:
         binary_store: BinaryPutter | None = None,
     ) -> ToolResult:
         start = time.monotonic()
+        kb_ids = _as_kb_ids(input.get("kb_ids"))
         kb_id = str(input.get("kb_id") or input.get("kb") or "")
+        if not kb_ids and kb_id:
+            kb_ids = [kb_id]
         query = str(input.get("query") or "")
-        if not kb_id or not query:
-            return self._fail("kb_id and query are required", start)
+        if not kb_ids or not query:
+            return self._fail("kb_ids (or kb_id) and query are required", start)
 
-        refusal = _allowlist_refusal(tool, kb_id)
-        if refusal is not None:
-            # Before retrieval, not after filtering results: an out-of-list base
-            # must not be read at all, and a refusal that arrived after the
-            # search would already have cost the embedding call it was meant to
-            # prevent.
-            return self._fail(refusal, start)
+        for candidate in kb_ids:
+            refusal = _allowlist_refusal(tool, candidate)
+            if refusal is not None:
+                # Before retrieval, not after filtering results: an out-of-list
+                # base must not be read at all, and a refusal that arrived after
+                # the search would already have cost the embedding call it was
+                # meant to prevent.
+                return self._fail(refusal, start)
 
         try:
             result = await self._retrieval.search(
                 workspace_id,
-                kb_id,
+                kb_ids[0],
                 query,
+                kb_ids=kb_ids if len(kb_ids) > 1 else None,
                 k=_maybe_number(input.get("k")),
                 mode=str(input.get("mode") or "") or None,
                 filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
@@ -111,6 +117,8 @@ class KnowledgeSearchRuntime:
                 # mistake for a match. Only emitted when it is true, so an
                 # unexpanded search returns exactly the shape it always has.
                 **({"is_context": True} if chunk.is_context else {}),
+                # D2: which base, when the search covered more than one.
+                **({"kb_id": chunk.kb_id} if len(kb_ids) > 1 else {}),
             }
             for chunk in result.chunks
         ]
@@ -161,6 +169,14 @@ def _allowlist_refusal(tool: ToolSpec, kb_id: str) -> str | None:
     ]
     known = f" You can search: {', '.join(names)}." if names else ""
     return f"This agent doesn't have access to that knowledge base.{known}"
+
+
+def _as_kb_ids(value: object) -> list[str]:
+    """`kb_ids` as the model sent it: a list of ids, deduplicated in order.
+    Anything else is treated as absent, so `kb_id` still works."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(str(entry) for entry in value if entry))
 
 
 def _maybe_number(value: object) -> int | None:

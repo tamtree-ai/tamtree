@@ -1,0 +1,341 @@
+"""knowledge-plugins D1-D2: the retrieval pipeline's stages, without a database.
+
+Sources here are fakes behind the pipeline's `resolve_source` seam, so what is
+under test is the engine's own work: when it passes a source's answer through,
+how it fuses several, that it re-ranks once, that a missing base is a partial
+result and not a failed search, and that every chunk leaves with a citation.
+The single-base path's behaviour against a real store stays pinned by
+`test_knowledge_retrieval.py` and `test_knowledge_search.py`, which run through
+this pipeline unmodified.
+"""
+
+from typing import Any, ClassVar
+
+import pytest
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.breaker import BreakerBoard
+from tamtree_plugin_sdk.groups import GROUP_RERANKERS
+from tamtree_plugin_sdk.knowledge_provider import (
+    ProviderCapabilities,
+    RetrievalRequest,
+    StoreUnavailableError,
+)
+from tamtree_plugin_sdk.pipeline import QueryVariant
+from tamtree_plugin_sdk.retrieval import (
+    Citation,
+    RetrievalPayload,
+    RetrievalUsed,
+    RetrievedChunk,
+)
+from tamtree_plugin_sdk.vectorstore import ScoredChunk
+from tamtree_server.knowledge_providers import KbRetrievalConfig
+from tamtree_server.retrieval_budget import RetrievalBudget
+from tamtree_server.retrieval_pipeline import (
+    MAX_FEDERATED_KBS,
+    RetrievalCall,
+    RetrievalPipeline,
+    Source,
+)
+
+WS = "ws-1"
+
+
+def _config(**overrides: Any) -> KbRetrievalConfig:
+    values: dict[str, Any] = {
+        "backing": "vector_store",
+        "embed_profile": "fake",
+        "mode": "hybrid",
+        "top_k": 3,
+        "min_score": None,
+        "filters": {},
+        "alpha": None,
+        "distance_metric": "cosine",
+        "vector_store": "memory",
+        "vector_store_connection_id": None,
+        "neighbor_radius": 0,
+        "rerank_profile": "",
+        "rerank_top_n": None,
+    }
+    return KbRetrievalConfig(**{**values, **overrides})
+
+
+def _chunk(chunk_id: str, score: float = 0.5, **fields: Any) -> RetrievedChunk:
+    values: dict[str, Any] = {
+        "id": chunk_id,
+        "document_id": f"doc-{chunk_id}",
+        "document_title": f"Doc {chunk_id}",
+        "ord": 0,
+        "text": f"text of {chunk_id}",
+        "score": score,
+    }
+    return RetrievedChunk(**{**values, **fields})
+
+
+class FakeSource:
+    """A store whose answers are scripted per query; records what it was asked."""
+
+    name: ClassVar[str] = "fake"
+
+    def __init__(
+        self,
+        answers: dict[str, list[RetrievedChunk]] | None = None,
+        *,
+        rerank: bool = False,
+        down: bool = False,
+    ) -> None:
+        self._answers = answers or {}
+        self.capabilities = ProviderCapabilities(rerank=rerank)
+        self.down = down
+        self.requests: list[RetrievalRequest] = []
+
+    async def search(self, request: RetrievalRequest) -> RetrievalPayload:
+        self.requests.append(request)
+        if self.down:
+            raise StoreUnavailableError("fake store", "down for the test")
+        chunks = list(self._answers.get(request.query, []))
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[c.id for c in chunks],
+            used=RetrievalUsed(mode="hybrid", k=request.k, alpha=None, vector_store="memory"),
+        )
+
+
+class CountingReranker:
+    """Reverses the order it is given, so a re-ranked result is unmistakable."""
+
+    name: ClassVar[str] = "llm"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    async def rerank(
+        self,
+        workspace_id: str,
+        query: str,
+        candidates: list[ScoredChunk],
+        *,
+        top_n: int,
+        profile: dict[str, Any] | None,
+    ) -> list[ScoredChunk]:
+        self.calls.append((query, len(candidates)))
+        ranked = list(reversed(candidates))
+        return [
+            ScoredChunk(chunk=c.chunk, score=float(len(ranked) - i)) for i, c in enumerate(ranked)
+        ][:top_n]
+
+
+class NoModels:
+    async def resolve_profile(self, workspace_id: str, name: str | None = None) -> None:
+        return None
+
+
+def _pipeline(
+    sources: dict[str, tuple[FakeSource, KbRetrievalConfig]],
+    *,
+    reranker: CountingReranker | None = None,
+) -> RetrievalPipeline:
+    registry = PluginRegistry()
+    if reranker is not None:
+        registry.register(GROUP_RERANKERS, "llm", reranker, plugin="test")
+
+    async def resolve(workspace_id: str, kb_id: str) -> Source:
+        if kb_id not in sources:
+            raise LookupError(f"knowledge base {kb_id!r} not found")
+        provider, config = sources[kb_id]
+        return Source(kb_id=kb_id, config=config, provider=provider)
+
+    return RetrievalPipeline(
+        engine=None,  # type: ignore[arg-type]  # only the rerank ledger touches it, best-effort
+        registry=registry,
+        models=NoModels(),  # type: ignore[arg-type]
+        breakers=BreakerBoard(),
+        budget=RetrievalBudget(timeout_s=5, retries=0),
+        resolve_source=resolve,
+    )
+
+
+def _stages(payload: RetrievalPayload) -> list[str]:
+    return [stage.name for stage in payload.used.stages]
+
+
+# -- one base, one query -----------------------------------------------------------------
+
+
+async def test_one_base_is_the_sources_answer_labelled_and_cited() -> None:
+    source = FakeSource({"q": [_chunk("a", 0.9), _chunk("b", 0.4)]})
+    payload = await _pipeline({"kb1": (source, _config())}).run(WS, ["kb1"], RetrievalCall("q"))
+
+    assert [c.id for c in payload.chunks] == ["a", "b"]
+    assert [c.score for c in payload.chunks] == [0.9, 0.4]  # not re-scored
+    assert {c.kb_id for c in payload.chunks} == {"kb1"}
+    assert all(c.citation is not None for c in payload.chunks)
+    assert payload.used.kb_ids == ["kb1"]
+    assert _stages(payload) == ["retrieve", "cite"]
+    # The source does its own re-ranking and floor, as it always did.
+    (request,) = source.requests
+    assert request.k == 3 and request.provider_options["rerank"] is None
+
+
+async def test_a_citation_is_built_from_the_chunk_metadata_when_the_store_gave_none() -> None:
+    chunk = _chunk("a", metadata={"page": 4, "uri": "s3://handbook.pdf", "bbox": [1, 2, 3, 4]})
+    kept = _chunk("b", citation=Citation(uri="vendor://doc/7", provider_doc_id="7"))
+    payload = await _pipeline({"kb1": (FakeSource({"q": [chunk, kept]}), _config())}).run(
+        WS, ["kb1"], RetrievalCall("q")
+    )
+    built, theirs = (c.citation for c in payload.chunks)
+    assert built == Citation(
+        uri="s3://handbook.pdf", title="Doc a", page=4, bbox=(1.0, 2.0, 3.0, 4.0)
+    )
+    assert theirs == Citation(uri="vendor://doc/7", provider_doc_id="7")
+
+
+# -- federated ---------------------------------------------------------------------------
+
+
+async def test_two_bases_fuse_into_one_ranked_list_cut_to_k() -> None:
+    one = FakeSource({"q": [_chunk("a1", 0.9), _chunk("a2", 0.8), _chunk("a3", 0.7)]})
+    two = FakeSource({"q": [_chunk("b1", 55.0), _chunk("b2", 40.0)]})
+    payload = await _pipeline({"kb1": (one, _config()), "kb2": (two, _config())}).run(
+        WS, ["kb1", "kb2"], RetrievalCall("q", k=4)
+    )
+
+    # RRF reads rank, not score: the two bases' firsts tie and break on id,
+    # then their seconds — the 55.0 does not swamp the 0.9.
+    assert [(c.kb_id, c.id) for c in payload.chunks] == [
+        ("kb1", "a1"),
+        ("kb2", "b1"),
+        ("kb1", "a2"),
+        ("kb2", "b2"),
+    ]
+    assert payload.used.kb_ids == ["kb1", "kb2"]
+    assert payload.used.k == 4
+    assert _stages(payload) == ["retrieve", "fuse", "pack", "cite"]
+    assert all(c.citation is not None for c in payload.chunks)
+
+
+async def test_the_same_chunk_id_in_two_bases_is_two_chunks() -> None:
+    one = FakeSource({"q": [_chunk("same")]})
+    two = FakeSource({"q": [_chunk("same")]})
+    payload = await _pipeline({"kb1": (one, _config()), "kb2": (two, _config())}).run(
+        WS, ["kb1", "kb2"], RetrievalCall("q")
+    )
+    assert sorted((c.kb_id, c.id) for c in payload.chunks) == [("kb1", "same"), ("kb2", "same")]
+
+
+async def test_a_base_that_is_down_is_a_partial_result_not_a_failed_search() -> None:
+    up = FakeSource({"q": [_chunk("a")]})
+    down = FakeSource(down=True)
+    payload = await _pipeline({"kb1": (up, _config()), "kb2": (down, _config())}).run(
+        WS, ["kb1", "kb2"], RetrievalCall("q")
+    )
+    assert [c.id for c in payload.chunks] == ["a"]
+    assert payload.used.degraded == ["source_unavailable:kb2"]
+    assert payload.used.stages[0].detail["unavailable"] == ["kb2"]
+
+
+async def test_every_base_down_fails_the_search() -> None:
+    pipeline = _pipeline(
+        {"kb1": (FakeSource(down=True), _config()), "kb2": (FakeSource(down=True), _config())}
+    )
+    with pytest.raises(StoreUnavailableError):
+        await pipeline.run(WS, ["kb1", "kb2"], RetrievalCall("q"))
+
+
+async def test_an_unknown_base_fails_the_search_rather_than_being_skipped() -> None:
+    pipeline = _pipeline({"kb1": (FakeSource({"q": [_chunk("a")]}), _config())})
+    with pytest.raises(LookupError):
+        await pipeline.run(WS, ["kb1", "nope"], RetrievalCall("q"))
+
+
+async def test_a_search_names_at_most_the_federation_cap() -> None:
+    sources = {f"kb{i}": (FakeSource(), _config()) for i in range(MAX_FEDERATED_KBS + 1)}
+    with pytest.raises(ValueError, match="at most"):
+        await _pipeline(sources).run(WS, list(sources), RetrievalCall("q"))
+
+
+async def test_context_travels_with_its_hit_and_appears_once() -> None:
+    def context(chunk_id: str) -> RetrievedChunk:
+        return _chunk(chunk_id, 0.0, is_context=True)
+
+    one = FakeSource({"q": [_chunk("a"), context("a-next"), _chunk("b"), context("a-next")]})
+    two = FakeSource({"q": [_chunk("c")]})
+    payload = await _pipeline({"kb1": (one, _config()), "kb2": (two, _config())}).run(
+        WS, ["kb1", "kb2"], RetrievalCall("q", k=3)
+    )
+    ids = [c.id for c in payload.chunks]
+    assert ids.index("a-next") == ids.index("a") + 1
+    assert ids.count("a-next") == 1
+    assert "expand" in _stages(payload)
+    assert payload.chunk_ids == ids
+
+
+# -- variants ----------------------------------------------------------------------------
+
+
+async def test_variants_are_searched_beside_the_question_and_fused() -> None:
+    source = FakeSource(
+        {
+            "q": [_chunk("x"), _chunk("both")],
+            "rewrite": [_chunk("both"), _chunk("y")],
+        }
+    )
+    payload = await _pipeline({"kb1": (source, _config())}).run(
+        WS,
+        ["kb1"],
+        RetrievalCall("q", variants=[QueryVariant(text="rewrite"), QueryVariant(text="q")]),
+    )
+    # Found by both phrasings, so it leads; the duplicate of the question is
+    # not searched twice.
+    assert payload.chunks[0].id == "both"
+    assert sorted(r.query for r in source.requests) == ["q", "rewrite"]
+    assert _stages(payload)[:2] == ["transform", "retrieve"]
+
+
+# -- re-ranking ----------------------------------------------------------------------------
+
+
+async def test_a_federated_search_reranks_once_against_the_question() -> None:
+    reranker = CountingReranker()
+    one = FakeSource({"q": [_chunk("a1"), _chunk("a2")]})
+    two = FakeSource({"q": [_chunk("b1")]})
+    configured = _config(rerank_profile="rr")
+    payload = await _pipeline(
+        {"kb1": (one, configured), "kb2": (two, configured)}, reranker=reranker
+    ).run(WS, ["kb1", "kb2"], RetrievalCall("q", k=2))
+
+    assert reranker.calls == [("q", 3)]
+    assert payload.used.reranked is True
+    assert "rerank" in _stages(payload)
+    assert len([c for c in payload.chunks if not c.is_context]) == 2
+    # The bases' own re-rankers were off, and they were over-fetched for it.
+    for source in (one, two):
+        (request,) = source.requests
+        assert request.provider_options["rerank"] is False
+        assert request.k == 20
+
+
+async def test_no_rerank_when_every_source_already_reranks() -> None:
+    reranker = CountingReranker()
+    provider = _config(backing="provider", provider="vendor", rerank_profile="rr")
+    payload = await _pipeline(
+        {
+            "kb1": (FakeSource({"q": [_chunk("a")]}, rerank=True), provider),
+            "kb2": (FakeSource({"q": [_chunk("b")]}, rerank=True), provider),
+        },
+        reranker=reranker,
+    ).run(WS, ["kb1", "kb2"], RetrievalCall("q"))
+    assert reranker.calls == []
+    assert "rerank" not in _stages(payload)
+
+
+async def test_no_rerank_when_no_base_asked_for_one() -> None:
+    reranker = CountingReranker()
+    payload = await _pipeline(
+        {
+            "kb1": (FakeSource({"q": [_chunk("a")]}), _config()),
+            "kb2": (FakeSource({"q": [_chunk("b")]}), _config()),
+        },
+        reranker=reranker,
+    ).run(WS, ["kb1", "kb2"], RetrievalCall("q"))
+    assert reranker.calls == []
+    assert payload.used.reranked is False

@@ -4664,6 +4664,7 @@ class _NodeExecutionContext:
         mode: str | None = None,
         min_score: float | None = None,
         filters: dict[str, Any] | None = None,
+        kb_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """P6.2 retrieval for a pipeline node, bound to this run's workspace so
         a node can never search another tenant's knowledge base. Same service,
@@ -4688,14 +4689,18 @@ class _NodeExecutionContext:
                 "this worker has no knowledge backend configured, so this step "
                 "cannot search a knowledge base"
             )
+        # D2: `kb_ids` only when there are several, so a one-base search is
+        # the call it always was.
+        federated = kb_ids is not None and len(kb_ids) > 1
         payload = await self._retriever.search(
             self.workspace_id,
-            kb_id,
+            kb_ids[0] if federated and kb_ids else kb_id,
             query,
             k=k,
             mode=mode,
             threshold=min_score,
             filters=filters,
+            kb_ids=kb_ids if federated else None,
         )
         return [
             {
@@ -4705,6 +4710,7 @@ class _NodeExecutionContext:
                 "document_id": chunk.document_id,
                 "ord": chunk.ord,
                 "metadata": dict(chunk.metadata),
+                **({"kb_id": chunk.kb_id} if federated else {}),
             }
             for chunk in payload.chunks
             if not chunk.is_context

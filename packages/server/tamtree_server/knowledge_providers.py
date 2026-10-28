@@ -61,6 +61,8 @@ __all__ = [
     "UnknownKnowledgeProviderError",
     "VectorStoreProvider",
     "as_radius",
+    "ledger_rerank",
+    "pick_reranker",
     "register",
     "resolve_provider",
 ]
@@ -350,23 +352,7 @@ class VectorStoreProvider:
         )
 
     def _reranker(self, profile: dict[str, Any] | None) -> Any | None:
-        """The re-ranker to use, by registry lookup (D-K5: there is no
-        `resolve_reranker` helper, so this is the lookup).
-
-        Chosen from the profile's **modality**, not from whether one exists.
-        The KB's re-ranking setting deliberately accepts a chat profile — that
-        is the fallback tier, and most workspaces have never set up a dedicated
-        re-ranking model — so keying on presence would hand a chat model to the
-        rerank-endpoint implementation, which would call `arerank` against a
-        provider that has no such endpoint and fail every time.
-
-        Either implementation may be absent (a deployment can ship without
-        `packages/ai`), and absence means no re-ranking rather than a failed
-        search: the results without it were already correct.
-        """
-        rerankers = self._registry.rerankers()
-        wanted = "litellm" if (profile or {}).get("modality") == "rerank" else "llm"
-        return rerankers.get(wanted) or rerankers.get("llm")
+        return pick_reranker(self._registry, profile)
 
     async def _rerank(
         self,
@@ -411,43 +397,7 @@ class VectorStoreProvider:
     async def _ledger_rerank(
         self, workspace_id: str, kb_id: str, profile: dict[str, Any] | None
     ) -> None:
-        """One `usage_ledger` row per re-ranked search (BC's cost rule).
-
-        Tokens are **not** fabricated. `arerank` reports no token usage and the
-        chat fallback's usage is not threaded back through the Protocol, so what
-        is recorded is that the call happened, priced at zero — which is the same
-        rule P3.4 set for zero-token embeddings: ledger what was actually bought,
-        never a guess. A row with a provider and no tokens is honest; a row with
-        an invented token count is not.
-
-        `run_id` is NULL (0075) and `node_id` is `kb-rerank:{kb_id}`, so repeated
-        searches of one KB collapse into one row rather than one per query —
-        deliberate: this is an activity marker, not a per-call meter.
-        """
-        if profile is None:
-            return
-        try:
-            async with self._engine.begin() as conn:
-                await conn.execute(
-                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
-                )
-                await conn.execute(
-                    text(
-                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
-                        " provider, model, tokens_in, tokens_out, cost_usd)"
-                        " SELECT :ws, NULL, :node_id, :provider, :model, 0, 0, 0"
-                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
-                        " WHERE run_id IS NULL AND node_id = :node_id AND workspace_id = :ws)"
-                    ),
-                    {
-                        "ws": workspace_id,
-                        "node_id": f"kb-rerank:{kb_id}",
-                        "provider": str(profile.get("provider") or ""),
-                        "model": str(profile.get("model") or ""),
-                    },
-                )
-        except Exception:
-            logger.warning("could not ledger rerank spend for kb %s", kb_id, exc_info=True)
+        await ledger_rerank(self._engine, workspace_id, kb_id, profile)
 
     async def _neighbors(
         self,
@@ -611,6 +561,68 @@ class VectorStoreProvider:
                 )
             ).all()
         return {str(row.id): str(row.title or "") or str(row.uri or "") for row in rows}
+
+
+def pick_reranker(registry: PluginRegistry, profile: dict[str, Any] | None) -> Any | None:
+    """The re-ranker to use, by registry lookup (D-K5: there is no
+    `resolve_reranker` helper, so this is the lookup).
+
+    Chosen from the profile's **modality**, not from whether one exists.
+    The KB's re-ranking setting deliberately accepts a chat profile — that
+    is the fallback tier, and most workspaces have never set up a dedicated
+    re-ranking model — so keying on presence would hand a chat model to the
+    rerank-endpoint implementation, which would call `arerank` against a
+    provider that has no such endpoint and fail every time.
+
+    Either implementation may be absent (a deployment can ship without
+    `packages/ai`), and absence means no re-ranking rather than a failed
+    search: the results without it were already correct.
+    """
+    rerankers = registry.rerankers()
+    wanted = "litellm" if (profile or {}).get("modality") == "rerank" else "llm"
+    return rerankers.get(wanted) or rerankers.get("llm")
+
+
+async def ledger_rerank(
+    engine: AsyncEngine, workspace_id: str, kb_id: str, profile: dict[str, Any] | None
+) -> None:
+    """One `usage_ledger` row per re-ranked search (BC's cost rule).
+
+    Tokens are **not** fabricated. `arerank` reports no token usage and the
+    chat fallback's usage is not threaded back through the Protocol, so what
+    is recorded is that the call happened, priced at zero — which is the same
+    rule P3.4 set for zero-token embeddings: ledger what was actually bought,
+    never a guess. A row with a provider and no tokens is honest; a row with
+    an invented token count is not.
+
+    `run_id` is NULL (0075) and `node_id` is `kb-rerank:{kb_id}`, so repeated
+    searches of one KB collapse into one row rather than one per query —
+    deliberate: this is an activity marker, not a per-call meter.
+    """
+    if profile is None:
+        return
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                    " provider, model, tokens_in, tokens_out, cost_usd)"
+                    " SELECT :ws, NULL, :node_id, :provider, :model, 0, 0, 0"
+                    " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                    " WHERE run_id IS NULL AND node_id = :node_id AND workspace_id = :ws)"
+                ),
+                {
+                    "ws": workspace_id,
+                    "node_id": f"kb-rerank:{kb_id}",
+                    "provider": str(profile.get("provider") or ""),
+                    "model": str(profile.get("model") or ""),
+                },
+            )
+    except Exception:
+        logger.warning("could not ledger rerank spend for kb %s", kb_id, exc_info=True)
 
 
 def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk:

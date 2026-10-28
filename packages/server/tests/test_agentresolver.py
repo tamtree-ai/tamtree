@@ -638,6 +638,7 @@ async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngin
             ],
             "history_turns": 6,  # E1: recent turns, for condensing follow-ups
             "cites": True,  # E2: number passages, resolve the answer's [n]
+            "pass_principal": True,  # G2: the run's end user, for restricted bases
         },
     }
     # Contracts 1.33.0: and the advertisement, which it must. E1: `query` is

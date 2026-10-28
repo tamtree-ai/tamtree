@@ -310,6 +310,9 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   // F3: other knowledge bases to search with this one, as one ranked list —
   // what an agent with several attached bases sees.
   const [alsoSearch, setAlsoSearch] = useState<string[]>([]);
+  // G2: a restricted base answers only for a known user, so the playground
+  // asks who to search as rather than failing every search.
+  const [principal, setPrincipal] = useState('');
   const others = useQuery({
     queryKey: ['knowledge-bases'],
     queryFn: listKnowledgeBases,
@@ -340,6 +343,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
         rerank,
         explain,
         also_search: alsoSearch.length > 0 ? alsoSearch : undefined,
+        principal: principal.trim() || undefined,
       }),
   });
   const federated = alsoSearch.length > 0;
@@ -352,7 +356,8 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   // the match they belong to without shifting the numbers around them.
   const position = new Map(matches.map((chunk, index) => [chunk.id, index + 1]));
   const maxScore = matches.length > 0 ? Math.max(...matches.map((c) => c.score)) : 0;
-  const canSearch = query.trim() !== '' && !search.isPending;
+  const canSearch =
+    query.trim() !== '' && !search.isPending && (!kb.restricted || principal.trim() !== '');
 
   const submit = () => {
     if (canSearch) search.mutate();
@@ -380,6 +385,20 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
           {search.isPending ? 'Searching…' : 'Search'}
         </Button>
       </div>
+
+      {kb.restricted && (
+        <div className="mt-2 flex flex-col gap-1">
+          <Input
+            aria-label="Search as"
+            placeholder="Search as (a user id)"
+            value={principal}
+            onChange={(event) => setPrincipal(event.target.value)}
+          />
+          <p className="text-xs text-ink-3">
+            This knowledge base is restricted: each person sees only what they are allowed to.
+          </p>
+        </div>
+      )}
 
       <button
         type="button"

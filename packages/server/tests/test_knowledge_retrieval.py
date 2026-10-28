@@ -1201,3 +1201,81 @@ async def test_degraded_a_failing_reranker_keeps_the_order_and_records_it(
     assert result.chunks
     assert result.used.reranked is False
     assert "rerank_unavailable" in result.used.degradations
+
+
+# -- G2: restricted knowledge bases ----------------------------------------------------
+
+
+async def test_a_restricted_base_shows_each_user_only_their_passages(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Chunks carry `allowed_principals` from their source; a restricted base
+    filters on it, and a chunk with no list is shown to nobody."""
+    from tamtree_plugin_sdk.vectorstore import Chunk
+    from tamtree_server.knowledge_retrieval import KnowledgeBaseRestrictedError
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, restricted=True, retriever_mode="keyword")
+    store = _memory(registry)
+    await store.ensure_collection(ws, kb, 8)
+    await store.upsert(
+        ws,
+        kb,
+        [
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for engineering",
+                embedding=[0.1] * 8,
+                metadata={"allowed_principals": ["alice", "hr"]},
+            ),
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for sales",
+                embedding=[0.1] * 8,
+                metadata={"allowed_principals": ["bob"]},
+            ),
+            Chunk(
+                id=str(uuid.uuid4()),
+                document_id=str(uuid.uuid4()),
+                ord=0,
+                text="salary bands for everyone",
+                embedding=[0.1] * 8,
+                metadata={},
+            ),
+        ],
+    )
+    service = _service(engine_role_engine, registry)
+
+    alice = await service.search(ws, kb, "salary bands", principal="alice")
+    assert [c.text for c in alice.chunks] == ["salary bands for engineering"]
+    bob = await service.search(ws, kb, "salary bands", principal="bob")
+    assert [c.text for c in bob.chunks] == ["salary bands for sales"]
+    with pytest.raises(KnowledgeBaseRestrictedError):
+        await service.search(ws, kb, "salary bands")
+
+
+async def test_restricted_round_trips_and_the_playground_says_why_it_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    kb_id, _ = await _api_kb(api, admin_engine)
+    patched = await api.patch(
+        f"/api/knowledge-bases/{kb_id}", json={"restricted": True}, headers=CSRF
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["restricted"] is True
+
+    refused = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "anything"}, headers=CSRF
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "restricted"
+    as_alice = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "anything", "principal": "alice"},
+        headers=CSRF,
+    )
+    assert as_alice.status_code == 200, as_alice.text

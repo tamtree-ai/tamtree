@@ -231,6 +231,8 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
             "kbs": bases,
             "history_turns": KNOWLEDGE_HISTORY_TURNS,
             "cites": True,
+            # G2: the run's end user, for restricted bases.
+            "pass_principal": True,
         },
         "description": (
             "Search the attached knowledge bases and return the matching passages,"

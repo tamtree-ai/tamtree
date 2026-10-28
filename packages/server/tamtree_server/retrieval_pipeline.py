@@ -181,6 +181,8 @@ class RetrievalCall:
     #: D4: send the whole corpus when it fits the budget. `None` decides by
     #: whether it fits; `False` never; `True` says so when it could not.
     full_context: bool | None = None
+    #: G2: the end user this search is for. Restricted bases need one.
+    principal: str | None = None
 
 
 @dataclass
@@ -229,6 +231,8 @@ class RetrievalPipeline:
             raise ValueError(f"a search covers at most {MAX_FEDERATED_KBS} knowledge bases")
         stages: list[StageTrace] = []
         sources = [await self._resolve_source(workspace_id, kb_id) for kb_id in kb_ids]
+        for source in sources:
+            _admit(source, call.principal)
 
         # Transform. A federated search runs the first base's transforms: the
         # question is transformed once, not once per base.
@@ -890,6 +894,9 @@ class RetrievalPipeline:
             workspace_id=workspace_id,
             kb_id=source.kb_id,
             query=query,
+            # G2: the end user, for a restricted base (filtered on it) or a
+            # provider that filters by who is asking. Nobody else sees it.
+            principal=call.principal if _needs_principal(source) else None,
             k=k if k is not None else _as_k(call.k, config.top_k),
             filters={**config.filters, **call.filters},
             threshold=_as_threshold(call.threshold, config.min_score),
@@ -964,6 +971,40 @@ async def _default_judge(
     from tamtree_ai.deep_search import judge_sufficiency
 
     return await judge_sufficiency(question, passages, ctx=ctx, profile=profile)
+
+
+def _acl_capable(source: Source) -> bool:
+    """Whether the source can answer "only what this person may see": a vector
+    store filters on chunk metadata; a provider must declare `acl`."""
+    if source.config.backing == "vector_store":
+        return True
+    return bool(getattr(source.provider.capabilities, "acl", False))
+
+
+def _needs_principal(source: Source) -> bool:
+    return source.config.restricted or (
+        source.config.backing == "provider"
+        and bool(getattr(source.provider.capabilities, "acl", False))
+    )
+
+
+def _admit(source: Source, principal: str | None) -> None:
+    """G2: refuse a restricted base that cannot be searched as asked —
+    before anything is searched, never by filtering after."""
+    from tamtree_server.knowledge_retrieval import KnowledgeBaseRestrictedError
+
+    if not source.config.restricted:
+        return
+    if not _acl_capable(source):
+        raise KnowledgeBaseRestrictedError(
+            f"knowledge base {source.kb_id!r} is restricted, and its provider cannot filter"
+            " by who is asking"
+        )
+    if not principal:
+        raise KnowledgeBaseRestrictedError(
+            f"knowledge base {source.kb_id!r} is restricted and answers only on behalf of a"
+            " known user"
+        )
 
 
 def _is_outage(error: BaseException) -> bool:

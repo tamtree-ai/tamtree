@@ -196,6 +196,7 @@ export interface SettingsDraft {
   /** F2: the ingest and query pipelines, filled out to their full shape. */
   pipeline: KnowledgePipeline;
   query_pipeline: KnowledgeQueryPipeline;
+  restricted: boolean;
 }
 
 export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
@@ -228,6 +229,7 @@ export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
     },
     pipeline: pipelineOf(kb),
     query_pipeline: queryPipelineOf(kb),
+    restricted: Boolean(kb.restricted),
   };
 }
 
@@ -281,8 +283,8 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
   if (!same(stored.prep, draft.prep)) sections.push('Prepare content');
   if (
     !same(
-      [stored.pipeline, stored.query_pipeline],
-      [draft.pipeline, draft.query_pipeline],
+      [stored.pipeline, stored.query_pipeline, stored.restricted],
+      [draft.pipeline, draft.query_pipeline, draft.restricted],
     )
   ) {
     sections.push('Pipeline');
@@ -352,6 +354,7 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   if (changed('prep')) patch.prep = draft.prep;
   if (changed('pipeline')) patch.pipeline = storedPipeline(draft.pipeline);
   if (changed('query_pipeline')) patch.query_pipeline = storedQueryPipeline(draft.query_pipeline);
+  if (changed('restricted')) patch.restricted = draft.restricted;
   return patch;
 }
 
@@ -788,9 +791,17 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               <div className="p-5">
                 <PipelineSettings
                   kb={kb}
-                  value={{ pipeline: draft.pipeline, query: draft.query_pipeline }}
+                  value={{
+                    pipeline: draft.pipeline,
+                    query: draft.query_pipeline,
+                    restricted: draft.restricted,
+                  }}
                   onChange={(next) =>
-                    edit({ pipeline: next.pipeline, query_pipeline: next.query })
+                    edit({
+                      pipeline: next.pipeline,
+                      query_pipeline: next.query,
+                      restricted: Boolean(next.restricted),
+                    })
                   }
                 />
               </div>

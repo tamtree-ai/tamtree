@@ -608,3 +608,46 @@ async def test_a_judge_that_fails_ends_the_search_with_what_was_found() -> None:
     assert [c.id for c in payload.chunks] == ["a"]
     assert payload.used.degraded == ["judge_unavailable"]
     assert _rounds(payload)[0]["stop"] == "judge"
+
+
+# -- permission passthrough (G2) -------------------------------------------------------
+
+
+async def test_a_restricted_base_is_refused_without_someone_to_search_for() -> None:
+    from tamtree_server.knowledge_retrieval import KnowledgeBaseRestrictedError
+
+    source = FakeSource({"q": [_chunk("a")]})
+    with pytest.raises(KnowledgeBaseRestrictedError, match="known user"):
+        await _pipeline({"kb1": (source, _config(restricted=True))}).run(
+            WS, ["kb1"], RetrievalCall("q")
+        )
+    assert source.requests == []  # refused, never searched
+
+
+async def test_a_restricted_provider_that_cannot_filter_by_user_is_refused() -> None:
+    from tamtree_server.knowledge_retrieval import KnowledgeBaseRestrictedError
+
+    source = FakeSource({"q": [_chunk("a")]})
+    provider = _config(backing="provider", provider="vendor", restricted=True)
+    with pytest.raises(KnowledgeBaseRestrictedError, match="cannot filter"):
+        await _pipeline({"kb1": (source, provider)}).run(
+            WS, ["kb1"], RetrievalCall("q", principal="alice")
+        )
+    assert source.requests == []
+
+
+async def test_the_principal_reaches_only_sources_that_use_it() -> None:
+    restricted = FakeSource({"q": [_chunk("a")]})
+    open_base = FakeSource({"q": [_chunk("b")]})
+    acl_provider = FakeSource({"q": [_chunk("c")]})
+    acl_provider.capabilities = ProviderCapabilities(acl=True)
+    await _pipeline(
+        {
+            "kb1": (restricted, _config(restricted=True)),
+            "kb2": (open_base, _config()),
+            "kb3": (acl_provider, _config(backing="provider", provider="vendor")),
+        }
+    ).run(WS, ["kb1", "kb2", "kb3"], RetrievalCall("q", principal="alice"))
+    assert [r.principal for r in restricted.requests] == ["alice"]
+    assert [r.principal for r in open_base.requests] == [None]
+    assert [r.principal for r in acl_provider.requests] == ["alice"]

@@ -110,6 +110,9 @@ class KbRetrievalConfig:
     #: whether the whole corpus fits a context (`full_context`).
     corpus_documents: int = 0
     corpus_tokens: int = 0
+    #: G2: searched only for a known end user, through a source that can
+    #: filter by them.
+    restricted: bool = False
 
 
 def register(registry: PluginRegistrar) -> None:
@@ -210,6 +213,11 @@ class VectorStoreProvider:
         effective_mode = str(options.get("mode") or config.mode)
         effective_k = request.k
         effective_filters = dict(request.filters)
+        if config.restricted and request.principal:
+            # G2: a restricted base answers only with chunks this principal is
+            # allowed — their `allowed_principals` metadata lists them. A chunk
+            # with no list is not shown: restriction fails closed.
+            effective_filters["allowed_principals"] = request.principal
         effective_threshold = request.threshold
         alpha = options.get("alpha")
         effective_alpha = float(alpha) if isinstance(alpha, (int, float)) else config.alpha

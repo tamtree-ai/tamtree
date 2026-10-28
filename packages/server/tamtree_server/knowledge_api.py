@@ -52,6 +52,7 @@ from tamtree_server.knowledge_retrieval import (
     MAX_NEIGHBOR_RADIUS,
     MIN_K,
     KnowledgeBaseNotFoundError,
+    KnowledgeBaseRestrictedError,
     KnowledgeBaseUnboundError,
     KnowledgeRetrievalService,
     UnknownKnowledgeProviderError,
@@ -365,6 +366,9 @@ class KbCreate(BaseModel):
     #: D3: query transforms, their model profile and this KB's fusion weight;
     #: `None` for none. Transform names are checked against this instance.
     query_pipeline: KbQueryPipeline | None = None
+    #: G2: searched only on behalf of a known end user, through a source that
+    #: can filter by them.
+    restricted: bool = False
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
@@ -399,6 +403,7 @@ class KbUpdate(BaseModel):
     pipeline: KbPipeline | None = None
     #: Send `null` for no query transforms.
     query_pipeline: KbQueryPipeline | None = None
+    restricted: bool | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
 
@@ -435,6 +440,8 @@ class KbOut(BaseModel):
     pipeline: dict[str, object] | None = None
     #: D3: the query pipeline, or `None` for none.
     query_pipeline: dict[str, object] | None = None
+    #: G2: answers only for a known end user.
+    restricted: bool = False
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -471,7 +478,7 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
-    " k.backing, k.provider, k.provider_config, k.pipeline, k.query_pipeline,"
+    " k.backing, k.provider, k.provider_config, k.pipeline, k.query_pipeline, k.restricted,"
     " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
@@ -528,6 +535,7 @@ def _kb_out(row: object) -> KbOut:
         provider_config=_as_dict(r.provider_config),  # type: ignore[attr-defined]
         pipeline=_as_dict(r.pipeline) or None,  # type: ignore[attr-defined]
         query_pipeline=_as_dict(r.query_pipeline) or None,  # type: ignore[attr-defined]
+        restricted=bool(r.restricted),  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
@@ -578,7 +586,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
                     " backing, provider, provider_config, pipeline, query_pipeline,"
-                    " sync_frequency)"
+                    " restricted, sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -589,7 +597,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
                     " :backing, :provider, CAST(:provider_config AS jsonb),"
                     " CAST(:pipeline AS jsonb), CAST(:query_pipeline AS jsonb),"
-                    " :sync_frequency)"
+                    " :restricted, :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -627,6 +635,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                         if body.query_pipeline is not None
                         else None
                     ),
+                    "restricted": body.restricted,
                     "sync_frequency": body.sync_frequency,
                 },
             )
@@ -883,6 +892,8 @@ class KbSearchRequest(BaseModel):
     max_rounds: int | None = Field(default=None, ge=1, le=5)
     #: F3: more knowledge bases to search with this one, as one ranked list.
     also_search: list[str] = Field(default_factory=list, max_length=9)
+    #: G2: search as this end user — what a restricted base would show them.
+    principal: str | None = Field(default=None, max_length=500)
 
 
 class SearchChunkOut(BaseModel):
@@ -970,11 +981,14 @@ async def search_kb(
             order=body.order,
             full_context=body.full_context,
             max_rounds=body.max_rounds,
+            principal=body.principal,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
     except KnowledgeBaseUnboundError as error:
         raise ApiError(409, "needs_storage", str(error)) from error
+    except KnowledgeBaseRestrictedError as error:
+        raise ApiError(403, "restricted", str(error)) from error
     except (UnknownVectorStoreError, UnknownKnowledgeProviderError) as error:
         raise ApiError(422, "validation_error", str(error)) from error
     except StoreUnavailableError as error:

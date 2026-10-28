@@ -316,6 +316,12 @@ def _document_metadata(plan: IngestPlan, doc: SourceDocument, title: str) -> dic
         value = str(doc.metadata.get(key) or "")
         if value:
             metadata[key] = value
+    # G2: who may see this document, as its source reported it (a connector
+    # reads it from the source system's permissions). A restricted knowledge
+    # base shows a chunk only to a principal listed here.
+    principals = doc.metadata.get("allowed_principals")
+    if isinstance(principals, list) and principals:
+        metadata["allowed_principals"] = [str(p) for p in principals if p]
     return metadata
 
 

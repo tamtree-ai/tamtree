@@ -76,6 +76,7 @@ __all__ = [
     "MIN_K",
     "EngineRetriever",
     "KnowledgeBaseNotFoundError",
+    "KnowledgeBaseRestrictedError",
     "KnowledgeBaseUnboundError",
     "KnowledgeRetrievalService",
     "RetrievalResult",
@@ -94,6 +95,12 @@ class KnowledgeBaseNotFoundError(LookupError):
     endpoint owes a 404, while the tool runtime owes a tool-level failure that
     the agent can read and recover from. Neither is a crash.
     """
+
+
+class KnowledgeBaseRestrictedError(PermissionError):
+    """G2: a restricted knowledge base that cannot be searched as asked — no
+    end user to search for, or a source that cannot filter by who is asking.
+    Refused before anything is searched."""
 
 
 class KnowledgeBaseUnboundError(RuntimeError):
@@ -219,6 +226,7 @@ class KnowledgeRetrievalService:
         order: PackOrder = "rank",
         full_context: bool | None = None,
         max_rounds: int | None = None,
+        principal: str | None = None,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -233,7 +241,9 @@ class KnowledgeRetrievalService:
         so far, for `condense`. `token_budget` / `budget_profile`, `order`
         and `full_context` (D4) say what the context is for and how to pack it.
         `max_rounds` above 1 is a deep search (D5): rounds of retrieval, each
-        judged by a model for whether it is enough.
+        judged by a model for whether it is enough. `principal` (G2) is the end
+        user the search is for; a restricted KB refuses without one
+        (`KnowledgeBaseRestrictedError`).
         """
         bases = list(dict.fromkeys(str(kb) for kb in kb_ids if kb)) if kb_ids else [kb_id]
         call = RetrievalCall(
@@ -253,6 +263,7 @@ class KnowledgeRetrievalService:
             budget_profile=budget_profile,
             order=order,
             full_context=full_context,
+            principal=principal or None,
         )
         if max_rounds is not None and max_rounds > 1:
             payload = await self._pipeline.deep(workspace_id, bases, call, max_rounds=max_rounds)
@@ -312,7 +323,7 @@ class KnowledgeRetrievalService:
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
                         " distance_metric, vector_store, vector_store_connection_id,"
                         " retriever_neighbor_radius, rerank_profile, rerank_top_n,"
-                        " query_pipeline,"
+                        " query_pipeline, restricted,"
                         " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = knowledge_bases.id)"
                         " AS corpus_documents,"
                         " (SELECT coalesce(sum(d.token_count), 0) FROM kb_documents d"
@@ -349,6 +360,7 @@ class KnowledgeRetrievalService:
             rerank_profile=str(row.rerank_profile or ""),
             rerank_top_n=int(row.rerank_top_n) if row.rerank_top_n is not None else None,
             query_pipeline=row.query_pipeline,
+            restricted=bool(row.restricted),
             corpus_documents=int(row.corpus_documents or 0),
             corpus_tokens=int(row.corpus_tokens or 0),
         )

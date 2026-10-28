@@ -112,6 +112,13 @@ class KnowledgeSearchRuntime:
                 # E1: the recent conversation, which the harness adds for a
                 # tool that asks for it (never the model), for `condense`.
                 history=_as_history(input.get("history")),
+                # G2: the end user the run acts for — the harness's, for a tool
+                # whose spec asks for it, never a value the model supplied.
+                principal=(
+                    str(input.get("principal") or "") or None
+                    if tool.config.get("pass_principal")
+                    else None
+                ),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)

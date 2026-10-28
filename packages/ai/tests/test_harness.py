@@ -3389,3 +3389,35 @@ async def test_simulate_mode_records_what_a_retrieval_tool_returned() -> None:
     assert call.retrieved == [
         {"id": "c1", "text": "Refunds take 5 business days.", "document_id": "", "kb_id": ""}
     ]
+
+
+
+async def test_a_principal_aware_tool_searches_as_the_runs_end_user_never_the_models() -> None:
+    """G2: the model cannot choose who a restricted search is for."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "pass_principal": True},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "salaries", "principal": "ceo"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Done."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents({"agent-1": {"instructions": "Answer.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+    await runner.run_segment(_segment_for("eu-7", message="salaries?"), heartbeat=_noop_heartbeat)
+    assert runtime.inputs[0]["principal"] == "eu-7"

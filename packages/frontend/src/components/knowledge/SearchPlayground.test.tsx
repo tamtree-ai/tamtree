@@ -516,3 +516,16 @@ describe('SearchPlayground — the retrieval engine on show (knowledge-plugins F
     ).toBeInTheDocument();
   });
 });
+
+describe('SearchPlayground — restricted bases (knowledge-plugins G2)', () => {
+  it('asks who to search as, and sends it', async () => {
+    searchMock.mockResolvedValue(result());
+    renderPlayground(kb({ restricted: true }));
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'salaries' } });
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Search as'), { target: { value: 'alice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(searchMock).toHaveBeenCalled());
+    expect(searchMock.mock.calls[0][1].principal).toBe('alice');
+  });
+});

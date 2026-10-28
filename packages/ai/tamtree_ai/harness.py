@@ -848,6 +848,7 @@ def runtime_tool(
     limits: ToolLimits | None = None,
     object_store: "ObjectStore | None" = None,
     binary_sink: dict[str, BinaryRef] | None = None,
+    principal: str | None = None,
 ) -> BaseTool:
     """A langchain tool that executes through the `ToolRuntime` (§17.6) —
     never directly. The idempotency key `"{run_id}:{turn}:{tool_call_id}"`
@@ -864,6 +865,12 @@ def runtime_tool(
             # The conversation, from the agent's own state — never from the
             # model, which could otherwise put words in the user's mouth.
             input = {**input, "history": history}
+        if spec.config.get("pass_principal"):
+            # G2: who the run acts for, from the run — whatever the model put
+            # there is dropped, or it could search as somebody else.
+            input = {key: value for key, value in input.items() if key != "principal"}
+            if principal:
+                input["principal"] = principal
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id, run_id)
             if object_store is not None
@@ -1391,6 +1398,7 @@ class CrewSegmentRunner:
                     clock=clock,
                     object_store=self._store,
                     binary_sink=binary_sink,
+                    principal=run.end_user_id,
                 )
             )
         return tools

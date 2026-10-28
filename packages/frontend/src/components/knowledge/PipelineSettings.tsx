@@ -39,6 +39,8 @@ import {
 export interface PipelineDraft {
   pipeline: KnowledgePipeline;
   query: KnowledgeQueryPipeline;
+  /** G2: answer only for people allowed to see each passage. */
+  restricted?: boolean;
 }
 
 /** The Select value meaning "no plugin: the built-in behaviour". */
@@ -373,6 +375,15 @@ export function PipelineSettings({
     />
   );
 
+  const restrictedToggle = value.restricted !== undefined && (
+    <Checkbox
+      label="Only answer for people allowed to see each passage"
+      description="Agents search this knowledge base on behalf of the person they are talking to, and see only passages that person may see. Without someone to search for, it answers nothing."
+      checked={value.restricted}
+      onChange={(event) => onChange({ ...value, restricted: event.target.checked })}
+    />
+  );
+
   if (kb.backing === 'provider') {
     const provider = (providers.data?.items ?? []).find((p) => p.name === kb.provider);
     const caps = provider?.capabilities ?? {};
@@ -395,6 +406,7 @@ export function PipelineSettings({
           </p>
         </div>
         {queryStages}
+        {restrictedToggle}
       </div>
     );
   }
@@ -470,6 +482,7 @@ export function PipelineSettings({
       </div>
 
       {queryStages}
+      {restrictedToggle}
     </div>
   );
 }

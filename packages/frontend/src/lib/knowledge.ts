@@ -177,6 +177,9 @@ export interface KnowledgeBase {
   pipeline?: KnowledgePipeline | null;
   /** D3: query transforms, their model profile and this KB's fusion weight. */
   query_pipeline?: KnowledgeQueryPipeline | null;
+  /** G2: answers only on behalf of a known end user, through a source that
+   *  can filter by them. */
+  restricted?: boolean;
   vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
@@ -305,6 +308,8 @@ export interface KnowledgeBaseUpdate {
   pipeline?: KnowledgePipeline | null;
   /** D3/F2: query transforms and fusion weight; `null` for none. */
   query_pipeline?: KnowledgeQueryPipeline | null;
+  /** G2: see `KnowledgeBase.restricted`. */
+  restricted?: boolean;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;
@@ -470,6 +475,8 @@ export interface KnowledgeSearchRequest {
   explain?: boolean;
   /** F3: more knowledge bases to search with this one, as one ranked list. */
   also_search?: string[];
+  /** G2: search as this end user — what a restricted base would show them. */
+  principal?: string;
 }
 
 export interface SearchChunk {

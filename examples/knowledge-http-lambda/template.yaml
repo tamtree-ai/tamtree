@@ -1,0 +1,45 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Tamtree knowledge HTTP contract in front of an Amazon Bedrock Knowledge Base.
+
+Parameters:
+  KnowledgeBaseId:
+    Type: String
+    Description: The Bedrock knowledge base to search.
+  KnowledgeToken:
+    Type: String
+    NoEcho: true
+    Description: Bearer token Tamtree sends. Store the same value on the knowledge_http credential.
+  AllowedKbIds:
+    Type: String
+    Default: ""
+    Description: Comma-separated Tamtree kb_ids allowed to search (empty allows any).
+
+Resources:
+  KnowledgeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: handler.handler
+      CodeUri: .
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          KNOWLEDGE_BASE_ID: !Ref KnowledgeBaseId
+          KNOWLEDGE_TOKEN: !Ref KnowledgeToken
+          ALLOWED_KB_IDS: !Ref AllowedKbIds
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:Retrieve
+              Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${KnowledgeBaseId}
+      FunctionUrlConfig:
+        # The bearer token is the gate. Use AWS_IAM instead if Tamtree reaches
+        # this through an aws_role credential and a signing proxy.
+        AuthType: NONE
+
+Outputs:
+  ServiceUrl:
+    Description: Put this on the knowledge_http credential as the Service URL.
+    Value: !GetAtt KnowledgeFunctionUrl.FunctionUrl

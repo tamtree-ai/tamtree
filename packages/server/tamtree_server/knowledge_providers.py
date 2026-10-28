@@ -30,12 +30,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_PROVIDERS
 from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProvider,
     ProviderCapabilities,
     ProviderConfigurable,
     RetrievalRequest,
 )
+from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
@@ -44,6 +46,8 @@ from tamtree_plugin_sdk.vectorstore import (
     VectorStoreAdapter,
 )
 
+from tamtree_server.knowledge_http import HttpKnowledgeProvider
+from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 from tamtree_server.vectorstores import resolve_adapter
 
@@ -54,6 +58,7 @@ __all__ = [
     "UnknownKnowledgeProviderError",
     "VectorStoreProvider",
     "as_radius",
+    "register",
     "resolve_provider",
 ]
 
@@ -94,28 +99,49 @@ class KbRetrievalConfig:
     provider_config: dict[str, Any] = field(default_factory=dict)
 
 
+def register(registry: PluginRegistrar) -> None:
+    """Core's two generic providers (A5): `http` for any service speaking
+    `docs/contracts/knowledge-http.yaml`, `mcp` for one tool on an MCP server.
+    Every vendor-specific provider is a plugin."""
+    host = registry.host
+    registry.register(
+        GROUP_KNOWLEDGE_PROVIDERS,
+        HttpKnowledgeProvider.name,
+        HttpKnowledgeProvider(http=host.http if host is not None else None),
+    )
+    registry.register(GROUP_KNOWLEDGE_PROVIDERS, McpKnowledgeProvider.name, McpKnowledgeProvider())
+
+
 class UnknownKnowledgeProviderError(LookupError):
     """The KB names a provider no installed plugin registers — typically a
     plugin that was uninstalled, or one that failed to load."""
 
 
-def resolve_provider(
-    registry: PluginRegistry, name: str, config: dict[str, Any]
+async def resolve_provider(
+    registry: PluginRegistry, workspace_id: str, name: str, config: dict[str, Any]
 ) -> KnowledgeProvider:
     """The registered provider `name`, bound to one KB's `provider_config`.
 
     The one resolver for a provider-backed KB, so search, ingest and erase all
-    reach the same instance shape. Credential binding arrives with core's
-    `http` provider (A5).
+    reach the same instance. `config["credential_id"]` names the §7 credential
+    the KB binds; it is decrypted here through `registry.host` — the only place
+    that may — and handed to the provider as `credential`, never left in the
+    config it sees.
     """
     provider = registry.knowledge_providers().get(name)
     if provider is None:
         raise UnknownKnowledgeProviderError(
             f"knowledge provider {name!r} is not installed on this instance"
         )
-    if isinstance(provider, ProviderConfigurable):
-        return provider.for_config(config=dict(config), credential={})
-    return provider
+    if not isinstance(provider, ProviderConfigurable):
+        return provider
+    options = dict(config)
+    credential_id = options.pop("credential_id", None)
+    credential: dict[str, str] = {}
+    host = getattr(registry, "host", None)
+    if credential_id and host is not None:
+        credential = await host.credential(workspace_id, str(credential_id))
+    return provider.for_config(config=options, credential=credential)
 
 
 #: How many candidates to fetch before re-ranking: enough for the re-ranker to

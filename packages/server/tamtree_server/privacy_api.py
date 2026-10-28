@@ -143,8 +143,11 @@ async def _erase_kb_documents(
                 )
                 await adapter.delete(workspace_id, kb_id, document_id=doc_id)
             elif row.backing == "provider":
-                provider = resolve_provider(
-                    deps.registry, str(row.provider or ""), dict(row.provider_config or {})
+                provider = await resolve_provider(
+                    deps.registry,
+                    workspace_id,
+                    str(row.provider or ""),
+                    dict(row.provider_config or {}),
                 )
                 if not isinstance(provider, Deletable):
                     _log.warning(

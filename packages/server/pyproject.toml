@@ -73,6 +73,8 @@ server-pgvector-memory = "tamtree_server.pgvector_memory:register"
 # usable folder, which is how the source stays absent from the inventory on
 # every deployment that has not opted in.
 server-local-volume = "tamtree_server.local_volume:register"
+# knowledge-plugins A5: the core `http` and `mcp` knowledge providers.
+server-knowledge-providers = "tamtree_server.knowledge_providers:register"
 
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }

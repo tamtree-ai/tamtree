@@ -214,11 +214,11 @@ class KnowledgeRetrievalService:
                 "explain": explain,
             },
         )
-        provider = self._provider(config)
+        provider = await self._provider(workspace_id, config)
         payload = await provider.search(request)
         return _to_result(payload, config)
 
-    def _provider(self, config: KbRetrievalConfig) -> KnowledgeProvider:
+    async def _provider(self, workspace_id: str, config: KbRetrievalConfig) -> KnowledgeProvider:
         """The `KnowledgeProvider` behind this KB's backing."""
         if config.backing is None:
             raise KnowledgeBaseUnboundError("choose where this knowledge lives before searching it")
@@ -226,7 +226,9 @@ class KnowledgeRetrievalService:
             return VectorStoreProvider(
                 engine=self._engine, registry=self._registry, models=self._models, config=config
             )
-        return resolve_provider(self._registry, config.provider or "", config.provider_config)
+        return await resolve_provider(
+            self._registry, workspace_id, config.provider or "", config.provider_config
+        )
 
     async def _load_config(self, workspace_id: str, kb_id: str) -> KbRetrievalConfig:
         async with self._engine.begin() as conn:

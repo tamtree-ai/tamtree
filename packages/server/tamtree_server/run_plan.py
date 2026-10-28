@@ -49,7 +49,7 @@ class RunPlanError(Exception):
         self.code = code
 
 
-PlanHow = Literal["run", "pinned", "mocked", "recorded", "skipped"]
+PlanHow = Literal["run", "pinned", "mocked", "recorded", "skipped", "stopped"]
 
 
 class PlanStepOut(BaseModel):

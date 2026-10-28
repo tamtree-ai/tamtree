@@ -342,6 +342,86 @@ def test_scoped_plan_whole_flow_runs_a_pinned_trigger_and_ignores_records() -> N
     assert plan.executes == {"trigger", "route", "yes", "no", "join"}
 
 
+# -- resume-plan R4: rerun and stop_before -----------------------------------
+
+
+def test_scoped_plan_rerun_runs_a_recorded_step_without_rerunning_what_follows() -> None:
+    # StickStage's shape: `set` changed since the run, `notify` is the start.
+    # Re-running `set` must not re-run the recorded steps around it.
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    recorded = {"trigger", "set"}
+    plan = scoped_plan(
+        definition, MANIFESTS, scope="from", start_node_id="notify", recorded=recorded
+    )
+    assert plan.executes == {"notify"}
+    plan = scoped_plan(
+        definition,
+        MANIFESTS,
+        scope="from",
+        start_node_id="notify",
+        recorded=recorded,
+        rerun={"trigger"},
+    )
+    assert plan.executes == {"trigger", "notify"}
+    assert plan.sources["set"] == "recorded"  # downstream of a re-run, still kept
+
+
+def test_scoped_plan_rerun_brings_its_unknown_upstream_and_beats_a_mock_or_pin() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    plan = scoped_plan(
+        definition, MANIFESTS, scope="from", start_node_id="notify", recorded={"set"}, rerun={"set"}
+    )
+    # `set` runs again and nothing recorded `trigger`, so it runs first.
+    assert plan.executes == {"trigger", "set", "notify"}
+    pinned = definition.model_copy(
+        update={"pinned_data": {"set": [Item.model_validate({"json": {"x": 1}})]}}
+    )
+    plan = scoped_plan(
+        pinned,
+        MANIFESTS,
+        scope="step",
+        start_node_id="notify",
+        mocked={"trigger"},
+        rerun={"set", "trigger"},
+    )
+    assert plan.sources["set"] == "run"
+    assert plan.sources["trigger"] == "run"
+
+
+def test_scoped_plan_stop_before_ends_the_run_before_a_step_and_what_only_it_feeds() -> None:
+    _, linear = _load(GRAPHS_DIR / "valid_linear.json")
+    plan = scoped_plan(linear, MANIFESTS, scope="flow", start_node_id=None, stop_before={"set"})
+    assert plan.executes == {"trigger"}
+    assert plan.sources["set"] == "stopped"
+    assert plan.sources["notify"] == "stopped"
+    assert plan.precompleted() == []
+
+    _, branch = _load(GRAPHS_DIR / "valid_branch.json")
+    # `join` still has a live source in `no`, so it runs on that branch.
+    plan = scoped_plan(branch, MANIFESTS, scope="flow", start_node_id=None, stop_before={"yes"})
+    assert plan.sources["yes"] == "stopped"
+    assert plan.sources["join"] == "run"
+    plan = scoped_plan(
+        branch, MANIFESTS, scope="flow", start_node_id=None, stop_before={"yes", "no"}
+    )
+    assert plan.sources["join"] == "stopped"
+
+
+def test_scoped_plan_never_stops_the_start_or_a_covered_step() -> None:
+    _, definition = _load(GRAPHS_DIR / "valid_linear.json")
+    plan = scoped_plan(
+        definition,
+        MANIFESTS,
+        scope="from",
+        start_node_id="set",
+        recorded={"trigger"},
+        stop_before={"set", "trigger"},
+    )
+    assert plan.sources["set"] == "run"
+    assert plan.sources["trigger"] == "recorded"
+    assert plan.sources["notify"] == "run"
+
+
 def _with_params(definition: FlowDefinition, **params: dict[str, Any]) -> FlowDefinition:
     data = definition.model_dump(mode="json", by_alias=True)
     for node in data["nodes"]:

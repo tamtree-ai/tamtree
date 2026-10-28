@@ -14567,7 +14567,8 @@
               "pinned",
               "mocked",
               "recorded",
-              "skipped"
+              "skipped",
+              "stopped"
             ],
             "title": "How",
             "type": "string"

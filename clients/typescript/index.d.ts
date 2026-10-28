@@ -6456,7 +6456,7 @@ export interface components {
              * How
              * @enum {string}
              */
-            how: "run" | "pinned" | "mocked" | "recorded" | "skipped";
+            how: "run" | "pinned" | "mocked" | "recorded" | "skipped" | "stopped";
             /** Mode */
             mode?: ("live" | "dry_run" | "blocked") | null;
             /** Name */

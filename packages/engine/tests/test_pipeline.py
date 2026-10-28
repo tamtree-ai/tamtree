@@ -1408,6 +1408,51 @@ async def test_source_run_outputs_keep_their_ports_and_vars_are_seeded(client: C
     }
 
 
+async def test_rerun_runs_a_recorded_step_again_and_stop_before_ends_cleanly(
+    client: Client,
+) -> None:
+    """resume-plan R4: a step chosen to run again executes with today's
+    settings instead of standing in with its recording; `stop_before` ends the
+    run cleanly, as a success, without reaching the step."""
+    flow = _flow(
+        nodes=[
+            {"id": "emit", "type": "test.emit", "params": {"value": "draft"}},
+            {"id": "capture", "type": "test.capture"},
+            {"id": "after", "type": "test.capture"},
+        ],
+        connections=[
+            {"from_node": "emit", "to_node": "capture"},
+            {"from_node": "capture", "to_node": "after"},
+        ],
+        order=["emit", "capture", "after"],
+    )
+    ctx, store = _runtime(flow)
+    # The run being resumed recorded the old setting.
+    await store.put_json(
+        step_output_key("ws-1", "run-src", "emit"), {"main": [{"json": {"value": "final"}}]}
+    )
+    resume = {"start_node_id": "capture", "scope": "from", "source_run_id": "run-src"}
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        CaptureNode.received.clear()
+        run = await _start_scoped_run(store, flow, "run-reused", resume)
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-reused", task_queue=TQ_DEFAULT
+        )
+        assert result.status == "succeeded"
+        assert [item.json_ for item in CaptureNode.received["capture"]] == [{"value": "final"}]
+
+        CaptureNode.received.clear()
+        run = await _start_scoped_run(
+            store, flow, "run-rerun", {**resume, "rerun": ["emit"], "stop_before": ["after"]}
+        )
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-rerun", task_queue=TQ_DEFAULT
+        )
+    assert result.status == "succeeded"
+    assert [item.json_ for item in CaptureNode.received["capture"]] == [{"value": "draft"}]
+    assert "after" not in CaptureNode.received
+
+
 # -- §6.7 workflow variables (Phase 6) ----------------------------------------
 
 

@@ -1435,10 +1435,16 @@ class PipelineActivities:
         # the planner can stop its upstream walk at a recorded step.
         recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
         if options.source_run_id and scope != "flow":
+            # A step chosen to run again (resume-plan R4) needs no recording.
+            rerun = set(options.rerun)
             recorded = await self._recorded_outputs(
                 run,
                 options.source_run_id,
-                [node.id for node in definition.nodes if node.id != start_node_id],
+                [
+                    node.id
+                    for node in definition.nodes
+                    if node.id != start_node_id and node.id not in rerun
+                ],
             )
         mocks = {
             node_id: mock
@@ -1460,6 +1466,8 @@ class PipelineActivities:
             start_node_id=start_node_id,
             mocked=mocks,
             recorded=recorded,
+            rerun=options.rerun,
+            stop_before=options.stop_before,
         )
 
         def _known_doc(node_id: str) -> dict[str, list[dict[str, object]]] | None:

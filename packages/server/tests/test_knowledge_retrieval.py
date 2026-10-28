@@ -593,6 +593,8 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
     assert first["document_title"] == "fruit.txt"
     assert set(first) >= {"id", "document_id", "ord", "text", "score", "metadata"}
     assert first["dense_rank"] is not None or first["keyword_rank"] is not None
+    # D1: the stage trace, by name — durations differ every run.
+    assert [stage["name"] for stage in payload["used"].pop("stages")] == ["retrieve", "cite"]
     assert payload["used"] == {
         "mode": "hybrid",
         "k": 3,

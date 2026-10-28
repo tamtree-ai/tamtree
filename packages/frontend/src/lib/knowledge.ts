@@ -215,11 +215,56 @@ export interface KnowledgeQueryPipeline {
   weight: number;
 }
 
+/** The built-in stages: what a KB with no stored pipeline runs. */
+export const DEFAULT_PIPELINE: KnowledgePipeline = {
+  parser: null,
+  chunker: null,
+  enrichers: [],
+  on_error: 'fallback',
+};
+
+export const DEFAULT_QUERY_PIPELINE: KnowledgeQueryPipeline = {
+  transforms: [],
+  profile: '',
+  weight: 1,
+};
+
+/** The stored pipeline, filled out to its full shape. */
+export function pipelineOf(kb: Pick<KnowledgeBase, 'pipeline'>): KnowledgePipeline {
+  return { ...DEFAULT_PIPELINE, ...(kb.pipeline ?? {}) };
+}
+
+export function queryPipelineOf(kb: Pick<KnowledgeBase, 'query_pipeline'>): KnowledgeQueryPipeline {
+  return { ...DEFAULT_QUERY_PIPELINE, ...(kb.query_pipeline ?? {}) };
+}
+
+/** What to store: `null` for the built-in stages, so a KB that never changed
+ *  its pipeline keeps saying so. */
+export function storedPipeline(pipeline: KnowledgePipeline): KnowledgePipeline | null {
+  const builtIn =
+    pipeline.parser === null &&
+    pipeline.chunker === null &&
+    pipeline.enrichers.length === 0 &&
+    pipeline.on_error === 'fallback';
+  return builtIn ? null : pipeline;
+}
+
+export function storedQueryPipeline(
+  query: KnowledgeQueryPipeline,
+): KnowledgeQueryPipeline | null {
+  return query.transforms.length === 0 && query.profile === '' && query.weight === 1
+    ? null
+    : query;
+}
+
 /** ADR D1: where a knowledge base's knowledge lives. Nothing defaults it. */
 export type KnowledgeBacking = 'vector_store' | 'provider';
 
 export interface KnowledgeBaseCreate {
   name: string;
+  /** F1: the preset pipeline a use-case card chose; omitted for built-ins. */
+  pipeline?: KnowledgePipeline | null;
+  query_pipeline?: KnowledgeQueryPipeline | null;
   description?: string;
   embed_profile?: string;
   chunk_strategy?: string;
@@ -256,6 +301,10 @@ export interface KnowledgeBaseUpdate {
   vector_store_connection_id?: string | null;
   provider?: string | null;
   provider_config?: Record<string, unknown>;
+  /** C3/F2: the ingest pipeline; `null` returns it to the built-in stages. */
+  pipeline?: KnowledgePipeline | null;
+  /** D3/F2: query transforms and fusion weight; `null` for none. */
+  query_pipeline?: KnowledgeQueryPipeline | null;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;

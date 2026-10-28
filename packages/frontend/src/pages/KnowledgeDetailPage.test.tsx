@@ -1222,3 +1222,26 @@ describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4
     });
   });
 });
+
+
+describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () => {
+  it('saves a pipeline change as the pipeline alone', async () => {
+    const fetchMock = stubApi([kb({})], []);
+    mount();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'If a plugin stage fails' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Fail the document' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const patch = await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, init]) =>
+          String(u).includes('/knowledge-bases/') && (init as RequestInit)?.method === 'PATCH',
+      );
+      if (!call) throw new Error('no PATCH yet');
+      return call;
+    });
+    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({
+      pipeline: { parser: null, chunker: null, enrichers: [], on_error: 'fail' },
+    });
+  });
+});

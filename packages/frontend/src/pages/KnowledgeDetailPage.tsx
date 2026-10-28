@@ -7,7 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2 } from 'lucide-react';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -25,6 +25,7 @@ import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/kn
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { listExtensions } from '../lib/extensions';
 import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
+import { PipelineSettings } from '../components/knowledge/PipelineSettings';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
 import {
   createDocument,
@@ -34,6 +35,12 @@ import {
   documentLabel,
   documentStatusLabel,
   fileToDocument,
+  pipelineOf,
+  queryPipelineOf,
+  storedPipeline,
+  storedQueryPipeline,
+  type KnowledgePipeline,
+  type KnowledgeQueryPipeline,
   listDocuments,
   listIndexingRuns,
   listKnowledgeBases,
@@ -186,6 +193,9 @@ export interface SettingsDraft {
   storage: StorageChoice;
   sync_frequency: SyncFrequency;
   prep: PrepConfig;
+  /** F2: the ingest and query pipelines, filled out to their full shape. */
+  pipeline: KnowledgePipeline;
+  query_pipeline: KnowledgeQueryPipeline;
 }
 
 export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
@@ -216,6 +226,8 @@ export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
       output: kb.prep.output ?? 'replace',
       script: kb.prep.script ?? '',
     },
+    pipeline: pipelineOf(kb),
+    query_pipeline: queryPipelineOf(kb),
   };
 }
 
@@ -267,6 +279,14 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
   }
   if (stored.sync_frequency !== draft.sync_frequency) sections.push('Sync');
   if (!same(stored.prep, draft.prep)) sections.push('Prepare content');
+  if (
+    !same(
+      [stored.pipeline, stored.query_pipeline],
+      [draft.pipeline, draft.query_pipeline],
+    )
+  ) {
+    sections.push('Pipeline');
+  }
   return sections;
 }
 
@@ -330,6 +350,8 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   }
   if (changed('sync_frequency')) patch.sync_frequency = draft.sync_frequency;
   if (changed('prep')) patch.prep = draft.prep;
+  if (changed('pipeline')) patch.pipeline = storedPipeline(draft.pipeline);
+  if (changed('query_pipeline')) patch.query_pipeline = storedQueryPipeline(draft.query_pipeline);
   return patch;
 }
 
@@ -755,6 +777,23 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   </Table>
                 </div>
               )}
+            </Section>
+
+            <Section
+              density="page"
+              icon={Workflow}
+              title="Pipeline"
+              description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Re-index for everything already here."
+            >
+              <div className="p-5">
+                <PipelineSettings
+                  kb={kb}
+                  value={{ pipeline: draft.pipeline, query: draft.query_pipeline }}
+                  onChange={(next) =>
+                    edit({ pipeline: next.pipeline, query_pipeline: next.query })
+                  }
+                />
+              </div>
             </Section>
 
             <Section

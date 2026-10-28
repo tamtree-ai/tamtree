@@ -295,7 +295,13 @@ async def test_lists_code_extensions_with_their_manifest(api: httpx.AsyncClient)
     assert acme["manifest"]["params"][0]["name"] == "endpoint"
     assert acme["manifest"]["credentials"][0]["type"] == "api_key"
     # `capabilities` is the family-specific extra the manifest does not carry.
-    assert acme["capabilities"] == {"native_hybrid": True, "native_keyword": False}
+    # F2: and which optional Protocols it implements (this fake: neither).
+    assert acme["capabilities"] == {
+        "native_hybrid": True,
+        "native_keyword": False,
+        "neighbors": False,
+        "full_context": False,
+    }
 
 
 async def test_an_undeclared_implementation_gets_a_synthesized_manifest(

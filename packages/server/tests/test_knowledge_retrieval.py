@@ -982,3 +982,33 @@ async def test_searching_an_unbound_kb_says_it_needs_storage(
     )
     assert resp.status_code == 409, resp.text
     assert resp.json()["error"]["code"] == "needs_storage"
+
+
+async def test_a_provider_backed_kb_answers_through_the_same_service(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Batch A acceptance (ADR D1): a KB on a vector store and a KB on a
+    provider answer `knowledge.search` with the same shape — the engine sees one
+    interface, whichever backing a KB has."""
+    from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_PROVIDERS
+    from tamtree_plugin_sdk.testing import InMemoryKnowledgeProvider
+
+    provider = InMemoryKnowledgeProvider()
+    registry.register(GROUP_KNOWLEDGE_PROVIDERS, "memprov", provider, plugin="tests")
+    ws = await _seed_workspace(admin_engine)
+    on_store = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, on_store, _FRUIT, uri="fruit.txt")
+    on_provider = await _seed_kb(
+        admin_engine, ws, backing="provider", provider="memprov", vector_store_connection_id=None
+    )
+    provider.seed(ws, on_provider, {"fruit": _FRUIT.decode()})
+
+    service = _service(engine_role_engine, registry)
+    stored = await service.search(ws, on_store, "banana", k=1)
+    provided = await service.search(ws, on_provider, "banana", k=1)
+
+    assert stored.chunks and provided.chunks
+    assert type(stored.chunks[0]) is type(provided.chunks[0])
+    assert "banana" in provided.chunks[0].text
+    assert provided.chunk_ids == [chunk.id for chunk in provided.chunks]
+    assert provider.requests[-1].workspace_id == ws, "the request is tenant-scoped"

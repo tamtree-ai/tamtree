@@ -98,15 +98,37 @@ export const DEGRADED_NOTICE: Record<string, string> = {
     'The embedding model was unreachable, so this searched by keywords only.',
   rerank_unavailable: 'The re-ranker was unavailable, so results are in retrieval order.',
   context_unavailable: 'Surrounding text could not be fetched for these results.',
+  full_context_unavailable:
+    'The whole knowledge base could not be sent, so this searched it instead.',
+  judge_unavailable: 'The follow-up judge was unavailable, so the search stopped early.',
+};
+
+/** Tags that carry a name after the colon (D2/D3), worded with it. */
+const DEGRADED_PREFIX: Record<string, (name: string) => string> = {
+  source_unavailable: (name) => `${name} was unreachable, so its results are missing.`,
+  transform_unavailable: (name) =>
+    `The "${name}" question rewrite could not run, so the question was searched as asked.`,
 };
 
 /** The notice for the API's comma-joined `degraded`, one sentence per known
- *  tag. An unknown tag is skipped rather than shown raw (WS3). */
-export function degradedNotice(degraded: string | null | undefined): string {
+ *  tag. An unknown tag is skipped rather than shown raw (WS3). `nameOf` turns
+ *  a knowledge base id in a `source_unavailable` tag into its name. */
+export function degradedNotice(
+  degraded: string | null | undefined,
+  nameOf: (kbId: string) => string = () => 'A knowledge base',
+): string {
   if (!degraded) return '';
   return degraded
     .split(',')
-    .map((tag) => DEGRADED_NOTICE[tag.trim()] ?? '')
+    .map((raw) => {
+      const tag = raw.trim();
+      if (DEGRADED_NOTICE[tag]) return DEGRADED_NOTICE[tag];
+      const [prefix, ...rest] = tag.split(':');
+      const word = DEGRADED_PREFIX[prefix];
+      if (!word || rest.length === 0) return '';
+      const value = rest.join(':');
+      return word(prefix === 'source_unavailable' ? nameOf(value) : value);
+    })
     .filter((notice) => notice !== '')
     .join(' ');
 }

@@ -572,6 +572,33 @@ async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[st
     return kb_id, workspace_id
 
 
+async def test_search_endpoint_also_searches_other_bases_and_names_each_chunks_base(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    """F3: the playground's "Also search" — one request, several bases, one list."""
+    kb_id, ws = await _api_kb(api, admin_engine)
+    other = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Ledger", "embed_profile": "fake", **await api_memory_backing(api)},
+        headers=CSRF,
+    )
+    assert other.status_code == 201, other.text
+    other_id = other.json()["id"]
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, _FRUIT, uri="fruit.txt")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, other_id, _LEDGER, uri="l.txt")
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search",
+        json={"query": "banana revenue", "k": 4, "also_search": [other_id], "mode": "keyword"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 200, resp.text
+    assert {chunk["kb_id"] for chunk in resp.json()["chunks"]} == {kb_id, other_id}
+
+
 async def test_search_endpoint_returns_ranked_chunks_and_used(
     api: httpx.AsyncClient,
     admin_engine: AsyncEngine,

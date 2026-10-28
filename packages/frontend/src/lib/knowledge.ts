@@ -419,9 +419,13 @@ export interface KnowledgeSearchRequest {
    *  rerank profile (the chat-model fallback), `false` never does. */
   rerank?: boolean;
   explain?: boolean;
+  /** F3: more knowledge bases to search with this one, as one ranked list. */
+  also_search?: string[];
 }
 
 export interface SearchChunk {
+  /** F3: which knowledge base it came from (a search can cover several). */
+  kb_id?: string;
   id: string;
   document_id: string;
   document_title: string;

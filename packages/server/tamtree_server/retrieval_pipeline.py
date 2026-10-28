@@ -253,6 +253,8 @@ class RetrievalPipeline:
                     len(variants),
                     transforms=[ref.name for ref in refs],
                     kinds=[v.kind for v in variants],
+                    # F3: what was actually searched, for the playground.
+                    queries=[v.text for v in variants],
                     **({"rewritten": question} if question != call.query else {}),
                 )
             )

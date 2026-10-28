@@ -880,6 +880,8 @@ class KbSearchRequest(BaseModel):
     full_context: bool | None = None
     #: D5: above 1, a deep search of up to this many rounds.
     max_rounds: int | None = Field(default=None, ge=1, le=5)
+    #: F3: more knowledge bases to search with this one, as one ranked list.
+    also_search: list[str] = Field(default_factory=list, max_length=9)
 
 
 class SearchChunkOut(BaseModel):
@@ -896,6 +898,8 @@ class SearchChunkOut(BaseModel):
     #: means nothing on these — the UI shows them attached to their hit
     #: rather than as results in their own right.
     is_context: bool = False
+    #: F3: the knowledge base it came from (a search can cover several).
+    kb_id: str = ""
 
 
 class UsedConfigOut(BaseModel):
@@ -950,6 +954,7 @@ async def search_kb(
             ctx.workspace_id,
             kb_id,
             body.query,
+            kb_ids=(list(dict.fromkeys([kb_id, *body.also_search])) if body.also_search else None),
             k=body.k,
             mode=body.mode,
             alpha=body.alpha,
@@ -989,6 +994,7 @@ async def search_kb(
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
                 is_context=chunk.is_context,
+                kb_id=chunk.kb_id,
             )
             for chunk in result.chunks
         ],

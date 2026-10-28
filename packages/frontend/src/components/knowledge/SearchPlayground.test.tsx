@@ -16,11 +16,16 @@ const KB_ID = '01980000-0000-7000-8000-000000000001';
 
 vi.mock('../../lib/knowledge', async () => {
   const actual = await vi.importActual<typeof import('../../lib/knowledge')>('../../lib/knowledge');
-  return { ...actual, searchKnowledgeBase: vi.fn() };
+  return {
+    ...actual,
+    searchKnowledgeBase: vi.fn(),
+    listKnowledgeBases: vi.fn(async () => ({ items: [] })),
+  };
 });
 
-const { searchKnowledgeBase } = await import('../../lib/knowledge');
+const { listKnowledgeBases, searchKnowledgeBase } = await import('../../lib/knowledge');
 const searchMock = vi.mocked(searchKnowledgeBase);
+const listMock = vi.mocked(listKnowledgeBases);
 
 const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
   id: KB_ID,
@@ -447,4 +452,67 @@ describe('SearchPlayground', () => {
     expect(await screen.findByText(/doesn.t support keyword search/i)).toBeTruthy();
   });
 
+});
+
+
+describe('SearchPlayground — the retrieval engine on show (knowledge-plugins F3)', () => {
+  const OTHER = '01980000-0000-7000-8000-000000000002';
+
+  it('searches other knowledge bases with this one and says what each contributed', async () => {
+    listMock.mockResolvedValue({
+      items: [kb(), kb({ id: OTHER, name: 'Policies' }), kb({ id: 'unbound', name: 'Draft', backing: null })],
+    });
+    searchMock.mockResolvedValue(
+      result({
+        chunks: [
+          chunk({ id: 'a', kb_id: KB_ID }),
+          chunk({ id: 'b', kb_id: OTHER, text: 'Returns need a receipt.' }),
+        ],
+      }),
+    );
+    renderPlayground();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    // An unbound knowledge base cannot be searched, so it is not offered.
+    const policies = await screen.findByLabelText('Policies');
+    expect(screen.queryByLabelText('Draft')).not.toBeInTheDocument();
+    fireEvent.click(policies);
+    await runSearch();
+
+    expect(searchMock.mock.calls[0][1].also_search).toEqual([OTHER]);
+    expect(await screen.findByTestId('contributions')).toHaveTextContent('Handbook: 1 · Policies: 1');
+    expect(screen.getByText('From Policies')).toBeInTheDocument();
+  });
+
+  it('shows the questions searched, the stage trace and a named missing base', async () => {
+    listMock.mockResolvedValue({ items: [kb(), kb({ id: OTHER, name: 'Policies' })] });
+    searchMock.mockResolvedValue(
+      result({
+        used: {
+          ...result().used,
+          degraded: `source_unavailable:${OTHER}`,
+          stages: [
+            {
+              name: 'transform',
+              duration_ms: 120,
+              input_count: 1,
+              output_count: 2,
+              detail: { queries: ['refunds', 'money back'] },
+            },
+            { name: 'retrieve', duration_ms: 30, input_count: 2, output_count: 5, detail: {} },
+            { name: 'cite', duration_ms: 0, input_count: 1, output_count: 1, detail: {} },
+          ],
+        },
+      }),
+    );
+    renderPlayground();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuning' }));
+    await screen.findByLabelText('Policies');
+    await runSearch();
+
+    expect(await screen.findByText('money back')).toBeInTheDocument();
+    expect(screen.getByTestId('stage-trace')).toHaveTextContent('Rewrote the question · 1 → 2');
+    expect(
+      screen.getByText('Policies was unreachable, so its results are missing.'),
+    ).toBeInTheDocument();
+  });
 });

@@ -2037,3 +2037,43 @@ async def test_a_pipeline_of_built_ins_round_trips_and_can_be_cleared(
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["pipeline"] is None
+
+
+async def test_a_query_pipeline_round_trips_and_names_unknown_transforms(
+    api: httpx.AsyncClient,
+) -> None:
+    """D3: the built-in transforms are installed, a made-up one is refused at
+    write time, and `null` turns them off."""
+    refused = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Transformed",
+            "query_pipeline": {"transforms": [{"name": "multi_query"}, {"name": "rag-fusion"}]},
+        },
+        headers=CSRF,
+    )
+    assert refused.status_code == 422, refused.text
+    assert "rag-fusion" in refused.json()["error"]["message"]
+
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Transformed",
+            "query_pipeline": {
+                "transforms": [{"name": "condense"}, {"name": "multi_query", "params": {"n": 2}}],
+                "weight": 2,
+            },
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert [t["name"] for t in kb["query_pipeline"]["transforms"]] == ["condense", "multi_query"]
+    assert kb["query_pipeline"]["weight"] == 2
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"query_pipeline": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["query_pipeline"] is None

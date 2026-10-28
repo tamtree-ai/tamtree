@@ -22,6 +22,9 @@ the service:
   Applied as a post-filter on the returned score (mode-dependent scale).
 - `neighbor_radius` — how many chunks either side of each hit to include as
   context (0-2); falls back to the KB's `retriever_neighbor_radius`.
+- `transforms` — query transforms by name (`condense`, `multi_query`,
+  `decompose`, `hyde`, or a plugin's); falls back to the KB's `query_pipeline`.
+  `[]` runs none.
 """
 
 import time
@@ -91,6 +94,9 @@ class KnowledgeSearchRuntime:
                 filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
                 threshold=_maybe_float(input.get("threshold")),
                 neighbor_radius=_maybe_number(input.get("neighbor_radius")),
+                # D3: the agent may choose its own transforms (`[]` for none);
+                # absent, the knowledge base's own run.
+                transforms=_as_names(input.get("transforms")),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)
@@ -177,6 +183,12 @@ def _as_kb_ids(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return list(dict.fromkeys(str(entry) for entry in value if entry))
+
+
+def _as_names(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return [str(entry) for entry in value if isinstance(entry, str) and entry]
 
 
 def _maybe_number(value: object) -> int | None:

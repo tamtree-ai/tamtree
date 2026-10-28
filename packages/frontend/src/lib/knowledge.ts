@@ -175,6 +175,8 @@ export interface KnowledgeBase {
   /** C3 (ADR D2): parser, chunker, enrichers and on_error, or `null` for the
    *  built-in stages. Edited in Studio from Batch F; set over the API today. */
   pipeline?: KnowledgePipeline | null;
+  /** D3: query transforms, their model profile and this KB's fusion weight. */
+  query_pipeline?: KnowledgeQueryPipeline | null;
   vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
@@ -205,6 +207,12 @@ export interface KnowledgePipeline {
   chunker: KnowledgePipelineStage | null;
   enrichers: KnowledgePipelineStage[];
   on_error: 'fallback' | 'fail';
+}
+
+export interface KnowledgeQueryPipeline {
+  transforms: KnowledgePipelineStage[];
+  profile: string;
+  weight: number;
 }
 
 /** ADR D1: where a knowledge base's knowledge lives. Nothing defaults it. */
@@ -453,6 +461,16 @@ export interface SearchUsedConfig {
   /** P8.2: `"dense-only"` when hybrid was asked for and the store cannot do
    *  keyword search. `null` means the search ran as configured. */
   degraded: string | null;
+  /** D1: each retrieval stage that ran, in order. */
+  stages?: SearchStageTrace[];
+}
+
+export interface SearchStageTrace {
+  name: string;
+  duration_ms: number;
+  input_count: number;
+  output_count: number;
+  detail: Record<string, unknown>;
 }
 
 export interface KnowledgeSearchResult {

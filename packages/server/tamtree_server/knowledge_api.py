@@ -39,7 +39,12 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
-from tamtree_server.knowledge_pipeline import KbPipeline, unknown_stages
+from tamtree_server.knowledge_pipeline import (
+    KbPipeline,
+    KbQueryPipeline,
+    unknown_stages,
+    unknown_transforms,
+)
 from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
@@ -85,6 +90,20 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+def _validate_query_pipeline(deps: V1Deps, query_pipeline: KbQueryPipeline | None) -> None:
+    """Refuse a query pipeline naming a transform this instance does not have
+    (D3) — at save time, not as a degraded search every time someone asks."""
+    if query_pipeline is None:
+        return
+    missing = unknown_transforms(deps.registry, [ref.name for ref in query_pipeline.transforms])
+    if missing:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"query transforms not installed on this instance: {', '.join(missing)}",
+        )
 
 
 def _validate_pipeline(deps: V1Deps, pipeline: KbPipeline | None) -> None:
@@ -342,6 +361,9 @@ class KbCreate(BaseModel):
     #: C3 (ADR D2): parser, chunker, enrichers and on_error; `None` for the
     #: built-in stages. Stage names are checked against this instance.
     pipeline: KbPipeline | None = None
+    #: D3: query transforms, their model profile and this KB's fusion weight;
+    #: `None` for none. Transform names are checked against this instance.
+    query_pipeline: KbQueryPipeline | None = None
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
@@ -374,6 +396,8 @@ class KbUpdate(BaseModel):
     provider_config: dict[str, object] | None = None
     #: Send `null` to return to the built-in stages.
     pipeline: KbPipeline | None = None
+    #: Send `null` for no query transforms.
+    query_pipeline: KbQueryPipeline | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
 
@@ -408,6 +432,8 @@ class KbOut(BaseModel):
     provider_config: dict[str, object]
     #: C3: the ingest pipeline, or `None` for the built-in stages.
     pipeline: dict[str, object] | None = None
+    #: D3: the query pipeline, or `None` for none.
+    query_pipeline: dict[str, object] | None = None
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -444,7 +470,7 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
-    " k.backing, k.provider, k.provider_config, k.pipeline,"
+    " k.backing, k.provider, k.provider_config, k.pipeline, k.query_pipeline,"
     " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
@@ -500,6 +526,7 @@ def _kb_out(row: object) -> KbOut:
         provider=r.provider,  # type: ignore[attr-defined]
         provider_config=_as_dict(r.provider_config),  # type: ignore[attr-defined]
         pipeline=_as_dict(r.pipeline) or None,  # type: ignore[attr-defined]
+        query_pipeline=_as_dict(r.query_pipeline) or None,  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
@@ -536,6 +563,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
         provider=body.provider,
     )
     _validate_pipeline(deps, body.pipeline)
+    _validate_query_pipeline(deps, body.query_pipeline)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -548,7 +576,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " backing, provider, provider_config, pipeline, sync_frequency)"
+                    " backing, provider, provider_config, pipeline, query_pipeline,"
+                    " sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -558,7 +587,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
                     " :backing, :provider, CAST(:provider_config AS jsonb),"
-                    " CAST(:pipeline AS jsonb), :sync_frequency)"
+                    " CAST(:pipeline AS jsonb), CAST(:query_pipeline AS jsonb),"
+                    " :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -589,6 +619,11 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "pipeline": (
                         json.dumps(body.pipeline.model_dump(mode="json"))
                         if body.pipeline is not None
+                        else None
+                    ),
+                    "query_pipeline": (
+                        json.dumps(body.query_pipeline.model_dump(mode="json"))
+                        if body.query_pipeline is not None
                         else None
                     ),
                     "sync_frequency": body.sync_frequency,
@@ -686,6 +721,13 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 if body.pipeline is not None
                 else None
             )
+        if "query_pipeline" in body.model_fields_set:
+            _validate_query_pipeline(deps, body.query_pipeline)
+            fields["query_pipeline"] = (
+                json.dumps(body.query_pipeline.model_dump(mode="json"))
+                if body.query_pipeline is not None
+                else None
+            )
         if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
             _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
@@ -713,7 +755,13 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if "prep" in fields:
                 fields["prep"] = json.dumps(fields["prep"])
 
-            _JSONB_FIELDS = ("retriever_filters", "prep", "provider_config", "pipeline")
+            _JSONB_FIELDS = (
+                "retriever_filters",
+                "prep",
+                "provider_config",
+                "pipeline",
+                "query_pipeline",
+            )
 
             def _assign(key: str) -> str:
                 return (
@@ -821,6 +869,8 @@ class KbSearchRequest(BaseModel):
     #: no rerank profile (the chat-model fallback), `false` never does.
     rerank: bool | None = None
     explain: bool = False
+    #: D3: query transforms to run instead of the KB's own; `[]` for none.
+    transforms: list[str] | None = Field(default=None, max_length=5)
 
 
 class SearchChunkOut(BaseModel):
@@ -852,6 +902,16 @@ class UsedConfigOut(BaseModel):
     #: (`dense-only`, `embed_unavailable:keyword`, …), or `None`. The playground
     #: reads it for its notice; it was declared there but never sent until now.
     degraded: str | None = None
+    #: D1: each retrieval stage that ran, in order — "why these results".
+    stages: list["StageTraceOut"] = Field(default_factory=list)
+
+
+class StageTraceOut(BaseModel):
+    name: str
+    duration_ms: float
+    input_count: int
+    output_count: int
+    detail: dict[str, object]
 
 
 class KbSearchResponse(BaseModel):
@@ -889,6 +949,7 @@ async def search_kb(
             neighbor_radius=body.neighbor_radius,
             rerank=body.rerank,
             explain=body.explain,
+            transforms=body.transforms,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
@@ -927,6 +988,16 @@ async def search_kb(
             neighbor_radius=result.used.neighbor_radius,
             reranked=result.used.reranked,
             degraded=result.used.degraded,
+            stages=[
+                StageTraceOut(
+                    name=stage.name,
+                    duration_ms=stage.duration_ms,
+                    input_count=stage.input_count,
+                    output_count=stage.output_count,
+                    detail=dict(stage.detail),
+                )
+                for stage in result.used.stages
+            ],
         ),
     )
 

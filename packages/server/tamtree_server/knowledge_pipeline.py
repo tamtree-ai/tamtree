@@ -34,11 +34,14 @@ from tamtree_server.retrieval_budget import RetrievalBudget
 
 __all__ = [
     "KbPipeline",
+    "KbQueryPipeline",
     "ServerPipelineContext",
     "StageRef",
     "parse_pipeline",
+    "parse_query_pipeline",
     "run_stage",
     "unknown_stages",
+    "unknown_transforms",
 ]
 
 logger = logging.getLogger(__name__)
@@ -65,6 +68,38 @@ class KbPipeline(BaseModel):
 
     def fingerprint_payload(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
+
+
+class KbQueryPipeline(BaseModel):
+    """D3: what a search of this KB does before it retrieves.
+
+    `transforms` run in order (`condense` first if it is used: it rewrites the
+    question the others then vary). `profile` is the chat model they call, `""`
+    for the workspace default. `weight` is this KB's share in a federated
+    search's fusion."""
+
+    transforms: list[StageRef] = Field(default_factory=list, max_length=5)
+    profile: str = Field(default="", max_length=200)
+    weight: float = Field(default=1.0, gt=0, le=10)
+
+
+def parse_query_pipeline(raw: object) -> KbQueryPipeline:
+    """The stored query pipeline, or the default (no transforms, weight 1). A
+    row that no longer validates is the default too, and logged — a search is
+    never refused over it."""
+    if not raw:
+        return KbQueryPipeline()
+    try:
+        return KbQueryPipeline.model_validate(raw)
+    except ValidationError:
+        logger.warning("ignoring a knowledge base query pipeline that does not validate: %r", raw)
+        return KbQueryPipeline()
+
+
+def unknown_transforms(registry: Any, names: list[str]) -> list[str]:
+    """Transform names this instance has no implementation for."""
+    known = registry.query_transforms()
+    return [name for name in names if name not in known]
 
 
 def parse_pipeline(raw: object) -> KbPipeline | None:

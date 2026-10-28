@@ -9,18 +9,19 @@ The single-base path's behaviour against a real store stays pinned by
 this pipeline unmodified.
 """
 
+from dataclasses import replace
 from typing import Any, ClassVar
 
 import pytest
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
-from tamtree_plugin_sdk.groups import GROUP_RERANKERS
+from tamtree_plugin_sdk.groups import GROUP_QUERY_TRANSFORMS, GROUP_RERANKERS
 from tamtree_plugin_sdk.knowledge_provider import (
     ProviderCapabilities,
     RetrievalRequest,
     StoreUnavailableError,
 )
-from tamtree_plugin_sdk.pipeline import QueryVariant
+from tamtree_plugin_sdk.pipeline import ConversationTurn, PipelineContext, QueryVariant
 from tamtree_plugin_sdk.retrieval import (
     Citation,
     RetrievalPayload,
@@ -28,6 +29,7 @@ from tamtree_plugin_sdk.retrieval import (
     RetrievedChunk,
 )
 from tamtree_plugin_sdk.vectorstore import ScoredChunk
+from tamtree_server.knowledge_pipeline import StageRef
 from tamtree_server.knowledge_providers import KbRetrievalConfig
 from tamtree_server.retrieval_budget import RetrievalBudget
 from tamtree_server.retrieval_pipeline import (
@@ -129,14 +131,40 @@ class NoModels:
         return None
 
 
+class Scripted:
+    """A query transform that returns what it was given, and records the
+    question it saw — so a test can tell what each transform was handed."""
+
+    def __init__(self, name: str, *variants: QueryVariant, fail: bool = False) -> None:
+        self.name = name
+        self._variants = list(variants)
+        self._fail = fail
+        self.seen: list[tuple[str, int, dict[str, Any]]] = []
+
+    async def transform(
+        self,
+        query: str,
+        history: list[ConversationTurn],
+        ctx: PipelineContext,
+        params: dict[str, Any],
+    ) -> list[QueryVariant]:
+        self.seen.append((query, len(history), params))
+        if self._fail:
+            raise RuntimeError("the model is down")
+        return list(self._variants)
+
+
 def _pipeline(
     sources: dict[str, tuple[FakeSource, KbRetrievalConfig]],
     *,
     reranker: CountingReranker | None = None,
+    transforms: list[Scripted] = (),  # type: ignore[assignment]
 ) -> RetrievalPipeline:
     registry = PluginRegistry()
     if reranker is not None:
         registry.register(GROUP_RERANKERS, "llm", reranker, plugin="test")
+    for transform in transforms:
+        registry.register(GROUP_QUERY_TRANSFORMS, transform.name, transform, plugin="test")
 
     async def resolve(workspace_id: str, kb_id: str) -> Source:
         if kb_id not in sources:
@@ -339,3 +367,91 @@ async def test_no_rerank_when_no_base_asked_for_one() -> None:
     ).run(WS, ["kb1", "kb2"], RetrievalCall("q"))
     assert reranker.calls == []
     assert payload.used.reranked is False
+
+
+# -- query transforms (D3) ----------------------------------------------------------------
+
+
+async def test_the_kbs_transforms_run_and_their_variants_are_searched() -> None:
+    rewrites = Scripted("multi", QueryVariant(text="q", kind="original"), QueryVariant(text="r"))
+    source = FakeSource({"q": [_chunk("a")], "r": [_chunk("b")]})
+    config = _config(
+        query_pipeline={"transforms": [{"name": "multi", "params": {"n": 2}}], "profile": "fast"}
+    )
+    payload = await _pipeline({"kb1": (source, config)}, transforms=[rewrites]).run(
+        WS, ["kb1"], RetrievalCall("q")
+    )
+    assert sorted(r.query for r in source.requests) == ["q", "r"]
+    assert {c.id for c in payload.chunks} == {"a", "b"}
+    (seen,) = rewrites.seen
+    assert seen[2] == {"profile": "fast", "n": 2}
+    transform = payload.used.stages[0]
+    assert transform.name == "transform" and transform.detail["transforms"] == ["multi"]
+
+
+async def test_condense_replaces_the_question_the_next_transform_sees() -> None:
+    condense = Scripted("condense", QueryVariant(text="standalone", kind="rewrite"))
+    after = Scripted("after", QueryVariant(text="standalone", kind="original"))
+    source = FakeSource({"standalone": [_chunk("a")]})
+    history = [ConversationTurn(role="user", text="earlier")]
+    payload = await _pipeline({"kb1": (source, _config())}, transforms=[condense, after]).run(
+        WS,
+        ["kb1"],
+        RetrievalCall(
+            "and that?",
+            transforms=[StageRef(name="condense"), StageRef(name="after")],
+            history=history,
+        ),
+    )
+    assert condense.seen[0][:2] == ("and that?", 1)
+    assert after.seen[0][0] == "standalone"
+    # Only the rewrite is searched: the follow-up as asked would match nothing.
+    assert [r.query for r in source.requests] == ["standalone"]
+    assert payload.used.stages[0].detail["rewritten"] == "standalone"
+
+
+async def test_a_per_call_empty_list_turns_the_kbs_transforms_off() -> None:
+    rewrites = Scripted("multi", QueryVariant(text="r"))
+    source = FakeSource({"q": [_chunk("a")]})
+    config = _config(query_pipeline={"transforms": [{"name": "multi"}]})
+    payload = await _pipeline({"kb1": (source, config)}, transforms=[rewrites]).run(
+        WS, ["kb1"], RetrievalCall("q", transforms=[])
+    )
+    assert rewrites.seen == []
+    assert _stages(payload) == ["retrieve", "cite"]
+
+
+async def test_a_failing_or_missing_transform_searches_the_question_and_says_so() -> None:
+    broken = Scripted("broken", fail=True)
+    source = FakeSource({"q": [_chunk("a")]})
+    payload = await _pipeline({"kb1": (source, _config())}, transforms=[broken]).run(
+        WS,
+        ["kb1"],
+        RetrievalCall("q", transforms=[StageRef(name="broken"), StageRef(name="absent")]),
+    )
+    assert [c.id for c in payload.chunks] == ["a"]
+    assert payload.used.degraded == [
+        "transform_unavailable:broken",
+        "transform_unavailable:absent",
+    ]
+
+
+async def test_a_kbs_weight_counts_in_fusion() -> None:
+    one = FakeSource({"q": [_chunk("a1")]})
+    two = FakeSource({"q": [_chunk("b1")]})
+
+    async def run(weight: float) -> list[str]:
+        pipeline = _pipeline({"kb1": (one, _config()), "kb2": (two, _config())})
+        resolve = pipeline._resolve_source
+
+        async def weighted(workspace_id: str, kb_id: str) -> Source:
+            source = await resolve(workspace_id, kb_id)
+            return replace(source, weight=weight) if kb_id == "kb2" else source
+
+        pipeline._resolve_source = weighted
+        payload = await pipeline.run(WS, ["kb1", "kb2"], RetrievalCall("q"))
+        return [c.kb_id for c in payload.chunks]
+
+    # Tied ranks break on id (kb1 first) until kb2 weighs more.
+    assert await run(1.0) == ["kb1", "kb2"]
+    assert await run(2.0) == ["kb2", "kb1"]

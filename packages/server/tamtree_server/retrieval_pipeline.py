@@ -45,12 +45,15 @@ caller's mistake, not an outage.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
@@ -60,7 +63,7 @@ from tamtree_plugin_sdk.knowledge_provider import (
     RetrievalRequest,
     StoreUnavailableError,
 )
-from tamtree_plugin_sdk.pipeline import QueryVariant
+from tamtree_plugin_sdk.pipeline import ConversationTurn, QueryVariant
 from tamtree_plugin_sdk.retrieval import (
     Citation,
     RetrievalPayload,
@@ -70,6 +73,11 @@ from tamtree_plugin_sdk.retrieval import (
 )
 from tamtree_plugin_sdk.vectorstore import Chunk, ScoredChunk, rrf_fuse
 
+from tamtree_server.knowledge_pipeline import (
+    ServerPipelineContext,
+    StageRef,
+    parse_query_pipeline,
+)
 from tamtree_server.knowledge_providers import (
     KbRetrievalConfig,
     ledger_rerank,
@@ -133,9 +141,14 @@ class RetrievalCall:
     neighbor_radius: int | None = None
     rerank: bool | None = None
     explain: bool = False
-    #: Extra phrasings from a query transform (D3). The original question is
-    #: always searched; these are searched beside it and fused.
+    #: Extra phrasings supplied by the caller. The question is always
+    #: searched; these are searched beside it and fused.
     variants: list[QueryVariant] = field(default_factory=list)
+    #: D3: the transforms to run, overriding the KB's `query_pipeline`; `None`
+    #: for the KB's own, `[]` for none.
+    transforms: list[StageRef] | None = None
+    #: The conversation so far, oldest first, for `condense`.
+    history: list[ConversationTurn] = field(default_factory=list)
 
 
 @dataclass
@@ -183,21 +196,179 @@ class RetrievalPipeline:
         stages: list[StageTrace] = []
         sources = [await self._resolve_source(workspace_id, kb_id) for kb_id in kb_ids]
 
-        original = QueryVariant(text=call.query, kind="original")
-        variants = [original] + [v for v in call.variants if v.text.strip() != call.query.strip()]
-        if call.variants:
+        # Transform. A federated search runs the first base's transforms: the
+        # question is transformed once, not once per base.
+        query_pipeline = parse_query_pipeline(sources[0].config.query_pipeline)
+        refs = call.transforms if call.transforms is not None else query_pipeline.transforms
+        started = time.monotonic()
+        question, extra, degraded = await self._transform(
+            workspace_id, sources[0], call, refs, query_pipeline.profile
+        )
+        seen = {question.strip().casefold()}
+        variants = [QueryVariant(text=question, kind="original")]
+        for variant in [*extra, *call.variants]:
+            if variant.text.strip() and variant.text.strip().casefold() not in seen:
+                seen.add(variant.text.strip().casefold())
+                variants.append(variant)
+        if refs or call.variants:
             stages.append(
-                StageTrace(
-                    name="transform",
-                    input_count=1,
-                    output_count=len(variants),
-                    detail={"kinds": [v.kind for v in variants]},
+                _trace(
+                    "transform",
+                    started,
+                    1,
+                    len(variants),
+                    transforms=[ref.name for ref in refs],
+                    kinds=[v.kind for v in variants],
+                    **({"rewritten": question} if question != call.query else {}),
                 )
             )
+        call = replace(call, query=question)
 
         if len(sources) == 1 and len(variants) == 1:
-            return await self._single(workspace_id, sources[0], call, stages)
-        return await self._fused(workspace_id, sources, variants, call, stages)
+            payload = await self._single(workspace_id, sources[0], call, stages)
+        else:
+            payload = await self._fused(workspace_id, sources, variants, call, stages)
+        if not degraded:
+            return payload
+        return replace(
+            payload,
+            used=replace(
+                payload.used, degraded=list(dict.fromkeys([*degraded, *payload.used.degraded]))
+            ),
+        )
+
+    # -- transform -------------------------------------------------------------------
+
+    async def _transform(
+        self,
+        workspace_id: str,
+        source: Source,
+        call: RetrievalCall,
+        refs: Sequence[StageRef],
+        profile: str,
+    ) -> tuple[str, list[QueryVariant], list[str]]:
+        """The question to search and the extra queries beside it.
+
+        Transforms run in order, each on the question as the one before left
+        it. One that returns no `original` has *rewritten* the question
+        (`condense`), and its first query becomes the question; the rest add
+        variants. A transform that is not installed, fails or times out is
+        skipped and named in `degraded` — the question as asked is still
+        searched, which is never worse than not searching.
+        """
+        question = call.query
+        extra: list[QueryVariant] = []
+        degraded: list[str] = []
+        if not refs:
+            return question, extra, degraded
+        installed = self._registry.query_transforms()
+        ctx = self._query_context(workspace_id, source.kb_id)
+        for ref in refs:
+            transform = installed.get(ref.name)
+            if transform is None:
+                degraded.append(f"transform_unavailable:{ref.name}")
+                continue
+            params = {"profile": profile, **ref.params}
+            try:
+                out = await self._budget.run(
+                    functools.partial(
+                        transform.transform, question, list(call.history), ctx, params
+                    ),
+                    retries=0,
+                )
+            except Exception:
+                logger.warning("query transform %r failed; skipped", ref.name, exc_info=True)
+                degraded.append(f"transform_unavailable:{ref.name}")
+                continue
+            out = [v for v in out if v.text.strip()]
+            if out and not any(v.kind == "original" for v in out):
+                question = out[0].text.strip()
+                extra.extend(out[1:])
+            else:
+                extra.extend(v for v in out if v.kind != "original")
+        return question, extra, degraded
+
+    def _query_context(self, workspace_id: str, kb_id: str) -> ServerPipelineContext:
+        """`PipelineContext` at query time: the model call ledgered as this KB's
+        query spend; stage reports and warnings only logged."""
+
+        async def report(stage: str) -> None:
+            return None
+
+        def warn(message: str) -> None:
+            logger.info("query transform note for kb %s: %s", kb_id, message)
+
+        async def complete(prompt: str, profile: str, system: str) -> str:
+            from tamtree_ai.summarize import summarize_document
+
+            resolved = await self._models.resolve_profile(workspace_id, profile or None)
+            if resolved is None:
+                raise RuntimeError(f"model profile {profile!r} not found")
+            result = await summarize_document(
+                resolved, prompt, prompt=system or "Follow the instructions exactly."
+            )
+            await self._ledger_query(workspace_id, kb_id, resolved, result)
+            return result.text
+
+        return ServerPipelineContext(
+            workspace_id=workspace_id,
+            kb_id=kb_id,
+            host=getattr(self._registry, "host", None),
+            report=report,
+            warn=warn,
+            complete=complete,
+        )
+
+    async def _ledger_query(
+        self, workspace_id: str, kb_id: str, profile: dict[str, Any], result: Any
+    ) -> None:
+        """One `usage_ledger` row per transform call, with its tokens and cost.
+
+        Not deduplicated, unlike the re-rank marker: a transform bills real
+        tokens on every search, and collapsing them into one row would hide
+        exactly the spend that turning a transform on adds. `node_id` is
+        `kb-query:{kb_id}`, so the spend sums per knowledge base. Best-effort:
+        a ledger hiccup never fails a search."""
+        if not result.prompt_tokens and not result.completion_tokens:
+            return
+        provider = str(profile.get("provider") or "")
+        model = str(profile.get("model") or "")
+        try:
+            from tamtree_ai.pricing import step_cost_usd
+
+            rates = await self._models.resolve_pricing(provider, model)
+            cost = (
+                step_cost_usd(
+                    result.prompt_tokens,
+                    result.completion_tokens,
+                    input_per_1k=rates["input_per_1k"],
+                    output_per_1k=rates["output_per_1k"],
+                )
+                if rates is not None
+                else Decimal(0)
+            )
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " VALUES (:ws, NULL, :node_id, :provider, :model, :tin, :tout, :cost)"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "node_id": f"kb-query:{kb_id}",
+                        "provider": provider,
+                        "model": model,
+                        "tin": result.prompt_tokens,
+                        "tout": result.completion_tokens,
+                        "cost": cost,
+                    },
+                )
+        except Exception:
+            logger.warning("could not ledger query-transform spend for kb %s", kb_id, exc_info=True)
 
     # -- one base, one query ---------------------------------------------------------
 

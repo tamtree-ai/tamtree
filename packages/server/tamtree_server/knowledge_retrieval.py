@@ -40,13 +40,14 @@ from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
 from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
-from tamtree_plugin_sdk.pipeline import QueryVariant
+from tamtree_plugin_sdk.pipeline import ConversationTurn, QueryVariant
 from tamtree_plugin_sdk.retrieval import Citation, StageTrace
 from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
 from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
 from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC
 
+from tamtree_server.knowledge_pipeline import StageRef, parse_query_pipeline
 from tamtree_server.knowledge_providers import (
     MAX_NEIGHBOR_RADIUS,
     KbRetrievalConfig,
@@ -209,6 +210,8 @@ class KnowledgeRetrievalService:
         rerank: bool | None = None,
         explain: bool = False,
         variants: list[QueryVariant] | None = None,
+        transforms: list[str] | list[StageRef] | None = None,
+        history: list[ConversationTurn] | None = None,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -217,6 +220,10 @@ class KnowledgeRetrievalService:
         outside this workspace and `KnowledgeBaseUnboundError` for one with no
         backing, and lets store failures propagate — each caller decides how
         to surface them. The stages themselves are `RetrievalPipeline`'s.
+
+        `transforms` (D3) overrides the KB's query transforms — names, or
+        `StageRef`s with params; `[]` runs none. `history` is the conversation
+        so far, for `condense`.
         """
         bases = list(dict.fromkeys(str(kb) for kb in kb_ids if kb)) if kb_ids else [kb_id]
         payload = await self._pipeline.run(
@@ -233,6 +240,8 @@ class KnowledgeRetrievalService:
                 rerank=rerank,
                 explain=explain,
                 variants=list(variants or []),
+                transforms=_as_refs(transforms),
+                history=list(history or []),
             ),
         )
         return _to_result(payload)
@@ -240,7 +249,10 @@ class KnowledgeRetrievalService:
     async def _source(self, workspace_id: str, kb_id: str) -> Source:
         config = await self._load_config(workspace_id, kb_id)
         return Source(
-            kb_id=kb_id, config=config, provider=await self._provider(workspace_id, config)
+            kb_id=kb_id,
+            config=config,
+            provider=await self._provider(workspace_id, config),
+            weight=parse_query_pipeline(config.query_pipeline).weight,
         )
 
     async def _provider(self, workspace_id: str, config: KbRetrievalConfig) -> KnowledgeProvider:
@@ -272,7 +284,8 @@ class KnowledgeRetrievalService:
                         " embed_profile, retriever_mode, retriever_top_k,"
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
                         " distance_metric, vector_store, vector_store_connection_id,"
-                        " retriever_neighbor_radius, rerank_profile, rerank_top_n"
+                        " retriever_neighbor_radius, rerank_profile, rerank_top_n,"
+                        " query_pipeline"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -304,6 +317,7 @@ class KnowledgeRetrievalService:
             neighbor_radius=as_radius(None, row.retriever_neighbor_radius),
             rerank_profile=str(row.rerank_profile or ""),
             rerank_top_n=int(row.rerank_top_n) if row.rerank_top_n is not None else None,
+            query_pipeline=row.query_pipeline,
         )
 
 
@@ -344,6 +358,13 @@ def _to_result(payload: SdkRetrievalPayload) -> RetrievalResult:
             kb_ids=list(used.kb_ids),
         ),
     )
+
+
+def _as_refs(value: list[str] | list[StageRef] | None) -> list[StageRef] | None:
+    """Per-call transforms as stage references; `None` keeps the KB's own."""
+    if value is None:
+        return None
+    return [ref if isinstance(ref, StageRef) else StageRef(name=str(ref)) for ref in value if ref]
 
 
 def _as_filters(value: object) -> dict[str, Any]:

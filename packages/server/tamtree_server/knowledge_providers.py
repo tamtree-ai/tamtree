@@ -102,6 +102,8 @@ class KbRetrievalConfig:
     #: The registered `KnowledgeProvider` name when `backing == "provider"`.
     provider: str | None = None
     provider_config: dict[str, Any] = field(default_factory=dict)
+    #: D3: the KB's `query_pipeline` row, unparsed (`None` = no transforms).
+    query_pipeline: Any = None
 
 
 def register(registry: PluginRegistrar) -> None:

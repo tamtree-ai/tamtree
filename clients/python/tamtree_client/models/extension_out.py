@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.extension_out_health_type_0 import ExtensionOutHealthType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ class ExtensionOut:
             the manifest — AdapterCapabilities for vector stores, `dim` for embedding providers. Absent where a family has
             none.
         enabled (Union[Unset, bool]):  Default: True.
+        health (Union[ExtensionOutHealthType0, None, Unset]):
         plugin (Union[None, Unset, str]):
     """
 
@@ -38,6 +40,7 @@ class ExtensionOut:
     tier: str
     capabilities: Union["ExtensionOutCapabilitiesType0", None, Unset] = UNSET
     enabled: Union[Unset, bool] = True
+    health: Union[ExtensionOutHealthType0, None, Unset] = UNSET
     plugin: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -64,6 +67,14 @@ class ExtensionOut:
 
         enabled = self.enabled
 
+        health: Union[None, Unset, str]
+        if isinstance(self.health, Unset):
+            health = UNSET
+        elif isinstance(self.health, ExtensionOutHealthType0):
+            health = self.health.value
+        else:
+            health = self.health
+
         plugin: Union[None, Unset, str]
         if isinstance(self.plugin, Unset):
             plugin = UNSET
@@ -85,6 +96,8 @@ class ExtensionOut:
             field_dict["capabilities"] = capabilities
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if health is not UNSET:
+            field_dict["health"] = health
         if plugin is not UNSET:
             field_dict["plugin"] = plugin
 
@@ -125,6 +138,23 @@ class ExtensionOut:
 
         enabled = d.pop("enabled", UNSET)
 
+        def _parse_health(data: object) -> Union[ExtensionOutHealthType0, None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                health_type_0 = ExtensionOutHealthType0(data)
+
+                return health_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[ExtensionOutHealthType0, None, Unset], data)
+
+        health = _parse_health(d.pop("health", UNSET))
+
         def _parse_plugin(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -142,6 +172,7 @@ class ExtensionOut:
             tier=tier,
             capabilities=capabilities,
             enabled=enabled,
+            health=health,
             plugin=plugin,
         )
 

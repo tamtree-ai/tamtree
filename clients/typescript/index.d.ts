@@ -2452,6 +2452,12 @@ export interface components {
             created_at: string;
             /** Credential Id */
             credential_id: string | null;
+            /**
+             * Health
+             * @default healthy
+             * @enum {string}
+             */
+            health: "healthy" | "degraded" | "open";
             /** Id */
             id: string;
             /** Name */
@@ -3638,6 +3644,8 @@ export interface components {
         ExtensionManifest: {
             /** Badges */
             badges?: string[];
+            /** Cost Hint */
+            cost_hint?: ("free" | "llm_per_chunk" | "llm_per_query" | "paid_api") | null;
             /** Credentials */
             credentials?: components["schemas"]["CredentialRequirement"][];
             /**
@@ -3657,6 +3665,7 @@ export interface components {
             name: string;
             /** Params */
             params?: components["schemas"]["ParamField"][];
+            requires_service?: components["schemas"]["RequiredService"] | null;
             /**
              * Supports Probe
              * @default false
@@ -3668,6 +3677,8 @@ export interface components {
              * @enum {string}
              */
             tier: "declarative" | "code";
+            /** Use Cases */
+            use_cases?: string[];
             /**
              * Version
              * @default 1
@@ -3695,6 +3706,8 @@ export interface components {
             enabled: boolean;
             /** Family */
             family: string;
+            /** Health */
+            health?: ("healthy" | "degraded" | "open") | null;
             manifest: components["schemas"]["ExtensionManifest"];
             /** Name */
             name: string;
@@ -5102,6 +5115,7 @@ export interface components {
             embed_profile: string;
             /** Name */
             name: string;
+            pipeline?: components["schemas"]["KbPipeline"] | null;
             prep?: components["schemas"]["PrepIn"] | null;
             /** Provider */
             provider?: string | null;
@@ -5186,6 +5200,10 @@ export interface components {
             last_synced_at: string | null;
             /** Name */
             name: string;
+            /** Pipeline */
+            pipeline?: {
+                [key: string]: unknown;
+            } | null;
             /** Prep */
             prep: {
                 [key: string]: unknown;
@@ -5230,6 +5248,19 @@ export interface components {
         KbPage: {
             /** Items */
             items: components["schemas"]["KbOut"][];
+        };
+        /** KbPipeline */
+        KbPipeline: {
+            chunker?: components["schemas"]["StageRef"] | null;
+            /** Enrichers */
+            enrichers?: components["schemas"]["StageRef"][];
+            /**
+             * On Error
+             * @default fallback
+             * @enum {string}
+             */
+            on_error: "fallback" | "fail";
+            parser?: components["schemas"]["StageRef"] | null;
         };
         /** KbSearchRequest */
         KbSearchRequest: {
@@ -5281,6 +5312,7 @@ export interface components {
             embed_profile?: string | null;
             /** Name */
             name?: string | null;
+            pipeline?: components["schemas"]["KbPipeline"] | null;
             prep?: components["schemas"]["PrepIn"] | null;
             /** Provider */
             provider?: string | null;
@@ -6422,12 +6454,20 @@ export interface components {
         PluginOut: {
             /** Enabled */
             enabled: boolean;
+            /** Error */
+            error?: string | null;
             /** Kinds */
             kinds: string[];
             /** Name */
             name: string;
             /** Node Count */
             node_count: number;
+            /**
+             * Status
+             * @default loaded
+             * @enum {string}
+             */
+            status: "loaded" | "failed";
             /** Updated At */
             updated_at?: string | null;
             /** Version */
@@ -7111,6 +7151,17 @@ export interface components {
         ReplayIn: {
             /** From Step */
             from_step: string;
+        };
+        /**
+         * RequiredService
+         * @description A service an extension needs (C4): a Docker Compose profile for running
+         *     it locally, and a link to its cloud setup.
+         */
+        RequiredService: {
+            /** Cloud Docs Url */
+            cloud_docs_url?: string | null;
+            /** Docker Profile */
+            docker_profile?: string | null;
         };
         /** ResourceSummary */
         ResourceSummary: {
@@ -8001,6 +8052,15 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** StageRef */
+        StageRef: {
+            /** Name */
+            name: string;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * StepContractOut
          * @description What every downstream consumer reads: the pill menu, the form seeder,
@@ -8199,6 +8259,33 @@ export interface components {
             node_id: string;
             /** Status */
             status: string;
+        };
+        /** StoreHealthOut */
+        StoreHealthOut: {
+            /**
+             * Breaker
+             * @enum {string}
+             */
+            breaker: "healthy" | "degraded" | "open";
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Ok */
+            ok: boolean | null;
         };
         /**
          * StoredField
@@ -9298,6 +9385,8 @@ export interface components {
         UsedConfigOut: {
             /** Alpha */
             alpha: number | null;
+            /** Degraded */
+            degraded?: string | null;
             /** Distance Metric */
             distance_metric: string;
             /** Embed Profile */

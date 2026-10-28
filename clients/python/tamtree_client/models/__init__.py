@@ -102,6 +102,7 @@ from .connection import Connection
 from .connection_create import ConnectionCreate
 from .connection_create_params import ConnectionCreateParams
 from .connection_out import ConnectionOut
+from .connection_out_health import ConnectionOutHealth
 from .connection_out_params import ConnectionOutParams
 from .connection_page import ConnectionPage
 from .connection_update import ConnectionUpdate
@@ -199,9 +200,11 @@ from .explain_out_usage import ExplainOutUsage
 from .expression_field_preview import ExpressionFieldPreview
 from .expression_field_preview_status import ExpressionFieldPreviewStatus
 from .extension_manifest import ExtensionManifest
+from .extension_manifest_cost_hint_type_0 import ExtensionManifestCostHintType0
 from .extension_manifest_tier import ExtensionManifestTier
 from .extension_out import ExtensionOut
 from .extension_out_capabilities_type_0 import ExtensionOutCapabilitiesType0
+from .extension_out_health_type_0 import ExtensionOutHealthType0
 from .extension_page import ExtensionPage
 from .facet_count import FacetCount
 from .feedback_create import FeedbackCreate
@@ -335,10 +338,13 @@ from .kb_create_backing import KbCreateBacking
 from .kb_create_provider_config import KbCreateProviderConfig
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
 from .kb_out import KbOut
+from .kb_out_pipeline_type_0 import KbOutPipelineType0
 from .kb_out_prep import KbOutPrep
 from .kb_out_provider_config import KbOutProviderConfig
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
+from .kb_pipeline import KbPipeline
+from .kb_pipeline_on_error import KbPipelineOnError
 from .kb_search_request import KbSearchRequest
 from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
 from .kb_search_response import KbSearchResponse
@@ -455,6 +461,7 @@ from .plan_step_out import PlanStepOut
 from .plan_step_out_how import PlanStepOutHow
 from .plan_step_out_mode_type_0 import PlanStepOutModeType0
 from .plugin_out import PluginOut
+from .plugin_out_status import PluginOutStatus
 from .plugin_page import PluginPage
 from .plugin_patch import PluginPatch
 from .plugin_requirement_out import PluginRequirementOut
@@ -523,6 +530,7 @@ from .register_body import RegisterBody
 from .registry_config_in import RegistryConfigIn
 from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
+from .required_service import RequiredService
 from .resource_summary import ResourceSummary
 from .retention_preview import RetentionPreview
 from .rollout_out import RolloutOut
@@ -602,6 +610,8 @@ from .skill_version_detail_out import SkillVersionDetailOut
 from .skill_version_out import SkillVersionOut
 from .skill_version_page import SkillVersionPage
 from .source_out import SourceOut
+from .stage_ref import StageRef
+from .stage_ref_params import StageRefParams
 from .step_contract_out import StepContractOut
 from .step_contract_out_json_schema import StepContractOutJsonSchema
 from .step_contract_out_provenance_type_0 import StepContractOutProvenanceType0
@@ -629,6 +639,8 @@ from .step_test_out_upstream_outputs_additional_property_additional_property_ite
 )
 from .step_test_source import StepTestSource
 from .step_test_step_out import StepTestStepOut
+from .store_health_out import StoreHealthOut
+from .store_health_out_breaker import StoreHealthOutBreaker
 from .stored_field import StoredField
 from .stream_ticket_in import StreamTicketIn
 from .stream_ticket_out import StreamTicketOut
@@ -844,6 +856,7 @@ __all__ = (
     "ConnectionCreate",
     "ConnectionCreateParams",
     "ConnectionOut",
+    "ConnectionOutHealth",
     "ConnectionOutParams",
     "ConnectionPage",
     "ConnectionUpdate",
@@ -941,9 +954,11 @@ __all__ = (
     "ExpressionFieldPreview",
     "ExpressionFieldPreviewStatus",
     "ExtensionManifest",
+    "ExtensionManifestCostHintType0",
     "ExtensionManifestTier",
     "ExtensionOut",
     "ExtensionOutCapabilitiesType0",
+    "ExtensionOutHealthType0",
     "ExtensionPage",
     "FacetCount",
     "FeedbackCreate",
@@ -1077,10 +1092,13 @@ __all__ = (
     "KbCreateProviderConfig",
     "KbCreateRetrieverFilters",
     "KbOut",
+    "KbOutPipelineType0",
     "KbOutPrep",
     "KbOutProviderConfig",
     "KbOutRetrieverFilters",
     "KbPage",
+    "KbPipeline",
+    "KbPipelineOnError",
     "KbSearchRequest",
     "KbSearchRequestFiltersType0",
     "KbSearchResponse",
@@ -1197,6 +1215,7 @@ __all__ = (
     "PlanStepOutHow",
     "PlanStepOutModeType0",
     "PluginOut",
+    "PluginOutStatus",
     "PluginPage",
     "PluginPatch",
     "PluginRequirementOut",
@@ -1265,6 +1284,7 @@ __all__ = (
     "RegistryConfigIn",
     "RegistryConfigOut",
     "ReplayIn",
+    "RequiredService",
     "ResourceSummary",
     "RetentionPreview",
     "RolloutOut",
@@ -1344,6 +1364,8 @@ __all__ = (
     "SkillVersionOut",
     "SkillVersionPage",
     "SourceOut",
+    "StageRef",
+    "StageRefParams",
     "StepContractOut",
     "StepContractOutJsonSchema",
     "StepContractOutProvenanceType0",
@@ -1370,6 +1392,8 @@ __all__ = (
     "StepTestSource",
     "StepTestStepOut",
     "StoredField",
+    "StoreHealthOut",
+    "StoreHealthOutBreaker",
     "StreamTicketIn",
     "StreamTicketOut",
     "StrippedOut",

@@ -6,7 +6,10 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
     from ..models.kb_out_prep import KbOutPrep
     from ..models.kb_out_provider_config import KbOutProviderConfig
     from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
@@ -51,6 +54,7 @@ class KbOut:
         updated_at (datetime.datetime):
         vector_store (str):
         vector_store_connection_id (Union[None, str]):
+        pipeline (Union['KbOutPipelineType0', None, Unset]):
     """
 
     active_document_count: int
@@ -85,9 +89,12 @@ class KbOut:
     updated_at: datetime.datetime
     vector_store: str
     vector_store_connection_id: Union[None, str]
+    pipeline: Union["KbOutPipelineType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
+
         active_document_count = self.active_document_count
 
         backing: Union[None, str]
@@ -162,6 +169,14 @@ class KbOut:
         vector_store_connection_id: Union[None, str]
         vector_store_connection_id = self.vector_store_connection_id
 
+        pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.pipeline, Unset):
+            pipeline = UNSET
+        elif isinstance(self.pipeline, KbOutPipelineType0):
+            pipeline = self.pipeline.to_dict()
+        else:
+            pipeline = self.pipeline
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -200,11 +215,14 @@ class KbOut:
                 "vector_store_connection_id": vector_store_connection_id,
             }
         )
+        if pipeline is not UNSET:
+            field_dict["pipeline"] = pipeline
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
         from ..models.kb_out_prep import KbOutPrep
         from ..models.kb_out_provider_config import KbOutProviderConfig
         from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
@@ -317,6 +335,23 @@ class KbOut:
 
         vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id"))
 
+        def _parse_pipeline(data: object) -> Union["KbOutPipelineType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pipeline_type_0 = KbOutPipelineType0.from_dict(data)
+
+                return pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbOutPipelineType0", None, Unset], data)
+
+        pipeline = _parse_pipeline(d.pop("pipeline", UNSET))
+
         kb_out = cls(
             active_document_count=active_document_count,
             backing=backing,
@@ -350,6 +385,7 @@ class KbOut:
             updated_at=updated_at,
             vector_store=vector_store,
             vector_store_connection_id=vector_store_connection_id,
+            pipeline=pipeline,
         )
 
         kb_out.additional_properties = d

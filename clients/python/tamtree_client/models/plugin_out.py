@@ -6,6 +6,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.plugin_out_status import PluginOutStatus
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PluginOut")
@@ -20,6 +21,8 @@ class PluginOut:
         name (str):
         node_count (int):
         version (str):
+        error (Union[None, Unset, str]):
+        status (Union[Unset, PluginOutStatus]):  Default: PluginOutStatus.LOADED.
         updated_at (Union[None, Unset, datetime.datetime]):
     """
 
@@ -28,6 +31,8 @@ class PluginOut:
     name: str
     node_count: int
     version: str
+    error: Union[None, Unset, str] = UNSET
+    status: Union[Unset, PluginOutStatus] = PluginOutStatus.LOADED
     updated_at: Union[None, Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,6 +46,16 @@ class PluginOut:
         node_count = self.node_count
 
         version = self.version
+
+        error: Union[None, Unset, str]
+        if isinstance(self.error, Unset):
+            error = UNSET
+        else:
+            error = self.error
+
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
 
         updated_at: Union[None, Unset, str]
         if isinstance(self.updated_at, Unset):
@@ -61,6 +76,10 @@ class PluginOut:
                 "version": version,
             }
         )
+        if error is not UNSET:
+            field_dict["error"] = error
+        if status is not UNSET:
+            field_dict["status"] = status
         if updated_at is not UNSET:
             field_dict["updated_at"] = updated_at
 
@@ -78,6 +97,22 @@ class PluginOut:
         node_count = d.pop("node_count")
 
         version = d.pop("version")
+
+        def _parse_error(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        error = _parse_error(d.pop("error", UNSET))
+
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, PluginOutStatus]
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = PluginOutStatus(_status)
 
         def _parse_updated_at(data: object) -> Union[None, Unset, datetime.datetime]:
             if data is None:
@@ -102,6 +137,8 @@ class PluginOut:
             name=name,
             node_count=node_count,
             version=version,
+            error=error,
+            status=status,
             updated_at=updated_at,
         )
 

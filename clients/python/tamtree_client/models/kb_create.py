@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.kb_create_provider_config import KbCreateProviderConfig
     from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+    from ..models.kb_pipeline import KbPipeline
     from ..models.prep_in import PrepIn
 
 
@@ -28,6 +29,7 @@ class KbCreate:
         description (Union[Unset, str]):  Default: ''.
         distance_metric (Union[Unset, str]):  Default: 'cosine'.
         embed_profile (Union[Unset, str]):  Default: ''.
+        pipeline (Union['KbPipeline', None, Unset]):
         prep (Union['PrepIn', None, Unset]):
         provider (Union[None, Unset, str]):
         provider_config (Union[Unset, KbCreateProviderConfig]):
@@ -51,6 +53,7 @@ class KbCreate:
     description: Union[Unset, str] = ""
     distance_metric: Union[Unset, str] = "cosine"
     embed_profile: Union[Unset, str] = ""
+    pipeline: Union["KbPipeline", None, Unset] = UNSET
     prep: Union["PrepIn", None, Unset] = UNSET
     provider: Union[None, Unset, str] = UNSET
     provider_config: Union[Unset, "KbCreateProviderConfig"] = UNSET
@@ -67,6 +70,7 @@ class KbCreate:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_pipeline import KbPipeline
         from ..models.prep_in import PrepIn
 
         backing = self.backing.value
@@ -84,6 +88,14 @@ class KbCreate:
         distance_metric = self.distance_metric
 
         embed_profile = self.embed_profile
+
+        pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.pipeline, Unset):
+            pipeline = UNSET
+        elif isinstance(self.pipeline, KbPipeline):
+            pipeline = self.pipeline.to_dict()
+        else:
+            pipeline = self.pipeline
 
         prep: Union[None, Unset, dict[str, Any]]
         if isinstance(self.prep, Unset):
@@ -161,6 +173,8 @@ class KbCreate:
             field_dict["distance_metric"] = distance_metric
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
+        if pipeline is not UNSET:
+            field_dict["pipeline"] = pipeline
         if prep is not UNSET:
             field_dict["prep"] = prep
         if provider is not UNSET:
@@ -194,6 +208,7 @@ class KbCreate:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_create_provider_config import KbCreateProviderConfig
         from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
+        from ..models.kb_pipeline import KbPipeline
         from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
@@ -212,6 +227,23 @@ class KbCreate:
         distance_metric = d.pop("distance_metric", UNSET)
 
         embed_profile = d.pop("embed_profile", UNSET)
+
+        def _parse_pipeline(data: object) -> Union["KbPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pipeline_type_0 = KbPipeline.from_dict(data)
+
+                return pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbPipeline", None, Unset], data)
+
+        pipeline = _parse_pipeline(d.pop("pipeline", UNSET))
 
         def _parse_prep(data: object) -> Union["PrepIn", None, Unset]:
             if data is None:
@@ -308,6 +340,7 @@ class KbCreate:
             description=description,
             distance_metric=distance_metric,
             embed_profile=embed_profile,
+            pipeline=pipeline,
             prep=prep,
             provider=provider,
             provider_config=provider_config,

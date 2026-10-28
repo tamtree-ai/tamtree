@@ -19,6 +19,7 @@ class UsedConfigOut:
         k (int):
         mode (str):
         vector_store (str):
+        degraded (Union[None, Unset, str]):
         neighbor_radius (Union[Unset, int]):  Default: 0.
         reranked (Union[Unset, bool]):  Default: False.
     """
@@ -29,6 +30,7 @@ class UsedConfigOut:
     k: int
     mode: str
     vector_store: str
+    degraded: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[Unset, int] = 0
     reranked: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -47,6 +49,12 @@ class UsedConfigOut:
 
         vector_store = self.vector_store
 
+        degraded: Union[None, Unset, str]
+        if isinstance(self.degraded, Unset):
+            degraded = UNSET
+        else:
+            degraded = self.degraded
+
         neighbor_radius = self.neighbor_radius
 
         reranked = self.reranked
@@ -63,6 +71,8 @@ class UsedConfigOut:
                 "vector_store": vector_store,
             }
         )
+        if degraded is not UNSET:
+            field_dict["degraded"] = degraded
         if neighbor_radius is not UNSET:
             field_dict["neighbor_radius"] = neighbor_radius
         if reranked is not UNSET:
@@ -91,6 +101,15 @@ class UsedConfigOut:
 
         vector_store = d.pop("vector_store")
 
+        def _parse_degraded(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        degraded = _parse_degraded(d.pop("degraded", UNSET))
+
         neighbor_radius = d.pop("neighbor_radius", UNSET)
 
         reranked = d.pop("reranked", UNSET)
@@ -102,6 +121,7 @@ class UsedConfigOut:
             k=k,
             mode=mode,
             vector_store=vector_store,
+            degraded=degraded,
             neighbor_radius=neighbor_radius,
             reranked=reranked,
         )

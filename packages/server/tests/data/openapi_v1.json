@@ -4372,6 +4372,16 @@
             ],
             "title": "Credential Id"
           },
+          "health": {
+            "default": "healthy",
+            "enum": [
+              "healthy",
+              "degraded",
+              "open"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -7365,6 +7375,23 @@
             "title": "Badges",
             "type": "array"
           },
+          "cost_hint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "free",
+                  "llm_per_chunk",
+                  "llm_per_query",
+                  "paid_api"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Hint"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/CredentialRequirement"
@@ -7425,6 +7452,16 @@
             "title": "Params",
             "type": "array"
           },
+          "requires_service": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequiredService"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "supports_probe": {
             "default": false,
             "title": "Supports Probe",
@@ -7438,6 +7475,13 @@
             ],
             "title": "Tier",
             "type": "string"
+          },
+          "use_cases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Use Cases",
+            "type": "array"
           },
           "version": {
             "default": 1,
@@ -7481,6 +7525,22 @@
           "family": {
             "title": "Family",
             "type": "string"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "enum": [
+                  "healthy",
+                  "degraded",
+                  "open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
           },
           "manifest": {
             "$ref": "#/components/schemas/ExtensionManifest"
@@ -10976,6 +11036,16 @@
             "title": "Name",
             "type": "string"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "prep": {
             "anyOf": [
               {
@@ -11193,6 +11263,18 @@
             "title": "Name",
             "type": "string"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline"
+          },
           "prep": {
             "additionalProperties": true,
             "title": "Prep",
@@ -11344,6 +11426,49 @@
           "items"
         ],
         "title": "KbPage",
+        "type": "object"
+      },
+      "KbPipeline": {
+        "properties": {
+          "chunker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enrichers": {
+            "items": {
+              "$ref": "#/components/schemas/StageRef"
+            },
+            "maxItems": 10,
+            "title": "Enrichers",
+            "type": "array"
+          },
+          "on_error": {
+            "default": "fallback",
+            "enum": [
+              "fallback",
+              "fail"
+            ],
+            "title": "On Error",
+            "type": "string"
+          },
+          "parser": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "KbPipeline",
         "type": "object"
       },
       "KbSearchRequest": {
@@ -11584,6 +11709,16 @@
               }
             ],
             "title": "Name"
+          },
+          "pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "prep": {
             "anyOf": [
@@ -14509,6 +14644,17 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "kinds": {
             "items": {
               "type": "string"
@@ -14523,6 +14669,15 @@
           "node_count": {
             "title": "Node Count",
             "type": "integer"
+          },
+          "status": {
+            "default": "loaded",
+            "enum": [
+              "loaded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "updated_at": {
             "anyOf": [
@@ -16065,6 +16220,36 @@
           "from_step"
         ],
         "title": "ReplayIn",
+        "type": "object"
+      },
+      "RequiredService": {
+        "additionalProperties": false,
+        "description": "A service an extension needs (C4): a Docker Compose profile for running\nit locally, and a link to its cloud setup.",
+        "properties": {
+          "cloud_docs_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloud Docs Url"
+          },
+          "docker_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Docker Profile"
+          }
+        },
+        "title": "RequiredService",
         "type": "object"
       },
       "ResourceSummary": {
@@ -18189,6 +18374,26 @@
         "title": "SourceOut",
         "type": "object"
       },
+      "StageRef": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "StageRef",
+        "type": "object"
+      },
       "StepContractOut": {
         "additionalProperties": false,
         "description": "What every downstream consumer reads: the pill menu, the form seeder,\nthe validator. None of them knows where the schema came from \u2014 that is the\npoint of resolving it in one place \u2014 except to *show* the provenance.",
@@ -18726,6 +18931,63 @@
           "status"
         ],
         "title": "StepTestStepOut",
+        "type": "object"
+      },
+      "StoreHealthOut": {
+        "properties": {
+          "breaker": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "open"
+            ],
+            "title": "Breaker",
+            "type": "string"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          }
+        },
+        "required": [
+          "ok",
+          "breaker",
+          "checked_at"
+        ],
+        "title": "StoreHealthOut",
         "type": "object"
       },
       "StoredField": {
@@ -21545,6 +21807,17 @@
               }
             ],
             "title": "Alpha"
+          },
+          "degraded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded"
           },
           "distance_metric": {
             "title": "Distance Metric",

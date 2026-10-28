@@ -8,6 +8,7 @@ from ..models.kb_update_backing_type_0 import KbUpdateBackingType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.kb_pipeline import KbPipeline
     from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
     from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
     from ..models.prep_in import PrepIn
@@ -28,6 +29,7 @@ class KbUpdate:
         distance_metric (Union[None, Unset, str]):
         embed_profile (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
+        pipeline (Union['KbPipeline', None, Unset]):
         prep (Union['PrepIn', None, Unset]):
         provider (Union[None, Unset, str]):
         provider_config (Union['KbUpdateProviderConfigType0', None, Unset]):
@@ -51,6 +53,7 @@ class KbUpdate:
     distance_metric: Union[None, Unset, str] = UNSET
     embed_profile: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
+    pipeline: Union["KbPipeline", None, Unset] = UNSET
     prep: Union["PrepIn", None, Unset] = UNSET
     provider: Union[None, Unset, str] = UNSET
     provider_config: Union["KbUpdateProviderConfigType0", None, Unset] = UNSET
@@ -67,6 +70,7 @@ class KbUpdate:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.kb_pipeline import KbPipeline
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -120,6 +124,14 @@ class KbUpdate:
             name = UNSET
         else:
             name = self.name
+
+        pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.pipeline, Unset):
+            pipeline = UNSET
+        elif isinstance(self.pipeline, KbPipeline):
+            pipeline = self.pipeline.to_dict()
+        else:
+            pipeline = self.pipeline
 
         prep: Union[None, Unset, dict[str, Any]]
         if isinstance(self.prep, Unset):
@@ -224,6 +236,8 @@ class KbUpdate:
             field_dict["embed_profile"] = embed_profile
         if name is not UNSET:
             field_dict["name"] = name
+        if pipeline is not UNSET:
+            field_dict["pipeline"] = pipeline
         if prep is not UNSET:
             field_dict["prep"] = prep
         if provider is not UNSET:
@@ -255,6 +269,7 @@ class KbUpdate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_pipeline import KbPipeline
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -340,6 +355,23 @@ class KbUpdate:
             return cast(Union[None, Unset, str], data)
 
         name = _parse_name(d.pop("name", UNSET))
+
+        def _parse_pipeline(data: object) -> Union["KbPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pipeline_type_0 = KbPipeline.from_dict(data)
+
+                return pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbPipeline", None, Unset], data)
+
+        pipeline = _parse_pipeline(d.pop("pipeline", UNSET))
 
         def _parse_prep(data: object) -> Union["PrepIn", None, Unset]:
             if data is None:
@@ -491,6 +523,7 @@ class KbUpdate:
             distance_metric=distance_metric,
             embed_profile=embed_profile,
             name=name,
+            pipeline=pipeline,
             prep=prep,
             provider=provider,
             provider_config=provider_config,

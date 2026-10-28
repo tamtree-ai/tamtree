@@ -33,6 +33,7 @@ from tamtree_server.v1 import V1Deps
 from tamtree_testkit.vectorstore import (
     MEMORY_STORE,
     InMemoryVectorStore,
+    api_memory_backing,
     install_memory_store,
     memory_kb_columns,
 )
@@ -536,22 +537,6 @@ async def api(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-async def api_memory_backing(api: httpx.AsyncClient) -> dict[str, str]:
-    """ADR D1: a KB created through the API names its store — a memory-store
-    connection made through the API too, in the caller's workspace."""
-    connection = await api.post(
-        "/api/vector-store-connections",
-        json={"name": f"memory-{uuid.uuid4().hex[:6]}", "provider": "memory", "params": {}},
-        headers=CSRF,
-    )
-    assert connection.status_code == 201, connection.text
-    return {
-        "backing": "vector_store",
-        "vector_store": "memory",
-        "vector_store_connection_id": connection.json()["id"],
-    }
-
-
 async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[str, str]:
     """A KB created through the API, plus the workspace it landed in — needed
     because ingestion is seeded out of band with the superuser engine."""
@@ -663,7 +648,11 @@ async def test_search_on_a_kb_in_another_workspace_is_404(
         kb_id = (
             await owner.post(
                 "/api/knowledge-bases",
-                json={"name": "Private", "embed_profile": "fake"},
+                json={
+                    **await api_memory_backing(owner),
+                    "name": "Private",
+                    "embed_profile": "fake",
+                },
                 headers=CSRF,
             )
         ).json()["id"]
@@ -972,3 +961,24 @@ async def test_a_configured_kb_reranks_and_ledgers_the_spend(
         ).all()
     assert len(rows) == 1
     assert rows[0].tokens_in == 0 and rows[0].cost_usd == 0
+
+
+async def test_searching_an_unbound_kb_says_it_needs_storage(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """ADR D1: a template-carried KB arrives unbound and answers nothing until
+    bound — with `409 needs_storage`, never an empty result."""
+    kb_id, _ws = await _api_kb(api, admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE knowledge_bases SET backing = NULL, vector_store = NULL,"
+                " vector_store_connection_id = NULL WHERE id = :id"
+            ),
+            {"id": kb_id},
+        )
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "banana"}, headers=CSRF
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "needs_storage"

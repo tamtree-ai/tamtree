@@ -22,6 +22,9 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   error_document_count: 0,
   prep: {},
   vector_store_connection_id: null,
+  backing: 'vector_store',
+  provider: null,
+  provider_config: {},
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -33,7 +36,7 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   // every KB has computed since 0013.
   retriever_hybrid_alpha: null,
   distance_metric: 'cosine',
-  vector_store: 'pgvector',
+  vector_store: 'memory',
   document_count: 0,
   chunk_count: 0,
   created_at: '2026-07-07T10:00:00',
@@ -44,14 +47,37 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
 function stubApi() {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes('vector-stores')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ items: [{ name: 'pgvector' }] }), {
+    const json = (payload: unknown) =>
+      Promise.resolve(
+        new Response(JSON.stringify(payload), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
       );
-    }
+    if (url.includes('family=vector_stores')) return json({
+        items: [
+          {
+            name: 'memory',
+            family: 'vector_stores',
+            tier: 'code',
+            declared: true,
+            capabilities: null,
+            plugin: 'test',
+            enabled: true,
+            manifest: {
+              name: 'memory',
+              display_name: 'Team store',
+              description: '',
+              group_label: 'Bring your own',
+              icon: '',
+              badges: [],
+              params: [],
+              credentials: [],
+            },
+          },
+        ],
+      });
+    if (url.includes('/api/vector-store-connections')) return json({ items: [{ id: 'conn-1', name: 'Team connection', provider: 'memory', credential_id: null, params: {} }] });
     if (init?.method === 'POST') {
       return Promise.resolve(
         new Response(JSON.stringify(kb({})), {
@@ -88,6 +114,8 @@ describe('NewKnowledgeBaseDrawer', () => {
     const { onCreated } = mount();
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Handbook' } });
+    // ADR D1: no built-in store — the connection is chosen before Create.
+    fireEvent.click(await screen.findByRole('button', { name: 'Team connection' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await vi.waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));

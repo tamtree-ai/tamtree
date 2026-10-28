@@ -167,6 +167,11 @@ export interface KnowledgeBase {
   vector_store: string;
   /** P8.1 (D-K12): the connection these vectors live in, or `null` for the
    *  built-in store — which is every knowledge base until someone brings one. */
+  /** ADR D1: `null` for an unbound base (one a template carried in), which
+   *  refuses documents and search with `needs_storage` until it is bound. */
+  backing: KnowledgeBacking | null;
+  provider: string | null;
+  provider_config: Record<string, unknown>;
   vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
@@ -187,6 +192,9 @@ export interface KnowledgeBase {
   updated_at: string;
 }
 
+/** ADR D1: where a knowledge base's knowledge lives. Nothing defaults it. */
+export type KnowledgeBacking = 'vector_store' | 'provider';
+
 export interface KnowledgeBaseCreate {
   name: string;
   description?: string;
@@ -195,8 +203,11 @@ export interface KnowledgeBaseCreate {
   retriever_mode?: string;
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
-  vector_store?: string;
+  /** `vector_store` names a connection; `provider` names a registered provider. */
+  backing: KnowledgeBacking;
   vector_store_connection_id?: string | null;
+  provider?: string | null;
+  provider_config?: Record<string, unknown>;
   sync_frequency?: string;
 }
 
@@ -216,10 +227,12 @@ export interface KnowledgeBaseUpdate {
   /** Sent whole, never merged: the card edits the block as one thing, and a
    *  partial merge would make "clear the prompt" unexpressible. */
   prep?: PrepConfig;
-  /** P8.2 (D-K12): where the vectors live. Repointing a populated knowledge
-   *  base needs a re-index — the old vectors stay where they were. */
-  vector_store?: string;
+  /** ADR D1: binding an unbound base, or moving a bound one. Moving a
+   *  populated base needs a re-index; the old store is purged of it. */
+  backing?: KnowledgeBacking;
   vector_store_connection_id?: string | null;
+  provider?: string | null;
+  provider_config?: Record<string, unknown>;
   /** Send `null` to return the KB to unweighted fusion. */
   retriever_hybrid_alpha?: number | null;
   retriever_neighbor_radius?: number;

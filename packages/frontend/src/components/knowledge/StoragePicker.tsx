@@ -25,9 +25,10 @@ import {
 import { cn } from '../../lib/utils';
 
 export interface StorageChoice {
-  /** The registered adapter name — what `knowledge_bases.vector_store` holds. */
+  /** The registered adapter name the connection names. */
   vector_store: string;
-  /** The connection the vectors live in, or null for the built-in path. */
+  /** The connection the knowledge lives in. `null` means none chosen yet —
+   *  there is no built-in store to fall back to (ADR D1). */
   vector_store_connection_id: string | null;
 }
 
@@ -102,16 +103,15 @@ export function StoragePicker({
           </p>
           {groupItems.map((extension) => {
             const existing = rows.filter((row) => row.provider === extension.name);
-            const selected =
-              value.vector_store === extension.name && value.vector_store_connection_id === null;
+            // A store on its own is not a choice: knowledge lives in a
+            // connection (ADR D1), so the row opens the form to add one.
+            const selected = false;
             return (
               <div key={extension.name} className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   aria-pressed={selected}
-                  onClick={() =>
-                    onChange({ vector_store: extension.name, vector_store_connection_id: null })
-                  }
+                  onClick={() => setConfiguring(extension)}
                   className={cn(
                     'flex flex-col items-start gap-0.5 rounded border p-3 text-left',
                     selected
@@ -162,10 +162,7 @@ export function StoragePicker({
                   </button>
                 ))}
 
-                {/* Offered only where the adapter can actually be configured
-                    per workspace — the built-in store is the deployment's
-                    setting, and a form for it would collect nothing. */}
-                {extension.manifest.params.length > 0 && configuring?.name !== extension.name && (
+                {configuring?.name !== extension.name && (
                   <button
                     type="button"
                     className="ml-4 w-fit text-sm text-brand underline-offset-2 hover:underline"

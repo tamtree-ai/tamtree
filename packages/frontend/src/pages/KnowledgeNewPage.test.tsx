@@ -107,8 +107,32 @@ function stubApi(sources: unknown[] = SOURCES, collections: unknown[] = []) {
         }),
       );
     if (url.includes('family=knowledge_sources')) return json({ items: sources });
-    if (url.includes('family=vector_stores')) return json({ items: [] });
-    if (url.includes('/api/vector-store-connections')) return json({ items: [] });
+    if (url.includes('family=vector_stores'))
+      return json({
+        items: [
+          {
+            name: 'memory',
+            family: 'vector_stores',
+            tier: 'code',
+            declared: true,
+            capabilities: null,
+            plugin: 'test',
+            enabled: true,
+            manifest: {
+              name: 'memory',
+              display_name: 'Team store',
+              description: '',
+              group_label: 'Bring your own',
+              icon: '',
+              badges: [],
+              params: [],
+              credentials: [],
+            },
+          },
+        ],
+      });
+    if (url.includes('/api/vector-store-connections'))
+      return json({ items: [{ id: 'conn-1', name: 'Team connection', provider: 'memory', credential_id: null, params: {} }] });
     if (url.includes('/api/model-collections')) return json({ items: collections });
     if (url.includes('/api/models'))
       return json({
@@ -156,6 +180,10 @@ function mount() {
 }
 
 const createButton = () => screen.getByRole('button', { name: /Create knowledge base|Creating/ });
+
+/** ADR D1: there is no built-in store, so a test picks the connection first. */
+const chooseStore = async () =>
+  fireEvent.click(await screen.findByRole('button', { name: 'Team connection' }));
 
 async function postBody(fetchMock: ReturnType<typeof stubApi>, suffix: string) {
   return await vi.waitFor(() => {
@@ -295,6 +323,7 @@ describe('KnowledgeNewPage', () => {
     fireEvent.change(screen.getByLabelText('Address'), {
       target: { value: 'https://docs.example.com/' },
     });
+    await chooseStore();
     fireEvent.click(createButton());
 
     expect((await postBody(fetchMock, '/knowledge-bases')).name).toBe('docs.example.com');
@@ -312,6 +341,7 @@ describe('KnowledgeNewPage', () => {
     fireEvent.click(await screen.findByText('Acme Tickets'));
     expect(screen.getByText(/set this source up on the knowledge base’s own page/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tickets' } });
+    await chooseStore();
     fireEvent.click(createButton());
 
     await postBody(fetchMock, '/knowledge-bases');
@@ -330,6 +360,7 @@ describe('KnowledgeNewPage', () => {
       target: { value: 'Refunds take 30 days.' },
     });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Refund policy' } });
+    await chooseStore();
     fireEvent.click(createButton());
 
     expect(await postBody(fetchMock, '/documents')).toMatchObject({
@@ -361,6 +392,7 @@ describe('KnowledgeNewPage', () => {
         target: { value: 'Refunds take 30 days.' },
       });
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
+      await chooseStore();
       fireEvent.click(createButton());
     }
 
@@ -398,6 +430,7 @@ describe('KnowledgeNewPage', () => {
         target: { value: 'Refunds take 30 days.' },
       });
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
+      await chooseStore();
       fireEvent.click(createButton());
       const body = await postBody(fetchMock, '/knowledge-bases');
       expect(body.embed_profile).toBe('');

@@ -13,7 +13,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,6 +29,7 @@ from tamtree_kernel.kb_config import (
 )
 from tamtree_plugin_sdk.knowledge_provider import (
     Deletable,
+    Ingestable,
     KnowledgeProviderError,
     StoreUnavailableError,
 )
@@ -44,7 +45,9 @@ from tamtree_server.knowledge_retrieval import (
     MAX_NEIGHBOR_RADIUS,
     MIN_K,
     KnowledgeBaseNotFoundError,
+    KnowledgeBaseUnboundError,
     KnowledgeRetrievalService,
+    UnknownKnowledgeProviderError,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vector_store_connections import resolve_kb_adapter
@@ -75,6 +78,47 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+async def _validate_backing(
+    deps: V1Deps,
+    workspace_id: str,
+    *,
+    backing: str,
+    connection_id: str | None,
+    provider: str | None,
+) -> str | None:
+    """Refuse a backing without what it needs (ADR D1); return the KB's
+    `vector_store` — the provider its connection names — or `None`.
+
+    Said here, at write time, rather than left to the CHECK constraint, so the
+    caller is told what to fix instead of reading a constraint name.
+    """
+    if backing == "vector_store":
+        if not connection_id:
+            raise ApiError(
+                422, "validation_error", "a vector-store knowledge base needs a connection"
+            )
+        await _validate_connection_ref(deps, workspace_id, connection_id)
+        async with _tx(deps, workspace_id) as conn:
+            store = (
+                await conn.execute(
+                    text("SELECT provider FROM vector_store_connections WHERE id = :id"),
+                    {"id": connection_id},
+                )
+            ).scalar_one()
+        _validate_store(deps, str(store))
+        return str(store)
+    if not provider:
+        raise ApiError(422, "validation_error", "a provider knowledge base needs a provider")
+    if provider not in deps.registry.knowledge_providers():
+        raise ApiError(
+            422,
+            "validation_error",
+            f"knowledge provider {provider!r} is not installed (installed: "
+            f"{', '.join(sorted(deps.registry.knowledge_providers())) or 'none'})",
+        )
+    return None
 
 
 async def _validate_connection_ref(
@@ -269,10 +313,13 @@ class KbCreate(BaseModel):
     rerank_profile: str = ""
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str = Field(default=DEFAULT_DISTANCE_METRIC, pattern=_METRIC_PATTERN)
-    vector_store: str = "pgvector"
-    #: P8.1 (D-K12): a per-workspace connection to bring your own store. NULL —
-    #: the default — keeps `vector_store` meaning what it always did.
+    #: ADR D1: where this KB's knowledge lives, and nothing defaults it. A
+    #: `vector_store` KB names a connection (its provider becomes
+    #: `vector_store`); a `provider` KB names a registered `KnowledgeProvider`.
+    backing: Literal["vector_store", "provider"]
     vector_store_connection_id: str | None = None
+    provider: str | None = None
+    provider_config: dict[str, object] = Field(default_factory=dict)
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
@@ -297,8 +344,12 @@ class KbUpdate(BaseModel):
     rerank_profile: str | None = None
     rerank_top_n: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
     distance_metric: str | None = Field(default=None, pattern=_METRIC_PATTERN)
-    vector_store: str | None = None
+    #: ADR D1: binding an unbound KB, or moving a bound one. Sent together:
+    #: `backing` with a connection, or with a provider.
+    backing: Literal["vector_store", "provider"] | None = None
     vector_store_connection_id: str | None = None
+    provider: str | None = None
+    provider_config: dict[str, object] | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
 
@@ -321,10 +372,16 @@ class KbOut(BaseModel):
     rerank_profile: str
     rerank_top_n: int | None
     distance_metric: str
+    #: ADR D1: `None` for an unbound KB (one a template carried in), which
+    #: refuses ingest and search with `needs_storage` until it is bound.
+    backing: str | None
+    #: The store a `vector_store` KB's connection names; `""` otherwise.
     vector_store: str
-    #: P8.1: the connection this KB's vectors live in, or `None` for the
-    #: built-in store — which is every KB until someone brings their own.
+    #: P8.1: the connection this KB's vectors live in (`vector_store` backing).
     vector_store_connection_id: str | None
+    #: The registered provider a `provider` KB names, and its configuration.
+    provider: str | None
+    provider_config: dict[str, object]
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -361,6 +418,7 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
+    " k.backing, k.provider, k.provider_config,"
     " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
@@ -411,7 +469,10 @@ def _kb_out(row: object) -> KbOut:
         rerank_profile=str(r.rerank_profile or ""),  # type: ignore[attr-defined]
         rerank_top_n=(int(r.rerank_top_n) if r.rerank_top_n is not None else None),  # type: ignore[attr-defined]
         distance_metric=str(r.distance_metric),  # type: ignore[attr-defined]
-        vector_store=str(r.vector_store),  # type: ignore[attr-defined]
+        backing=r.backing,  # type: ignore[attr-defined]
+        vector_store=str(r.vector_store or ""),  # type: ignore[attr-defined]
+        provider=r.provider,  # type: ignore[attr-defined]
+        provider_config=_as_dict(r.provider_config),  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
@@ -440,8 +501,13 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
-    _validate_store(deps, body.vector_store)
-    await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
+    vector_store = await _validate_backing(
+        deps,
+        ctx.workspace_id,
+        backing=body.backing,
+        connection_id=body.vector_store_connection_id,
+        provider=body.provider,
+    )
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -454,7 +520,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " sync_frequency)"
+                    " backing, provider, provider_config, sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -463,7 +529,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
-                    " :sync_frequency)"
+                    " :backing, :provider, CAST(:provider_config AS jsonb), :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -484,8 +550,13 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "rerank_profile": body.rerank_profile,
                     "rerank_top_n": body.rerank_top_n,
                     "distance_metric": body.distance_metric,
-                    "vector_store": body.vector_store,
-                    "vector_store_connection_id": body.vector_store_connection_id,
+                    "vector_store": vector_store,
+                    "vector_store_connection_id": (
+                        body.vector_store_connection_id if body.backing == "vector_store" else None
+                    ),
+                    "backing": body.backing,
+                    "provider": body.provider if body.backing == "provider" else None,
+                    "provider_config": json.dumps(body.provider_config),
                     "sync_frequency": body.sync_frequency,
                 },
             )
@@ -516,19 +587,16 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
     for nullable in ("retriever_min_score", "retriever_hybrid_alpha", "rerank_top_n"):
         if nullable in body.model_fields_set and getattr(body, nullable) is None:
             fields[nullable] = None
-    if "vector_store" in fields:
-        _validate_store(deps, fields["vector_store"])
-    if "vector_store_connection_id" in body.model_fields_set:
-        await _validate_connection_ref(deps, ctx.workspace_id, body.vector_store_connection_id)
-        # An explicit null is "go back to the built-in store", which
-        # `exclude_none` would otherwise drop as an omission — the same rule the
-        # nullable retrieval settings above follow.
-        fields["vector_store_connection_id"] = body.vector_store_connection_id
+    # ADR D1: binding (or moving) a KB is one change — the backing and what it
+    # needs travel together, and the other side's columns are cleared so a KB
+    # never names both a connection and a provider.
+    rebinding = bool({"backing", "vector_store_connection_id", "provider"} & body.model_fields_set)
     async with _tx(deps, ctx.workspace_id) as conn:
         existing = (
             await conn.execute(
                 text(
-                    "SELECT embed_profile, vector_store, distance_metric,"
+                    "SELECT embed_profile, vector_store, distance_metric, backing,"
+                    " vector_store_connection_id, provider,"
                     " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d"
                     "  WHERE d.kb_id = k.id) AS chunk_count"
                     " FROM knowledge_bases k WHERE id = :id"
@@ -538,6 +606,44 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        store_changed = False
+        if rebinding:
+            backing = body.backing or existing.backing
+            if backing is None:
+                raise ApiError(
+                    422, "validation_error", "choose a backing: vector_store or provider"
+                )
+            connection_id = (
+                body.vector_store_connection_id
+                if "vector_store_connection_id" in body.model_fields_set
+                else (
+                    str(existing.vector_store_connection_id)
+                    if existing.vector_store_connection_id is not None
+                    else None
+                )
+            )
+            provider = body.provider if "provider" in body.model_fields_set else existing.provider
+            vector_store = await _validate_backing(
+                deps,
+                ctx.workspace_id,
+                backing=backing,
+                connection_id=connection_id,
+                provider=provider,
+            )
+            fields["backing"] = backing
+            fields["vector_store"] = vector_store
+            fields["vector_store_connection_id"] = (
+                connection_id if backing == "vector_store" else None
+            )
+            fields["provider"] = provider if backing == "provider" else None
+            store_changed = (
+                existing.backing != backing
+                or str(existing.vector_store_connection_id or "")
+                != str(fields["vector_store_connection_id"] or "")
+                or (existing.provider or None) != fields["provider"]
+            )
+        if "provider_config" in fields:
+            fields["provider_config"] = json.dumps(fields["provider_config"])
         if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
             _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
@@ -549,10 +655,8 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 # refuse the very reingest this change exists to invite.
                 fields["embed_model"] = ""
             # Repointing the KB at a different store has the same reindex
-            # semantics; also drop the old store's now-orphaned vectors.
-            store_changed = (
-                "vector_store" in fields and fields["vector_store"] != existing.vector_store
-            )
+            # semantics; also drop the old store's now-orphaned content —
+            # through the *old* binding, before the row says otherwise.
             if store_changed:
                 fields["embed_dim"] = 0
                 fields["embed_model"] = ""
@@ -567,7 +671,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if "prep" in fields:
                 fields["prep"] = json.dumps(fields["prep"])
 
-            _JSONB_FIELDS = ("retriever_filters", "prep")
+            _JSONB_FIELDS = ("retriever_filters", "prep", "provider_config")
 
             def _assign(key: str) -> str:
                 return (
@@ -688,8 +792,15 @@ async def search_kb(
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
-    except UnknownVectorStoreError as error:
+    except KnowledgeBaseUnboundError as error:
+        raise ApiError(409, "needs_storage", str(error)) from error
+    except (UnknownVectorStoreError, UnknownKnowledgeProviderError) as error:
         raise ApiError(422, "validation_error", str(error)) from error
+    except StoreUnavailableError as error:
+        # ADR D1, decision 7: never an empty result — say the store is down.
+        raise ApiError(503, "store_unavailable", str(error)) from error
+    except KnowledgeProviderError as error:
+        raise ApiError(502, "provider_error", str(error)) from error
     return KbSearchResponse(
         chunks=[
             SearchChunkOut(
@@ -1198,6 +1309,7 @@ async def _validate_source_config(
 async def create_document(
     kb_id: str, body: DocumentCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> DocumentOut:
+    await _require_storage_for_documents(deps, ctx.workspace_id, kb_id)
     if body.source_kind in ("url", "crawl"):
         if not body.url:
             raise ApiError(
@@ -1767,6 +1879,45 @@ async def sync_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPage:
     # press did, and a response containing the uploads it deliberately skipped
     # would read as though they were queued too.
     return DocumentPage(items=[_document_out(row) for row in started])
+
+
+async def _require_storage_for_documents(deps: V1Deps, workspace_id: str, kb_id: str) -> None:
+    """ADR D1: a document needs somewhere to go before anything is stored.
+
+    An unbound KB answers `409 needs_storage` — checked before an upload's
+    bytes are written, so a refused document leaves nothing behind. A provider
+    KB takes documents only when its provider ingests (`Ingestable`, O5); one
+    that fills itself from its own sources refuses them.
+    """
+    async with _tx(deps, workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT backing, provider, provider_config FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+    if row.backing is None:
+        raise ApiError(
+            409, "needs_storage", "choose where this knowledge lives before adding documents"
+        )
+    if row.backing == "provider":
+        try:
+            provider = await resolve_provider(
+                deps.registry, workspace_id, str(row.provider or ""), _as_dict(row.provider_config)
+            )
+        except (UnknownKnowledgeProviderError, KnowledgeProviderError) as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+        if not isinstance(provider, Ingestable):
+            raise ApiError(
+                409,
+                "provider_has_no_ingest",
+                f"knowledge provider {row.provider!r} fills itself from its own sources;"
+                " add documents there",
+            )
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:

@@ -21,7 +21,7 @@ from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
-from tamtree_testkit.vectorstore import install_memory_store
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -133,7 +133,11 @@ async def test_cross_tenant_id_addressed_handler_returns_404(
 ) -> None:
     client_a, client_b = tenants
 
-    created = await client_a.post(res["create"], json=res["body"], headers=CSRF)
+    body = dict(res["body"])
+    if res["name"] == "knowledge-bases":
+        # ADR D1: a KB names its store; the connection is client A's own.
+        body.update(await api_memory_backing(client_a))
+    created = await client_a.post(res["create"], json=body, headers=CSRF)
     assert created.status_code == 201, created.text
     rid = created.json()["id"]
     item = f"{res['create']}/{rid}"

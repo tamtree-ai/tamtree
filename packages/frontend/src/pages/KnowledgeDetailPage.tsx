@@ -325,7 +325,7 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   if (changed('chunk_overlap_pct')) patch.chunk_overlap_pct = Number(draft.chunk_overlap_pct);
   if (changed('embed_profile')) patch.embed_profile = draft.embed_profile;
   if (changed('storage')) {
-    patch.vector_store = draft.storage.vector_store;
+    patch.backing = 'vector_store';
     patch.vector_store_connection_id = draft.storage.vector_store_connection_id;
   }
   if (changed('sync_frequency')) patch.sync_frequency = draft.sync_frequency;

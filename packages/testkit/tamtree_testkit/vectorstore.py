@@ -46,6 +46,7 @@ from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
 __all__ = [
     "MEMORY_STORE",
     "InMemoryVectorStore",
+    "api_memory_backing",
     "current_memory_store",
     "install_memory_store",
     "memory_chunks",
@@ -235,15 +236,19 @@ def _similarity(a: Sequence[float], b: Sequence[float] | None, metric: str) -> f
 
 
 #: The store `install_memory_store` registered most recently in this process.
-#: A test's registry fixture is function-scoped and installs a fresh one, and
-#: xdist workers are separate processes, so this is always the running test's.
 _current: InMemoryVectorStore | None = None
+
+#: What every installed store holds, shared across the process — the way one
+#: database was shared when the store was pgvector. A suite that ingests through
+#: its own registry and searches through the app's must see one store, not two.
+#: Tests stay apart by their fresh workspace and KB ids, as they did then.
+_SHARED: _Collections = {}
 
 
 def install_memory_store(registry: Any) -> InMemoryVectorStore:
     """Register a fresh `InMemoryVectorStore` as `memory` on a `PluginRegistry`."""
     global _current
-    store = InMemoryVectorStore()
+    store = InMemoryVectorStore(_SHARED)
     registry.register(GROUP_VECTOR_STORES, MEMORY_STORE, store, plugin="tamtree-testkit")
     _current = store
     return store
@@ -342,3 +347,20 @@ def _closing(sql: str, open_index: int) -> int:
             if depth == 0:
                 return index
     raise ValueError("unbalanced parentheses in the INSERT")
+
+
+async def api_memory_backing(api: Any, *, headers: dict[str, str] | None = None) -> dict[str, str]:
+    """The `backing` fields for a KB created through the API (ADR D1).
+
+    Creates a memory-store connection through the API too, so it lands in the
+    authenticated workspace; spread the result into the create body:
+    `json={**await api_memory_backing(api), "name": ...}`. The API's registry
+    must have the memory store installed (`install_memory_store`).
+    """
+    response = await api.post(
+        "/api/vector-store-connections",
+        json={"name": f"memory-{uuid.uuid4().hex[:8]}", "provider": MEMORY_STORE, "params": {}},
+        headers=headers if headers is not None else {"X-Tamtree-Client": "studio"},
+    )
+    assert response.status_code == 201, response.text
+    return {"backing": "vector_store", "vector_store_connection_id": response.json()["id"]}

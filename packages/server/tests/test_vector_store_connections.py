@@ -31,7 +31,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
-from tamtree_testkit.vectorstore import install_memory_store
+from tamtree_testkit.vectorstore import api_memory_backing, install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -248,6 +248,7 @@ async def test_a_novel_store_needs_no_core_change(
     kb = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Bring your own KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -364,6 +365,7 @@ async def test_a_connection_in_use_cannot_be_deleted(
     await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Attached KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -412,6 +414,7 @@ async def test_a_kb_cannot_point_at_another_workspaces_connection(
     resp = await api.post(
         "/api/knowledge-bases",
         json={
+            **await api_memory_backing(api),
             "name": "Sneaky KB",
             "embed_profile": "fake",
             "vector_store": "novel-store",
@@ -461,6 +464,7 @@ async def test_the_connection_wins_over_the_store_column(
         await api.post(
             "/api/knowledge-bases",
             json={
+                **await api_memory_backing(api),
                 "name": "Resolving KB",
                 "embed_profile": "fake",
                 # The column names another store; the connection is what should

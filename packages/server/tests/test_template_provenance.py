@@ -52,8 +52,8 @@ VERBS = ("SELECT", "INSERT", "UPDATE", "DELETE")
 # fixtures for pytest injection — that would bind `exporter`/`importer` at
 # module scope, colliding with every test below that needs the same name as
 # its own parameter. Same convention as `test_skill_provenance.py`'s own
-# `ws_app`. Configures pgvector (unlike that file's minimal `ws_app`) because
-# the gallery packages here include a `KnowledgeBase` resource.
+# `ws_app`. Installs the memory store (unlike that file's minimal `ws_app`)
+# because the gallery packages here include a `KnowledgeBase` resource.
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
     registry = PluginRegistry()

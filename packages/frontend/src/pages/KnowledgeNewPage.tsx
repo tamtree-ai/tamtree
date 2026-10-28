@@ -42,7 +42,6 @@ import {
   Disclosure,
   Field,
   Input,
-  Label,
   Notice,
   Section,
   Textarea,
@@ -126,8 +125,9 @@ export function KnowledgeNewPage() {
   const [files, setFiles] = useState<StagedFile[]>([]);
   const [embedProfile, setEmbedProfile] = useState(WORKSPACE_DEFAULT);
   const [touchedEmbed, setTouchedEmbed] = useState(false);
+  // ADR D1: no default store — the person connects one before creating.
   const [storage, setStorage] = useState<StorageChoice>({
-    vector_store: 'pgvector',
+    vector_store: '',
     vector_store_connection_id: null,
   });
 
@@ -227,7 +227,7 @@ export function KnowledgeNewPage() {
       const kb = await createKnowledgeBase({
         name: effectiveName.trim(),
         embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
-        vector_store: storage.vector_store,
+        backing: 'vector_store',
         vector_store_connection_id: storage.vector_store_connection_id,
       });
       // Documents after the base, in order, and failures are reported without
@@ -265,7 +265,12 @@ export function KnowledgeNewPage() {
     onError: () => toast('Couldn’t create the knowledge base.', 'error'),
   });
 
-  const canCreate = effectiveName.trim() !== '' && kind !== null && !create.isPending;
+  // ADR D1: a knowledge base needs somewhere to live before it can exist.
+  const canCreate =
+    effectiveName.trim() !== '' &&
+    kind !== null &&
+    storage.vector_store_connection_id !== null &&
+    !create.isPending;
 
   /* Picking a source is a decision; staged files and typed text are work. Both
      count as something to lose. */
@@ -426,6 +431,20 @@ export function KnowledgeNewPage() {
               </div>
             </Section>
 
+            {/* ADR D1: where the knowledge lives is a decision, not plumbing —
+                there is no built-in store, so it sits in the open, and Create
+                waits for it. */}
+            <Section
+              density="page"
+              icon={Settings2}
+              title="Where should it live?"
+              description="Your knowledge is kept only in a store you connect. Tamtree keeps no copy."
+            >
+              <div className="p-5">
+                <StoragePicker value={storage} onChange={setStorage} idPrefix="kb" />
+              </div>
+            </Section>
+
             {/* Advanced last and collapsed, the way the benchmark asks: plumbing
                 must not compete with the decision above it, and must not be
                 hidden on another page either. */}
@@ -459,10 +478,6 @@ export function KnowledgeNewPage() {
                       }}
                     />
                   </Field>
-                  <div className="flex flex-col gap-1.5">
-                    <Label>Where the vectors live</Label>
-                    <StoragePicker value={storage} onChange={setStorage} idPrefix="kb" />
-                  </div>
                 </div>
               </Section>
             </Disclosure>
@@ -471,7 +486,7 @@ export function KnowledgeNewPage() {
           <div className={DETAIL_RAIL_SCROLLING}>
             <KnowledgeIndexedWithEmpty
               modelLabel={embedProfile === WORKSPACE_DEFAULT ? 'Workspace default' : embedProfile}
-              storeLabel={storage.vector_store}
+              storeLabel={storage.vector_store || 'Not chosen yet'}
             />
           </div>
         </div>

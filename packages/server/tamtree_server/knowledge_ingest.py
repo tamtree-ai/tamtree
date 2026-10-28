@@ -22,6 +22,7 @@ from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.knowledge_provider import Ingestable, IngestDocument
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import (
@@ -29,6 +30,7 @@ from tamtree_server.declarative_extensions import (
     resolve_knowledge_source,
 )
 from tamtree_server.knowledge_indexing import (
+    STAGE_INDEXING,
     ChunkWriter,
     EmbeddingDriftError,
     resolve_redactor,
@@ -38,6 +40,7 @@ from tamtree_server.knowledge_indexing import (
 # written twice. `EmbeddingDriftError` is re-exported here because this is where
 # it has always been imported from — moving the definition without the name
 # would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import KnowledgeBaseUnboundError
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 
@@ -720,6 +723,89 @@ class ServerIngestor:
         # code, which is why a KB cannot end up holding two kinds of chunk.
         self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
 
+    async def _ingesting_provider(self, workspace_id: str, kb_id: str) -> Ingestable | None:
+        """The KB's provider when it is provider-backed, or `None` for a
+        vector-store (or unbound) KB, which `_adapter` then handles."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT backing, provider, provider_config FROM knowledge_bases"
+                        " WHERE id = :kb AND workspace_id = :ws"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id},
+                )
+            ).one()
+        if row.backing != "provider":
+            return None
+        provider = await resolve_provider(
+            self._registry, workspace_id, str(row.provider or ""), _as_dict(row.provider_config)
+        )
+        if not isinstance(provider, Ingestable):
+            raise RuntimeError(
+                f"knowledge provider {row.provider!r} fills itself from its own sources and"
+                " takes no documents"
+            )
+        return provider
+
+    async def _ingest_into_provider(
+        self, plan: IngestPlan, provider: Ingestable, source: Any, ctx: "_IngestContext"
+    ) -> IngestResult:
+        """Fetch the document and hand its bytes to the provider (O5).
+
+        One file per document: a provider is asked to index *this* document,
+        and the ids it is later asked to delete are Tamtree's document ids. A
+        source that yields several files for one document (a folder) is refused
+        with a message rather than silently split into ids nothing could delete.
+        """
+        fetched: list[tuple[SourceDocument, bytes]] = []
+        try:
+            await ctx.report_stage(STAGE_FETCHING)
+            iterator = await source.fetch(plan.source_config, ctx)
+            async for doc in iterator:
+                if doc.content_ref is None:
+                    raise RuntimeError(f"source yielded {doc.uri!r} with no content_ref")
+                ctx.beat()
+                data = await self._object_store.get_bytes(doc.content_ref)
+                if data is None:
+                    raise RuntimeError(f"content {doc.content_ref!r} missing from the object store")
+                fetched.append((doc, data))
+            if len(fetched) != 1:
+                raise RuntimeError(
+                    f"a provider knowledge base takes one file per document; this source"
+                    f" yielded {len(fetched)}"
+                )
+            doc, data = fetched[0]
+            await ctx.report_stage(STAGE_INDEXING)
+            outcomes = await provider.ingest(
+                plan.workspace_id,
+                plan.kb_id,
+                [
+                    IngestDocument(
+                        document_id=plan.document_id,
+                        title=plan.title or str(doc.metadata.get("filename") or ""),
+                        uri=plan.uri or doc.uri,
+                        mime_type=doc.mime_type,
+                        content=data,
+                        metadata={"tags": list(plan.tags)} if plan.tags else {},
+                    )
+                ],
+            )
+        finally:
+            own = plan.source_config.get("content_ref")
+            await self._delete_objects(
+                [doc.content_ref for doc, _ in fetched if doc.content_ref != own]
+            )
+        errors = [outcome.error for outcome in outcomes if outcome.error]
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        return IngestResult(
+            chunk_count=sum(outcome.chunk_count or 0 for outcome in outcomes), embed_dim=0
+        )
+
     async def _adapter(self, workspace_id: str, kb_id: str) -> VectorStoreAdapter:
         """Resolve the KB's configured vector store (§17.5, D-K12). Raises
         `UnknownVectorStoreError` when the store is unregistered, which fails
@@ -747,11 +833,6 @@ class ServerIngestor:
             if row.backing is None:
                 raise KnowledgeBaseUnboundError(
                     "choose where this knowledge lives before adding documents"
-                )
-            if row.backing != "vector_store":
-                raise RuntimeError(
-                    "this knowledge base is backed by a provider; its documents go to"
-                    " the provider, not through the vector-store pipeline"
                 )
             return await resolve_kb_adapter(
                 conn,
@@ -814,7 +895,9 @@ class ServerIngestor:
         # spec revision that failed it. Recording, not pinning — the next run
         # resolves afresh and may legitimately get a newer version.
         await self._record_source_version(plan, resolved.version)
-        adapter = await self._adapter(plan.workspace_id, plan.kb_id)
+        # O5 (ADR D1): a provider KB whose provider ingests takes the document as
+        # fetched, and the provider does its own parsing and chunking.
+        provider = await self._ingesting_provider(plan.workspace_id, plan.kb_id)
         # v2 (D-G8): the context carries credentials, HTTP, stage reporting and
         # child emission. `registry.host` is `None` on ephemeral registries, and
         # the context degrades honestly rather than pretending — `credential`
@@ -830,6 +913,9 @@ class ServerIngestor:
             block_private=self._block_private,
             heartbeat=heartbeat,
         )
+        if provider is not None:
+            return await self._ingest_into_provider(plan, provider, source, ctx)
+        adapter = await self._adapter(plan.workspace_id, plan.kb_id)
 
         # P4.1: a field map turns this document from prose into records. Absent
         # (the default, and every document created before P4.1), everything below

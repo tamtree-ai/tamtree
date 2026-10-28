@@ -1168,3 +1168,57 @@ describe('fed by workflow (P9.3)', () => {
     expect(screen.getByText('Prepare content')).toBeTruthy();
   });
 });
+
+
+describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4)', () => {
+  it('asks where an unbound knowledge base should live', async () => {
+    stubApi([kb({ backing: null, vector_store_connection_id: null })], []);
+    mount();
+    const banner = await screen.findByTestId('unbound-banner');
+    expect(banner).toHaveTextContent('Choose where this knowledge lives');
+    expect(screen.getByRole('link', { name: 'Choose storage' })).toHaveAttribute(
+      'href',
+      '#kb-storage',
+    );
+  });
+
+  it('says to connect a vector store when none is installed', async () => {
+    stubApi([kb({ backing: null })], []);
+    mount();
+    expect(await screen.findByTestId('no-vector-store')).toHaveTextContent(
+      'Connect a vector store',
+    );
+  });
+
+  it('re-uploads a document whose original was deleted, keeping its tags', async () => {
+    const stale = doc({
+      id: 'old-doc',
+      source_kind: 'upload',
+      uri: 'handbook.md',
+      status: 'needs_reupload',
+      tags: ['hr'],
+    });
+    const fetchMock = stubApi([kb({})], [stale]);
+    mount();
+    openMenu(await screen.findByRole('button', { name: 'Actions for handbook.md' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Re-upload/ }));
+    const input = screen.getByLabelText('Choose the file to re-upload');
+    fireEvent.change(input, {
+      target: { files: [new File(['# Handbook'], 'handbook.md', { type: 'text/markdown' })] },
+    });
+
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method]);
+      expect(calls).toContainEqual([expect.stringMatching(/\/documents$/), 'POST']);
+      expect(calls).toContainEqual([expect.stringMatching(/\/documents\/old-doc$/), 'DELETE']);
+    });
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/documents') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+      source_kind: 'upload',
+      filename: 'handbook.md',
+      tags: ['hr'],
+    });
+  });
+});

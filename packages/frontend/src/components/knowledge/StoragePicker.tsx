@@ -12,6 +12,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
 import { Button, Input, Label } from '../ui';
@@ -94,6 +95,24 @@ export function StoragePicker({
       setDraft({ config: {}, credentials: {} });
     },
   });
+
+  if (stores.isSuccess && items.length === 0) {
+    // F4: knowledge lives only in a store the customer brings (ADR D1), and
+    // none is installed. Say what to do rather than show an empty list.
+    return (
+      <div className="rounded border border-line-2 bg-nested p-4" data-testid="no-vector-store">
+        <p className="text-sm font-medium text-ink">Connect a vector store</p>
+        <p className="mt-1 text-sm text-ink-3">
+          Knowledge lives in a vector store you run or subscribe to, and none is installed yet.
+          Each store in the catalogue explains how to run it locally with Docker or set it up in
+          the cloud.
+        </p>
+        <Link to="/extensions" className="mt-2 inline-block text-sm text-brand hover:underline">
+          Browse vector stores
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">

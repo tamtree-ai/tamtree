@@ -7,8 +7,8 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Scissors, Search, Trash2, Wand2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
@@ -18,7 +18,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, noticeBox, noticeInk, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
@@ -428,6 +428,22 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     mutationFn: (docId: string) => deleteDocument(kb.id, docId),
     onSuccess: invalidate,
   });
+  // F4: an uploaded document whose original was deleted after indexing (ADR
+  // D1) cannot be re-read after a model or pipeline change. Re-uploading adds
+  // the file again, with the same tags, and removes the stale row.
+  const reuploadInput = useRef<HTMLInputElement>(null);
+  const [reuploading, setReuploading] = useState<KbDocument | null>(null);
+  const reupload = useMutation({
+    mutationFn: async ({ doc, file }: { doc: KbDocument; file: File }) => {
+      const body = await fileToDocument(file);
+      await createDocument(kb.id, { ...body, tags: doc.tags });
+      await deleteDocument(kb.id, doc.id);
+    },
+    onSettled: () => {
+      setReuploading(null);
+      invalidate();
+    },
+  });
   const reindex = useMutation({
     mutationFn: () => reindexKnowledgeBase(kb.id),
     onSuccess: invalidate,
@@ -567,6 +583,41 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           }
         />
 
+        <input
+          ref={reuploadInput}
+          type="file"
+          className="hidden"
+          aria-label="Choose the file to re-upload"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file && reuploading) reupload.mutate({ doc: reuploading, file });
+          }}
+        />
+
+        {kb.backing === null && (
+          // F4 (ADR D1): a knowledge base from a template never decides where
+          // a customer's data goes. Until someone does, it takes no documents
+          // and answers no searches — say so before they try either.
+          <div
+            role="status"
+            className={cn('mb-4 rounded border p-4', noticeBox('warn'))}
+            data-testid="unbound-banner"
+          >
+            <p className={cn('text-sm font-semibold', noticeInk('warn'))}>
+              Choose where this knowledge lives
+            </p>
+            <p className="mt-1 text-sm text-ink-2">
+              This knowledge base came from a template, which never picks a store for you. Until
+              you choose a vector store connection or a provider, it can&apos;t take documents or
+              answer searches.
+            </p>
+            <a href="#kb-storage" className="mt-2 inline-block text-sm text-brand hover:underline">
+              Choose storage
+            </a>
+          </div>
+        )}
+
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
             {/* Content first: the documents are what this page is about, and
@@ -666,13 +717,26 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 </MenuTrigger>
                               </Tooltip>
                               <MenuContent>
-                                <MenuItem
-                                  icon={<RefreshCw className="h-4 w-4" aria-hidden />}
-                                  disabled={reingest.isPending}
-                                  onSelect={() => reingest.mutate(doc.id)}
-                                >
-                                  Re-ingest
-                                </MenuItem>
+                                {doc.status === 'needs_reupload' ? (
+                                  <MenuItem
+                                    icon={<Upload className="h-4 w-4" aria-hidden />}
+                                    disabled={reupload.isPending}
+                                    onSelect={() => {
+                                      setReuploading(doc);
+                                      reuploadInput.current?.click();
+                                    }}
+                                  >
+                                    Re-upload…
+                                  </MenuItem>
+                                ) : (
+                                  <MenuItem
+                                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+                                    disabled={reingest.isPending}
+                                    onSelect={() => reingest.mutate(doc.id)}
+                                  >
+                                    Re-ingest
+                                  </MenuItem>
+                                )}
                                 <MenuSeparator />
                                 <MenuItem
                                   danger
@@ -1563,7 +1627,7 @@ function EmbeddingSettings({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5" id="kb-storage">
         <Label>Where these vectors live</Label>
         <StoragePicker
           value={draft.storage}

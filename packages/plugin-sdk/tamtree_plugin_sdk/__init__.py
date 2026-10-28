@@ -66,6 +66,7 @@ from tamtree_plugin_sdk.extensions import (
     SkillSource,
     SourceDocument,
     TelemetryExporter,
+    TextRecallable,
 )
 from tamtree_plugin_sdk.functions import (
     SYNC_CEILING_S,
@@ -481,6 +482,7 @@ __all__ = [
     "TelemetryExporter",
     "TemplateError",
     "TextBlock",
+    "TextRecallable",
     "ToolLimits",
     "ToolResult",
     "ToolRuntime",

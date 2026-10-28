@@ -2480,6 +2480,72 @@ async def test_extract_memory_writes_scope_user_facts() -> None:
     assert all(record.scope == "user" and record.scope_key == "eu-9" for _, record in store.written)
 
 
+class FakeTextMemoryStore(FakeMemoryStore):
+    """E3: a memory service — recalls from the question and learns from the
+    transcript itself (`TextRecallable`)."""
+
+    def __init__(self, seeded: list[MemoryRecord] | None = None) -> None:
+        super().__init__(seeded)
+        self.text_queries: list[str] = []
+        self.transcripts: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    async def recall_text(
+        self, workspace_id: str, scope: str, scope_key: str, query: str, k: int
+    ) -> list[MemoryRecord]:
+        self.text_queries.append(query)
+        return [r for r in self.records if r.scope == scope and r.scope_key == scope_key][:k]
+
+    async def write_text(
+        self,
+        workspace_id: str,
+        *,
+        scope: str,
+        scope_key: str,
+        text: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        self.transcripts.append((scope_key, text, metadata))
+
+
+async def test_a_memory_service_recalls_from_the_question_without_an_embedding() -> None:
+    store = FakeTextMemoryStore([_mem("eu-7", "Prefers email over phone.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(
+        _segment_for("eu-7", message="what's my contact preference?"),
+        heartbeat=_noop_heartbeat,
+    )
+    assert "Prefers email over phone." in str(model.calls[0][0].content)
+    assert store.text_queries == ["what's my contact preference?"]
+    assert store.recall_queries == []  # no embedding was made or used
+
+
+async def test_a_memory_service_is_handed_the_conversation_not_extracted_facts() -> None:
+    model = FakeModel(responses=[AIMessage(content="Happy to help.")])
+    store = FakeTextMemoryStore()
+    runner = _runner_with_memory(model, store)
+    await runner.run_segment(_segment_for("eu-9"), heartbeat=_noop_heartbeat)
+
+    await runner.extract_memory(_extract_payload())
+    ((scope_key, transcript, metadata),) = store.transcripts
+    assert scope_key == "eu-9" and "Happy to help." in transcript
+    assert metadata == {"conversation_id": "conv-1"}
+    assert store.written == []  # Tamtree extracted and embedded nothing
+    assert len(model.calls) == 1  # no fact-extraction call
+
+
+async def test_the_memory_store_is_chosen_by_tamtree_memory_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = FakeTextMemoryStore([_mem("eu-7", "Likes tea.")])
+    model = FakeModel(responses=[AIMessage(content="Noted.")])
+    runner, _ = _runner(model, crew_flow(instructions="Help the user."))
+    runner._registry.register(GROUP_MEMORY_STORES, "mem0", store, plugin="test-plugin")
+    monkeypatch.setenv("TAMTREE_MEMORY_STORE", "mem0")
+    await runner.run_segment(_segment_for("eu-7", message="drinks?"), heartbeat=_noop_heartbeat)
+    assert "Likes tea." in str(model.calls[0][0].content)
+
+
 async def test_extract_memory_drops_preamble_and_refusals() -> None:
     """Numbered/bulleted markers are stripped and preamble/refusal lines are
     dropped, so junk never lands in memory (and thus in future prompts)."""

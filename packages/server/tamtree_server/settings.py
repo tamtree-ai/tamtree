@@ -304,6 +304,10 @@ class Settings(BaseSettings):
     # False in every image, production included (Malith, 2026-10-28). A refused
     # plugin (manifest, permission, contract) stops boot either way.
     plugins_strict: bool = Field(default=False, validation_alias="TAMTREE_PLUGINS_STRICT")
+    # knowledge-plugins E3: the registered `MemoryStore` agent memory uses —
+    # `pgvector` (built in), or a memory-service plugin's name. Read by the API
+    # and the worker alike (`memorystores.configured_store_name`).
+    memory_store: str = Field(default="pgvector", validation_alias="TAMTREE_MEMORY_STORE")
     # P9.5 observability (WS7). OTel traces are OFF by default (D7 — no
     # phone-home): a run only leaves the box when the operator names an
     # exporter. Standard OTEL_* env vars are honoured as aliases.

@@ -56,6 +56,7 @@ stream -> §17.4 `RunEvent` adapter lands at P4.6.
 import base64
 import json
 import logging
+import os
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -89,7 +90,7 @@ from tamtree_kernel.guardrails import (
 )
 from tamtree_kernel.ids import uuid7
 from tamtree_kernel.tools import accepts_binary_store
-from tamtree_plugin_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.extensions import MemoryRecord, TextRecallable
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
@@ -149,6 +150,14 @@ _log = logging.getLogger(__name__)
 # profile in v1 — a known gap), and both recall and extraction degrade to a
 # no-op on any failure so memory never breaks a run.
 _MEMORY_STORE = "pgvector"
+
+
+def _memory_store_name() -> str:
+    """The deployment's memory store: `TAMTREE_MEMORY_STORE`, else pgvector —
+    the variable the API's `memorystores.configured_store_name` reads too."""
+    return os.environ.get("TAMTREE_MEMORY_STORE", "").strip() or _MEMORY_STORE
+
+
 # P6.5 memory_mode gate: block-⑤ recall and post-conversation extraction run
 # only in these modes — "none"/"conversation" turn long-term memory off. The
 # mode is resolved in ONE place (here, via `crew_config_from_flow`); the
@@ -1195,9 +1204,15 @@ class CrewSegmentRunner:
         if run.end_user_id is None or not query.strip():
             return ""
         try:
-            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            store = self._registry.memory_stores().get(_memory_store_name())
             if store is None:
                 return ""
+            if isinstance(store, TextRecallable):
+                # E3: a memory service recalls from the question itself.
+                records = await store.recall_text(
+                    run.workspace_id, "user", run.end_user_id, query, _RECALL_K
+                )
+                return "\n".join(f"- {r.text.strip()}" for r in records if r.text.strip())
             profile = await self._models.resolve_profile(run.workspace_id, None)
             if profile is None:
                 return ""
@@ -1244,11 +1259,22 @@ class CrewSegmentRunner:
             )
             if config.memory_mode not in _LONG_TERM_MEMORY_MODES:
                 return
-            store = self._registry.memory_stores().get(_MEMORY_STORE)
+            store = self._registry.memory_stores().get(_memory_store_name())
             if store is None:
                 return
             transcript = await self._conversation_transcript(workspace_id, conversation_id)
             if not transcript:
+                return
+            if isinstance(store, TextRecallable):
+                # E3: a memory service decides what is worth remembering and
+                # embeds it itself; it is handed the conversation, not facts.
+                await store.write_text(
+                    workspace_id,
+                    scope="user",
+                    scope_key=end_user_id,
+                    text=transcript,
+                    metadata={"conversation_id": conversation_id},
+                )
                 return
             profile = await self._models.resolve_profile(workspace_id, None)
             if profile is None:

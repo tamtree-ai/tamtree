@@ -782,4 +782,7 @@ from typing import Final
 # call is unchanged. A `Retriever` implementation must accept the keyword; the
 # server's `EngineRetriever` is the only one outside tests. D5 adds
 # `Retriever.search(max_rounds=)` the same way: above 1, a deep search.
+# Also in 2.12.0 (E3): `extensions.TextRecallable`, an optional Protocol for a
+# `MemoryStore` that owns extraction and embedding (`recall_text`,
+# `write_text`). Asked for with `isinstance`; `MemoryStore` is unchanged.
 CONTRACTS_VERSION: Final = "2.12.0"

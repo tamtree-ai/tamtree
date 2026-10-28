@@ -12,10 +12,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tamtree_plugin_sdk.groups import (
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
@@ -26,6 +29,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_MODEL_PROVIDERS,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
@@ -61,6 +65,10 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_FUNCTION_PROVIDERS: "function_provider",
     GROUP_RECORD_SOURCES: "record_source",
     GROUP_KNOWLEDGE_PROVIDERS: "knowledge_provider",
+    GROUP_DOCUMENT_PARSERS: "document_parser",
+    GROUP_CHUNKERS: "chunker",
+    GROUP_CHUNK_ENRICHERS: "chunk_enricher",
+    GROUP_QUERY_TRANSFORMS: "query_transform",
     GROUP_MODEL_PROVIDERS: "model_provider",
     GROUP_PLUGINS: "plugin",
 }

@@ -44,10 +44,13 @@ families, in §17.8 for everything else.
 from typing import Final, Literal
 
 from tamtree_plugin_sdk.groups import (
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
@@ -56,6 +59,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
@@ -122,6 +126,13 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # `docs/contracts/knowledge-http.yaml`. A provider plugin exists for what that
     # contract cannot say — a vendor's own API, SigV4, a graph query language.
     GROUP_KNOWLEDGE_PROVIDERS: frozenset({"code"}),
+    # Code-only (ADR D2). A stage is a transformation of a document or a query —
+    # a layout model, a chunking algorithm, an LLM prompt — with no request to
+    # describe, so there is nothing an `HttpOperationSpec` could express.
+    GROUP_DOCUMENT_PARSERS: frozenset({"code"}),
+    GROUP_CHUNKERS: frozenset({"code"}),
+    GROUP_CHUNK_ENRICHERS: frozenset({"code"}),
+    GROUP_QUERY_TRANSFORMS: frozenset({"code"}),
     # Code-only, and only the computed half (ADR: credential setup steps). A
     # credential type's setup steps and their static guidance are data on
     # `CredentialTypeSpec.setup`, so the declarative tier already has them

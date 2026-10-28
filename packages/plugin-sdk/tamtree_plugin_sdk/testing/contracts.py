@@ -66,6 +66,18 @@ from tamtree_plugin_sdk.knowledge_provider import (
     Syncable,
 )
 from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.pipeline import (
+    Block,
+    ChunkDraft,
+    ChunkEnricher,
+    Chunker,
+    ChunkerConfig,
+    DocumentInfo,
+    DocumentParser,
+    PipelineContext,
+    QueryTransform,
+    QueryVariant,
+)
 from tamtree_plugin_sdk.records import (
     RecordConflict,
     RecordFilter,
@@ -90,6 +102,7 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeFunctionConnection,
     FakeIngestContext,
 )
+from tamtree_plugin_sdk.testing.pipeline import FakePipelineContext
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 if TYPE_CHECKING:
@@ -1250,3 +1263,145 @@ class KnowledgeProviderContract:
         if not isinstance(provider, HealthCheckable):
             pytest.skip("provider does not implement HealthCheckable")
         assert isinstance(await provider.health(), ProviderHealth)
+
+
+# -- ingest and query stages (2.12.0, ADR D2) ---------------------------------------
+
+
+class DocumentParserContract:
+    """Conformance for `tamtree.document_parsers`. Override `make_parser()`, and
+    `sample()` with a document in one of the mime types the parser declares."""
+
+    def make_parser(self) -> DocumentParser:
+        raise NotImplementedError("override make_parser()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def sample(self) -> tuple[bytes, str, str]:
+        """`(data, mime_type, filename)` with at least one sentence of text."""
+        return b"A first paragraph of text.\n\nA second one.", "text/plain", "sample.txt"
+
+    async def test_declares_name_and_mime_types(self) -> None:
+        parser = self.make_parser()
+        assert isinstance(parser, DocumentParser)
+        assert isinstance(parser.name, str) and parser.name
+        assert parser.mime_types and all("/" in mime for mime in parser.mime_types)
+
+    async def test_parses_its_sample_into_blocks_with_text(self) -> None:
+        data, mime, filename = self.sample()
+        blocks = await self.make_parser().parse(data, mime, filename, self.make_context())
+        assert blocks and all(isinstance(block, Block) for block in blocks)
+        assert any(block.text.strip() for block in blocks)
+
+    async def test_an_empty_document_is_no_blocks_not_an_error(self) -> None:
+        _data, mime, filename = self.sample()
+        assert await self.make_parser().parse(b"", mime, filename, self.make_context()) == []
+
+
+class ChunkerContract:
+    """Conformance for `tamtree.chunkers`. Override `make_chunker()`."""
+
+    BLOCKS: ClassVar[list[Block]] = [
+        Block(text="Introduction", kind="heading", headings_path=["Guide"]),
+        Block(
+            text=" ".join(f"Sentence number {i} explains a detail." for i in range(60)),
+            headings_path=["Guide", "Details"],
+        ),
+    ]
+
+    def make_chunker(self) -> Chunker:
+        raise NotImplementedError("override make_chunker()")
+
+    def make_config(self) -> ChunkerConfig:
+        return ChunkerConfig(target_tokens=120, overlap_pct=10, mime_type="text/markdown")
+
+    async def test_declares_a_name(self) -> None:
+        chunker = self.make_chunker()
+        assert isinstance(chunker, Chunker)
+        assert isinstance(chunker.name, str) and chunker.name
+
+    async def test_chunks_blocks_into_drafts_that_cover_the_text(self) -> None:
+        drafts = await self.make_chunker().chunk(list(self.BLOCKS), self.make_config())
+        assert drafts and all(isinstance(draft, ChunkDraft) for draft in drafts)
+        assert all(draft.text.strip() for draft in drafts)
+        joined = " ".join(draft.text for draft in drafts)
+        assert "Sentence number 0" in joined and "Sentence number 59" in joined
+
+    async def test_no_blocks_is_no_chunks(self) -> None:
+        assert await self.make_chunker().chunk([], self.make_config()) == []
+
+
+class ChunkEnricherContract:
+    """Conformance for `tamtree.chunk_enrichers`. Override `make_enricher()`,
+    and `params()` if it needs any to do something."""
+
+    CHUNKS: ClassVar[list[ChunkDraft]] = [
+        ChunkDraft(text="The refund window is 30 days.", metadata={"page": 1}),
+        ChunkDraft(text="Contact support@example.com for help.", metadata={"page": 2}),
+    ]
+
+    def make_enricher(self) -> ChunkEnricher:
+        raise NotImplementedError("override make_enricher()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    def document(self) -> DocumentInfo:
+        return DocumentInfo(document_id="doc1", title="Policy", uri="policy.md")
+
+    async def _enriched(self) -> list[ChunkDraft]:
+        return await self.make_enricher().enrich(
+            self.document(), list(self.CHUNKS), self.make_context(), self.params()
+        )
+
+    async def test_declares_a_name(self) -> None:
+        enricher = self.make_enricher()
+        assert isinstance(enricher, ChunkEnricher)
+        assert isinstance(enricher.name, str) and enricher.name
+
+    async def test_every_chunk_that_came_in_comes_out_in_order(self) -> None:
+        """Synthetic chunks may be added; the source chunks are never dropped
+        or reordered — they are what the document says."""
+        out = await self._enriched()
+        assert all(isinstance(draft, ChunkDraft) for draft in out)
+        sources = [draft for draft in out if not draft.is_synthetic]
+        assert len(sources) == len(self.CHUNKS)
+        assert [d.metadata.get("page") for d in sources] == [1, 2]
+
+    async def test_the_input_is_not_mutated(self) -> None:
+        before = list(self.CHUNKS)
+        chunks = list(self.CHUNKS)
+        await self.make_enricher().enrich(
+            self.document(), chunks, self.make_context(), self.params()
+        )
+        assert chunks == before
+
+
+class QueryTransformContract:
+    """Conformance for `tamtree.query_transforms`. Override `make_transform()`."""
+
+    def make_transform(self) -> QueryTransform:
+        raise NotImplementedError("override make_transform()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    async def test_declares_a_name(self) -> None:
+        transform = self.make_transform()
+        assert isinstance(transform, QueryTransform)
+        assert isinstance(transform.name, str) and transform.name
+
+    async def test_returns_at_least_one_query_to_run(self) -> None:
+        variants = await self.make_transform().transform(
+            "what is the refund window?", [], self.make_context(), self.params()
+        )
+        assert variants and all(isinstance(v, QueryVariant) for v in variants)
+        assert all(v.text.strip() for v in variants)
+        assert all(v.weight > 0 for v in variants)

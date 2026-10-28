@@ -39,10 +39,13 @@ from tamtree_plugin_sdk.extensions import (
 from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
@@ -52,6 +55,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
@@ -62,6 +66,7 @@ from tamtree_plugin_sdk.groups import (
 )
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
+from tamtree_plugin_sdk.pipeline import ChunkEnricher, Chunker, DocumentParser, QueryTransform
 from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
 from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
@@ -100,6 +105,10 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
     GROUP_RECORD_SOURCES: RecordSource,
     GROUP_KNOWLEDGE_PROVIDERS: KnowledgeProvider,
+    GROUP_DOCUMENT_PARSERS: DocumentParser,
+    GROUP_CHUNKERS: Chunker,
+    GROUP_CHUNK_ENRICHERS: ChunkEnricher,
+    GROUP_QUERY_TRANSFORMS: QueryTransform,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -751,6 +760,22 @@ class PluginRegistry:
         """Providers a knowledge base may name as its backing (ADR D1), by
         `name`. `http` and `mcp` are core; every vendor is a plugin."""
         return cast(dict[str, KnowledgeProvider], dict(self._families[GROUP_KNOWLEDGE_PROVIDERS]))
+
+    def document_parsers(self) -> dict[str, DocumentParser]:
+        """Parsers a KB's pipeline may name (ADR D2), by `name`."""
+        return cast(dict[str, DocumentParser], dict(self._families[GROUP_DOCUMENT_PARSERS]))
+
+    def chunkers(self) -> dict[str, Chunker]:
+        """Chunkers a KB's pipeline may name (ADR D2), by `name`."""
+        return cast(dict[str, Chunker], dict(self._families[GROUP_CHUNKERS]))
+
+    def chunk_enrichers(self) -> dict[str, ChunkEnricher]:
+        """Enrichers a KB's pipeline may list (ADR D2), by `name`."""
+        return cast(dict[str, ChunkEnricher], dict(self._families[GROUP_CHUNK_ENRICHERS]))
+
+    def query_transforms(self) -> dict[str, QueryTransform]:
+        """Query transforms retrieval may run (ADR D2), by `name`."""
+        return cast(dict[str, QueryTransform], dict(self._families[GROUP_QUERY_TRANSFORMS]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

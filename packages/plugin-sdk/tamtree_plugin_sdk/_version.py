@@ -763,4 +763,12 @@ from typing import Final
 # without Tamtree's copy, and now there is none. Every new field defaults to
 # today's value and no existing Protocol gained a member, so `^2.0` pins load
 # unchanged.
+# Also in 2.12.0 (knowledge-plugins C1, ADR D2): four more families for the
+# ingest and query stages — `tamtree.document_parsers` (`DocumentParser`),
+# `tamtree.chunkers` (`Chunker`), `tamtree.chunk_enrichers` (`ChunkEnricher`) and
+# `tamtree.query_transforms` (`QueryTransform`), code only, with `pipeline`'s
+# `Block`, `ChunkDraft`, `ChunkerConfig`, `DocumentInfo`, `QueryVariant`,
+# `ConversationTurn` and the `PipelineContext` a stage reaches the platform
+# through. `testing` gains their four contract kits and `FakePipelineContext`.
+# New groups and names only.
 CONTRACTS_VERSION: Final = "2.12.0"

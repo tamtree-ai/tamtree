@@ -40,10 +40,13 @@ from dataclasses import dataclass, field, replace
 
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
+    GROUP_CHUNK_ENRICHERS,
+    GROUP_CHUNKERS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_SETUP,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
+    GROUP_DOCUMENT_PARSERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
@@ -53,6 +56,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_MEMORY_STORES,
     GROUP_NODES,
     GROUP_PLUGINS,
+    GROUP_QUERY_TRANSFORMS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
     GROUP_SKILL_SOURCES,
@@ -787,7 +791,133 @@ class __CLASS__:
         return ConsoleSpanExporter()
 '''
 
-_KNOWLEDGE_PROVIDER_BODY = '''\
+_DOCUMENT_PARSER_BODY = '''\
+class __CLASS__:
+    """A document parser: bytes in, structural blocks out.
+
+    Keep what the format knows: headings (`headings_path`), pages, boxes and
+    block kinds are what make a citation open the right place. This stub
+    splits plain text on blank lines; `DocumentParserContract` keeps you honest.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+    mime_types: ClassVar[tuple[str, ...]] = ("text/plain",)
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with the formats it reads.",
+    )
+
+    async def parse(
+        self, data: bytes, mime_type: str, filename: str, ctx: PipelineContext
+    ) -> list[Block]:
+        text = data.decode("utf-8", errors="replace")
+        return [
+            Block(text=part.strip(), kind="paragraph")
+            for part in text.split("\\n\\n")
+            if part.strip()
+        ]
+'''
+
+_CHUNKER_BODY = '''\
+class __CLASS__:
+    """A chunker: blocks in, chunk drafts out.
+
+    `config.target_tokens` is the size the KB asked for; `config.params` are
+    the parameters your manifest declares. This stub packs each block's words
+    into pieces of that many words; `ChunkerContract` keeps you honest.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with how it splits documents.",
+    )
+
+    async def chunk(self, blocks: list[Block], config: ChunkerConfig) -> list[ChunkDraft]:
+        size = max(config.target_tokens, 1)
+        drafts: list[ChunkDraft] = []
+        for block in blocks:
+            words = block.text.split()
+            for start in range(0, len(words), size):
+                drafts.append(ChunkDraft(text=" ".join(words[start : start + size])))
+        return drafts
+'''
+
+_CHUNK_ENRICHER_BODY = '''\
+class __CLASS__:
+    """A chunk enricher: chunk drafts in, chunk drafts out.
+
+    Change `embed_text` to steer what is embedded without changing what is
+    shown; add metadata; add synthetic chunks with `is_synthetic=True`. Never
+    drop or reorder the chunks you were given. This stub prefixes the document
+    title for embedding (contextual retrieval in miniature).
+    """
+
+    name: ClassVar[str] = "__NAME__"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with what it adds to each chunk.",
+    )
+
+    async def enrich(
+        self,
+        doc: DocumentInfo,
+        chunks: list[ChunkDraft],
+        ctx: PipelineContext,
+        params: dict[str, Any],
+    ) -> list[ChunkDraft]:
+        prefix = f"From {doc.title or doc.uri}: "
+        return [
+            ChunkDraft(
+                text=chunk.text,
+                embed_text=prefix + chunk.text,
+                embedding=chunk.embedding,
+                metadata=dict(chunk.metadata),
+                is_synthetic=chunk.is_synthetic,
+            )
+            for chunk in chunks
+        ]
+'''
+
+_QUERY_TRANSFORM_BODY = '''\
+class __CLASS__:
+    """A query transform: a question in, the queries to run out.
+
+    Keep the user's own question (`kind="original"`) unless you have a reason
+    not to; the engine searches every variant and fuses the results. This stub
+    adds the previous turn as context when there is one.
+    """
+
+    name: ClassVar[str] = "__NAME__"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with how it rewrites questions.",
+    )
+
+    async def transform(
+        self,
+        query: str,
+        history: list[ConversationTurn],
+        ctx: PipelineContext,
+        params: dict[str, Any],
+    ) -> list[QueryVariant]:
+        variants = [QueryVariant(text=query, kind="original")]
+        if history:
+            variants.append(
+                QueryVariant(text=f"{history[-1].text} {query}", kind="rewrite", weight=0.5)
+            )
+        return variants
+'''
+
+_KNOWLEDGE_PROVIDER_BODY = """\
 class __CLASS__:
     \"\"\"A knowledge provider: a knowledge base whose storage and retrieval you own.
 
@@ -856,7 +986,7 @@ class __CLASS__:
         store = self._docs.get((workspace_id, kb_id), {})
         for doc_id in doc_ids:
             store.pop(doc_id, None)
-'''
+"""
 
 _RECORD_SOURCE_BODY = """\
 class __CLASS__:
@@ -1199,6 +1329,34 @@ _TABLE: dict[str, _Family] = {
             "ProviderLimits",
         ),
         contract_test=_FUNCTION_PROVIDER_TEST,
+    ),
+    GROUP_DOCUMENT_PARSERS: _Family(
+        protocol="DocumentParser",
+        contract="DocumentParserContract",
+        factory="make_parser",
+        body=_DOCUMENT_PARSER_BODY,
+        imports=("Block", "ExtensionManifest", "PipelineContext"),
+    ),
+    GROUP_CHUNKERS: _Family(
+        protocol="Chunker",
+        contract="ChunkerContract",
+        factory="make_chunker",
+        body=_CHUNKER_BODY,
+        imports=("Block", "ChunkDraft", "ChunkerConfig", "ExtensionManifest"),
+    ),
+    GROUP_CHUNK_ENRICHERS: _Family(
+        protocol="ChunkEnricher",
+        contract="ChunkEnricherContract",
+        factory="make_enricher",
+        body=_CHUNK_ENRICHER_BODY,
+        imports=("ChunkDraft", "DocumentInfo", "ExtensionManifest", "PipelineContext"),
+    ),
+    GROUP_QUERY_TRANSFORMS: _Family(
+        protocol="QueryTransform",
+        contract="QueryTransformContract",
+        factory="make_transform",
+        body=_QUERY_TRANSFORM_BODY,
+        imports=("ConversationTurn", "ExtensionManifest", "PipelineContext", "QueryVariant"),
     ),
     GROUP_KNOWLEDGE_PROVIDERS: _Family(
         protocol="KnowledgeProvider",

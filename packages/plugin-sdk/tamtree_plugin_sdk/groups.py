@@ -1,4 +1,10 @@
-"""§17.8 standardized entry-point groups — the complete set; no ad-hoc groups."""
+"""§17.8 standardized entry-point groups — the complete set; no ad-hoc groups.
+
+Grown deliberately, never ad hoc: knowledge-plugins ADR D2 added the four ingest
+and query stage families (parsers, chunkers, enrichers, query transforms), each
+with a Protocol and a conformance kit, reversing P3.1 D-K3's "chunking is not
+an extension family".
+"""
 
 from typing import Final
 
@@ -47,6 +53,13 @@ GROUP_RECORD_SOURCES: Final = "tamtree.record_sources"
 # only holds vectors, and from GROUP_KNOWLEDGE_SOURCES, which is where documents
 # come *from*. Core's `http` and `mcp` providers register here.
 GROUP_KNOWLEDGE_PROVIDERS: Final = "tamtree.knowledge_providers"
+# knowledge-plugins ADR D2: the ingest and query stages. A KB's pipeline names
+# one parser, one chunker and an ordered list of enrichers; a query runs its
+# transforms. The engine owns the order — plugins fill stages, never reorder.
+GROUP_DOCUMENT_PARSERS: Final = "tamtree.document_parsers"
+GROUP_CHUNKERS: Final = "tamtree.chunkers"
+GROUP_CHUNK_ENRICHERS: Final = "tamtree.chunk_enrichers"
+GROUP_QUERY_TRANSFORMS: Final = "tamtree.query_transforms"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
 # check and no `_FAMILY_PROTOCOLS` entry. Read it through
@@ -82,6 +95,10 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_FUNCTION_PROVIDERS,
         GROUP_RECORD_SOURCES,
         GROUP_KNOWLEDGE_PROVIDERS,
+        GROUP_DOCUMENT_PARSERS,
+        GROUP_CHUNKERS,
+        GROUP_CHUNK_ENRICHERS,
+        GROUP_QUERY_TRANSFORMS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

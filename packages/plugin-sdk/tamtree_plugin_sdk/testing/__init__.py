@@ -7,9 +7,12 @@ these suites. Requires the `testing` extra
 """
 
 from tamtree_plugin_sdk.testing.contracts import (
+    ChunkEnricherContract,
+    ChunkerContract,
     CredentialProviderContract,
     CredentialSetupProviderContract,
     CuratedBackendContract,
+    DocumentParserContract,
     EmbeddingProviderContract,
     EvalJudgeContract,
     FunctionProviderContract,
@@ -19,6 +22,7 @@ from tamtree_plugin_sdk.testing.contracts import (
     KnowledgeSourceContract,
     MemoryStoreContract,
     NodeContract,
+    QueryTransformContract,
     RecordSourceContract,
     RerankerContract,
     SkillSourceContract,
@@ -41,14 +45,18 @@ from tamtree_plugin_sdk.testing.node_test_kit import (
     NodeTestKit,
     RecordingTransport,
 )
+from tamtree_plugin_sdk.testing.pipeline import FakePipelineContext
 from tamtree_plugin_sdk.testing.records import InMemoryRecordSource
 from tamtree_plugin_sdk.testing.registrar import RecordingRegistrar, Registration
 
 __all__ = [
     "Cassette",
+    "ChunkEnricherContract",
+    "ChunkerContract",
     "CredentialProviderContract",
     "CredentialSetupProviderContract",
     "CuratedBackendContract",
+    "DocumentParserContract",
     "EmbeddingProviderContract",
     "EvalJudgeContract",
     "FakeContext",
@@ -56,6 +64,7 @@ __all__ = [
     "FakeFunctionConnection",
     "FakeIndexer",
     "FakeIngestContext",
+    "FakePipelineContext",
     "FakeRetriever",
     "FakeSetupContext",
     "FunctionProviderContract",
@@ -68,6 +77,7 @@ __all__ = [
     "MemoryStoreContract",
     "NodeContract",
     "NodeTestKit",
+    "QueryTransformContract",
     "RecordSourceContract",
     "RecordingRegistrar",
     "RecordingTransport",

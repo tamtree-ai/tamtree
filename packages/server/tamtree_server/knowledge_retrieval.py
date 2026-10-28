@@ -38,6 +38,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.breaker import BreakerBoard
 from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider, RetrievalRequest
 from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
@@ -52,6 +53,10 @@ from tamtree_server.knowledge_providers import (
     as_radius,
     resolve_provider,
 )
+from tamtree_server.retrieval_budget import RetrievalBudget, guarded
+
+#: Breakers for a registry with no host (an ephemeral registry, a test).
+_LOCAL_BREAKERS = BreakerBoard()
 
 __all__ = [
     "MAX_K",
@@ -137,6 +142,10 @@ class UsedConfig:
     #: capabilities, never from its name, so it holds for adapters that do not
     #: exist yet. `None` means the search ran as configured.
     degraded: str | None = None
+    #: B3: the same, one tag per shortfall (`embed_unavailable:keyword`,
+    #: `rerank_unavailable`, `context_unavailable`, `dense-only`). The agent tool
+    #: hands these to the model so it can say results may be incomplete.
+    degradations: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -156,6 +165,11 @@ class KnowledgeRetrievalService:
         self._engine = engine
         self._registry = registry
         self._models = models
+        # B1/B2: the process's breakers and the deployment's budget, from the
+        # host; an ephemeral registry (no host) gets this module's own.
+        host = getattr(registry, "host", None)
+        self._breakers: BreakerBoard = getattr(host, "breakers", None) or _LOCAL_BREAKERS
+        self._budget: RetrievalBudget = getattr(host, "retrieval_budget", None) or RetrievalBudget()
 
     async def search(
         self,
@@ -198,7 +212,19 @@ class KnowledgeRetrievalService:
             },
         )
         provider = await self._provider(workspace_id, config)
-        payload = await provider.search(request)
+        if config.backing == "provider":
+            # B1/B2: a provider is the store; it gets the breaker and budget a
+            # vector store gets inside `VectorStoreProvider`.
+            payload = await guarded(
+                self._breakers,
+                self._budget.with_overrides(config.provider_config.get("budget")),
+                workspace_id=workspace_id,
+                key=f"provider:{config.provider}",
+                target=f"knowledge provider {config.provider}",
+                call=lambda: provider.search(request),
+            )
+        else:
+            payload = await provider.search(request)
         return _to_result(payload, config)
 
     async def _provider(self, workspace_id: str, config: KbRetrievalConfig) -> KnowledgeProvider:
@@ -207,7 +233,12 @@ class KnowledgeRetrievalService:
             raise KnowledgeBaseUnboundError("choose where this knowledge lives before searching it")
         if config.backing == "vector_store":
             return VectorStoreProvider(
-                engine=self._engine, registry=self._registry, models=self._models, config=config
+                engine=self._engine,
+                registry=self._registry,
+                models=self._models,
+                config=config,
+                breakers=self._breakers,
+                budget=self._budget,
             )
         return await resolve_provider(
             self._registry, workspace_id, config.provider or "", config.provider_config
@@ -290,6 +321,7 @@ def _to_result(payload: SdkRetrievalPayload, config: KbRetrievalConfig) -> Retri
             neighbor_radius=used.neighbor_radius,
             reranked=used.reranked,
             degraded=", ".join(used.degraded) or None,
+            degradations=list(used.degraded),
         ),
     )
 
@@ -333,9 +365,10 @@ class EngineRetriever:
     the service satisfy the Protocol directly:
 
     - **The engine and nodes never see server types.** `RetrievalResult` grows
-      fields as later phases land (neighbour context, rerank provenance); the node-facing `RetrievalPayload` grows only when a node
-      actually needs one. Translating here keeps that choice available instead
-      of exporting the service's shape by accident.
+      fields as later phases land (neighbour context, rerank provenance); the
+      node-facing `RetrievalPayload` grows only when a node actually needs one.
+      Translating here keeps that choice available instead of exporting the
+      service's shape by accident.
     - **`KnowledgeBaseNotFoundError` becomes a plain `LookupError`.** A node
       cannot import the server (§20.2), so it cannot catch the specific type —
       but it can catch `LookupError`, which the error already is a subclass of.
@@ -403,5 +436,6 @@ class EngineRetriever:
                 vector_store=result.used.vector_store,
                 neighbor_radius=result.used.neighbor_radius,
                 reranked=result.used.reranked,
+                degraded=list(result.used.degradations),
             ),
         )

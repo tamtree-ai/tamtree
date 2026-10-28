@@ -118,6 +118,14 @@ class KnowledgeSearchRuntime:
             "chunks": chunks,
             "chunk_ids": list(result.chunk_ids),  # per-step capture (groundedness)
         }
+        # B3: never silent. When part of the search could not run (the embedder,
+        # the re-ranker, surrounding context), the model is told, so it can say
+        # the results may be incomplete instead of presenting them as the whole.
+        if result.used.degradations:
+            output["degraded"] = list(result.used.degradations)
+            output["note"] = (
+                "Some of the knowledge search could not run; these results may be incomplete."
+            )
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
 
     def _fail(self, message: str, start: float) -> ToolResult:

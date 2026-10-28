@@ -62,6 +62,8 @@ export interface Extension {
   capabilities: Record<string, unknown> | null;
   plugin: string | null;
   enabled: boolean;
+  /** B1: for a knowledge provider, this workspace's breaker state; else null. */
+  health?: 'healthy' | 'degraded' | 'open' | null;
 }
 
 export interface ExtensionPage {

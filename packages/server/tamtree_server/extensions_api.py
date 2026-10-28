@@ -25,7 +25,7 @@ than carrying a second, hand-written copy of it.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -33,6 +33,7 @@ from tamtree_plugin_sdk import ExtensionManifest, extension_manifest_of
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_EMBEDDING_PROVIDERS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_PLUGINS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
@@ -114,6 +115,10 @@ class ExtensionOut(BaseModel):
     )
     plugin: str | None = None
     enabled: bool = True
+    #: knowledge-plugins B1: for a knowledge provider, this API process's breaker
+    #: for it in the caller's workspace — `healthy`, `degraded` or `open`.
+    #: `None` for every other family, which has no breaker.
+    health: Literal["healthy", "degraded", "open"] | None = None
 
 
 class ExtensionPage(BaseModel):
@@ -328,6 +333,12 @@ async def _family_extensions(
     deps: V1Deps, group: str, family: str, ctx: WorkspaceDep, *, disabled: set[str]
 ) -> list[ExtensionOut]:
     items = _code_extensions(deps, group, family, disabled=disabled)
+    if group == GROUP_KNOWLEDGE_PROVIDERS:
+        board = getattr(getattr(deps.registry, "host", None), "breakers", None)
+        for item in items:
+            item.health = (
+                board.status(ctx.workspace_id, f"provider:{item.name}") if board else "healthy"
+            )
     known = {item.name for item in items}
     # Code wins a name clash (D-G5), so a shadowed declarative row is not listed
     # twice under one name — the listing shows what would actually resolve.

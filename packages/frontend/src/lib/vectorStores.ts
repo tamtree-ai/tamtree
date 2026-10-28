@@ -22,7 +22,19 @@ export interface VectorStoreConnection {
   params: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  /** B1: the API process's breaker for this connection. Absent on older rows. */
+  health?: StoreHealth;
 }
+
+/** knowledge-plugins B1: how a knowledge store has been answering lately. */
+export type StoreHealth = 'healthy' | 'degraded' | 'open';
+
+/** Plain-language copy for a store that is not healthy (WS3: no raw enum). */
+export const STORE_HEALTH_LABEL: Record<StoreHealth, string> = {
+  healthy: '',
+  degraded: 'Recent errors',
+  open: 'Unreachable — searches paused',
+};
 
 export interface VectorStoreConnectionCreate {
   name: string;
@@ -79,11 +91,22 @@ export function storeBadges(extension: Extension): string[] {
   return [...declared, ...derived];
 }
 
-/** Copy for the one degradation the platform applies on the user's behalf. */
+/** Copy for each way a search can run short of what was asked (P8.2, B3). */
 export const DEGRADED_NOTICE: Record<string, string> = {
   'dense-only': "This store doesn't support keyword search — hybrid runs as meaning-only here.",
+  'embed_unavailable:keyword':
+    'The embedding model was unreachable, so this searched by keywords only.',
+  rerank_unavailable: 'The re-ranker was unavailable, so results are in retrieval order.',
+  context_unavailable: 'Surrounding text could not be fetched for these results.',
 };
 
+/** The notice for the API's comma-joined `degraded`, one sentence per known
+ *  tag. An unknown tag is skipped rather than shown raw (WS3). */
 export function degradedNotice(degraded: string | null | undefined): string {
-  return degraded ? (DEGRADED_NOTICE[degraded] ?? '') : '';
+  if (!degraded) return '';
+  return degraded
+    .split(',')
+    .map((tag) => DEGRADED_NOTICE[tag.trim()] ?? '')
+    .filter((notice) => notice !== '')
+    .join(' ');
 }

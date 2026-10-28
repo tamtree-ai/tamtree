@@ -23,12 +23,13 @@ the wrong thing at the wrong time.
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from tamtree_kernel.breaker import BreakerStatus
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.manifest import ParamField
@@ -83,6 +84,20 @@ class ConnectionOut(BaseModel):
     params: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+    #: knowledge-plugins B1: this API process's breaker for the connection —
+    #: `healthy`, `degraded` (recent failures, or one probe in flight) or
+    #: `open` (searches refused until the cooldown passes). A worker keeps its
+    #: own; this is the view from where the request landed.
+    health: Literal["healthy", "degraded", "open"] = "healthy"
+
+
+def connection_health(registry: Any, workspace_id: str, connection_id: str) -> BreakerStatus:
+    """The breaker state retrieval keeps for a connection (`connection:<id>`)."""
+    board = getattr(getattr(registry, "host", None), "breakers", None)
+    if board is None:
+        return "healthy"
+    status: BreakerStatus = board.status(workspace_id, f"connection:{connection_id}")
+    return status
 
 
 class ConnectionPage(BaseModel):
@@ -224,7 +239,10 @@ async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
         )
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
-    return ConnectionPage(items=[_out(row) for row in rows])
+    items = [_out(row) for row in rows]
+    for item in items:
+        item.health = connection_health(deps.registry, ctx.workspace_id, item.id)
+    return ConnectionPage(items=items)
 
 
 @connections_router.post("", status_code=201)

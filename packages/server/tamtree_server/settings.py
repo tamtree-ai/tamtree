@@ -156,6 +156,18 @@ class Settings(BaseSettings):
     # refused at the callback. Ten minutes covers a slow consent screen; an
     # abandoned state should not stay redeemable indefinitely.
     oauth_state_ttl_s: int = Field(default=600, validation_alias="TAMTREE_OAUTH_STATE_TTL_S")
+    # knowledge-plugins B1/B2: how retrieval treats the customer's store. Per
+    # stage: a timeout per attempt, retries on transient failures only, and a
+    # breaker that stops calling a store that keeps failing. A KB may override
+    # the budget under `provider_config["budget"]`.
+    retrieval_timeout_s: float = Field(default=10.0, validation_alias="TAMTREE_RETRIEVAL_TIMEOUT_S")
+    retrieval_retries: int = Field(default=1, validation_alias="TAMTREE_RETRIEVAL_RETRIES")
+    retrieval_backoff_s: float = Field(default=0.2, validation_alias="TAMTREE_RETRIEVAL_BACKOFF_S")
+    kb_breaker_failures: int = Field(default=5, validation_alias="TAMTREE_KB_BREAKER_FAILURES")
+    kb_breaker_window_s: float = Field(default=60.0, validation_alias="TAMTREE_KB_BREAKER_WINDOW_S")
+    kb_breaker_cooldown_s: float = Field(
+        default=30.0, validation_alias="TAMTREE_KB_BREAKER_COOLDOWN_S"
+    )
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")

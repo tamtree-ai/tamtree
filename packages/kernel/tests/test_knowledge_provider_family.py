@@ -50,7 +50,7 @@ class _IgnoresK(InMemoryKnowledgeProvider):
 class _StaleChunkIds(InMemoryKnowledgeProvider):
     async def search(self, request: RetrievalRequest) -> RetrievalPayload:
         payload = await super().search(request)
-        return replace(payload, chunk_ids=list(reversed(payload.chunk_ids)) + ["ghost"])
+        return replace(payload, chunk_ids=[*reversed(payload.chunk_ids), "ghost"])
 
 
 class _ClaimsSync(InMemoryKnowledgeProvider):

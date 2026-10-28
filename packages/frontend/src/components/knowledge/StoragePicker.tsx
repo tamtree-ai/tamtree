@@ -20,6 +20,7 @@ import type { Extension } from '../../lib/extensions';
 import {
   createVectorStoreConnection,
   listVectorStoreConnections,
+  STORE_HEALTH_LABEL,
   storeBadges,
 } from '../../lib/vectorStores';
 import { cn } from '../../lib/utils';
@@ -159,6 +160,16 @@ export function StoragePicker({
                     )}
                   >
                     {row.name}
+                    {row.health && row.health !== 'healthy' && (
+                      <span
+                        className={cn(
+                          'ml-2 text-xs',
+                          row.health === 'open' ? 'text-danger-ink' : 'text-warn-ink',
+                        )}
+                      >
+                        {STORE_HEALTH_LABEL[row.health]}
+                      </span>
+                    )}
                   </button>
                 ))}
 

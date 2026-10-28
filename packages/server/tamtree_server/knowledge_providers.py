@@ -30,12 +30,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_kernel.breaker import BreakerBoard
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_PROVIDERS
 from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProvider,
     ProviderCapabilities,
     ProviderConfigurable,
     RetrievalRequest,
+    StoreUnavailableError,
 )
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
@@ -48,6 +50,7 @@ from tamtree_plugin_sdk.vectorstore import (
 
 from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
+from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 
 __all__ = [
@@ -168,11 +171,19 @@ class VectorStoreProvider:
         registry: PluginRegistry,
         models: ModelResolver,
         config: KbRetrievalConfig,
+        breakers: BreakerBoard | None = None,
+        budget: RetrievalBudget | None = None,
     ) -> None:
         self._engine = engine
         self._registry = registry
         self._models = models
         self._config = config
+        # B1/B2: the store is called behind its connection's breaker and inside
+        # the KB's budget; the embedder and re-ranker inside the budget alone.
+        self._breakers = breakers or BreakerBoard()
+        self._budget = (budget or RetrievalBudget()).with_overrides(
+            config.provider_config.get("budget")
+        )
         self.capabilities = ProviderCapabilities(filters=True, rerank=True)
 
     async def search(self, request: RetrievalRequest) -> RetrievalPayload:
@@ -203,19 +214,49 @@ class VectorStoreProvider:
         reranker = self._reranker(rerank_profile) if wants_rerank else None
         fetch_k = _overfetch(effective_k) if reranker is not None else effective_k
 
+        # B3: what ran short of what was asked, in the order it happened. Never
+        # silent — the agent tool and the playground both show it.
+        degraded: list[str] = []
         adapter = await self._adapter(workspace_id)
-        scored = await self._dispatch(
-            adapter,
-            workspace_id,
-            kb_id,
-            query,
-            k=fetch_k,
-            mode=effective_mode,
-            embed_profile=config.embed_profile,
-            filters=effective_filters or None,
-            alpha=effective_alpha,
-            metric=config.distance_metric,
-            explain=explain,
+        embedding: list[float] | None = None
+        if effective_mode != "keyword":
+            try:
+                embedding = await self._budget.run(
+                    lambda: self._embed_query(workspace_id, config.embed_profile, query)
+                )
+            except Exception as error:
+                if not is_transient(error):
+                    raise
+                # The embedder is down. A store that scores keywords itself can
+                # still answer, worse but honestly labelled; one that cannot has
+                # nothing to search with.
+                if not adapter.capabilities.native_keyword:
+                    raise StoreUnavailableError(
+                        f"embedding model {config.embed_profile or '(workspace default)'}",
+                        "unreachable, and this store cannot search by keyword alone",
+                    ) from error
+                logger.warning("embedding unavailable for kb %s; keyword only", kb_id)
+                effective_mode = "keyword"
+                degraded.append("embed_unavailable:keyword")
+        scored = await guarded(
+            self._breakers,
+            self._budget,
+            workspace_id=workspace_id,
+            key=self._store_key(),
+            target=self._store_target(),
+            call=lambda: self._dispatch(
+                adapter,
+                workspace_id,
+                kb_id,
+                query,
+                k=fetch_k,
+                mode=effective_mode,
+                embedding=embedding,
+                filters=effective_filters or None,
+                alpha=effective_alpha,
+                metric=config.distance_metric,
+                explain=explain,
+            ),
         )
 
         # Order matters and is the whole of D-K15's integration note: over-fetch
@@ -228,7 +269,7 @@ class VectorStoreProvider:
         # so neighbours are pulled around the hits the caller actually gets.
         reranked = False
         if reranker is not None and scored:
-            scored, reranked = await self._rerank(
+            scored, reranked, rerank_failed = await self._rerank(
                 reranker,
                 workspace_id,
                 kb_id,
@@ -237,6 +278,8 @@ class VectorStoreProvider:
                 top_n=config.rerank_top_n or effective_k,
                 profile=rerank_profile,
             )
+            if rerank_failed:
+                degraded.append("rerank_unavailable")
         if not reranked:
             scored = scored[:effective_k]
         if effective_threshold is not None:
@@ -246,9 +289,20 @@ class VectorStoreProvider:
         # hits the caller is actually getting. Expanding first would pull
         # neighbours around chunks that are then thrown away.
         seen = {s.chunk.id for s in scored}
-        context = await self._neighbors(
-            adapter, workspace_id, kb_id, scored, effective_radius, seen
-        )
+        try:
+            context = await self._budget.run(
+                lambda: self._neighbors(
+                    adapter, workspace_id, kb_id, scored, effective_radius, seen
+                ),
+                retries=0,
+            )
+        except Exception as error:
+            if not is_transient(error):
+                raise
+            # The hits are already in hand; losing their surroundings makes the
+            # answer thinner, not wrong.
+            context = {}
+            degraded.append("context_unavailable")
 
         titles = await self._document_titles(
             workspace_id,
@@ -286,7 +340,8 @@ class VectorStoreProvider:
                     ["dense-only"]
                     if effective_mode == "hybrid" and not adapter.capabilities.native_keyword
                     else []
-                ),
+                )
+                + degraded,
             ),
         )
 
@@ -319,28 +374,35 @@ class VectorStoreProvider:
         *,
         top_n: int,
         profile: dict[str, Any] | None,
-    ) -> tuple[list[ScoredChunk], bool]:
+    ) -> tuple[list[ScoredChunk], bool, bool]:
         """Second pass, and never a reason for the search to fail.
 
         A re-ranker exists to improve an ordering that was already usable, so
         every failure path — an unresolvable profile, a provider error, a
         reranker that returned nothing — falls back to the retrieval order. The
-        boolean says which happened, because "re-ranking was on and did nothing"
-        and "re-ranking reordered these" look identical in the results.
+        first boolean says whether it reordered, because "re-ranking was on and
+        did nothing" and "re-ranking reordered these" look identical in the
+        results; the second whether it *failed* (B3), which the result records.
+
+        B2: inside the budget's timeout and never retried — a slow re-ranker is
+        the one stage whose answer the search can do without.
         """
         try:
-            result = await reranker.rerank(
-                workspace_id, query, list(scored), top_n=top_n, profile=profile
+            result = await self._budget.run(
+                lambda: reranker.rerank(
+                    workspace_id, query, list(scored), top_n=top_n, profile=profile
+                ),
+                retries=0,
             )
         except Exception:
             logger.warning(
                 "re-ranking failed for kb %s; keeping the retrieval order", kb_id, exc_info=True
             )
-            return scored[:top_n], False
+            return scored[:top_n], False, True
         if not result:
-            return scored[:top_n], False
+            return scored[:top_n], False, False
         await self._ledger_rerank(workspace_id, kb_id, profile)
-        return list(result)[:top_n], True
+        return list(result)[:top_n], True, False
 
     async def _ledger_rerank(
         self, workspace_id: str, kb_id: str, profile: dict[str, Any] | None
@@ -452,17 +514,16 @@ class VectorStoreProvider:
         *,
         k: int,
         mode: str,
-        embed_profile: str,
+        embedding: list[float] | None,
         filters: dict[str, Any] | None,
         alpha: float | None,
         metric: str,
         explain: bool,
     ) -> list[ScoredChunk]:
-        if mode == "keyword":
+        if mode == "keyword" or embedding is None:
             # No embedding call at all: keyword-only search must not cost a
             # round trip to an embedding provider, nor fail when one is absent.
             return await adapter.keyword_search(workspace_id, kb_id, query, k, filters)
-        embedding = await self._embed_query(workspace_id, embed_profile, query)
         if mode == "dense":
             return await adapter.dense_search(
                 workspace_id, kb_id, embedding, k, filters, metric=metric
@@ -498,8 +559,24 @@ class VectorStoreProvider:
         # is dead code in production, and — worse for retrieval — a KB indexed by
         # an in-process provider would have its queries embedded by a different
         # route than its chunks. Both sides must resolve the same way.
-        batch = await embed_texts(profile, [query], registry=self._registry)
+        # B2: LiteLLM is told the budget's timeout and not to retry — the budget
+        # owns retries, and two retry loops stacked multiply the wait.
+        batch = await embed_texts(
+            profile,
+            [query],
+            registry=self._registry,
+            timeout=self._budget.timeout_s,
+            num_retries=0,
+        )
         return batch.vectors[0]
+
+    def _store_key(self) -> str:
+        """The breaker key: the connection, so KBs sharing one share a circuit."""
+        return f"connection:{self._config.vector_store_connection_id or self._config.vector_store}"
+
+    def _store_target(self) -> str:
+        """What a `StoreUnavailableError` names."""
+        return f"{self._config.vector_store} connection {self._config.vector_store_connection_id}"
 
     async def _document_titles(
         self, workspace_id: str, kb_id: str, document_ids: set[str]

@@ -9,6 +9,7 @@ renders. The tool runtime's own behaviour stays pinned by
 the regression proof that this refactor changed no retrieval semantics.
 """
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, ClassVar
@@ -601,6 +602,7 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
         "vector_store": "memory",
         "reranked": False,
         "neighbor_radius": 0,
+        "degraded": None,
     }
 
 
@@ -1012,3 +1014,139 @@ async def test_a_provider_backed_kb_answers_through_the_same_service(
     assert "banana" in provided.chunks[0].text
     assert provided.chunk_ids == [chunk.id for chunk in provided.chunks]
     assert provider.requests[-1].workspace_id == ws, "the request is tenant-scoped"
+
+
+# -- knowledge-plugins B2/B3: budgets, the breaker, degraded modes ----------------
+
+
+async def _set_budget(admin: AsyncEngine, kb: str, budget: dict[str, Any]) -> None:
+    import json
+
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET provider_config = CAST(:c AS jsonb) WHERE id = :id"),
+            {"c": json.dumps({"budget": budget}), "id": kb},
+        )
+
+
+async def test_a_store_that_keeps_timing_out_is_retried_then_store_unavailable(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2/B3: per-attempt timeout, one retry, then a typed error naming the
+    connection — never an empty result (ADR D1, decision 7)."""
+    from tamtree_plugin_sdk.knowledge_provider import StoreUnavailableError
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _set_budget(admin_engine, kb, {"timeout_s": 0.05, "retries": 1, "backoff_s": 0.01})
+    attempts = 0
+
+    async def hangs(*_args: Any, **_kwargs: Any) -> list[Any]:
+        nonlocal attempts
+        attempts += 1
+        await asyncio.sleep(1)
+        return []
+
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", hangs)
+    with pytest.raises(StoreUnavailableError, match="memory connection") as raised:
+        await _service(engine_role_engine, registry).search(ws, kb, "banana")
+    assert "timed out" in str(raised.value)
+    assert attempts == 2
+
+
+async def test_the_breaker_stops_calling_a_store_that_keeps_failing(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tamtree_plugin_sdk.knowledge_provider import StoreUnavailableError
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
+    await _set_budget(admin_engine, kb, {"retries": 0})
+    calls = 0
+
+    async def refused(*_args: Any, **_kwargs: Any) -> list[Any]:
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", refused)
+    service = _service(engine_role_engine, registry)
+    for _ in range(5):  # the default threshold
+        with pytest.raises(StoreUnavailableError):
+            await service.search(ws, kb, "banana")
+    with pytest.raises(StoreUnavailableError, match="not retrying"):
+        await service.search(ws, kb, "banana")
+    assert calls == 5, "an open circuit refuses without calling the store"
+
+
+async def test_a_store_refusal_is_not_dressed_up_as_unavailable(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A malformed request says nothing about whether the store is up: it
+    surfaces as itself, unretried, and the breaker does not count it."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, retriever_mode="keyword")
+
+    async def refuses(*_args: Any, **_kwargs: Any) -> list[Any]:
+        raise ValueError("unsupported filter")
+
+    monkeypatch.setattr(InMemoryVectorStore, "keyword_search", refuses)
+    with pytest.raises(ValueError, match="unsupported filter"):
+        await _service(engine_role_engine, registry).search(ws, kb, "banana")
+
+
+async def test_degraded_an_unreachable_embedder_falls_back_to_keyword_and_says_so(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3: the store scores keywords itself, so it can still answer — worse,
+    and recorded, never silently."""
+    from tamtree_server.knowledge_providers import VectorStoreProvider
+
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+    await _set_budget(admin_engine, kb, {"retries": 0})
+
+    async def embedder_down(*_args: Any, **_kwargs: Any) -> list[float]:
+        raise ConnectionError("embedding provider unreachable")
+
+    monkeypatch.setattr(VectorStoreProvider, "_embed_query", embedder_down)
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana")
+    assert result.chunks, "keyword search still finds it"
+    assert result.used.mode == "keyword"
+    assert result.used.degradations == ["embed_unavailable:keyword"]
+
+
+async def test_degraded_a_failing_reranker_keeps_the_order_and_records_it(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws, rerank_profile="fake")
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
+
+    class Broken:
+        name: ClassVar[str] = "llm"
+
+        async def rerank(self, *_args: Any, **_kwargs: Any) -> list[Any]:
+            raise ConnectionError("reranker down")
+
+    registry.register(GROUP_RERANKERS, "llm", Broken(), plugin="tests")
+    result = await _service(engine_role_engine, registry).search(ws, kb, "banana", rerank=True)
+    assert result.chunks
+    assert result.used.reranked is False
+    assert "rerank_unavailable" in result.used.degradations

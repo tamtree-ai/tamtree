@@ -14,9 +14,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel import PluginRefusedError, PluginRegistry
+from tamtree_kernel.breaker import BreakerBoard, BreakerPolicy
 from tamtree_plugin_sdk.host import ObjectStoreHandle, UsageEntry
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 
+from tamtree_server.retrieval_budget import RetrievalBudget
 from tamtree_server.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,21 @@ class ServerHostServices:
         self._settings = settings
         self._engine = engine
         self._object_store = object_store
+        # knowledge-plugins B1/B2: this process's view of each knowledge store,
+        # and the budget retrieval calls run inside. Not on the SDK's
+        # `HostServices` Protocol: core reads them, plugins have no use for them.
+        self.breakers = BreakerBoard(
+            policy=BreakerPolicy(
+                failure_threshold=settings.kb_breaker_failures,
+                window_s=settings.kb_breaker_window_s,
+                cooldown_s=settings.kb_breaker_cooldown_s,
+            )
+        )
+        self.retrieval_budget = RetrievalBudget(
+            timeout_s=settings.retrieval_timeout_s,
+            retries=settings.retrieval_retries,
+            backoff_s=settings.retrieval_backoff_s,
+        )
         self._registry: PluginRegistry | None = None
         self._setting_fields = {
             str(field.validation_alias): name

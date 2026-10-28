@@ -752,6 +752,10 @@ class UsedConfigOut(BaseModel):
     vector_store: str
     neighbor_radius: int = 0
     reranked: bool = False
+    #: P8.2/B3: what ran short of what was asked, comma-joined
+    #: (`dense-only`, `embed_unavailable:keyword`, …), or `None`. The playground
+    #: reads it for its notice; it was declared there but never sent until now.
+    degraded: str | None = None
 
 
 class KbSearchResponse(BaseModel):
@@ -826,6 +830,7 @@ async def search_kb(
             vector_store=result.used.vector_store,
             neighbor_radius=result.used.neighbor_radius,
             reranked=result.used.reranked,
+            degraded=result.used.degraded,
         ),
     )
 

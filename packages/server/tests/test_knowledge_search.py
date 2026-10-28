@@ -531,3 +531,56 @@ async def test_per_call_overrides_fall_back_to_the_kb_settings(
 
     assert len((await seam.search(ws, kb, "annual", k=1)).chunks) == 1
     assert (await seam.search(ws, kb, "annual", threshold=999.0)).chunks == []
+
+
+async def test_degraded_results_tell_the_model_they_may_be_incomplete(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3: the agent tool carries `degraded`, so the model can say "results may
+    be incomplete" rather than presenting a keyword-only fallback as the whole."""
+    from tamtree_server.knowledge_providers import VectorStoreProvider
+
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+
+    async def embedder_down(*_args: Any, **_kwargs: Any) -> list[float]:
+        raise ConnectionError("embedding provider unreachable")
+
+    monkeypatch.setattr(VectorStoreProvider, "_embed_query", embedder_down)
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output["degraded"] == ["embed_unavailable:keyword"]
+    assert "incomplete" in result.output["note"]
+    assert result.output["chunks"], "keyword search still answered"
+
+
+async def test_an_unreachable_store_is_a_tool_error_the_agent_can_relay(
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3 acceptance: never an empty result — a clear error naming the store."""
+    ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+
+    async def refused(*_args: Any, **_kwargs: Any) -> list[Any]:
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(InMemoryVectorStore, "hybrid_search", refused)
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "k": 3},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert not result.ok
+    assert "unreachable" in (result.error or "")

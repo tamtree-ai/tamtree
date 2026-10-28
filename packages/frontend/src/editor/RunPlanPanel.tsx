@@ -125,6 +125,9 @@ export interface RunPlanPanelProps {
   startNodeId?: string;
   startOptions?: Array<{ id: string; name: string }>;
   onStartChange?: (nodeId: string | undefined) => void;
+  /** Whether Start at offers the whole draft. Not with a past run as Data
+   *  from: running it all again would only repeat that run. */
+  wholeDraft?: boolean;
   /** The subtitle's flow ("StickStage · draft"). */
   flowName?: string;
   /** Resume: why the step it resumes from failed in the run. */
@@ -182,6 +185,7 @@ export function RunPlanPanel({
   startNodeId,
   startOptions,
   onStartChange,
+  wholeDraft = true,
   flowName,
   failure = null,
   manifests,
@@ -282,7 +286,7 @@ export function RunPlanPanel({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="w-auto min-w-[12rem]">
-                <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>
+                {wholeDraft && <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>}
                 {startOptions.map((option) => (
                   <SelectItem key={option.id} value={option.id}>
                     {option.name}

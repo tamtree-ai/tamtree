@@ -1264,12 +1264,29 @@ export function FlowEditorPage() {
     setPlanChoices({});
     setRunPanel((current) => ({ entry, startNodeId, backTo, openSignal: (current?.openSignal ?? 0) + 1 }));
   }, []);
-  /* R9: a whole-draft run (Run…) reuses nothing: a picked run gives it only
-     its trigger's input, which the run mutation reads, as the toolbar's Run
-     always did. Continue and Resume reuse the run's outputs before the start. */
+  /* With a past run as Data from there is no whole-draft run: running it all
+     again from the trigger would only repeat that run (Prasad, 2026-10-28).
+     Run… then starts on the first step after the trigger, the trigger reused
+     from the run, and Start at offers steps only. */
+  const panelStart = (() => {
+    if (runPanel?.startNodeId || testWith.kind !== 'run') return runPanel?.startNodeId;
+    const definition = draft.current ?? flowQuery.data?.definition;
+    const steps = (definition?.nodes ?? []).filter((node) => manifests.get(node.type)?.kind !== 'trigger');
+    const triggers = new Set((definition?.nodes ?? []).map((node) => node.id).filter((nodeId) => !steps.some((node) => node.id === nodeId)));
+    const fed = definition?.connections.find((connection) => triggers.has(connection.from_node))?.to_node;
+    return fed ?? steps[0]?.id;
+  })();
+  /* Shown as Continue from that step, though the toolbar's Run… opened it. */
+  const panelEntry: PlanEntry | undefined = runPanel
+    ? runPanel.entry === 'run' && panelStart
+      ? 'continue'
+      : runPanel.entry
+    : undefined;
+  /* Continue and Resume reuse the run's outputs before the start; with no
+     start (a test case or no data) a whole-draft run reuses nothing. */
   const panelSource = {
     ...(testWith.kind === 'case' ? { caseId: testWith.caseId } : {}),
-    ...(testWith.kind === 'run' && runPanel?.startNodeId ? { sourceRunId: testWith.runId } : {}),
+    ...(testWith.kind === 'run' && panelStart ? { sourceRunId: testWith.runId } : {}),
   };
   /* Re-planned with the author's picks only: the defaults are the server's
      answer to those, so planning with them as well would chase its own tail. */
@@ -1277,7 +1294,7 @@ export function FlowEditorPage() {
     queryKey: [
       'run-panel-plan',
       id,
-      runPanel?.startNodeId ?? null,
+      panelStart ?? null,
       panelSource.caseId ?? null,
       panelSource.sourceRunId ?? null,
       planChoices,
@@ -1286,7 +1303,7 @@ export function FlowEditorPage() {
     queryFn: async () => {
       const explicit = Object.entries(planChoices);
       const options: TestRunOptions = {
-        scope: runPanel?.startNodeId ? ('from' as const) : ('flow' as const),
+        scope: panelStart ? ('from' as const) : ('flow' as const),
         ...panelSource,
         dryRun: true,
         live: explicit.filter(([, source]) => source === 'send').map(([node]) => node),
@@ -1295,14 +1312,14 @@ export function FlowEditorPage() {
           .map(([node]) => node),
         stopBefore: explicit.filter(([, source]) => source === 'stop').map(([node]) => node),
       };
-      return (await getRunPlan(id, runPanel?.startNodeId, options)).plan;
+      return (await getRunPlan(id, panelStart, options)).plan;
     },
     /* Not while its run goes: starting it pins the run, which moves Data from
        to it. Back to plan re-plans on that run, which is what Resume wants. */
     enabled: Boolean(runPanel) && !runPanel?.ran,
     placeholderData: keepPreviousData,
   });
-  const panelRows = panelPlan.data ? planRows(panelPlan.data, runPanel?.startNodeId, planChoices) : undefined;
+  const panelRows = panelPlan.data ? planRows(panelPlan.data, panelStart, planChoices) : undefined;
   const panelDataFrom =
     testWith.kind === 'run'
       ? `Run #${shortRunId(testWith.runId)}`
@@ -2201,13 +2218,14 @@ export function FlowEditorPage() {
             runPlan={
               runPanel && affordance.kind === 'test_run' && !readOnlyView && !lockedOut
                 ? {
-                    entry: runPanel.entry,
+                    entry: panelEntry ?? runPanel.entry,
                     rows: panelRows,
                     loading: panelPlan.isFetching,
                     error: panelPlan.error ? 'Couldn’t plan this run — try again.' : null,
                     dataFrom: panelDataFrom,
                     ...panelDataChoice,
-                    startNodeId: runPanel.startNodeId,
+                    startNodeId: panelStart,
+                    wholeDraft: testWith.kind !== 'run',
                     startOptions: panelStartOptions,
                     /* Start at moves the start; a whole-draft run is Run…, a
                        start on a step is Continue (Resume stays Resume). */
@@ -2231,9 +2249,9 @@ export function FlowEditorPage() {
                       if (!panelRows) return;
                       startPanelRun(
                         {
-                          startNodeId: runPanel.startNodeId,
+                          startNodeId: panelStart,
                           options: {
-                            ...(runPanel.startNodeId ? { scope: 'from' as const } : {}),
+                            ...(panelStart ? { scope: 'from' as const } : {}),
                             ...panelSource,
                             ...compileRows(panelRows),
                           },

@@ -936,6 +936,35 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     expect(screen.queryByTestId('run-plan-panel')).toBeNull();
   });
 
+  /* With a past run as Data from, running the whole draft again would only
+     repeat that run: Run… starts on the first step after the trigger, plans
+     against the run, and Start at offers steps only. */
+  it('starts Run… after the trigger when the data is a past run', async () => {
+    const withStep = flow('pipeline');
+    withStep.definition = {
+      ...withStep.definition,
+      nodes: [...withStep.definition.nodes, node('step_1', 'tamtree.set')],
+      connections: [{ from_node: 'root_1', to_node: 'step_1' }],
+      nodes_in_order: ['root_1', 'step_1'],
+    } as unknown as FlowDefinition;
+    stubApi(withStep);
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    const panel = await screen.findByTestId('run-plan-panel');
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls
+          .filter(([input]) => String(input).endsWith('/run-plan'))
+          .map(([, init]) => JSON.parse(String((init as RequestInit).body))),
+      ).toContainEqual(expect.objectContaining({ start_node_id: 'step_1', scope: 'from', source_run_id: 'run-1' })),
+    );
+    expect(within(panel).getByRole('heading')).toHaveTextContent('Continue from step_1');
+    fireEvent.click(within(panel).getByRole('combobox', { name: 'Start at' }));
+    expect(await screen.findByRole('option', { name: 'step_1' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /whole draft/ })).toBeNull();
+  });
+
   it('opens straight into editing when the link says so', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');

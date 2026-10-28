@@ -51,13 +51,14 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
+from tamtree_nodes.chunking import count_tokens
 from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProvider,
     RetrievalRequest,
@@ -73,6 +74,7 @@ from tamtree_plugin_sdk.retrieval import (
 )
 from tamtree_plugin_sdk.vectorstore import Chunk, ScoredChunk, rrf_fuse
 
+from tamtree_server.context_packing import PackOrder, budget_for_window, pack
 from tamtree_server.knowledge_pipeline import (
     ServerPipelineContext,
     StageRef,
@@ -89,6 +91,7 @@ __all__ = [
     "MAX_FEDERATED_KBS",
     "MAX_K",
     "MIN_K",
+    "FullContextReadable",
     "RetrievalCall",
     "RetrievalPipeline",
     "Source",
@@ -101,6 +104,23 @@ MAX_K = 50
 #: A federated search fans out one search per base (and per variant); past a
 #: handful, more bases is a sign the question was not scoped, not a better one.
 MAX_FEDERATED_KBS = 10
+
+
+@runtime_checkable
+class FullContextReadable(Protocol):
+    """A source that can hand over its whole corpus (D4's `full_context`)."""
+
+    async def read_all(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        max_tokens: int,
+        count: Callable[[str], int],
+    ) -> list[RetrievedChunk] | None:
+        """Every chunk in document order, or `None` when it cannot enumerate
+        them or they pass `max_tokens`."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -149,6 +169,16 @@ class RetrievalCall:
     transforms: list[StageRef] | None = None
     #: The conversation so far, oldest first, for `condense`.
     history: list[ConversationTurn] = field(default_factory=list)
+    #: D4: the tokens the packed chunks may take, or the model profile (by
+    #: name; `""` for the default) whose context window sets it. Neither: no
+    #: budget, as before.
+    token_budget: int | None = None
+    budget_profile: str | None = None
+    #: D4: `edges` puts the strongest hits first and last (lost in the middle).
+    order: PackOrder = "rank"
+    #: D4: send the whole corpus when it fits the budget. `None` decides by
+    #: whether it fits; `False` never; `True` says so when it could not.
+    full_context: bool | None = None
 
 
 @dataclass
@@ -224,16 +254,134 @@ class RetrievalPipeline:
             )
         call = replace(call, query=question)
 
-        if len(sources) == 1 and len(variants) == 1:
-            payload = await self._single(workspace_id, sources[0], call, stages)
-        else:
-            payload = await self._fused(workspace_id, sources, variants, call, stages)
-        if not degraded:
-            return payload
+        # D4: what the context is for. No budget and rank order — every caller
+        # before D4 — packs nothing beyond what fusion needs.
+        budget = await self._budget_tokens(workspace_id, call)
+        payload: RetrievalPayload | None = None
+        if budget is not None and call.full_context is not False:
+            payload = await self._full_context(workspace_id, sources, budget, stages)
+            if payload is None and call.full_context:
+                degraded.append("full_context_unavailable")
+        fused = len(sources) > 1 or len(variants) > 1
+        if payload is None:
+            if fused:
+                payload = await self._fused(workspace_id, sources, variants, call, stages)
+            else:
+                payload = await self._single(workspace_id, sources[0], call, stages)
+            if fused or budget is not None or call.order != "rank":
+                started = time.monotonic()
+                packed = pack(payload.chunks, budget=budget, count=count_tokens, order=call.order)
+                stages.append(
+                    _trace(
+                        "pack",
+                        started,
+                        len(payload.chunks),
+                        len(packed.chunks),
+                        k=payload.used.k,
+                        **({"budget": budget, "tokens": packed.tokens} if budget else {}),
+                        **({"duplicates": packed.duplicates} if packed.duplicates else {}),
+                        **({"over_budget": packed.dropped} if packed.dropped else {}),
+                        **({"order": call.order} if call.order != "rank" else {}),
+                    )
+                )
+                payload = replace(
+                    payload, chunks=packed.chunks, chunk_ids=[c.id for c in packed.chunks]
+                )
+
+        chunks = _cite(payload.chunks)
+        stages.append(StageTrace(name="cite", input_count=len(chunks), output_count=len(chunks)))
         return replace(
             payload,
+            chunks=chunks,
             used=replace(
-                payload.used, degraded=list(dict.fromkeys([*degraded, *payload.used.degraded]))
+                payload.used,
+                stages=[*stages, *payload.used.stages],
+                degraded=list(dict.fromkeys([*degraded, *payload.used.degraded])),
+            ),
+        )
+
+    # -- pack: budget and full context -----------------------------------------------
+
+    async def _budget_tokens(self, workspace_id: str, call: RetrievalCall) -> int | None:
+        """The tokens the packed context may take: stated, or derived from the
+        model profile it is for; `None` when the caller said neither."""
+        if call.token_budget is not None:
+            return max(0, call.token_budget)
+        if call.budget_profile is None:
+            return None
+        window: int | None = None
+        profile = await self._models.resolve_profile(workspace_id, call.budget_profile or None)
+        if profile is not None:
+            try:
+                from tamtree_ai.models import context_window
+
+                window = context_window(profile)
+            except Exception:
+                logger.warning("could not read the context window of %r", call.budget_profile)
+        return budget_for_window(window)
+
+    async def _full_context(
+        self,
+        workspace_id: str,
+        sources: list[Source],
+        budget: int,
+        stages: list[StageTrace],
+    ) -> RetrievalPayload | None:
+        """Every chunk of every base, in document order, when all of it fits.
+
+        Cache-augmented generation: a corpus small enough to send whole beats
+        any retrieval over it — nothing relevant can be missed — and the model
+        profile's prompt caching makes the repeat cheap. Chosen only when each
+        base can enumerate its chunks (`ChunkIterable`, through `read_all`) and
+        their recorded token totals fit; the read itself stops the moment the
+        budget is passed, since a recorded total is only an estimate. `None`
+        means "retrieve as usual"."""
+        if any(not isinstance(s.provider, FullContextReadable) for s in sources):
+            return None
+        documents = sum(s.config.corpus_documents for s in sources)
+        if not documents or sum(s.config.corpus_tokens for s in sources) > budget:
+            return None
+        started = time.monotonic()
+        chunks: list[RetrievedChunk] = []
+        remaining = budget
+        for source in sources:
+            reader = source.provider
+            assert isinstance(reader, FullContextReadable)
+            try:
+                part = await reader.read_all(
+                    workspace_id, source.kb_id, max_tokens=remaining, count=count_tokens
+                )
+            except Exception:
+                logger.warning(
+                    "full context read failed for kb %s; retrieving", source.kb_id, exc_info=True
+                )
+                return None
+            if part is None:
+                return None
+            chunks.extend(_label(c, source) for c in part)
+            remaining -= sum(count_tokens(c.text) for c in part)
+        stages.append(
+            _trace(
+                "full_context",
+                started,
+                documents,
+                len(chunks),
+                budget=budget,
+                tokens=budget - remaining,
+            )
+        )
+        first = sources[0].config
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[c.id for c in chunks],
+            used=RetrievalUsed(
+                mode="full_context",
+                k=len(chunks),
+                alpha=None,
+                distance_metric=first.distance_metric,
+                embed_profile=first.embed_profile,
+                vector_store=first.vector_store,
+                kb_ids=[s.kb_id for s in sources],
             ),
         )
 
@@ -396,16 +544,13 @@ class RetrievalPipeline:
         context = len(payload.chunks) - len(hits)
         if context:
             stages.append(StageTrace(name="expand", output_count=context, detail={"by": "source"}))
-        chunks = _cite([_label(c, source) for c in payload.chunks])
-        stages.append(StageTrace(name="cite", input_count=len(chunks), output_count=len(chunks)))
         used = payload.used
         return RetrievalPayload(
-            chunks=chunks,
+            chunks=[_label(c, source) for c in payload.chunks],
             chunk_ids=list(payload.chunk_ids),
             used=replace(
                 used,
                 vector_store=used.vector_store or (source.config.provider or ""),
-                stages=[*stages, *used.stages],
                 kb_ids=[source.kb_id],
             ),
         )
@@ -512,9 +657,8 @@ class RetrievalPipeline:
             stages.append(_trace("rerank", started, len(fused), len(fused), reranked=reranked))
         fused = fused[:k]
 
-        # Pack: the hits in rank order, each followed by its own context, every
-        # chunk once.
-        started = time.monotonic()
+        # The hits in rank order, each followed by its own context, every chunk
+        # once; `run` packs and cites them.
         chunks: list[RetrievedChunk] = []
         seen: set[str] = set()
         for ranked in fused:
@@ -528,10 +672,6 @@ class RetrievalPipeline:
         context = sum(1 for c in chunks if c.is_context)
         if context:
             stages.append(StageTrace(name="expand", output_count=context, detail={"by": "source"}))
-        stages.append(_trace("pack", started, len(fused), len(chunks), k=k))
-
-        chunks = _cite(chunks)
-        stages.append(StageTrace(name="cite", input_count=len(chunks), output_count=len(chunks)))
 
         first = rankings[0].payload.used
         for ranking in rankings:
@@ -549,7 +689,6 @@ class RetrievalPipeline:
                 vector_store=first.vector_store or (primary.config.provider or ""),
                 neighbor_radius=first.neighbor_radius,
                 reranked=reranked or any(r.payload.used.reranked for r in rankings),
-                stages=stages,
                 degraded=list(dict.fromkeys(degraded)),
                 kb_ids=[s.kb_id for s in sources],
             ),

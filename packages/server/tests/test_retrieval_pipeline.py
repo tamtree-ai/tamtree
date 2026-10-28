@@ -242,8 +242,8 @@ async def test_two_bases_fuse_into_one_ranked_list_cut_to_k() -> None:
 
 
 async def test_the_same_chunk_id_in_two_bases_is_two_chunks() -> None:
-    one = FakeSource({"q": [_chunk("same")]})
-    two = FakeSource({"q": [_chunk("same")]})
+    one = FakeSource({"q": [_chunk("same", text="one base's passage")]})
+    two = FakeSource({"q": [_chunk("same", text="another base's passage")]})
     payload = await _pipeline({"kb1": (one, _config()), "kb2": (two, _config())}).run(
         WS, ["kb1", "kb2"], RetrievalCall("q")
     )
@@ -455,3 +455,83 @@ async def test_a_kbs_weight_counts_in_fusion() -> None:
     # Tied ranks break on id (kb1 first) until kb2 weighs more.
     assert await run(1.0) == ["kb1", "kb2"]
     assert await run(2.0) == ["kb2", "kb1"]
+
+
+# -- packing and full context (D4) ---------------------------------------------------------
+
+
+class WholeCorpus(FakeSource):
+    """A source that can also hand over its whole corpus."""
+
+    def __init__(self, corpus: list[RetrievedChunk], **kwargs: Any) -> None:
+        super().__init__({"q": corpus[:1]}, **kwargs)
+        self.corpus = corpus
+        self.reads = 0
+
+    async def read_all(
+        self, workspace_id: str, kb_id: str, *, max_tokens: int, count: Any
+    ) -> list[RetrievedChunk] | None:
+        self.reads += 1
+        if sum(count(c.text) for c in self.corpus) > max_tokens:
+            return None
+        return list(self.corpus)
+
+
+def _corpus(documents: int) -> list[RetrievedChunk]:
+    return [
+        _chunk(f"d{d}c{c}", document_id=f"doc-{d}", ord=c, text=f"document {d} part {c} body")
+        for d in range(documents)
+        for c in range(2)
+    ]
+
+
+async def test_full_context_is_chosen_automatically_when_a_small_corpus_fits() -> None:
+    corpus = _corpus(30)
+    source = WholeCorpus(corpus)
+    config = _config(corpus_documents=30, corpus_tokens=400)
+    payload = await _pipeline({"kb1": (source, config)}).run(
+        WS, ["kb1"], RetrievalCall("q", token_budget=2_000)
+    )
+    assert payload.used.mode == "full_context"
+    assert [c.id for c in payload.chunks] == [c.id for c in corpus]  # document order
+    assert source.requests == []  # nothing was searched
+    assert _stages(payload) == ["full_context", "cite"]
+    assert all(c.citation is not None and c.kb_id == "kb1" for c in payload.chunks)
+
+
+async def test_a_corpus_too_big_for_the_budget_is_retrieved_as_usual() -> None:
+    source = WholeCorpus(_corpus(30))
+    config = _config(corpus_documents=30, corpus_tokens=50_000)
+    payload = await _pipeline({"kb1": (source, config)}).run(
+        WS, ["kb1"], RetrievalCall("q", token_budget=2_000)
+    )
+    assert payload.used.mode == "hybrid"
+    assert source.reads == 0  # the recorded total ruled it out without a read
+    assert "pack" in _stages(payload)
+
+
+async def test_no_budget_never_sends_the_whole_corpus() -> None:
+    source = WholeCorpus(_corpus(3))
+    config = _config(corpus_documents=3, corpus_tokens=10)
+    payload = await _pipeline({"kb1": (source, config)}).run(WS, ["kb1"], RetrievalCall("q"))
+    assert payload.used.mode == "hybrid" and source.reads == 0
+
+
+async def test_asking_for_full_context_where_it_cannot_run_says_so() -> None:
+    source = FakeSource({"q": [_chunk("a")]})  # cannot enumerate its chunks
+    payload = await _pipeline({"kb1": (source, _config(corpus_documents=1))}).run(
+        WS, ["kb1"], RetrievalCall("q", token_budget=1_000, full_context=True)
+    )
+    assert [c.id for c in payload.chunks] == ["a"]
+    assert payload.used.degraded == ["full_context_unavailable"]
+
+
+async def test_a_budget_packs_a_single_base_search() -> None:
+    long = " ".join(["word"] * 300)
+    source = FakeSource({"q": [_chunk("big", text=long), _chunk("small", text="a b c")]})
+    payload = await _pipeline({"kb1": (source, _config())}).run(
+        WS, ["kb1"], RetrievalCall("q", token_budget=50, full_context=False)
+    )
+    assert [c.id for c in payload.chunks] == ["small"]
+    (packed,) = [s for s in payload.used.stages if s.name == "pack"]
+    assert packed.detail["budget"] == 50 and packed.detail["over_budget"] == 1

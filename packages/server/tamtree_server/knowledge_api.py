@@ -871,6 +871,13 @@ class KbSearchRequest(BaseModel):
     explain: bool = False
     #: D3: query transforms to run instead of the KB's own; `[]` for none.
     transforms: list[str] | None = Field(default=None, max_length=5)
+    #: D4: pack for a context — a token budget, or the model profile whose
+    #: window sets one (`""` for the default). Neither: no budget.
+    token_budget: int | None = Field(default=None, ge=1, le=2_000_000)
+    budget_profile: str | None = Field(default=None, max_length=200)
+    order: Literal["rank", "edges"] = "rank"
+    #: D4: the whole corpus when it fits; `null` decides by whether it does.
+    full_context: bool | None = None
 
 
 class SearchChunkOut(BaseModel):
@@ -950,6 +957,10 @@ async def search_kb(
             rerank=body.rerank,
             explain=body.explain,
             transforms=body.transforms,
+            token_budget=body.token_budget,
+            budget_profile=body.budget_profile,
+            order=body.order,
+            full_context=body.full_context,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error

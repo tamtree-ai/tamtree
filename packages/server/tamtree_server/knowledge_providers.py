@@ -23,6 +23,7 @@ Graph expansion did not move. The built-in graph is removed (ADR D1, decision
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
@@ -43,6 +44,7 @@ from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
+    ChunkIterable,
     NeighborSearchable,
     ScoredChunk,
     VectorStoreAdapter,
@@ -104,6 +106,10 @@ class KbRetrievalConfig:
     provider_config: dict[str, Any] = field(default_factory=dict)
     #: D3: the KB's `query_pipeline` row, unparsed (`None` = no transforms).
     query_pipeline: Any = None
+    #: D4: the KB's documents and their recorded token total, for deciding
+    #: whether the whole corpus fits a context (`full_context`).
+    corpus_documents: int = 0
+    corpus_tokens: int = 0
 
 
 def register(registry: PluginRegistrar) -> None:
@@ -525,6 +531,48 @@ class VectorStoreProvider:
             num_retries=0,
         )
         return batch.vectors[0]
+
+    async def read_all(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        max_tokens: int,
+        count: Callable[[str], int],
+    ) -> list[RetrievedChunk] | None:
+        """Every chunk of the KB in document order (D4, `full_context`), or
+        `None` when the store cannot enumerate them (`ChunkIterable`) or they
+        pass `max_tokens` — the read stops there rather than holding a corpus
+        that was never going to be sent. Behind the store's breaker and budget
+        like any search."""
+        adapter = await self._adapter(workspace_id)
+        if not isinstance(adapter, ChunkIterable):
+            return None
+
+        async def read() -> list[Chunk] | None:
+            chunks: list[Chunk] = []
+            used = 0
+            async for chunk in adapter.iter_chunks(workspace_id, kb_id):
+                used += count(chunk.text)
+                if used > max_tokens:
+                    return None
+                chunks.append(chunk)
+            return chunks
+
+        chunks = await guarded(
+            self._breakers,
+            self._budget,
+            workspace_id=workspace_id,
+            key=self._store_key(),
+            target=self._store_target(),
+            call=read,
+        )
+        if chunks is None:
+            return None
+        titles = await self._document_titles(
+            workspace_id, kb_id, {chunk.document_id for chunk in chunks}
+        )
+        return [_to_retrieved(ScoredChunk(chunk=chunk, score=0.0), titles) for chunk in chunks]
 
     def _store_key(self) -> str:
         """The breaker key: the connection, so KBs sharing one share a circuit."""

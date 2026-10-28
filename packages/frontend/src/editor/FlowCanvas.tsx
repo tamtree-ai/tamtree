@@ -2674,6 +2674,7 @@ function FlowCanvasInner({
   const runPlanPanel = runPlan ? (
     <RunPlanPanel
       {...runPlan}
+      manifests={manifests}
       onHoverRow={(nodeId) => {
         setPlanHoverId(nodeId);
         runPlan.onHoverRow?.(nodeId);

@@ -16,29 +16,32 @@
  *
  * Presentational: the plan, the picks and the actions come from the editor,
  * which owns the run, re-plans as the picks change, and moves the canvas when a
- * row is selected.
+ * row is selected. The look follows the design mock's `.plan` panel
+ * (02-design-resume-plan.html): a header with Start at and Data from, rows
+ * tinted for the start and for changed steps, one coloured source chip per
+ * row, and a footer band with the totals and the run button.
  */
 
-import {
-  ChevronDown,
-  CircleAlert,
-  ArrowLeft,
-  FlaskConical,
-  History,
-  Loader2,
-  Play,
-  RotateCw,
-  Send,
-  Square,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { ArrowLeft, ChevronDown, CircleAlert, FlaskConical, Loader2, Play, RotateCw, Square, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import { RunStatusMark } from '../components/runs/run-status-mark';
-import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui';
+import {
+  Button,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui';
 import type { PlanSource, PlanStep } from '../lib/flows';
 import { cn } from '../lib/utils';
+import { NodeIcon } from './node-icons';
 import type { RunProgress } from './run';
 import {
   OUTCOME_LABEL,
@@ -52,15 +55,29 @@ import {
   planTotals,
   runButtonLabel,
 } from './run-plan-rows';
+import type { NodeManifest } from './types';
 import { shortRunId } from './use-editor-run';
 
-const SOURCE_ICON: Record<PlanSource, LucideIcon> = {
-  reuse: History,
-  case: History,
-  run: Play,
-  send: Send,
-  preview: Play,
-  stop: Square,
+/* Each source's chip, after the mock's `.c-*` classes. */
+const SOURCE_CHIP: Record<PlanSource, string> = {
+  reuse: 'bg-reuse-soft text-reuse-ink',
+  case: 'bg-reuse-soft text-reuse-ink',
+  run: 'bg-brand-soft text-brand-ink',
+  send: 'bg-danger-soft text-danger-ink',
+  preview: 'bg-dry-run-soft text-dry-run-ink',
+  stop: 'bg-surface-2 text-ink-3',
+};
+
+const OUTCOME_CHIP: Record<RowOutcome, string> = {
+  pending: 'bg-surface-2 text-ink-3',
+  running: 'bg-running-soft text-running-ink',
+  reused: SOURCE_CHIP.reuse,
+  ran: SOURCE_CHIP.run,
+  sent: SOURCE_CHIP.send,
+  previewed: SOURCE_CHIP.preview,
+  failed: 'bg-danger-soft text-danger-ink',
+  stopped: 'bg-surface-2 text-ink-3',
+  not_reached: 'bg-surface-2 text-ink-3',
 };
 
 /* An outcome drawn in the run surfaces' own status vocabulary. */
@@ -82,11 +99,13 @@ const GROUP_LABEL: Record<RowGroup, string> = {
   after: 'After the start',
 };
 
-const ENTRY_TITLE: Record<PlanEntry, string> = {
-  run: 'Run the draft',
-  continue: 'Continue from here',
-  resume: 'Resume',
-};
+/** Start at's value for a whole-draft run (Radix Select refuses ''). */
+const WHOLE_DRAFT = '__draft__';
+
+export interface RunPlanDataOption {
+  value: string;
+  label: string;
+}
 
 export interface RunPlanPanelProps {
   entry: PlanEntry;
@@ -96,7 +115,22 @@ export interface RunPlanPanelProps {
   error?: string | null;
   /** What Data from names ("Run #x", "Test case “Ada”", "No data"). */
   dataFrom: string;
+  /** Data from's choices and the picked one; without them it is read-only. */
+  dataOptions?: RunPlanDataOption[];
+  dataValue?: string;
+  onDataChange?: (value: string) => void;
   startName?: string;
+  /** Start at: the step the run starts on (none: the whole draft), the steps
+   *  it can start on, and the way to move it. */
+  startNodeId?: string;
+  startOptions?: Array<{ id: string; name: string }>;
+  onStartChange?: (nodeId: string | undefined) => void;
+  /** The subtitle's flow ("StickStage · draft"). */
+  flowName?: string;
+  /** Resume: why the step it resumes from failed in the run. */
+  failure?: { step: string; error: string } | null;
+  /** For each row's icon and type name. */
+  manifests?: ReadonlyMap<string, NodeManifest>;
   selectedNodeId?: string | null;
   onSelectRow?: (nodeId: string) => void;
   onHoverRow?: (nodeId: string | null) => void;
@@ -129,6 +163,11 @@ export interface RunPlanPanelProps {
 }
 
 const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
+const dollars = (usd: number) => `$${usd.toFixed(3)}`;
+
+/* The header's compact selects, after the mock's `.p-head select`. */
+const HEAD_SELECT =
+  'h-7 w-auto max-w-[11rem] gap-1.5 rounded-btn px-2 py-0 text-xs font-semibold [&>span]:truncate';
 
 export function RunPlanPanel({
   entry,
@@ -136,7 +175,16 @@ export function RunPlanPanel({
   loading = false,
   error = null,
   dataFrom,
+  dataOptions,
+  dataValue,
+  onDataChange,
   startName,
+  startNodeId,
+  startOptions,
+  onStartChange,
+  flowName,
+  failure = null,
+  manifests,
   selectedNodeId = null,
   onSelectRow,
   onHoverRow,
@@ -159,11 +207,20 @@ export function RunPlanPanel({
   onSaveAsCase,
 }: RunPlanPanelProps) {
   const planning = phase === 'plan';
+  const start = startName ?? rows?.find((row) => row.group === 'start')?.step.name;
   const totals = rows ? planTotals(rows) : null;
-  const label = runButtonLabel(entry, startName, totals?.sends ?? 0);
+  const label = runButtonLabel(entry, start, totals?.sends ?? 0);
   const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
   const noData = dataFrom === 'No data';
   const list = useRef<HTMLDivElement>(null);
+  const title =
+    entry === 'resume'
+      ? dataFrom.startsWith('Run ')
+        ? `Resume run ${dataFrom.slice(4)}`
+        : 'Resume'
+      : entry === 'continue' && start
+        ? `Continue from ${start}`
+        : 'Run draft';
 
   /* Clicking a node selects its row: bring it into view (D10). */
   useEffect(() => {
@@ -181,44 +238,98 @@ export function RunPlanPanel({
   return (
     <section
       aria-label="Run plan"
-      className="flex h-full min-h-0 flex-col rounded-lg border border-line bg-surface shadow-panel"
+      className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-panel"
       data-testid="run-plan-panel"
     >
-      <header className="flex flex-col gap-1 border-b border-line px-4 py-3">
+      <header className="flex-none border-b border-line px-4 pb-3 pt-3.5">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="self-start text-xs font-medium text-brand-ink hover:underline"
+            className="pb-1.5 text-xs font-semibold text-brand-ink hover:underline"
             data-testid="run-plan-back"
           >
             ← {backLabel ?? 'Back'}
           </button>
         )}
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-[750] text-ink">{ENTRY_TITLE[entry]}</h2>
+        <div className="flex items-center justify-between gap-2.5">
+          <h2 className="truncate text-base font-[650] text-ink">{title}</h2>
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close the run plan">
             <X className="size-4" aria-hidden />
           </Button>
         </div>
-        <p className="text-xs text-ink-3">
-          Start at <span className="font-[650] text-ink-2">{startName ?? 'the trigger'}</span> · Data from{' '}
-          <span className="font-[650] text-ink-2" data-testid="run-plan-data-from">
-            {dataFrom}
-          </span>
-        </p>
-        {planning && noData && entry !== 'run' && startName && (
-          <p className="text-xs text-ink-3" data-testid="run-plan-no-data">
-            Steps before {startName} will run; pick a run or test case in Data from to reuse their outputs.
+        <p className="text-xs text-ink-3">{flowName ? `${flowName} · draft` : 'Draft'}</p>
+        {failure && planning && (
+          <p
+            className="mt-2.5 flex items-start gap-2 rounded-btn bg-danger-soft px-2.5 py-1.5 text-xs text-danger-ink"
+            data-testid="run-plan-failure"
+          >
+            <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>
+              <b>{rows?.find((row) => row.step.node_id === failure.step)?.step.name ?? failure.step}</b> failed in {dataFrom.toLowerCase()}: <span className="font-mono">{failure.error}</span>
+            </span>
+          </p>
+        )}
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
+          Start at
+          {startOptions && onStartChange ? (
+            <Select
+              value={startNodeId ?? WHOLE_DRAFT}
+              onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
+              disabled={!planning}
+            >
+              <SelectTrigger className={HEAD_SELECT} aria-label="Start at" data-testid="run-plan-start">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="w-auto min-w-[12rem]">
+                <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>
+                {startOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className={STATIC_SELECT} data-testid="run-plan-start">
+              {start ?? 'The trigger'}
+            </span>
+          )}
+          Data from
+          {dataOptions && onDataChange && dataValue ? (
+            <Select value={dataValue} onValueChange={onDataChange} disabled={!planning}>
+              <SelectTrigger className={HEAD_SELECT} aria-label="Data from" data-testid="run-plan-data-from">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="w-auto min-w-[12rem]">
+                {dataOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className={STATIC_SELECT} data-testid="run-plan-data-from">
+              {dataFrom}
+            </span>
+          )}
+        </div>
+        {planning && noData && entry !== 'run' && start && (
+          <p
+            className="mt-2.5 rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink"
+            data-testid="run-plan-no-data"
+          >
+            Steps before {start} will run: nothing to reuse. Pick a run or test case in Data from to reuse their outputs.
           </p>
         )}
       </header>
 
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div ref={list} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {error ? (
-          <p className="px-2 py-3 text-sm text-danger-ink">{error}</p>
+          <p className="px-4 py-3 text-sm text-danger-ink">{error}</p>
         ) : !rows ? (
-          <p className="flex items-center gap-2 px-2 py-3 text-sm text-ink-3">
+          <p className="flex items-center gap-2 px-4 py-3 text-sm text-ink-3">
             <Loader2 className="size-4 animate-spin" aria-hidden />
             Planning the run…
           </p>
@@ -228,14 +339,16 @@ export function RunPlanPanel({
             if (inGroup.length === 0) return null;
             return (
               <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
-                <p className="sticky top-0 z-[1] bg-surface px-2 pb-1 pt-2 text-xs font-[650] uppercase tracking-wider text-ink-3">
+                <p className="sticky top-0 z-[2] border-t border-line bg-surface-2 px-4 pb-1 pt-[7px] text-xs font-bold uppercase tracking-[.06em] text-ink-3">
                   {GROUP_LABEL[group]}
                 </p>
-                <ul className="flex flex-col gap-0.5">
+                <ul>
                   {inGroup.map((row) => (
                     <PlanRowItem
                       key={row.step.node_id}
                       row={row}
+                      manifest={manifests?.get(row.step.node_type)}
+                      failedInRun={failure?.step === row.step.name || failure?.step === row.step.node_id}
                       selected={row.step.node_id === selectedNodeId}
                       onSelect={onSelectRow}
                       onHover={onHoverRow}
@@ -253,7 +366,7 @@ export function RunPlanPanel({
         )}
       </div>
 
-      <footer className="flex flex-col gap-2 border-t border-line px-4 py-3">
+      <footer className="flex-none border-t border-line bg-surface-2 px-4 pb-3 pt-2.5">
         {phase === 'progress' ? (
           <ProgressFooter rows={rows} outcomes={outcomes} runStatus={runStatus} onStop={onStop} stopping={stopping} />
         ) : phase === 'result' ? (
@@ -269,32 +382,79 @@ export function RunPlanPanel({
           />
         ) : (
           <>
-            {totals && (
-              <p className="text-xs text-ink-3" data-testid="run-plan-totals">
-                {totals.toChoose > 0 ? (
-                  <button
-                    type="button"
-                    onClick={jumpToChoice}
-                    className="font-[650] text-warn-ink hover:underline"
-                    data-testid="run-plan-to-choose"
-                  >
-                    {totals.toChoose} to choose ↓
-                  </button>
-                ) : (
-                  <span>{totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? '' : 's'} send for real` : 'Nothing sends for real'}</span>
-                )}
-                {totals.savedMs > 0 && <span> · reuse saves {seconds(totals.savedMs)}</span>}
-                {totals.savedUsd > 0 && <span> and ${totals.savedUsd.toFixed(2)}</span>}
-              </p>
-            )}
-            <Button onClick={onRun} disabled={blocked} data-testid="run-plan-run" autoFocus>
-              {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
-              {label}
-            </Button>
+            {rows && totals && <PlanTotalsLine rows={rows} onJumpToChoice={jumpToChoice} />}
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <Button variant="secondary" onClick={onClose} data-testid="run-plan-cancel">
+                Cancel
+              </Button>
+              <Button
+                onClick={onRun}
+                disabled={blocked}
+                data-testid="run-plan-run"
+                autoFocus
+                className={cn(totals && totals.sends > 0 && 'bg-danger hover:bg-danger-ink active:bg-danger-ink')}
+              >
+                {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
+                {totals && totals.toChoose > 0 ? 'Choose for every changed step' : label}
+              </Button>
+            </div>
           </>
         )}
       </footer>
     </section>
+  );
+}
+
+/* A select's look for a value that can't change here. */
+const STATIC_SELECT =
+  'inline-flex items-center rounded-btn border border-line-2 bg-surface px-2 py-0.5 font-semibold text-ink';
+
+/** The footer's totals: what executes, what is reused, what sends, and what
+ *  reuse saves (the mock's `.tot`). */
+function PlanTotalsLine({ rows, onJumpToChoice }: { rows: PlanRow[]; onJumpToChoice: () => void }) {
+  const totals = planTotals(rows);
+  const count = (source: PlanSource) => rows.filter((row) => row.choice === source).length;
+  const executes = count('run') + count('send');
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-2" data-testid="run-plan-totals">
+      <span>
+        <b className="text-ink">{executes}</b> execute
+      </span>
+      {count('reuse') + count('case') > 0 && (
+        <span>
+          <b className="text-ink">{count('reuse') + count('case')}</b> reused
+        </span>
+      )}
+      {count('preview') > 0 && (
+        <span>
+          <b className="text-ink">{count('preview')}</b> preview
+        </span>
+      )}
+      {count('stop') > 0 && (
+        <span>
+          stops before <b className="text-ink">{count('stop')}</b>
+        </span>
+      )}
+      <span className="font-semibold text-danger-ink">
+        {totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? ' sends' : 's send'} for real` : 'Nothing sends for real'}
+      </span>
+      {totals.savedMs > 0 && (
+        <span className="font-semibold text-good-ink">
+          saves ~{seconds(totals.savedMs)}
+          {totals.savedUsd > 0 && ` · ${dollars(totals.savedUsd)}`}
+        </span>
+      )}
+      {totals.toChoose > 0 && (
+        <button
+          type="button"
+          onClick={onJumpToChoice}
+          className="font-semibold text-warn-ink underline underline-offset-2"
+          data-testid="run-plan-to-choose"
+        >
+          {totals.toChoose} to choose ↓
+        </button>
+      )}
+    </p>
   );
 }
 
@@ -317,21 +477,23 @@ function ProgressFooter({
   ).length;
   return (
     <>
-      <p className="text-xs text-ink-3" data-testid="run-plan-progress" aria-live="polite">
+      <p className="text-xs text-ink-2" data-testid="run-plan-progress" aria-live="polite">
         {runStatus === 'awaiting_human' ? 'Paused, waiting for approval' : 'Running'}
         {current && (
           <>
             {' · '}
-            <span className="font-[650] text-ink-2">{current.step.name}</span>
+            <b className="text-ink">{current.step.name}</b>
           </>
         )}
         {rows && ` · ${done} of ${rows.length} steps`}
       </p>
       {onStop && (
-        <Button variant="secondary" onClick={onStop} disabled={stopping} data-testid="run-plan-stop">
-          {stopping ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Square className="size-4" aria-hidden />}
-          {stopping ? 'Stopping…' : 'Stop run'}
-        </Button>
+        <div className="mt-2 flex justify-end">
+          <Button variant="secondary" onClick={onStop} disabled={stopping} data-testid="run-plan-stop">
+            {stopping ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Square className="size-4" aria-hidden />}
+            {stopping ? 'Stopping…' : 'Stop run'}
+          </Button>
+        </div>
       )}
     </>
   );
@@ -368,13 +530,26 @@ function ResultFooter({
   );
   return (
     <>
-      <p className="text-xs text-ink-3" data-testid="run-plan-result">
-        <span className={cn('font-[650]', runStatus === 'failed' ? 'text-danger-ink' : 'text-ink-2')}>
+      <p className="text-xs text-ink-2" data-testid="run-plan-result">
+        <b className={cn(runStatus === 'failed' ? 'text-danger-ink' : 'text-ink')}>
           {(runStatus && RESULT_HEADLINE[runStatus]) ?? 'Ended'}
-        </span>
+        </b>
         {summary && ` · ${summary}`}
       </p>
-      <div className="flex gap-2">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+        {/* R10: a case saved from this run pins every step as the run left it,
+            so a reused output becomes the case's pin, with the run that made it. */}
+        {onSaveAsCase && (
+          <button
+            type="button"
+            onClick={onSaveAsCase}
+            className="mr-auto flex items-center gap-1 px-1 py-[7px] text-sm font-semibold text-ink-2 underline underline-offset-[3px]"
+            data-testid="run-plan-save-case"
+          >
+            <FlaskConical className="size-3.5" aria-hidden />
+            Save as test case
+          </button>
+        )}
         {onBackToPlan && (
           <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
             <ArrowLeft className="size-4" aria-hidden />
@@ -382,31 +557,52 @@ function ResultFooter({
           </Button>
         )}
         {onRunAgain && (
-          <Button className="flex-1" onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
+          <Button onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
             {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
             Run again
           </Button>
         )}
       </div>
-      {/* R10: a case saved from this run pins every step as the run left it,
-          so a reused output becomes the case's pin, with the run that made it. */}
-      {onSaveAsCase && (
-        <button
-          type="button"
-          onClick={onSaveAsCase}
-          className="flex items-center gap-1 self-start rounded-btn px-1 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
-          data-testid="run-plan-save-case"
-        >
-          <FlaskConical className="size-3.5" aria-hidden />
-          Save as test case
-        </button>
-      )}
     </>
+  );
+}
+
+/* A value in a changed field, short enough for the row's diff. */
+function shown(value: unknown): string {
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
+  return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+}
+
+function Chip({ className, children }: { className: string; children: React.ReactNode }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-[7px] py-px text-xs font-semibold',
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function Note({ tone = 'warn', children }: { tone?: 'warn' | 'quiet' | 'bad'; children: React.ReactNode }) {
+  return (
+    <p
+      className={cn(
+        'mt-[5px] flex items-start gap-1.5 text-xs',
+        tone === 'warn' ? 'text-warn-ink' : tone === 'bad' ? 'text-danger-ink' : 'text-ink-3',
+      )}
+    >
+      {children}
+    </p>
   );
 }
 
 function PlanRowItem({
   row,
+  manifest,
+  failedInRun,
   selected,
   onSelect,
   onHover,
@@ -417,6 +613,8 @@ function PlanRowItem({
   onResumeFrom,
 }: {
   row: PlanRow;
+  manifest?: NodeManifest;
+  failedInRun: boolean;
   selected: boolean;
   onSelect?: (nodeId: string) => void;
   onHover?: (nodeId: string | null) => void;
@@ -426,74 +624,137 @@ function PlanRowItem({
   error: string | null;
   onResumeFrom?: (nodeId: string) => void;
 }) {
-  const { step, choice } = row;
+  const { step, choice, group } = row;
   const changed = step.changed ?? [];
   const planning = phase === 'plan';
   const failed = outcome === 'failed';
+  const isStart = group === 'start';
+  const isChanged = changed.length > 0;
+  /* Stopped by a Stop before further up: nothing to pick. */
+  const unreached = planning && step.how === 'stopped' && choice !== 'stop';
+  const cost = step.recorded_cost;
   return (
     <li
       data-row={step.node_id}
       data-testid="run-plan-row"
       aria-current={selected || undefined}
+      onClick={() => onSelect?.(step.node_id)}
       onMouseEnter={() => onHover?.(step.node_id)}
       onMouseLeave={() => onHover?.(null)}
       className={cn(
-        'flex flex-col gap-1 rounded-btn px-2 py-1.5',
-        selected ? 'bg-brand-soft' : 'hover:bg-surface-2',
-        choice === null && 'ring-1 ring-warn/50',
+        'grid cursor-pointer grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-l-[3px] border-t border-l-transparent border-t-line py-[9px] pl-[13px] pr-4 first:border-t-0',
+        isStart ? 'border-l-brand bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
+        selected && 'shadow-[inset_0_0_0_2px_var(--brand)]',
+        unreached && 'opacity-50',
       )}
     >
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onSelect?.(step.node_id)}
-          className="min-w-0 flex-1 truncate text-left text-sm font-[650] text-ink"
-        >
-          {step.name}
-          <span className="ml-1.5 font-normal text-ink-3">{step.node_id}</span>
-        </button>
-        {planning ? (
-          <SourcePicker step={step} choice={choice} onChoose={(source) => onChoose(step.node_id, source)} />
-        ) : (
-          <OutcomeChip outcome={outcome ?? 'pending'} />
+      <span className="mt-px grid size-[22px] place-items-center rounded-sm bg-surface-2 text-ink-2">
+        <NodeIcon type={step.node_type} manifest={manifest} size={13} />
+      </span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-sm font-semibold text-ink">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect?.(step.node_id);
+            }}
+            className="min-w-0 truncate text-left"
+          >
+            {step.name}
+          </button>
+          <span className="text-xs font-normal text-ink-3">{manifest?.display_name ?? step.node_type}</span>
+          {isChanged && <Chip className="border border-warn bg-warn-soft text-warn-ink">changed</Chip>}
+          {failedInRun && planning && <Chip className="bg-danger-soft text-danger-ink">failed in run</Chip>}
+          {step.side_effecting && <Chip className="bg-surface-2 text-ink-2">sends</Chip>}
+        </div>
+        {planning && cost && group !== 'after' && (
+          <p className="mt-px text-xs text-ink-3">
+            last time <b className="font-semibold text-ink-2">{seconds(cost.duration_ms)}</b>
+            {cost.tokens_in + cost.tokens_out > 0 &&
+              ` · ${(cost.tokens_in + cost.tokens_out).toLocaleString()} tokens`}
+            {cost.cost_usd > 0 && ` · ${dollars(cost.cost_usd)}`}
+          </p>
+        )}
+        {planning && isChanged && (
+          <div
+            className="mt-[5px] inline-flex flex-wrap items-center gap-1.5 rounded-sm border border-line bg-surface px-[7px] py-0.5 font-mono text-xs text-ink-2"
+            data-testid="run-plan-changed"
+          >
+            {changed.map((change) => (
+              <span key={change.path}>
+                {change.path.replace(/^params\./, '')}: <del className="text-danger-ink">{shown(change.before)}</del> →{' '}
+                <ins className="font-semibold text-good-ink no-underline">{shown(change.after)}</ins>
+              </span>
+            ))}
+          </div>
+        )}
+        {planning && unreached && <Note tone="quiet">Not reached: the run stops before an earlier step.</Note>}
+        {planning && !unreached && (
+          <>
+            {(step.input_changed?.length ?? 0) > 0 && (
+              <Note>
+                <span data-testid="run-plan-input-changed">
+                  ⚠ Reads <b>{step.input_changed!.join(', ')}</b>, which changed or runs.
+                </span>
+              </Note>
+            )}
+            {choice === null && (
+              <Note>
+                <span>
+                  ⚠ <b>Choose one.</b>{' '}
+                  {cost && cost.duration_ms > 0
+                    ? `Running costs ~${seconds(cost.duration_ms)}${cost.cost_usd > 0 ? ` and ${dollars(cost.cost_usd)}` : ''}`
+                    : 'Nothing to reuse'}
+                  {step.from_run_id && `; reusing keeps its output from run #${shortRunId(step.from_run_id)}`}.
+                </span>
+              </Note>
+            )}
+            {choice === 'send' && group !== 'after' && step.target && (
+              <Note tone="bad">
+                <span>
+                  ⚠ <b>Sends again</b> to {step.target}.
+                </span>
+              </Note>
+            )}
+            {choice === 'preview' && (
+              <Note tone="quiet">
+                Builds the request without calling {step.target ?? 'its target'}. Its output is a placeholder.
+              </Note>
+            )}
+            {step.recorded_dry_run && choice === 'reuse' && (
+              <Note>Recorded from a dry run: its output is a placeholder.</Note>
+            )}
+          </>
+        )}
+        {!planning && failed && (error || (phase === 'result' && onResumeFrom)) && (
+          <div className="mt-[5px] flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            {error && <span className="min-w-0 flex-1 text-danger-ink">{error}</span>}
+            {phase === 'result' && onResumeFrom && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onResumeFrom(step.node_id);
+                }}
+                className="font-semibold text-brand-ink underline underline-offset-2"
+                data-testid="run-plan-resume-row"
+              >
+                Resume from here…
+              </button>
+            )}
+          </div>
         )}
       </div>
-      {!planning && failed && (error || (phase === 'result' && onResumeFrom)) && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          {error && <span className="min-w-0 flex-1 text-danger-ink">{error}</span>}
-          {phase === 'result' && onResumeFrom && (
-            <button
-              type="button"
-              onClick={() => onResumeFrom(step.node_id)}
-              className="font-[650] text-brand-ink hover:underline"
-              data-testid="run-plan-resume-row"
-            >
-              Resume from here…
-            </button>
-          )}
-        </div>
-      )}
-      {planning && (changed.length > 0 || (step.input_changed?.length ?? 0) > 0 || step.recorded_cost) && (
-        <p className="flex flex-wrap gap-x-2 text-xs text-ink-3">
-          {changed.length > 0 && (
-            <span className="text-warn-ink" data-testid="run-plan-changed">
-              Changed: {changed.map((change) => change.path.replace(/^params\./, '')).join(', ')}
-            </span>
-          )}
-          {(step.input_changed?.length ?? 0) > 0 && (
-            <span data-testid="run-plan-input-changed">Reads {step.input_changed!.join(', ')}, which changed or runs</span>
-          )}
-          {step.recorded_cost && choice === 'reuse' && step.recorded_cost.duration_ms > 0 && (
-            <span>
-              last run {seconds(step.recorded_cost.duration_ms)}
-              {step.recorded_cost.cost_usd > 0 && ` · $${step.recorded_cost.cost_usd.toFixed(2)}`}
-            </span>
-          )}
-          {step.recorded_dry_run && choice === 'reuse' && (
-            <span className="text-warn-ink">recorded from a dry run: a placeholder</span>
-          )}
-        </p>
-      )}
+      <div onClick={(event) => event.stopPropagation()}>
+        {!planning ? (
+          <OutcomeChip outcome={outcome ?? 'pending'} />
+        ) : unreached ? (
+          <span className={cn(PICK, 'cursor-default bg-surface-2 text-ink-3')}>Not reached</span>
+        ) : (
+          <SourcePicker step={step} choice={choice} onChoose={(source) => onChoose(step.node_id, source)} />
+        )}
+      </div>
     </li>
   );
 }
@@ -502,8 +763,8 @@ function OutcomeChip({ outcome }: { outcome: RowOutcome }) {
   return (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650]',
-        outcome === 'failed' ? 'border-danger text-danger-ink' : 'text-ink-2',
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold',
+        OUTCOME_CHIP[outcome],
       )}
       data-testid="run-plan-outcome"
       data-outcome={outcome}
@@ -512,6 +773,31 @@ function OutcomeChip({ outcome }: { outcome: RowOutcome }) {
       {OUTCOME_LABEL[outcome]}
     </span>
   );
+}
+
+/* The picker's button, after the mock's `.pick`. */
+const PICK =
+  'inline-flex min-w-[150px] items-center justify-between gap-1.5 rounded-btn border border-line-2 px-[9px] py-1 text-xs font-semibold';
+
+/** What each source does for this step: the menu's second line. */
+function hintFor(source: PlanSource, step: PlanStep): string {
+  const cost = step.recorded_cost;
+  switch (source) {
+    case 'reuse':
+      return cost && cost.duration_ms > 0
+        ? `Recorded output · last time ${seconds(cost.duration_ms)}${cost.cost_usd > 0 ? ` · ${dollars(cost.cost_usd)}` : ''}`
+        : 'Recorded output';
+    case 'case':
+      return 'The test case’s pinned output';
+    case 'run':
+      return step.changed?.length ? 'Uses your current settings' : 'Executes; sends nothing';
+    case 'send':
+      return step.target ? `Executes for real: ${step.target}` : 'Executes for real';
+    case 'preview':
+      return 'Shows the request it would send, without sending. Steps after it get an empty result.';
+    case 'stop':
+      return 'End the run cleanly before this step';
+  }
 }
 
 /** One control per row: what this step's output comes from (D7). */
@@ -527,45 +813,62 @@ function SourcePicker({
   const options = step.options ?? [];
   const available = options.filter((option) => option.available);
   const missing = options.filter((option) => !option.available && option.reason);
-  const Icon = choice ? SOURCE_ICON[choice] : CircleAlert;
   const reuseLabel = step.from_run_id ? `Reuse run #${shortRunId(step.from_run_id)}` : SOURCE_LABEL.reuse;
   const labelOf = (source: PlanSource) => (source === 'reuse' ? reuseLabel : SOURCE_LABEL[source]);
+  const fixed = available.length < 2 && choice !== null;
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className={cn('shrink-0 rounded-full border border-line-2', choice === null && 'border-warn text-warn-ink')}
+      <MenuTrigger asChild disabled={fixed}>
+        <button
+          type="button"
+          className={cn(
+            PICK,
+            choice ? SOURCE_CHIP[choice] : 'border-warn bg-warn-soft text-warn-ink shadow-[0_0_0_3px_var(--warn-soft)]',
+            fixed ? 'cursor-default' : 'cursor-pointer',
+          )}
           data-testid="run-plan-source"
           aria-label={`${step.name}: ${choice ? labelOf(choice) : 'choose a source'}`}
         >
-          <Icon className="size-3.5" aria-hidden />
-          <span className="text-xs font-[650]">{choice ? labelOf(choice) : 'Choose'}</span>
-          <ChevronDown className="size-3 opacity-60" aria-hidden />
-        </Button>
+          {choice ? labelOf(choice) : 'Choose…'}
+          {!fixed && <ChevronDown className="size-3 opacity-60" aria-hidden />}
+        </button>
       </MenuTrigger>
-      <MenuContent align="end" className="min-w-[16rem]">
+      <MenuContent align="end" className="w-[290px] max-w-[290px] p-1">
         {available.map((option) => {
-          const OptionIcon = SOURCE_ICON[option.source];
+          const checked = option.source === choice;
           return (
             <MenuItem
               key={option.source}
-              icon={<OptionIcon className="size-4" />}
+              role="menuitemradio"
+              aria-checked={checked}
               onSelect={() => onChoose(option.source)}
-              aria-checked={option.source === choice}
+              className={cn(
+                'grid grid-cols-[16px_1fr] items-start gap-x-2 gap-y-0.5 rounded-sm px-2 py-[7px]',
+                checked && 'bg-surface-2',
+              )}
             >
-              {labelOf(option.source)}
-              {option.source === step.default && <span className="ml-auto text-xs text-ink-3">default</span>}
+              <span
+                className={cn(
+                  'mt-1 size-2.5 rounded-full border-2',
+                  checked ? 'border-brand bg-brand shadow-[inset_0_0_0_2px_var(--surface)]' : 'border-line-2',
+                )}
+                aria-hidden
+              />
+              <span className="flex items-baseline gap-2 text-sm font-semibold">
+                {labelOf(option.source)}
+                {option.source === step.default && <span className="text-xs font-normal text-ink-3">default</span>}
+              </span>
+              <span className="col-start-2 text-xs font-normal text-ink-3">{hintFor(option.source, step)}</span>
             </MenuItem>
           );
         })}
         {missing.length > 0 && (
           <>
             <MenuSeparator />
+            <p className="px-2 pb-0.5 pl-8 text-xs font-semibold text-ink-3">Not available</p>
             {missing.map((option) => (
-              <p key={option.source} className="px-4 py-1 text-xs text-ink-3">
-                <span className="font-[650]">{labelOf(option.source)}:</span> {option.reason}
+              <p key={option.source} className="py-0.5 pl-8 pr-2 text-xs text-ink-3">
+                <span className="font-semibold">{labelOf(option.source)}:</span> {option.reason}
               </p>
             ))}
           </>

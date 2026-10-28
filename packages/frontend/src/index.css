@@ -200,6 +200,12 @@
   --dry-run-soft: #effaf8;
   --dry-run-ink: #0f766e;
   --dry-run-rgb: 13, 148, 136;
+  /* resume-plan: a step whose output is reused from an earlier run — the run
+     panel's Reuse chip. Indigo, so it reads apart from run (brand), send
+     (danger) and preview (dry-run teal). */
+  --reuse: #6366f1;
+  --reuse-soft: #eef0fe;
+  --reuse-ink: #4f46e5;
   /* Send plan S7a: a run that sends for real — the danger red under its own
      name (\`--live\` is already the published-and-live green), so the run-mode
      banner's glow can be told apart from an error. */
@@ -453,6 +459,9 @@
     --dry-run-soft: rgba(45, 212, 191, 0.14);
     --dry-run-ink: #5eead4;
     --dry-run-rgb: 45, 212, 191;
+    --reuse: #818cf8;
+    --reuse-soft: rgba(129, 140, 248, 0.16);
+    --reuse-ink: #a5b4fc;
     --sending: var(--danger);
     --sending-soft: var(--danger-soft);
     --sending-ink: var(--danger-ink);
@@ -596,6 +605,9 @@
   --dry-run-soft: rgba(45, 212, 191, 0.14);
   --dry-run-ink: #5eead4;
   --dry-run-rgb: 45, 212, 191;
+  --reuse: #818cf8;
+  --reuse-soft: rgba(129, 140, 248, 0.16);
+  --reuse-ink: #a5b4fc;
   --sending: var(--danger);
   --sending-soft: var(--danger-soft);
   --sending-ink: var(--danger-ink);
@@ -726,6 +738,9 @@
   --color-dry-run: var(--dry-run);
   --color-dry-run-soft: var(--dry-run-soft);
   --color-dry-run-ink: var(--dry-run-ink);
+  --color-reuse: var(--reuse);
+  --color-reuse-soft: var(--reuse-soft);
+  --color-reuse-ink: var(--reuse-ink);
   --color-sending: var(--sending);
   --color-sending-soft: var(--sending-soft);
   --color-sending-ink: var(--sending-ink);

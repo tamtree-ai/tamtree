@@ -61,14 +61,15 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
     const { onSelectRow } = panel();
     const run = screen.getByTestId('run-plan-run');
     expect(run).toBeDisabled();
-    expect(run).toHaveTextContent('Resume from Render · 1 send');
+    expect(run).toHaveTextContent('Choose for every changed step');
     fireEvent.click(screen.getByTestId('run-plan-to-choose'));
     expect(onSelectRow).toHaveBeenCalledWith('voice');
   });
 
   it('runs once every row is chosen, and says what reuse saves', () => {
     const { onRun } = panel({ voice: 'reuse' });
-    expect(screen.getByTestId('run-plan-totals')).toHaveTextContent('reuse saves 74 s and $0.02');
+    expect(screen.getByTestId('run-plan-totals')).toHaveTextContent('saves ~74 s · $0.020');
+    expect(screen.getByTestId('run-plan-run')).toHaveTextContent('Resume from Render · 1 send');
     fireEvent.click(screen.getByTestId('run-plan-run'));
     expect(onRun).toHaveBeenCalledOnce();
   });
@@ -76,7 +77,7 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
   it('names what changed, and offers only the possible sources with reasons for the rest', () => {
     const { onChoose } = panel();
     const rows = screen.getAllByTestId('run-plan-row');
-    expect(within(rows[0]).getByTestId('run-plan-changed')).toHaveTextContent('Changed: quality');
+    expect(within(rows[0]).getByTestId('run-plan-changed')).toHaveTextContent('quality: final → draft');
     openMenu(within(rows[1]).getByTestId('run-plan-source'));
     const menu = screen.getByRole('menu');
     expect(within(menu).getByText('Reuse run #e8f61d')).toBeInTheDocument();

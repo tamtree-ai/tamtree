@@ -1205,7 +1205,7 @@ export function FlowEditorPage() {
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
   // Read at run time, from the router rather than `window.location`.
-  const { selection: testWith, clear: clearTestWith } = useTestWith();
+  const { selection: testWith, clear: clearTestWith, chooseCase, chooseRun } = useTestWith();
   /* Send plan S4: the toolbar's Sends control and Run's label read the flow's
      one send setting (or a picked case's, D2) — the same the step panel does. */
   const sendSteps = useMemo(() => {
@@ -1301,6 +1301,35 @@ export function FlowEditorPage() {
       : testWith.kind === 'case'
         ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
         : 'No data';
+  /* Data from in the panel: the picked run, the flow's test cases, or none. */
+  const panelDataChoice = {
+    dataValue: testWith.kind === 'run' ? `run:${testWith.runId}` : testWith.kind === 'case' ? `case:${testWith.caseId}` : 'none',
+    dataOptions: [
+      ...(testWith.kind === 'run' ? [{ value: `run:${testWith.runId}`, label: `↺ Run #${shortRunId(testWith.runId)}` }] : []),
+      ...(flowSuites.data?.own?.cases ?? []).map((testCase) => ({
+        value: `case:${testCase.id}`,
+        label: `Test case “${testCase.name || '…'}”`,
+      })),
+      { value: 'none', label: 'No data' },
+    ],
+    onDataChange: (value: string) => {
+      if (value === 'none') clearTestWith();
+      else if (value.startsWith('case:')) chooseCase(value.slice(5));
+      else if (value.startsWith('run:')) chooseRun(value.slice(4));
+    },
+  };
+  /* Start at: the plan's steps in run order, then any it left out; never
+     the trigger, which is the whole-draft choice. */
+  const panelStartOptions = (() => {
+    const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
+    const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
+    const named = new Map((panelRows ?? []).map((row) => [row.step.node_id, row.step.name]));
+    const ordered = [
+      ...(panelRows ?? []).map((row) => row.step.node_id).filter((nodeId) => steps.some((node) => node.id === nodeId)),
+      ...steps.map((node) => node.id).filter((nodeId) => !named.has(nodeId)),
+    ];
+    return ordered.map((nodeId) => ({ id: nodeId, name: named.get(nodeId) ?? nodeId }));
+  })();
   /* R8: the panel's own run, while the stream still describes it. */
   const panelRun =
     runPanel?.ran && progress?.runId === runPanel.ran.runId ? progress : null;
@@ -1350,6 +1379,17 @@ export function FlowEditorPage() {
     const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
     return nodeId && nodes.some((node) => node.id === nodeId) ? nodeId : null;
   }, [pinnedEnded, editorRun.live, pinnedSteps.data, flowQuery.data]);
+  /* The panel's Resume names why its start failed in the run. */
+  const panelFailure = (() => {
+    if (runPanel?.entry !== 'resume' || !runPanel.startNodeId) return null;
+    const nodeId = runPanel.startNodeId;
+    const live = editorRun.live?.nodes[nodeId]?.error;
+    const recorded = pinnedSteps.data?.items.find(
+      (step) => step.node_id?.split(RUN_STEP_PATH_SEP)[0] === nodeId && step.status === 'failed',
+    )?.error;
+    const error = live ?? (typeof recorded?.message === 'string' ? recorded.message : null);
+    return error ? { step: nodeId, error } : null;
+  })();
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -2158,7 +2198,22 @@ export function FlowEditorPage() {
                     loading: panelPlan.isFetching,
                     error: panelPlan.error ? 'Couldn’t plan this run — try again.' : null,
                     dataFrom: panelDataFrom,
-                    startName: runPanel.startNodeId,
+                    ...panelDataChoice,
+                    startNodeId: runPanel.startNodeId,
+                    startOptions: panelStartOptions,
+                    /* Start at moves the start; a whole-draft run is Run…, a
+                       start on a step is Continue (Resume stays Resume). */
+                    onStartChange: (startNodeId) =>
+                      setRunPanel(
+                        (current) =>
+                          current && {
+                            ...current,
+                            startNodeId,
+                            entry: !startNodeId ? 'run' : current.entry === 'run' ? 'continue' : current.entry,
+                          },
+                      ),
+                    flowName: flowQuery.data?.name,
+                    failure: panelFailure,
                     backTo: runPanel.backTo,
                     running: run.isPending,
                     onChoose: (nodeId, source) => setPlanChoices((current) => ({ ...current, [nodeId]: source })),

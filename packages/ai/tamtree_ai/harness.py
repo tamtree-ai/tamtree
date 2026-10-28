@@ -72,6 +72,7 @@ from langchain.agents.middleware import (
     TodoListMiddleware,
 )
 from langchain.agents.middleware.types import AgentMiddleware
+from langchain.tools import InjectedState
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
@@ -778,10 +779,13 @@ def runtime_tool(
     collected into `binary_sink` (namespaced by tool-call) so the segment
     can attach them to the crew's output item — refs only, never bytes."""
 
-    async def _execute(
-        input: dict[str, Any],
-        tool_call_id: Annotated[str, InjectedToolCallId],
+    async def _run(
+        input: dict[str, Any], tool_call_id: str, history: list[dict[str, str]] | None = None
     ) -> str:
+        if history is not None:
+            # The conversation, from the agent's own state — never from the
+            # model, which could otherwise put words in the user's mouth.
+            input = {**input, "history": history}
         binary_store = (
             _CrewBinaryPutter(object_store, workspace_id, run_id)
             if object_store is not None
@@ -807,15 +811,79 @@ def runtime_tool(
                 binary_sink[f"{tool_call_id}:{name}"] = ref
         return json.dumps({"output": result.output, "deduplicated": result.deduplicated})
 
+    async def _execute(
+        input: dict[str, Any],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+    ) -> str:
+        return await _run(input, tool_call_id)
+
+    # knowledge-plugins E1: a tool that asks for the conversation (its spec's
+    # `config.history_turns`, set by the resolver for `knowledge.search` so a
+    # follow-up can be condensed) gets the agent state injected and the last
+    # turns added to its input as `history`.
+    history_turns = _history_turns(spec)
+
+    async def _execute_with_history(
+        input: dict[str, Any],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        state: Annotated[Any, InjectedState],
+    ) -> str:
+        return await _run(input, tool_call_id, recent_turns(state, history_turns))
+
     return StructuredTool.from_function(
-        coroutine=_execute,
+        coroutine=_execute_with_history if history_turns else _execute,
         name=spec.id,
         description=description or spec.advertised_description(),
-        args_schema=_args_schema(spec),
+        args_schema=_args_schema(spec, with_state=bool(history_turns)),
     )
 
 
-def _args_schema(spec: ToolSpec) -> type[BaseModel]:
+#: The most turns a tool may ask for; a condense prompt needs a few, not a log.
+MAX_HISTORY_TURNS = 20
+
+
+def _history_turns(spec: ToolSpec) -> int:
+    value = spec.config.get("history_turns") if isinstance(spec.config, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return 0
+    return min(value, MAX_HISTORY_TURNS)
+
+
+def recent_turns(state: Any, limit: int) -> list[dict[str, str]]:
+    """The last `limit` user and assistant turns with text, oldest first.
+
+    Tool calls and tool results are not turns: an assistant message that calls
+    a tool — including the one making this call, whatever it says alongside —
+    is an action rather than an answer, and a tool's output is the tool's, not
+    the conversation's."""
+    messages = (
+        state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+    )
+    turns: list[dict[str, str]] = []
+    for message in messages or []:
+        role = {"human": "user", "ai": "assistant"}.get(str(getattr(message, "type", "")))
+        if role is None or getattr(message, "tool_calls", None):
+            continue
+        text = _message_text(getattr(message, "content", ""))
+        if text:
+            turns.append({"role": role, "text": text})
+    return turns[-limit:] if limit > 0 else []
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            str(block.get("text") or "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        return " ".join(p.strip() for p in parts if p.strip())
+    return ""
+
+
+def _args_schema(spec: ToolSpec, *, with_state: bool = False) -> type[BaseModel]:
     """The `_execute` signature restated as a model, so the tool's real input
     schema (contracts 1.33.0) reaches the provider.
 
@@ -835,11 +903,14 @@ def _args_schema(spec: ToolSpec) -> type[BaseModel]:
     at call time — but only when it can find it, which is why the model is
     declared rather than passed as a plain dict (a dict `args_schema` defeats
     the injection lookup and `_execute` is then called without it)."""
-    return create_model(
-        f"ToolArgs_{spec.id.replace('-', '_')}",
-        input=(Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
-        tool_call_id=(Annotated[str, InjectedToolCallId], ...),
-    )
+    fields: dict[str, Any] = {
+        "input": (Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
+        "tool_call_id": (Annotated[str, InjectedToolCallId], ...),
+    }
+    if with_state:
+        # Injected like the call id, so equally invisible to the model.
+        fields["state"] = (Annotated[Any, InjectedState], ...)
+    return create_model(f"ToolArgs_{spec.id.replace('-', '_')}", **fields)
 
 
 # -- segment payloads (dict twins of the engine models) -----------------------

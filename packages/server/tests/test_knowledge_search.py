@@ -395,6 +395,33 @@ async def test_kb_ids_searches_several_bases_as_one_list(
     assert result.output["chunk_ids"] == [chunk["id"] for chunk in result.output["chunks"]]
 
 
+async def test_an_agent_leaving_the_bases_out_searches_all_attached(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """E1: the agent's tool needs only a query; the attached bases are the
+    default, and the conversation the harness adds is accepted."""
+    ws, fruit = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    _, more = await _seed_and_ingest(
+        admin_engine, engine_role_engine, registry, ws=ws, body=b"banana bread recipe"
+    )
+    spec = ToolSpec(
+        id="knowledge_search",
+        kind="native",
+        entrypoint=ENTRYPOINT,
+        config={"kb_ids": [fruit, more], "kbs": [], "history_turns": 6},
+    )
+    result = await _runtime(engine_role_engine, registry).execute(
+        spec,
+        {"query": "banana", "history": [{"role": "user", "text": "what fruit is there?"}]},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert {chunk["kb_id"] for chunk in result.output["chunks"]} == {fruit, more}
+
+
 async def test_kb_ids_refuses_when_any_base_is_outside_the_allowlist(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:

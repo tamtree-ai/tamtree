@@ -35,12 +35,14 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.pipeline import ConversationTurn
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeRetrievalService,
 )
+from tamtree_server.retrieval_pipeline import MAX_FEDERATED_KBS
 
 __all__ = ["KnowledgeSearchRuntime"]
 
@@ -72,6 +74,10 @@ class KnowledgeSearchRuntime:
         kb_id = str(input.get("kb_id") or input.get("kb") or "")
         if not kb_ids and kb_id:
             kb_ids = [kb_id]
+        if not kb_ids:
+            # E1: an agent's tool leaves the bases out to search all it has
+            # attached — up to the federation cap, in attachment order.
+            kb_ids = _as_kb_ids(tool.config.get("kb_ids"))[:MAX_FEDERATED_KBS]
         query = str(input.get("query") or "")
         if not kb_ids or not query:
             return self._fail("kb_ids (or kb_id) and query are required", start)
@@ -101,6 +107,9 @@ class KnowledgeSearchRuntime:
                 transforms=_as_names(input.get("transforms")),
                 # D5: a deep search when the agent asks for more than one round.
                 max_rounds=_maybe_number(input.get("max_rounds")),
+                # E1: the recent conversation, which the harness adds for a
+                # tool that asks for it (never the model), for `condense`.
+                history=_as_history(input.get("history")),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)
@@ -187,6 +196,16 @@ def _as_kb_ids(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return list(dict.fromkeys(str(entry) for entry in value if entry))
+
+
+def _as_history(value: object) -> list[ConversationTurn]:
+    if not isinstance(value, list):
+        return []
+    return [
+        ConversationTurn(role=turn["role"], text=str(turn.get("text") or ""))
+        for turn in value
+        if isinstance(turn, dict) and turn.get("role") in ("user", "assistant")
+    ]
 
 
 def _as_names(value: object) -> list[str] | None:

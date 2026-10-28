@@ -2180,6 +2180,65 @@ async def test_an_agents_attached_knowledge_becomes_a_tool_it_can_call() -> None
     assert runtime.specs[0].side_effecting is False
 
 
+async def test_a_tool_that_asks_for_the_conversation_gets_its_recent_turns() -> None:
+    """E1: the resolver sets `history_turns` on the knowledge tool so a
+    follow-up can be condensed. The turns come from the agent's state — the
+    model never sees the argument and cannot write it — and the assistant
+    message making the call is an action, not a turn."""
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "history_turns": 6},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Let me check.",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "refund time", "history": [{"role": "user"}]}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days."),
+        ]
+    )
+    runtime = _ChunkReturningRuntime()
+    agents = StaticAgents({"agent-1": {"instructions": "Answer.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(model, crew_flow(agent_id="agent-1"), tool_runtime=runtime, agents=agents)
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    (sent,) = runtime.inputs
+    assert sent["query"] == "refund time"
+    history = sent["history"]
+    assert history and all(turn["role"] in ("user", "assistant") for turn in history)
+    assert all(turn["text"] != "Let me check." for turn in history)
+    assert history[-1]["role"] == "user"
+
+
+def test_recent_turns_reads_text_and_skips_tools() -> None:
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from tamtree_ai.harness import recent_turns
+
+    state = {
+        "messages": [
+            HumanMessage(content="Tell me about Pro"),
+            AIMessage(content="Pro costs $20."),
+            HumanMessage(content=[{"type": "text", "text": "and refunds?"}]),
+            AIMessage(content="", tool_calls=[{"name": "t", "args": {}, "id": "1"}]),
+            ToolMessage(content="tool output", tool_call_id="1"),
+        ]
+    }
+    assert recent_turns(state, 2) == [
+        {"role": "assistant", "text": "Pro costs $20."},
+        {"role": "user", "text": "and refunds?"},
+    ]
+
+
 async def test_chunk_metadata_reaches_the_model_inside_the_tool_result() -> None:
     """P4.3: metadata travels in the same tool payload as the chunk text.
 

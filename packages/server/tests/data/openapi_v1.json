@@ -14539,9 +14539,121 @@
         "title": "PinsToDefault",
         "type": "object"
       },
+      "PlanCostOut": {
+        "description": "What the step cost in the source run: what reusing it saves.",
+        "properties": {
+          "cost_usd": {
+            "default": 0.0,
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "tokens_in": {
+            "default": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "title": "PlanCostOut",
+        "type": "object"
+      },
+      "PlanFieldChangeOut": {
+        "description": "A field of the step changed since the source run (`params.quality`).",
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "PlanFieldChangeOut",
+        "type": "object"
+      },
+      "PlanOptionOut": {
+        "description": "One source a row could pick, and why not when it can't (D7: an absent\noption is named with its reason, so the menu explains itself).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "enum": [
+              "reuse",
+              "case",
+              "run",
+              "send",
+              "preview",
+              "stop"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "available"
+        ],
+        "title": "PlanOptionOut",
+        "type": "object"
+      },
       "PlanStepOut": {
         "description": "One step of the run plan: how it gets its output in this run.\n\n`how` is the planner's answer (it runs; its pin, a test case's mock, or a\npast run's recorded output stands in; or it is outside the scope).\n`mode` is filled for steps that run and touch the outside world (1.5):\n`live` really sends, `dry_run` builds the request and skips the call,\n`blocked` fails before executing because it can do neither safely.\n\nSend plan S3: `target` is what a live send of the step reaches, from its\nnode's optional `describe_target(params)` (`\"POST api.example.com\"`,\n`\"s3://bucket\"`), filled for side-effecting steps that run. `fed_by_dry_run`\nnames the running `dry_run` steps that feed this one directly over a data\nedge: its input will be their placeholder, not a real response.",
         "properties": {
+          "changed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanFieldChangeOut"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reuse",
+                  "case",
+                  "run",
+                  "send",
+                  "preview",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "fed_by_dry_run": {
             "default": [],
             "items": {
@@ -14573,6 +14685,14 @@
             "title": "How",
             "type": "string"
           },
+          "input_changed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Input Changed",
+            "type": "array"
+          },
           "mode": {
             "anyOf": [
               {
@@ -14593,6 +14713,11 @@
             "title": "Name",
             "type": "string"
           },
+          "needs_choice": {
+            "default": false,
+            "title": "Needs Choice",
+            "type": "boolean"
+          },
           "node_id": {
             "title": "Node Id",
             "type": "string"
@@ -14600,6 +14725,35 @@
           "node_type": {
             "title": "Node Type",
             "type": "string"
+          },
+          "options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PlanOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "recorded_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recorded_dry_run": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Dry Run"
           },
           "side_effecting": {
             "default": false,
@@ -19767,6 +19921,13 @@
             "title": "Live",
             "type": "array"
           },
+          "rerun": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rerun",
+            "type": "array"
+          },
           "scope": {
             "anyOf": [
               {
@@ -19809,6 +19970,13 @@
               }
             ],
             "title": "Start Node Id"
+          },
+          "stop_before": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stop Before",
+            "type": "array"
           }
         },
         "title": "StudioTestRunIn",

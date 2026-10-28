@@ -1572,6 +1572,58 @@ async def test_scope_step_with_a_source_run_runs_one_step(api: httpx.AsyncClient
     }
 
 
+async def test_rerun_and_stop_before_reach_the_plan_and_the_run(api: httpx.AsyncClient) -> None:
+    """resume-plan R4/R5: Continue from `greet` on run #X, running the recorded
+    trigger again and stopping before `again`. The plan says so, each row
+    carries its options and default, and the run ends cleanly at the stop."""
+    created = await api.post(
+        "/api/flows",
+        json={"name": "rerun", "definition": _three_step_definition()},
+        headers=CSRF,
+    )
+    flow_id = created.json()["id"]
+    source = await api.post(f"/api/flows/{flow_id}/test-run", headers=CSRF)
+    assert (await _wait_terminal(api, source.json()["id"]))["status"] == "succeeded"
+
+    body = {
+        "start_node_id": "greet",
+        "scope": "from",
+        "source_run_id": source.json()["id"],
+        "rerun": ["start"],
+        "stop_before": ["again"],
+    }
+    preflight = await api.post(f"/api/flows/{flow_id}/run-plan", json=body, headers=CSRF)
+    assert preflight.status_code == 200, preflight.text
+    plan = {step["node_id"]: step for step in preflight.json()["plan"]}
+    assert {node_id: step["how"] for node_id, step in plan.items()} == {
+        "start": "run",
+        "greet": "run",
+        "again": "stopped",
+    }
+    # Unchanged and recorded: the row would reuse by default; the request chose Run.
+    assert plan["start"]["default"] == "reuse"
+    assert plan["start"]["recorded_cost"] is not None
+    assert {option["source"] for option in plan["again"]["options"] if option["available"]} >= {
+        "run",
+        "stop",
+    }
+
+    started = await api.post(f"/api/flows/{flow_id}/test-run", json=body, headers=CSRF)
+    assert started.status_code == 202, started.text
+    finished = await _wait_terminal(api, started.json()["id"])
+    assert finished["status"] == "succeeded"
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    assert {step["node_id"]: step["origin"] for step in steps} == {
+        "start": "executed",
+        "greet": "executed",
+    }
+
+    unknown = await api.post(
+        f"/api/flows/{flow_id}/run-plan", json={**body, "rerun": ["ghost"]}, headers=CSRF
+    )
+    assert unknown.status_code == 422
+
+
 async def test_source_run_of_another_flow_is_422(api: httpx.AsyncClient) -> None:
     flow = await _create_flow(api)
     other = await _create_flow(api, name="other flow")

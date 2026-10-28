@@ -22,6 +22,8 @@ from tamtree_engine import (
     ScopedPlan,
     StepMock,
     data_edges,
+    node_refs,
+    partial_run_nodes,
     scoped_plan,
     side_effect_mode,
     step_output_key,
@@ -32,8 +34,10 @@ from tamtree_plugin_sdk import NodeManifest
 
 __all__ = [
     "PlanStepOut",
+    "RecordedStep",
     "RunPlanError",
     "plan_steps",
+    "recorded_facts",
     "recorded_steps",
     "resolve_run_options",
 ]
@@ -50,6 +54,43 @@ class RunPlanError(Exception):
 
 
 PlanHow = Literal["run", "pinned", "mocked", "recorded", "skipped", "stopped"]
+
+PlanSource = Literal["reuse", "case", "run", "send", "preview", "stop"]
+"""resume-plan R5 (D7): the one source a run-plan row picks. `reuse` takes the
+source run's recorded output; `case` the picked test case's pin or mock; `run`
+executes a step with no outside effect; `send` executes one for real; `preview`
+builds its request and sends nothing (the engine's dry run); `stop` ends the run
+cleanly before it."""
+
+#: A step whose last run took this long, or spent anything, is not re-run by
+#: default after a change (D1): the author picks.
+EXPENSIVE_MS = 5000
+
+
+class PlanOptionOut(BaseModel):
+    """One source a row could pick, and why not when it can't (D7: an absent
+    option is named with its reason, so the menu explains itself)."""
+
+    source: PlanSource
+    available: bool
+    reason: str | None = None
+
+
+class PlanFieldChangeOut(BaseModel):
+    """A field of the step changed since the source run (`params.quality`)."""
+
+    path: str
+    before: Any = None
+    after: Any = None
+
+
+class PlanCostOut(BaseModel):
+    """What the step cost in the source run: what reusing it saves."""
+
+    duration_ms: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
 
 
 class PlanStepOut(BaseModel):
@@ -76,6 +117,22 @@ class PlanStepOut(BaseModel):
     mode: Literal["live", "dry_run", "blocked"] | None = None
     target: str | None = None
     fed_by_dry_run: list[str] = []
+    # resume-plan R5: what the run panel's row needs. Empty or null when the
+    # request names no source run, so a plain plan reads as before.
+    options: list[PlanOptionOut] = []
+    changed: list[PlanFieldChangeOut] = []
+    input_changed: list[str] = []
+    recorded_cost: PlanCostOut | None = None
+    recorded_dry_run: bool | None = None
+    default: PlanSource | None = None
+    needs_choice: bool = False
+
+
+class RecordedStep(BaseModel):
+    """resume-plan R5: one step of the source run, as its rows recorded it."""
+
+    cost: PlanCostOut
+    dry_run: bool = False
 
 
 TargetDescriber = Callable[[str, Mapping[str, Any]], str | None]
@@ -91,6 +148,10 @@ def plan_steps(
     guarded: bool = False,
     live: Collection[str] = (),
     describe_target: TargetDescriber | None = None,
+    start_node_id: str | None = None,
+    ran_definition: FlowDefinition | None = None,
+    recorded: Mapping[str, RecordedStep] | None = None,
+    mocked: Collection[str] = (),
 ) -> list[PlanStepOut]:
     """The plan as the editor shows it, in the flow's execution order. A step
     that runs and touches the outside world carries its guard `mode` (1.5,
@@ -135,7 +196,184 @@ def plan_steps(
     for step in out:
         if step.how == "run" and step.node_id in feeders:
             step.fed_by_dry_run = sorted(set(feeders[step.node_id]))
+    _plan_rows(
+        definition,
+        manifests,
+        out,
+        start_node_id=start_node_id,
+        ran_definition=ran_definition,
+        recorded=recorded or {},
+        mocked=set(mocked),
+    )
     return out
+
+
+def _canonical(value: Any) -> Any:
+    """The comparison form the editor's `changedSince` uses: key order is not
+    behaviour, and empty, null and absent are one value."""
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    if not isinstance(value, Mapping):
+        return value
+    out: dict[str, Any] = {}
+    for key in sorted(value):
+        inner = _canonical(value[key])
+        if inner is None or (isinstance(inner, Mapping) and not inner):
+            continue
+        out[key] = inner
+    return out
+
+
+def _diff(before: Any, after: Any, path: str = "") -> list[PlanFieldChangeOut]:
+    if isinstance(before, Mapping) and isinstance(after, Mapping):
+        lines: list[PlanFieldChangeOut] = []
+        for key in sorted(set(before) | set(after)):
+            child = f"{path}.{key}" if path else str(key)
+            lines.extend(_diff(before.get(key), after.get(key), child))
+        return lines
+    if before == after:
+        return []
+    return [PlanFieldChangeOut(path=path or "(value)", before=before, after=after)]
+
+
+def field_changes(ran: Any, node: Any) -> list[PlanFieldChangeOut]:
+    """What changed in one step since the run, field by field (`ran` absent:
+    the step is new, every field is a change)."""
+
+    def parts(instance: Any) -> Any:
+        if instance is None:
+            return {}
+        dumped = instance.model_dump(mode="json", by_alias=True)
+        return _canonical(
+            {key: dumped.get(key) for key in ("type", "params", "settings", "credentials")}
+        )
+
+    return _diff(parts(ran), parts(node))
+
+
+def _plan_rows(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    out: list[PlanStepOut],
+    *,
+    start_node_id: str | None,
+    ran_definition: FlowDefinition | None,
+    recorded: Mapping[str, RecordedStep],
+    mocked: set[str],
+) -> None:
+    """resume-plan R5: fill each row's options, changes, recorded cost and
+    default (D1, D7). Before the start point a recorded, unchanged step reuses;
+    a changed step that is cheap and pure runs; a changed step that is expensive
+    or sends has no default and needs a choice. From the start on, a sending
+    step previews if it can, else stops before; the start itself sends."""
+    nodes = {node.id: node for node in definition.nodes}
+    triggers = {
+        node.id
+        for node in definition.nodes
+        if (manifest := manifests.get(node.type)) is not None and manifest.kind == "trigger"
+    }
+    if start_node_id is not None:
+        after_start, _ = partial_run_nodes(definition, manifests, start_node_id)
+        after_start.discard(start_node_id)
+    else:  # a whole-flow run starts at the trigger
+        after_start = set(nodes) - triggers
+    ran_nodes = {node.id: node for node in ran_definition.nodes} if ran_definition else {}
+    changed = {
+        node_id
+        for node_id, node in nodes.items()
+        if ran_definition is not None and field_changes(ran_nodes.get(node_id), node)
+    }
+    feeds: dict[str, set[str]] = {}
+    for edge in data_edges(definition, manifests):
+        feeds.setdefault(edge.to_node, set()).add(edge.from_node)
+    for node_id, node in nodes.items():
+        feeds.setdefault(node_id, set()).update(
+            ref for ref in node_refs(node.params) if ref in nodes and ref != node_id
+        )
+    runs = {step.node_id for step in out if step.how == "run"}
+    for step in out:
+        node_id = step.node_id
+        node = nodes[node_id]
+        manifest = manifests.get(node.type)
+        sends = step.side_effecting
+        can_preview = bool(manifest is not None and manifest.supports_dry_run)
+        record = recorded.get(node_id)
+        if ran_definition is not None:
+            step.changed = field_changes(ran_nodes.get(node_id), node)
+        step.input_changed = sorted(
+            source for source in feeds.get(node_id, ()) if source in changed or source in runs
+        )
+        if record is not None:
+            step.recorded_cost = record.cost
+            step.recorded_dry_run = record.dry_run
+        is_start = node_id == start_node_id or (start_node_id is None and node_id in triggers)
+        before_start = not is_start and node_id not in after_start
+        step.options = [
+            PlanOptionOut(
+                source="reuse",
+                available=record is not None and not is_start,
+                reason=None
+                if record is not None and not is_start
+                else "The step being run can't reuse its own output"
+                if is_start
+                else "No run picked in Data from"
+                if not recorded
+                else "That run recorded no output for this step",
+            ),
+            PlanOptionOut(
+                source="case",
+                available=node_id in mocked,
+                reason=None if node_id in mocked else "The test case has no data for this step",
+            ),
+            PlanOptionOut(
+                source="run",
+                available=not sends,
+                reason="This step sends: choose Send or Preview only" if sends else None,
+            ),
+            PlanOptionOut(
+                source="send",
+                available=sends,
+                reason=None if sends else "This step sends nothing",
+            ),
+            PlanOptionOut(
+                source="preview",
+                available=sends and can_preview,
+                reason=None
+                if sends and can_preview
+                else "This step sends nothing"
+                if not sends
+                else "This step can't build a request without sending it",
+            ),
+            PlanOptionOut(
+                source="stop",
+                available=node_id in after_start,
+                reason=None
+                if node_id in after_start
+                else "Only steps after the start can be stopped before",
+            ),
+        ]
+        cost = record.cost if record is not None else None
+        expensive = cost is not None and (
+            cost.cost_usd > 0
+            or cost.tokens_in + cost.tokens_out > 0
+            or cost.duration_ms >= EXPENSIVE_MS
+        )
+        stale = node_id in changed or bool(step.input_changed)
+        default: PlanSource | None
+        if is_start:
+            default = ("preview" if can_preview else "send") if sends else "run"
+        elif not before_start:
+            default = ("preview" if can_preview else "stop") if sends else "run"
+        elif node_id in mocked:
+            default = "case"
+        elif record is not None and not stale:
+            default = "reuse"
+        elif sends or (record is not None and expensive):
+            default = None  # D1: the author picks
+        else:
+            default = "run"
+        step.default = default
+        step.needs_choice = default is None
 
 
 async def recorded_steps(
@@ -150,6 +388,38 @@ async def recorded_steps(
         if isinstance(doc, dict) and any(isinstance(v, list) for v in doc.values()):
             found.add(node_id)
     return found
+
+
+async def recorded_facts(conn: AsyncConnection, source_run_id: str) -> dict[str, RecordedStep]:
+    """resume-plan R5: what each step of the source run cost and whether it was
+    a dry run, from its succeeded rows (every attempt and iteration summed). A
+    top-level step only: a nested step's row carries its path, not its id."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT node_id, COALESCE(SUM(duration_ms), 0) AS duration_ms,"
+                " COALESCE(SUM(tokens_in), 0) AS tokens_in,"
+                " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
+                " COALESCE(SUM(cost_usd), 0) AS cost_usd,"
+                " COALESCE(BOOL_OR((sent ->> 'dry_run')::boolean), false) AS dry_run"
+                " FROM run_steps WHERE run_id = :id AND status = 'succeeded'"
+                " GROUP BY node_id"
+            ),
+            {"id": source_run_id},
+        )
+    ).all()
+    return {
+        str(row.node_id): RecordedStep(
+            cost=PlanCostOut(
+                duration_ms=int(row.duration_ms),
+                tokens_in=int(row.tokens_in),
+                tokens_out=int(row.tokens_out),
+                cost_usd=float(row.cost_usd),
+            ),
+            dry_run=bool(row.dry_run),
+        )
+        for row in rows
+    }
 
 
 async def _source_run(conn: AsyncConnection, flow_id: str, run_id: str) -> None:
@@ -209,6 +479,8 @@ async def resolve_run_options(
     live: Collection[str] = (),
     dry_run: bool = False,
     overrides: Mapping[str, Mapping[str, Any]] | None = None,
+    rerun: Collection[str] = (),
+    stop_before: Collection[str] = (),
 ) -> tuple[RunOptions, ScopedPlan]:
     """The `RunOptions` an editor run writes, and the plan it will run.
 
@@ -221,6 +493,13 @@ async def resolve_run_options(
         )
     if scope in ("step", "from") and start_node_id is None:
         raise RunPlanError(422, "validation_error", f"scope {scope!r} needs a start_node_id")
+    known = {node.id for node in definition.nodes}
+    for field, named in (("rerun", rerun), ("stop_before", stop_before)):
+        unknown = sorted(set(named) - known)
+        if unknown:
+            raise RunPlanError(
+                422, "validation_error", f"{field} names steps not in this workflow: {unknown}"
+            )
     options = RunOptions(
         start_node_id=start_node_id,
         scope=scope,
@@ -229,6 +508,8 @@ async def resolve_run_options(
         live=list(live),
         dry_run=dry_run,
         overrides={step: dict(params) for step, params in (overrides or {}).items()},
+        rerun=sorted(set(rerun)),
+        stop_before=sorted(set(stop_before)),
     )
     recorded: set[str] = set()
     snapshot: dict[str, Any] = {}
@@ -249,6 +530,8 @@ async def resolve_run_options(
         start_node_id=start_node_id,
         mocked=options.mocks,
         recorded=recorded,
+        rerun=options.rerun,
+        stop_before=options.stop_before,
     )
     if recorded:
         used = {node_id for node_id, how in plan.sources.items() if how == "recorded"}

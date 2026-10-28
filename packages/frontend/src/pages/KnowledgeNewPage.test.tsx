@@ -509,3 +509,101 @@ describe('KnowledgeNewPage', () => {
     expect(screen.getAllByText('Workspace default').length).toBeGreaterThan(0);
   });
 });
+
+
+describe('KnowledgeNewPage — what it is for, where it lives (knowledge-plugins F1)', () => {
+  const extension = (family: string, name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    family,
+    tier: 'code',
+    declared: true,
+    plugin: 'p',
+    enabled: true,
+    capabilities: null,
+    manifest: {
+      name,
+      display_name: name,
+      description: '',
+      icon: null,
+      tier: 'code',
+      group_label: null,
+      badges: [],
+      params: [],
+      credentials: [],
+      supports_probe: false,
+      docs_url: null,
+    },
+    ...extra,
+  });
+
+  /** The page's stub, with some families answering. */
+  function stubFamilies(families: Record<string, unknown[]>) {
+    const base = stubApi();
+    const inner = base.getMockImplementation()!;
+    base.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      for (const [family, items] of Object.entries(families)) {
+        if (url.includes(`family=${family}`)) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ items }), {
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        }
+      }
+      return inner(input, init);
+    });
+    return base;
+  }
+
+  it('says what a card needs when nothing installed serves it', async () => {
+    stubApi();
+    mount();
+    const cards = await screen.findByTestId('use-cases');
+    const policies = await screen.findByRole('button', { name: /Policies and contracts/ });
+    expect(policies).toBeDisabled();
+    expect(cards).toHaveTextContent('Needs a layout-aware document parser.');
+    expect(screen.getByRole('button', { name: /Customer support and FAQs/ })).toBeEnabled();
+  });
+
+  it('creates with the preset a card chose', async () => {
+    const fetchMock = stubFamilies({
+      query_transforms: [extension('query_transforms', 'condense')],
+    });
+    mount();
+    // Wait for the installed rewrites, or the preset is read before they load.
+    await screen.findByLabelText('condense');
+    fireEvent.click(await screen.findByRole('button', { name: /Customer support and FAQs/ }));
+    expect(screen.getByLabelText('condense')).toBeChecked();
+    fireEvent.click(await screen.findByText('A web page'));
+    fireEvent.change(screen.getByLabelText('Address'), {
+      target: { value: 'https://help.example.com/' },
+    });
+    await chooseStore();
+    fireEvent.click(createButton());
+
+    const body = await postBody(fetchMock, '/knowledge-bases');
+    expect(body).toMatchObject({
+      backing: 'vector_store',
+      vector_store_connection_id: 'conn-1',
+      pipeline: null,
+      query_pipeline: { transforms: [{ name: 'condense', params: {} }] },
+    });
+  });
+
+  it('creates a provider-backed base with no documents step for a provider that fills itself', async () => {
+    const fetchMock = stubFamilies({
+      knowledge_providers: [extension('knowledge_providers', 'websearch', { capabilities: {} })],
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('radio', { name: 'A knowledge provider' }));
+    fireEvent.click(await screen.findByRole('button', { name: /websearch/ }));
+    expect(screen.queryByText('What’s going in?')).toBeNull();
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'The web' } });
+    fireEvent.click(createButton());
+
+    const body = await postBody(fetchMock, '/knowledge-bases');
+    expect(body).toMatchObject({ backing: 'provider', provider: 'websearch', pipeline: null });
+    expect(body.vector_store_connection_id).toBeUndefined();
+  });
+});

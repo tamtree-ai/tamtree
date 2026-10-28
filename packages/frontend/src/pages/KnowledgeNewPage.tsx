@@ -28,9 +28,9 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, FileUp, Link2, Settings2, Type } from 'lucide-react';
+import { BookOpen, Compass, FileUp, Link2, Settings2, Type, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import {
   Button,
@@ -52,10 +52,24 @@ import {
   EmbeddingProfileSelect,
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
+import { PipelineSettings, type PipelineDraft } from '../components/knowledge/PipelineSettings';
+import {
+  NO_PROVIDER,
+  ProviderPicker,
+  providerConfigOf,
+  type ProviderChoice,
+} from '../components/knowledge/ProviderPicker';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
-import { listExtensions } from '../lib/extensions';
+import { listExtensions, type ExtensionFamily } from '../lib/extensions';
+import {
+  USE_CASES,
+  missingFor,
+  presetFor,
+  type Installed,
+} from '../lib/knowledgeUseCases';
+import { cn } from '../lib/utils';
 import { builtinHead, listModelCollections } from '../lib/model-collections';
 import {
   DOCUMENT_UPLOAD_ACCEPT,
@@ -64,7 +78,12 @@ import {
   type DocumentCreate,
   createDocument,
   createKnowledgeBase,
+  DEFAULT_PIPELINE,
+  DEFAULT_QUERY_PIPELINE,
   fileToDocument,
+  storedPipeline,
+  storedQueryPipeline,
+  type KnowledgeBase,
 } from '../lib/knowledge';
 import { KnowledgeIndexedWithEmpty } from './KnowledgeRail';
 
@@ -135,6 +154,48 @@ export function KnowledgeNewPage() {
     queryKey: ['extensions', 'knowledge_sources'],
     queryFn: () => listExtensions('knowledge_sources'),
   });
+
+  // F1: what the knowledge is for, where it lives, and how it is prepared.
+  // A card is a preset over the next two answers, never a lock on them.
+  const [useCase, setUseCase] = useState<string | null>(null);
+  const [backing, setBacking] = useState<'vector_store' | 'provider'>('vector_store');
+  const [providerChoice, setProviderChoice] = useState<ProviderChoice>(NO_PROVIDER);
+  const [pipelineDraft, setPipelineDraft] = useState<PipelineDraft>({
+    pipeline: DEFAULT_PIPELINE,
+    query: DEFAULT_QUERY_PIPELINE,
+  });
+  const family = (name: ExtensionFamily) => ({
+    queryKey: ['extensions', name],
+    queryFn: () => listExtensions(name),
+  });
+  const parsers = useQuery(family('document_parsers'));
+  const enrichers = useQuery(family('chunk_enrichers'));
+  const transforms = useQuery(family('query_transforms'));
+  const providers = useQuery(family('knowledge_providers'));
+  const installed: Installed = {
+    document_parsers: parsers.data?.items ?? [],
+    chunk_enrichers: enrichers.data?.items ?? [],
+    query_transforms: transforms.data?.items ?? [],
+    knowledge_providers: providers.data?.items ?? [],
+  };
+  const chooseUseCase = (id: string) => {
+    const card = USE_CASES.find((entry) => entry.id === id);
+    if (!card) return;
+    const preset = presetFor(card, installed);
+    setUseCase(id);
+    setBacking(preset.backing);
+    setPipelineDraft({ pipeline: preset.pipeline, query: preset.query });
+    if (preset.backing === 'provider') {
+      setProviderChoice({ ...NO_PROVIDER, provider: preset.provider });
+    }
+  };
+  const chosenProvider = (providers.data?.items ?? []).find(
+    (extension) => extension.name === providerChoice.provider,
+  );
+  // A provider that does not take documents from Tamtree fills itself: the
+  // "What's going in?" step does not apply (O5).
+  const takesDocuments =
+    backing === 'vector_store' || Boolean(chosenProvider?.capabilities?.ingest);
   const collections = useQuery({
     queryKey: ['model-collections'],
     queryFn: listModelCollections,
@@ -227,14 +288,24 @@ export function KnowledgeNewPage() {
       const kb = await createKnowledgeBase({
         name: effectiveName.trim(),
         embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
-        backing: 'vector_store',
-        vector_store_connection_id: storage.vector_store_connection_id,
+        ...(backing === 'provider'
+          ? {
+              backing: 'provider' as const,
+              provider: providerChoice.provider,
+              provider_config: providerConfigOf(providerChoice),
+            }
+          : {
+              backing: 'vector_store' as const,
+              vector_store_connection_id: storage.vector_store_connection_id,
+            }),
+        pipeline: backing === 'provider' ? null : storedPipeline(pipelineDraft.pipeline),
+        query_pipeline: storedQueryPipeline(pipelineDraft.query),
       });
       // Documents after the base, in order, and failures are reported without
       // undoing the base: a knowledge base that exists with three of four
       // documents is recoverable from its own page, and one that silently
       // vanished because the fourth upload failed is not.
-      const queued = await documents();
+      const queued = takesDocuments ? await documents() : [];
       let failed = 0;
       for (const document of queued) {
         try {
@@ -266,10 +337,14 @@ export function KnowledgeNewPage() {
   });
 
   // ADR D1: a knowledge base needs somewhere to live before it can exist.
+  const hasHome =
+    backing === 'provider'
+      ? providerChoice.provider !== null
+      : storage.vector_store_connection_id !== null;
   const canCreate =
     effectiveName.trim() !== '' &&
-    kind !== null &&
-    storage.vector_store_connection_id !== null &&
+    (kind !== null || !takesDocuments) &&
+    hasHome &&
     !create.isPending;
 
   /* Picking a source is a decision; staged files and typed text are work. Both
@@ -310,6 +385,53 @@ export function KnowledgeNewPage() {
 
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
+            <Section
+              density="page"
+              icon={Compass}
+              title="What is this knowledge for?"
+              description="Pick the closest fit and we’ll set it up for that. You can change everything it picks."
+            >
+              <div className="grid gap-2 p-5 sm:grid-cols-2" data-testid="use-cases">
+                {USE_CASES.map((card) => {
+                  const missing = missingFor(card, installed);
+                  const offered = missing.length === 0;
+                  return (
+                    <div
+                      key={card.id}
+                      className={cn(
+                        'flex flex-col gap-1 rounded border p-3',
+                        useCase === card.id
+                          ? 'border-brand bg-surface'
+                          : 'border-line-2 bg-nested',
+                        !offered && 'opacity-80',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        disabled={!offered}
+                        aria-pressed={useCase === card.id}
+                        onClick={() => chooseUseCase(card.id)}
+                        className="flex flex-col items-start gap-0.5 text-left disabled:cursor-not-allowed"
+                      >
+                        <span className="text-sm font-medium text-ink">{card.title}</span>
+                        <span className="text-xs text-ink-3">{card.description}</span>
+                      </button>
+                      {!offered && (
+                        <span className="text-xs text-ink-3">
+                          Needs {missing.map((need) => need.label).join(' and ')}.{' '}
+                          <Link to="/extensions" className="text-brand hover:underline">
+                            Install from Extensions
+                          </Link>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </Section>
+
+            {takesDocuments && (
+              <>
             <Section
               density="page"
               icon={FileUp}
@@ -430,6 +552,8 @@ export function KnowledgeNewPage() {
                 )}
               </div>
             </Section>
+              </>
+            )}
 
             {/* ADR D1: where the knowledge lives is a decision, not plumbing —
                 there is no built-in store, so it sits in the open, and Create
@@ -438,10 +562,79 @@ export function KnowledgeNewPage() {
               density="page"
               icon={Settings2}
               title="Where should it live?"
-              description="Your knowledge is kept only in a store you connect. Tamtree keeps no copy."
+              description="Your knowledge is kept only in a store you connect, or by a provider that keeps it for you. Tamtree keeps no copy."
+            >
+              <div className="flex flex-col gap-3 p-5">
+                <div className="flex gap-2" role="radiogroup" aria-label="Where it lives">
+                  {(
+                    [
+                      ['vector_store', 'A vector store you connect'],
+                      ['provider', 'A knowledge provider'],
+                    ] as const
+                  ).map(([value, text]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={backing === value}
+                      onClick={() => setBacking(value)}
+                      className={cn(
+                        'rounded-btn border px-3 py-1.5 text-sm',
+                        backing === value
+                          ? 'border-brand bg-surface text-ink'
+                          : 'border-line-2 text-ink-2 hover:border-line-strong',
+                      )}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+                {backing === 'vector_store' ? (
+                  <StoragePicker value={storage} onChange={setStorage} idPrefix="kb" />
+                ) : (
+                  <ProviderPicker value={providerChoice} onChange={setProviderChoice} />
+                )}
+                {/* The name normally sits with what is going in; a provider
+                    that fills itself skips that step, so it is asked here. */}
+                {!takesDocuments && (
+                  <Field htmlFor="kb-name" label="Name">
+                    {(field) => (
+                      <Input
+                        {...field}
+                        value={effectiveName}
+                        placeholder="Product handbook"
+                        onChange={(event) => {
+                          setTouchedName(true);
+                          setName(event.target.value);
+                        }}
+                      />
+                    )}
+                  </Field>
+                )}
+              </div>
+            </Section>
+
+            <Section
+              density="page"
+              icon={Workflow}
+              title="How should we prepare it?"
+              description="The stages each document goes through, and what happens to a question before it is searched. A card above fills these in; change anything."
             >
               <div className="p-5">
-                <StoragePicker value={storage} onChange={setStorage} idPrefix="kb" />
+                <PipelineSettings
+                  kb={
+                    {
+                      id: 'new',
+                      backing,
+                      vector_store: storage.vector_store,
+                      provider: providerChoice.provider,
+                      embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
+                      last_synced_at: null,
+                    } as KnowledgeBase
+                  }
+                  value={pipelineDraft}
+                  onChange={setPipelineDraft}
+                />
               </div>
             </Section>
 

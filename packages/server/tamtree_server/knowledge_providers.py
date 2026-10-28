@@ -1,0 +1,536 @@
+"""knowledge-plugins A2 (ADR D1): a KB's backing, as a `KnowledgeProvider`.
+
+Every knowledge base names where its knowledge lives (`knowledge_bases.backing`):
+
+- `vector_store` — Tamtree chunks and embeds, and a vector-DB connection holds
+  the result. `VectorStoreProvider` wraps that connection as a
+  `KnowledgeProvider`, so the retrieval engine has one interface to call
+  whichever backing a KB has.
+- `provider` — a registered `KnowledgeProvider` owns storage and retrieval.
+
+`VectorStoreProvider.search` is the body `KnowledgeRetrievalService.search` had
+until now, moved rather than rewritten: mode dispatch, query embedding,
+re-ranking and neighbour expansion, in the order D-K15 fixed. What the service
+keeps is the part that is the same for every backing — loading the KB row and
+merging the caller's `k`, filters and threshold over its defaults.
+
+The vector-store knobs (mode, alpha, neighbour radius, re-ranking, explain) ride
+in `RetrievalRequest.provider_options`, which is exactly what that field is for:
+options only one backing understands. `None` there means "the KB's own setting".
+
+Graph expansion did not move. The built-in graph is removed (ADR D1, decision
+2); graph retrieval comes from the `graph-lightrag` provider plugin.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, ClassVar, Literal
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import ModelResolver
+from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.knowledge_provider import ProviderCapabilities, RetrievalRequest
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk.vectorstore import (
+    Chunk,
+    NeighborSearchable,
+    ScoredChunk,
+    VectorStoreAdapter,
+)
+
+from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.vectorstores import resolve_adapter
+
+__all__ = [
+    "MAX_NEIGHBOR_RADIUS",
+    "Backing",
+    "KbRetrievalConfig",
+    "VectorStoreProvider",
+    "as_radius",
+]
+
+logger = logging.getLogger(__name__)
+
+Backing = Literal["vector_store", "provider"]
+
+#: D-K4 caps the radius at 2. Beyond that a "little surrounding context" becomes
+#: most of the document, at which point the KB should have been chunked
+#: differently rather than expanded harder at query time.
+MAX_NEIGHBOR_RADIUS = 2
+
+
+@dataclass(frozen=True)
+class KbRetrievalConfig:
+    """The KB row's retrieval settings, coerced once."""
+
+    #: `None` for a KB that arrived unbound from a template (ADR D1): it refuses
+    #: search until someone chooses where its knowledge lives.
+    backing: Backing | None
+    embed_profile: str
+    mode: str
+    top_k: object
+    min_score: object
+    filters: dict[str, Any]
+    alpha: float | None
+    distance_metric: str
+    vector_store: str
+    #: P8.1 (D-K12): the per-workspace connection this KB's vectors live in.
+    vector_store_connection_id: str | None
+    neighbor_radius: int
+    #: P5.2: the KB's re-ranking defaults. An empty profile name means "no
+    #: re-ranking", which is what every KB has until someone turns it on (BC1).
+    rerank_profile: str
+    rerank_top_n: int | None
+    #: The registered `KnowledgeProvider` name when `backing == "provider"`.
+    provider: str | None = None
+    provider_config: dict[str, Any] = field(default_factory=dict)
+
+
+#: How many candidates to fetch before re-ranking: enough for the re-ranker to
+#: have something to reorder, since re-ranking the same `k` the caller asked for
+#: can only permute a list retrieval already chose. Floored at 20 because a
+#: k of 3 would otherwise over-fetch 9, which is not a candidate pool.
+def _overfetch(k: int) -> int:
+    return max(k * 3, 20)
+
+
+class VectorStoreProvider:
+    """Core's `KnowledgeProvider` over one KB's vector-store connection.
+
+    Bound to one KB's settings at construction — the service has already read
+    the row to learn the backing, and reading it again here would be a second
+    round trip per search for nothing. Cheap to build; one per search.
+    """
+
+    name: ClassVar[str] = "vector_store"
+
+    def __init__(
+        self,
+        *,
+        engine: AsyncEngine,
+        registry: PluginRegistry,
+        models: ModelResolver,
+        config: KbRetrievalConfig,
+    ) -> None:
+        self._engine = engine
+        self._registry = registry
+        self._models = models
+        self._config = config
+        self.capabilities = ProviderCapabilities(filters=True, rerank=True)
+
+    async def search(self, request: RetrievalRequest) -> RetrievalPayload:
+        """Retrieve `request.k` chunks. Lets adapter failures propagate — each
+        caller decides how to surface them."""
+        config = self._config
+        options = request.provider_options
+        workspace_id, kb_id, query = request.workspace_id, request.kb_id, request.query
+
+        effective_mode = str(options.get("mode") or config.mode)
+        effective_k = request.k
+        effective_filters = dict(request.filters)
+        effective_threshold = request.threshold
+        alpha = options.get("alpha")
+        effective_alpha = float(alpha) if isinstance(alpha, (int, float)) else config.alpha
+        effective_radius = as_radius(options.get("neighbor_radius"), config.neighbor_radius)
+        explain = bool(options.get("explain", False))
+
+        # P5.2: re-ranking on means fetching a candidate pool rather than the
+        # answer. `rerank=None` inherits the KB's setting, which is off unless a
+        # profile was configured — so an untouched KB retrieves exactly as it did
+        # (BC1).
+        rerank = options.get("rerank")
+        wants_rerank = config.rerank_profile != "" if rerank is None else bool(rerank)
+        rerank_profile: dict[str, Any] | None = None
+        if wants_rerank and config.rerank_profile:
+            rerank_profile = await self._models.resolve_profile(workspace_id, config.rerank_profile)
+        reranker = self._reranker(rerank_profile) if wants_rerank else None
+        fetch_k = _overfetch(effective_k) if reranker is not None else effective_k
+
+        adapter = await self._adapter(workspace_id)
+        scored = await self._dispatch(
+            adapter,
+            workspace_id,
+            kb_id,
+            query,
+            k=fetch_k,
+            mode=effective_mode,
+            embed_profile=config.embed_profile,
+            filters=effective_filters or None,
+            alpha=effective_alpha,
+            metric=config.distance_metric,
+            explain=explain,
+        )
+
+        # Order matters and is the whole of D-K15's integration note: over-fetch
+        # → rerank → cut to k → expand context → apply the floor.
+        #
+        # Re-ranking *before* the floor because the floor is calibrated against
+        # fusion scores, and a re-ranker's scores are on a different scale
+        # entirely (0-10 for the LLM one) — applying a 0.02 RRF floor to those
+        # would either drop everything or nothing. Context expands after the cut
+        # so neighbours are pulled around the hits the caller actually gets.
+        reranked = False
+        if reranker is not None and scored:
+            scored, reranked = await self._rerank(
+                reranker,
+                workspace_id,
+                kb_id,
+                query,
+                scored,
+                top_n=config.rerank_top_n or effective_k,
+                profile=rerank_profile,
+            )
+        if not reranked:
+            scored = scored[:effective_k]
+        if effective_threshold is not None:
+            scored = [s for s in scored if s.score >= effective_threshold]
+
+        # After the score floor, deliberately: context is expanded around the
+        # hits the caller is actually getting. Expanding first would pull
+        # neighbours around chunks that are then thrown away.
+        seen = {s.chunk.id for s in scored}
+        context = await self._neighbors(
+            adapter, workspace_id, kb_id, scored, effective_radius, seen
+        )
+
+        titles = await self._document_titles(
+            workspace_id,
+            kb_id,
+            {s.chunk.document_id for s in scored}
+            | {chunk.document_id for group in context.values() for chunk in group},
+        )
+        # Each hit is followed by its own context, rather than every hit and
+        # then every neighbour: the point of a context chunk is that it sits
+        # beside a particular result, and a flat appendix loses which one.
+        chunks: list[RetrievedChunk] = []
+        for hit in scored:
+            chunks.append(_to_retrieved(hit, titles))
+            chunks.extend(_as_context(chunk, titles) for chunk in context.get(hit.chunk.id, []))
+        return RetrievalPayload(
+            chunks=chunks,
+            # Rank order, post-threshold, context included. The groundedness
+            # guardrail judges against this set, so it has to be everything the
+            # model was shown — a context chunk is text the model read, and
+            # omitting it would make grounded answers look ungrounded (D-K4).
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=RetrievalUsed(
+                mode=effective_mode,
+                k=effective_k,
+                alpha=effective_alpha,
+                distance_metric=config.distance_metric,
+                embed_profile=config.embed_profile,
+                vector_store=config.vector_store,
+                neighbor_radius=effective_radius,
+                reranked=reranked,
+                # P8.2 (D-K12): read from the adapter's declared capabilities,
+                # never from its name, so it holds for adapters that do not
+                # exist yet.
+                degraded=(
+                    ["dense-only"]
+                    if effective_mode == "hybrid" and not adapter.capabilities.native_keyword
+                    else []
+                ),
+            ),
+        )
+
+    def _reranker(self, profile: dict[str, Any] | None) -> Any | None:
+        """The re-ranker to use, by registry lookup (D-K5: there is no
+        `resolve_reranker` helper, so this is the lookup).
+
+        Chosen from the profile's **modality**, not from whether one exists.
+        The KB's re-ranking setting deliberately accepts a chat profile — that
+        is the fallback tier, and most workspaces have never set up a dedicated
+        re-ranking model — so keying on presence would hand a chat model to the
+        rerank-endpoint implementation, which would call `arerank` against a
+        provider that has no such endpoint and fail every time.
+
+        Either implementation may be absent (a deployment can ship without
+        `packages/ai`), and absence means no re-ranking rather than a failed
+        search: the results without it were already correct.
+        """
+        rerankers = self._registry.rerankers()
+        wanted = "litellm" if (profile or {}).get("modality") == "rerank" else "llm"
+        return rerankers.get(wanted) or rerankers.get("llm")
+
+    async def _rerank(
+        self,
+        reranker: Any,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        scored: list[ScoredChunk],
+        *,
+        top_n: int,
+        profile: dict[str, Any] | None,
+    ) -> tuple[list[ScoredChunk], bool]:
+        """Second pass, and never a reason for the search to fail.
+
+        A re-ranker exists to improve an ordering that was already usable, so
+        every failure path — an unresolvable profile, a provider error, a
+        reranker that returned nothing — falls back to the retrieval order. The
+        boolean says which happened, because "re-ranking was on and did nothing"
+        and "re-ranking reordered these" look identical in the results.
+        """
+        try:
+            result = await reranker.rerank(
+                workspace_id, query, list(scored), top_n=top_n, profile=profile
+            )
+        except Exception:
+            logger.warning(
+                "re-ranking failed for kb %s; keeping the retrieval order", kb_id, exc_info=True
+            )
+            return scored[:top_n], False
+        if not result:
+            return scored[:top_n], False
+        await self._ledger_rerank(workspace_id, kb_id, profile)
+        return list(result)[:top_n], True
+
+    async def _ledger_rerank(
+        self, workspace_id: str, kb_id: str, profile: dict[str, Any] | None
+    ) -> None:
+        """One `usage_ledger` row per re-ranked search (BC's cost rule).
+
+        Tokens are **not** fabricated. `arerank` reports no token usage and the
+        chat fallback's usage is not threaded back through the Protocol, so what
+        is recorded is that the call happened, priced at zero — which is the same
+        rule P3.4 set for zero-token embeddings: ledger what was actually bought,
+        never a guess. A row with a provider and no tokens is honest; a row with
+        an invented token count is not.
+
+        `run_id` is NULL (0075) and `node_id` is `kb-rerank:{kb_id}`, so repeated
+        searches of one KB collapse into one row rather than one per query —
+        deliberate: this is an activity marker, not a per-call meter.
+        """
+        if profile is None:
+            return
+        try:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " SELECT :ws, NULL, :node_id, :provider, :model, 0, 0, 0"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        " WHERE run_id IS NULL AND node_id = :node_id AND workspace_id = :ws)"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "node_id": f"kb-rerank:{kb_id}",
+                        "provider": str(profile.get("provider") or ""),
+                        "model": str(profile.get("model") or ""),
+                    },
+                )
+        except Exception:
+            logger.warning("could not ledger rerank spend for kb %s", kb_id, exc_info=True)
+
+    async def _neighbors(
+        self,
+        adapter: VectorStoreAdapter,
+        workspace_id: str,
+        kb_id: str,
+        scored: list[ScoredChunk],
+        radius: int,
+        seen: set[str],
+    ) -> dict[str, list[Chunk]]:
+        """Per hit, the chunks surrounding it — deduped against the hits and
+        against context already claimed by an earlier hit.
+
+        Both kinds of overlap are real: two adjacent hits are each other's
+        neighbours, and two hits three chunks apart share one. Left alone, the
+        same text would appear twice in the answer and be counted twice by the
+        groundedness judge. First hit in rank order claims a shared neighbour,
+        which keeps the assignment deterministic.
+
+        Sequential rather than gathered: `radius` is at most 2 and `k` at most
+        50, so this is a bounded number of small indexed lookups — firing fifty
+        concurrent queries at the store to save milliseconds is a good way to
+        turn one search into a load spike.
+        """
+        if radius <= 0 or not scored:
+            return {}
+        if not isinstance(adapter, NeighborSearchable):
+            # A store that cannot enumerate by position gives no context rather
+            # than wrong context. Not an error: the KB is still searchable, and
+            # failing the search over a missing *optional* capability would be
+            # the worse trade.
+            return {}
+        collected: dict[str, list[Chunk]] = {}
+        for hit in scored:
+            group: list[Chunk] = []
+            for chunk in await adapter.get_neighbors(
+                workspace_id, kb_id, hit.chunk.document_id, hit.chunk.ord, radius
+            ):
+                if chunk.id in seen:
+                    continue
+                seen.add(chunk.id)
+                group.append(chunk)
+            if group:
+                collected[hit.chunk.id] = group
+        return collected
+
+    async def _adapter(self, workspace_id: str) -> VectorStoreAdapter:
+        """The KB's store, honouring a per-workspace connection (P8.1, D-K12)."""
+        config = self._config
+        if not config.vector_store_connection_id:
+            return resolve_adapter(self._registry, config.vector_store)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            return await resolve_kb_adapter(
+                conn,
+                self._registry,
+                workspace_id=workspace_id,
+                vector_store=config.vector_store,
+                connection_id=config.vector_store_connection_id,
+            )
+
+    async def _dispatch(
+        self,
+        adapter: VectorStoreAdapter,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        *,
+        k: int,
+        mode: str,
+        embed_profile: str,
+        filters: dict[str, Any] | None,
+        alpha: float | None,
+        metric: str,
+        explain: bool,
+    ) -> list[ScoredChunk]:
+        if mode == "keyword":
+            # No embedding call at all: keyword-only search must not cost a
+            # round trip to an embedding provider, nor fail when one is absent.
+            return await adapter.keyword_search(workspace_id, kb_id, query, k, filters)
+        embedding = await self._embed_query(workspace_id, embed_profile, query)
+        if mode == "dense":
+            return await adapter.dense_search(
+                workspace_id, kb_id, embedding, k, filters, metric=metric
+            )
+        return await adapter.hybrid_search(
+            workspace_id,
+            kb_id,
+            query,
+            embedding,
+            k,
+            filters,
+            alpha=alpha,
+            explain=explain,
+            metric=metric,
+        )
+
+    async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
+        from tamtree_ai.embeddings import embed_texts
+
+        profile = (
+            await self._models.resolve_profile(workspace_id, embed_profile)
+            if embed_profile
+            else await self._models.resolve_builtin(workspace_id, "embedding")
+        )
+        if profile is None:
+            raise RuntimeError(
+                f"embedding profile {embed_profile!r} not found"
+                if embed_profile
+                else "no embedding model configured — add one to the Embedding collection"
+            )
+        # P5.1: the registry is what makes a *registered* embedding provider
+        # reachable (D-G7). Without it the in-process branch inside `embed_texts`
+        # is dead code in production, and — worse for retrieval — a KB indexed by
+        # an in-process provider would have its queries embedded by a different
+        # route than its chunks. Both sides must resolve the same way.
+        batch = await embed_texts(profile, [query], registry=self._registry)
+        return batch.vectors[0]
+
+    async def _document_titles(
+        self, workspace_id: str, kb_id: str, document_ids: set[str]
+    ) -> dict[str, str]:
+        """Display names for the documents behind the hits.
+
+        The document's `title` since P3.3, falling back to the uri (a filename
+        for an upload, a URL for a fetched page). The fallback lives here rather
+        than in the column so `title = ''` keeps meaning "nothing extracted yet"
+        and a later reingest can still fill it in.
+
+        Scoped by kb_id as well as workspace so a forged document id cannot name
+        a row in another KB (BC3).
+        """
+        if not document_ids:
+            return {}
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, uri, title FROM kb_documents"
+                        " WHERE kb_id = :kb AND workspace_id = :ws AND id = ANY(:ids)"
+                    ),
+                    {"kb": kb_id, "ws": workspace_id, "ids": list(document_ids)},
+                )
+            ).all()
+        return {str(row.id): str(row.title or "") or str(row.uri or "") for row in rows}
+
+
+def _to_retrieved(scored: ScoredChunk, titles: dict[str, str]) -> RetrievedChunk:
+    debug = scored.debug or {}
+    return RetrievedChunk(
+        id=scored.chunk.id,
+        document_id=scored.chunk.document_id,
+        document_title=titles.get(scored.chunk.document_id, ""),
+        ord=scored.chunk.ord,
+        text=scored.chunk.text,
+        score=scored.score,
+        metadata=dict(scored.chunk.metadata),
+        dense_rank=_as_rank(debug.get("dense_rank")),
+        keyword_rank=_as_rank(debug.get("keyword_rank")),
+    )
+
+
+def _as_context(chunk: Chunk, titles: dict[str, str]) -> RetrievedChunk:
+    """A neighbour, flattened into the same shape as a hit.
+
+    Same shape on purpose — a caller that ignores `is_context` gets the
+    surrounding text as ordinary chunks, which is exactly what an LLM prompt
+    wants. Only a UI drawing a match percentage needs to know the difference,
+    and `score=0.0` here is a placeholder for "never ranked", never a bad score.
+    """
+    return RetrievedChunk(
+        id=chunk.id,
+        document_id=chunk.document_id,
+        document_title=titles.get(chunk.document_id, ""),
+        ord=chunk.ord,
+        text=chunk.text,
+        score=0.0,
+        metadata=dict(chunk.metadata),
+        is_context=True,
+    )
+
+
+def as_radius(call_value: object, kb_default: object) -> int:
+    """The effective neighbour radius, clamped to [0, 2].
+
+    Clamped rather than rejected, like `k`: an out-of-range radius is a caller
+    asking for more context than the design offers, and failing the search over
+    it teaches nothing the clamp does not. Non-numeric falls through to the KB's
+    own setting and then to 0 — no expansion, which is the pre-P3.2 behaviour
+    and therefore the safe end of the range.
+    """
+    for candidate in (call_value, kb_default):
+        if isinstance(candidate, bool) or not isinstance(candidate, (int, float, str)):
+            continue
+        try:
+            return min(max(int(candidate), 0), MAX_NEIGHBOR_RADIUS)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def _as_rank(value: object) -> int | None:
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None

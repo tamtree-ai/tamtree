@@ -299,7 +299,7 @@ export function RunPlanPanel({
         )}
         <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
           Start at
-          {startOptions && onStartChange ? (
+          {startOptions && startOptions.length > 0 && onStartChange ? (
             <Select
               value={startNodeId ?? WHOLE_DRAFT}
               onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
@@ -355,7 +355,7 @@ export function RunPlanPanel({
                 <div key={group} role="group" aria-label={GROUP_LABEL[group]} className="flex flex-col gap-1.5">
                   <p
                     className={cn(
-                      'sticky top-0 z-[2] flex items-center gap-2 bg-surface-2 px-1 pb-1 pt-2 text-xs font-bold uppercase tracking-[.06em]',
+                      'sticky top-0 z-[2] flex items-center gap-2 bg-surface px-1 pb-1 pt-2 text-xs font-bold uppercase tracking-[.06em]',
                       isStart ? 'text-brand-ink' : 'text-ink-2',
                     )}
                   >
@@ -724,7 +724,8 @@ function PlanRowItem({
       className={cn(
         'grid cursor-pointer grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-l-[3px] border-t border-l-transparent border-t-line py-[9px] pl-[13px] pr-4 first:border-t-0',
         isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
-        selected && 'shadow-[inset_0_0_0_2px_var(--brand)]',
+        /* The Start card's own outline already marks it. */
+        selected && !isStart && 'shadow-[inset_0_0_0_2px_var(--brand)]',
         unreached && 'opacity-50',
       )}
     >

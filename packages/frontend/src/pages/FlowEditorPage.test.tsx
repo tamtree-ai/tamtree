@@ -1283,6 +1283,17 @@ describe('FlowEditorPage test data', () => {
     await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true, live: ['voice'] }));
   });
 
+  it('offers no later start with no data: nothing could stand in before it', async () => {
+    stubApi(flow('pipeline'));
+    withPlan([planStep('voice', { name: 'HTTP Request', target: 'POST openrouter.ai' }, ['preview', 'send'])]);
+    renderEditor();
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    const panel = await screen.findByTestId('run-plan-panel');
+    expect(within(panel).getByTestId('run-plan-start')).toHaveTextContent('The trigger');
+    expect(within(panel).queryByRole('combobox', { name: 'Start at' })).toBeNull();
+  });
+
   it('toggles the run panel from the toolbar', async () => {
     stubApi(flow('pipeline'));
     renderEditor();

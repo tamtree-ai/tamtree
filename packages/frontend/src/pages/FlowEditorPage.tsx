@@ -1269,6 +1269,9 @@ export function FlowEditorPage() {
      Run… then starts on the first step after the trigger, the trigger reused
      from the run, and Start at offers steps only. */
   const panelStart = (() => {
+    /* With no data there is nothing before a later step to stand in for it:
+       starting there could only fail, so every run is the whole draft. */
+    if (testWith.kind === 'none') return undefined;
     if (runPanel?.startNodeId || testWith.kind !== 'run') return runPanel?.startNodeId;
     const definition = draft.current ?? flowQuery.data?.definition;
     const steps = (definition?.nodes ?? []).filter((node) => manifests.get(node.type)?.kind !== 'trigger');
@@ -1280,7 +1283,9 @@ export function FlowEditorPage() {
   const panelEntry: PlanEntry | undefined = runPanel
     ? runPanel.entry === 'run' && panelStart
       ? 'continue'
-      : runPanel.entry
+      : !panelStart && testWith.kind === 'none'
+        ? 'run'
+        : runPanel.entry
     : undefined;
   /* Continue and Resume reuse the run's outputs before the start; with no
      start (a test case or no data) a whole-draft run reuses nothing. */
@@ -1327,8 +1332,9 @@ export function FlowEditorPage() {
         ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
         : 'No data';
   /* Start at: the plan's steps in run order, then any it left out; never
-     the trigger, which is the whole-draft choice. */
+     the trigger, which is the whole-draft choice. None with no data. */
   const panelStartOptions = (() => {
+    if (testWith.kind === 'none') return [];
     const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
     const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
     const planned = (panelRows ?? []).map((row) => row.step.node_id);

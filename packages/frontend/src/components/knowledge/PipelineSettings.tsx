@@ -25,7 +25,16 @@ import type {
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
 import { ExtensionConfigForm } from './ExtensionConfigForm';
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
+import {
+  Checkbox,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui';
 
 export interface PipelineDraft {
   pipeline: KnowledgePipeline;
@@ -268,30 +277,29 @@ function QueryStages({
       ) : (
         <div className="flex flex-col gap-1.5">
           {transforms.map((extension) => (
-            <label key={extension.name} className="flex items-start gap-2 text-sm text-ink-2">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={on.has(extension.name)}
-                onChange={(event) => {
-                  const names = event.target.checked
-                    ? [...on, extension.name]
-                    : [...on].filter((n) => n !== extension.name);
-                  const kept = new Map(query.transforms.map((t) => [t.name, t]));
-                  onChange({
-                    ...query,
-                    transforms: ordered(names).map((n) => kept.get(n) ?? { name: n, params: {} }),
-                  });
-                }}
-              />
-              <span>
-                {label(extension, extension.name)}
-                {extension.manifest.description && (
-                  <span className="block text-xs text-ink-3">{extension.manifest.description}</span>
-                )}
-              </span>
-              <CostHint extension={extension} />
-            </label>
+            <Checkbox
+              key={extension.name}
+              label={label(extension, extension.name)}
+              description={
+                [
+                  extension.manifest.description,
+                  extension.manifest.cost_hint && COST_HINT[extension.manifest.cost_hint],
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
+              checked={on.has(extension.name)}
+              onChange={(event) => {
+                const names = event.target.checked
+                  ? [...on, extension.name]
+                  : [...on].filter((n) => n !== extension.name);
+                const kept = new Map(query.transforms.map((t) => [t.name, t]));
+                onChange({
+                  ...query,
+                  transforms: ordered(names).map((n) => kept.get(n) ?? { name: n, params: {} }),
+                });
+              }}
+            />
           ))}
         </div>
       )}

@@ -27,6 +27,7 @@ class SearchChunkOut:
         score (float):
         text (str):
         is_context (Union[Unset, bool]):  Default: False.
+        kb_id (Union[Unset, str]):  Default: ''.
     """
 
     dense_rank: Union[None, int]
@@ -39,6 +40,7 @@ class SearchChunkOut:
     score: float
     text: str
     is_context: Union[Unset, bool] = False
+    kb_id: Union[Unset, str] = ""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +66,8 @@ class SearchChunkOut:
 
         is_context = self.is_context
 
+        kb_id = self.kb_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -81,6 +85,8 @@ class SearchChunkOut:
         )
         if is_context is not UNSET:
             field_dict["is_context"] = is_context
+        if kb_id is not UNSET:
+            field_dict["kb_id"] = kb_id
 
         return field_dict
 
@@ -120,6 +126,8 @@ class SearchChunkOut:
 
         is_context = d.pop("is_context", UNSET)
 
+        kb_id = d.pop("kb_id", UNSET)
+
         search_chunk_out = cls(
             dense_rank=dense_rank,
             document_id=document_id,
@@ -131,6 +139,7 @@ class SearchChunkOut:
             score=score,
             text=text,
             is_context=is_context,
+            kb_id=kb_id,
         )
 
         search_chunk_out.additional_properties = d

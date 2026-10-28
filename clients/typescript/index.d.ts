@@ -5294,6 +5294,8 @@ export interface components {
         KbSearchRequest: {
             /** Alpha */
             alpha?: number | null;
+            /** Also Search */
+            also_search?: string[];
             /** Budget Profile */
             budget_profile?: string | null;
             /**
@@ -7699,6 +7701,11 @@ export interface components {
              * @default false
              */
             is_context: boolean;
+            /**
+             * Kb Id
+             * @default
+             */
+            kb_id: string;
             /** Keyword Rank */
             keyword_rank: number | null;
             /** Metadata */

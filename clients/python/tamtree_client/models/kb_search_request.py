@@ -20,6 +20,7 @@ class KbSearchRequest:
     Attributes:
         query (str):
         alpha (Union[None, Unset, float]):
+        also_search (Union[Unset, list[str]]):
         budget_profile (Union[None, Unset, str]):
         explain (Union[Unset, bool]):  Default: False.
         filters (Union['KbSearchRequestFiltersType0', None, Unset]):
@@ -37,6 +38,7 @@ class KbSearchRequest:
 
     query: str
     alpha: Union[None, Unset, float] = UNSET
+    also_search: Union[Unset, list[str]] = UNSET
     budget_profile: Union[None, Unset, str] = UNSET
     explain: Union[Unset, bool] = False
     filters: Union["KbSearchRequestFiltersType0", None, Unset] = UNSET
@@ -62,6 +64,10 @@ class KbSearchRequest:
             alpha = UNSET
         else:
             alpha = self.alpha
+
+        also_search: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.also_search, Unset):
+            also_search = self.also_search
 
         budget_profile: Union[None, Unset, str]
         if isinstance(self.budget_profile, Unset):
@@ -149,6 +155,8 @@ class KbSearchRequest:
         )
         if alpha is not UNSET:
             field_dict["alpha"] = alpha
+        if also_search is not UNSET:
+            field_dict["also_search"] = also_search
         if budget_profile is not UNSET:
             field_dict["budget_profile"] = budget_profile
         if explain is not UNSET:
@@ -193,6 +201,8 @@ class KbSearchRequest:
             return cast(Union[None, Unset, float], data)
 
         alpha = _parse_alpha(d.pop("alpha", UNSET))
+
+        also_search = cast(list[str], d.pop("also_search", UNSET))
 
         def _parse_budget_profile(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -321,6 +331,7 @@ class KbSearchRequest:
         kb_search_request = cls(
             query=query,
             alpha=alpha,
+            also_search=also_search,
             budget_profile=budget_profile,
             explain=explain,
             filters=filters,

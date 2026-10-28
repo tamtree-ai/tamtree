@@ -11536,6 +11536,14 @@
             ],
             "title": "Alpha"
           },
+          "also_search": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "Also Search",
+            "type": "array"
+          },
           "budget_profile": {
             "anyOf": [
               {
@@ -17443,6 +17451,11 @@
             "default": false,
             "title": "Is Context",
             "type": "boolean"
+          },
+          "kb_id": {
+            "default": "",
+            "title": "Kb Id",
+            "type": "string"
           },
           "keyword_rank": {
             "anyOf": [

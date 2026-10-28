@@ -352,7 +352,9 @@ describe('planSummary', () => {
   });
 });
 
-describe('StepWorkbench: a past output only next to the config that made it (run view modes, W3)', () => {
+/* resume-plan R3 (reverses run-view-modes W3): the run's output is shown,
+   dimmed, with exactly what changed since — not withheld. */
+describe('StepWorkbench: a changed step shows the run’s output and says why (R3)', () => {
   beforeEach(() => {
     clearAttempts();
     // An earlier test may have collapsed Output; the layout is remembered.
@@ -360,23 +362,49 @@ describe('StepWorkbench: a past output only next to the config that made it (run
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
   });
 
-  it('withholds the run’s output for a step changed since that run', () => {
-    renderBench({ runId: 'run-abc123', changedSinceRun: true });
-    const withheld = screen.getByTestId('output-withheld');
-    expect(withheld).toHaveTextContent('Changed since run #abc123');
-    expect(within(withheld).getByTestId('output-test-step')).toBeInTheDocument();
-  });
-
-  it('withholds it when a step before this one changed', () => {
-    renderBench({ runId: 'run-abc123', inputStale: true });
-    expect(screen.getByTestId('output-withheld')).toHaveTextContent(
-      'An earlier step changed since run #abc123',
-    );
-  });
-
-  it('withholds nothing for a step unchanged since the run', () => {
-    renderBench({ runId: 'run-abc123' });
+  it('names the changed field, and reverts to the run’s settings', () => {
+    const onRestoreConfig = vi.fn();
+    renderBench({
+      runId: 'run-abc123',
+      changedSinceRun: true,
+      onRestoreConfig,
+      runChange: {
+        runId: 'run-abc123',
+        fields: [{ path: 'params.quality', before: 'final', after: 'draft' }],
+        ranParams: { quality: 'final', bucket: 'b' },
+        feeding: [],
+      },
+    });
     expect(screen.queryByTestId('output-withheld')).toBeNull();
+    const notice = screen.getByTestId('stale-run-notice');
+    expect(notice).toHaveTextContent('Output from run #abc123, recorded with older settings');
+    expect(within(notice).getByTestId('stale-field')).toHaveTextContent('quality final → draft');
+    expect(within(notice).getByTestId('stale-test-step')).toBeInTheDocument();
+    fireEvent.click(within(notice).getByTestId('stale-revert'));
+    expect(onRestoreConfig).toHaveBeenCalledWith({ quality: 'final', bucket: 'b' });
+  });
+
+  it('names the earlier step that changed, and which of its fields', () => {
+    renderBench({
+      runId: 'run-abc123',
+      inputStale: true,
+      runChange: { runId: 'run-abc123', fields: [], feeding: [{ id: 'settings', fields: ['quality'] }] },
+    });
+    const notice = screen.getByTestId('stale-run-notice');
+    expect(notice).toHaveTextContent('an earlier step changed');
+    expect(within(notice).getByTestId('stale-feeding')).toHaveTextContent('settings (quality)');
+    // Only this step's own params can be put back.
+    expect(within(notice).queryByTestId('stale-revert')).toBeNull();
+  });
+
+  it('still says it is out of date before the fields are known', () => {
+    renderBench({ runId: 'run-abc123', changedSinceRun: true });
+    expect(screen.getByTestId('stale-run-notice')).toHaveTextContent('changed after that run');
+  });
+
+  it('says nothing for a step unchanged since the run', () => {
+    renderBench({ runId: 'run-abc123' });
+    expect(screen.queryByTestId('stale-run-notice')).toBeNull();
   });
 });
 

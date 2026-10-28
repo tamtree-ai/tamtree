@@ -7,6 +7,7 @@
  * input**. Both are derived here, in the client, from the run's own definition
  * snapshot — never parsed out of a run status (`types.ts` `stale`).
  */
+import { diffValues } from './steppanel/attempt-diff';
 import type { FlowDefinition, NodeInstance } from './types';
 
 /** The parts of a step that change what it does. Position and notes do not.
@@ -65,4 +66,89 @@ export function staleDownstream(
     }
   }
   return stale;
+}
+
+/** resume-plan R3: one changed field of a step since the run, as the Output
+ *  pane names it ("quality final → draft"). */
+export interface FieldChange {
+  /** Under the step: `params.quality`, `settings.retries`, `credentials.aws`. */
+  path: string;
+  before?: unknown;
+  after?: unknown;
+}
+
+/** resume-plan R3: what changed in one step since the run, field by field, on
+ *  the same canonical form `changedSince` compares — so the two never
+ *  disagree about whether a step changed. */
+export function changedFields(ran: NodeInstance | undefined, draft: NodeInstance): FieldChange[] {
+  const parts = (node: NodeInstance | undefined) =>
+    (canonical({
+      type: node?.type,
+      params: node?.params,
+      settings: node?.settings,
+      credentials: node?.credentials,
+    }) ?? {}) as Record<string, unknown>;
+  return diffValues(parts(ran), parts(draft)).map(({ path, before, after }) => ({ path, before, after }));
+}
+
+/** resume-plan R3: the changed steps that feed `nodeId`, nearest first: the
+ *  walk stops at a changed step, since that is what made the rest stale. */
+export function changedFeeding(
+  nodeId: string,
+  changed: ReadonlySet<string>,
+  connections: ReadonlyArray<{ from_node: string; to_node: string }>,
+): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>([nodeId]);
+  const frontier = [nodeId];
+  while (frontier.length > 0) {
+    const current = frontier.shift()!;
+    for (const edge of connections) {
+      if (edge.to_node !== current || seen.has(edge.from_node)) continue;
+      seen.add(edge.from_node);
+      if (changed.has(edge.from_node)) found.push(edge.from_node);
+      else frontier.push(edge.from_node);
+    }
+  }
+  return found;
+}
+
+/** resume-plan R3: why a step's recorded output is out of date, for the
+ *  Output pane: its own changed fields, and the changed steps feeding it. */
+export interface RunChange {
+  runId: string;
+  fields: FieldChange[];
+  /** The run's params, when only params changed: "Revert to run's settings". */
+  ranParams?: Record<string, unknown>;
+  feeding: Array<{ id: string; fields: string[] }>;
+}
+
+const fieldName = (path: string) => path.replace(/^(params|settings|credentials)\./, '');
+
+export function runChangeFor(
+  nodeId: string,
+  runId: string,
+  ran: FlowDefinition,
+  draftNodes: ReadonlyArray<NodeInstance>,
+  changed: ReadonlySet<string>,
+  connections: ReadonlyArray<{ from_node: string; to_node: string }>,
+): RunChange | null {
+  const ranById = new Map(ran.nodes.map((node) => [node.id, node]));
+  const draftById = new Map(draftNodes.map((node) => [node.id, node]));
+  const own = changed.has(nodeId) && draftById.has(nodeId)
+    ? changedFields(ranById.get(nodeId), draftById.get(nodeId)!)
+    : [];
+  const feeding = changedFeeding(nodeId, changed, connections).map((id) => ({
+    id,
+    fields: draftById.has(id) ? changedFields(ranById.get(id), draftById.get(id)!).map((f) => fieldName(f.path)) : [],
+  }));
+  if (own.length === 0 && feeding.length === 0) return null;
+  const ranNode = ranById.get(nodeId);
+  const paramsOnly = own.length > 0 && own.every((f) => f.path.startsWith('params.'));
+  return {
+    runId,
+    fields: own,
+    ranParams: paramsOnly && ranNode ? { ...(ranNode.params ?? {}) } : undefined,
+    feeding,
+  };
 }

@@ -249,7 +249,7 @@ import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
-import { changedSince, staleDownstream } from './staleness';
+import { type RunChange, changedSince, runChangeFor, staleDownstream } from './staleness';
 import { type BuildProgress, buildProgress } from './build-progress';
 import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { useTestWith } from './use-test-with';
@@ -548,6 +548,8 @@ export interface EditorSidePanelProps {
    *  step feeding it did; and how to refresh its input. */
   changedSinceRun?: boolean;
   inputStale?: boolean;
+  /** resume-plan R3: what changed since the run, for the Output pane. */
+  runChange?: RunChange | null;
   onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
@@ -1247,6 +1249,7 @@ export function EditorSidePanel({
   onRestoreConfig,
   changedSinceRun: selectedChanged,
   inputStale,
+  runChange,
   onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
@@ -1583,6 +1586,7 @@ export function EditorSidePanel({
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
                   changedSinceRun={selectedChanged}
+                  runChange={runChange}
                   inboundSources={inboundSources}
                   inputStale={inputStale}
                   onRefreshInput={onRefreshInput}
@@ -2614,6 +2618,21 @@ function FlowCanvasInner({
       ),
     [changedSinceRun, edges],
   );
+  /* resume-plan R3: the selected step's changed fields, and the changed steps
+     feeding it, so the Output pane says exactly what is out of date. */
+  const selectedRunChange = useMemo(() => {
+    const ran = ranDefinition.data?.definition;
+    if (!pinnedRunId || !ran || !selectedId) return null;
+    if (!changedSinceRun.has(selectedId) && !staleInputs.has(selectedId)) return null;
+    return runChangeFor(
+      selectedId,
+      pinnedRunId,
+      ran,
+      nodes.map((node) => node.data.instance).filter(Boolean),
+      changedSinceRun,
+      edges.map((edge) => ({ from_node: edge.source, to_node: edge.target })),
+    );
+  }, [ranDefinition.data, pinnedRunId, selectedId, changedSinceRun, staleInputs, nodes, edges]);
   useEffect(() => {
     setNodes((current) => {
       // The same array when no flag moves: a new one would re-run the memo
@@ -7550,6 +7569,7 @@ function FlowCanvasInner({
         onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
         changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}
         inputStale={selectedId ? staleInputs.has(selectedId) : false}
+        runChange={selectedRunChange}
         onRefreshInput={
           onRunFrom && pinnedRunId
             ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)

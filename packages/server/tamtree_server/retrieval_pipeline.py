@@ -64,7 +64,7 @@ from tamtree_plugin_sdk.knowledge_provider import (
     RetrievalRequest,
     StoreUnavailableError,
 )
-from tamtree_plugin_sdk.pipeline import ConversationTurn, QueryVariant
+from tamtree_plugin_sdk.pipeline import ConversationTurn, PipelineContext, QueryVariant
 from tamtree_plugin_sdk.retrieval import (
     Citation,
     RetrievalPayload,
@@ -90,6 +90,7 @@ from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transie
 __all__ = [
     "MAX_FEDERATED_KBS",
     "MAX_K",
+    "MAX_ROUNDS",
     "MIN_K",
     "FullContextReadable",
     "RetrievalCall",
@@ -101,6 +102,8 @@ logger = logging.getLogger(__name__)
 
 MIN_K = 1
 MAX_K = 50
+#: Deep search rounds: each is a search and a model call.
+MAX_ROUNDS = 5
 #: A federated search fans out one search per base (and per variant); past a
 #: handful, more bases is a sign the question was not scoped, not a better one.
 MAX_FEDERATED_KBS = 10
@@ -208,7 +211,9 @@ class RetrievalPipeline:
         breakers: BreakerBoard,
         budget: RetrievalBudget,
         resolve_source: SourceResolver,
+        judge: Judge | None = None,
     ) -> None:
+        self._judge = judge or _default_judge
         self._engine = engine
         self._registry = registry
         self._models = models
@@ -382,6 +387,131 @@ class RetrievalPipeline:
                 embed_profile=first.embed_profile,
                 vector_store=first.vector_store,
                 kb_ids=[s.kb_id for s in sources],
+            ),
+        )
+
+    # -- deep search (D5) -----------------------------------------------------------
+
+    async def deep(
+        self,
+        workspace_id: str,
+        kb_ids: Sequence[str],
+        call: RetrievalCall,
+        *,
+        max_rounds: int,
+    ) -> RetrievalPayload:
+        """Retrieval in rounds: search, ask a model whether what was found
+        answers the question, and search again for what it says is missing.
+
+        Bounded three ways: `max_rounds` (at most `MAX_ROUNDS`), the retrieval
+        budget's time per round, and the loop's own sense — a round that finds
+        nothing new, a judge that says "enough", a judge that cannot be
+        understood or reached, or follow-ups already tried all stop it. Each
+        round is a `round` stage in the trace, so the run view shows what was
+        searched, what was new and why it stopped. The hits of every round are
+        kept in the order found, then packed and cited once."""
+        rounds = max(1, min(int(max_rounds), MAX_ROUNDS))
+        primary = await self._resolve_source(workspace_id, kb_ids[0])
+        profile = parse_query_pipeline(primary.config.query_pipeline).profile
+        ctx = self._query_context(workspace_id, primary.kb_id)
+        deadline = time.monotonic() + self._budget.timeout_s * rounds
+
+        collected: dict[str, list[RetrievedChunk]] = {}
+        traces: list[StageTrace] = []
+        degraded: list[str] = []
+        question = call.query
+        queries = [call.query]
+        tried = {call.query.strip().casefold()}
+        last: RetrievalPayload | None = None
+        for number in range(1, rounds + 1):
+            started = time.monotonic()
+            payload = await self.run(
+                workspace_id,
+                kb_ids,
+                replace(
+                    call,
+                    query=queries[0],
+                    variants=[QueryVariant(text=q, kind="sub_question") for q in queries[1:]],
+                    # The question is transformed once; follow-ups are already
+                    # search queries.
+                    transforms=call.transforms if number == 1 else [],
+                    token_budget=None,
+                    budget_profile=None,
+                    order="rank",
+                    full_context=False,
+                ),
+            )
+            last = payload
+            if number == 1:
+                question = _rewritten(payload) or question
+            degraded.extend(payload.used.degraded)
+            new = 0
+            for group in _groups_of(payload.chunks):
+                key = _key(group[0].kb_id, group[0].id)
+                if key not in collected and len(collected) < MAX_K:
+                    collected[key] = group
+                    new += 1
+            detail: dict[str, Any] = {"round": number, "queries": list(queries), "new": new}
+            stop = ""
+            if number == rounds:
+                stop = "max_rounds"
+            elif number > 1 and not new:
+                stop = "nothing_new"
+            elif time.monotonic() >= deadline:
+                stop = "budget"
+            if stop:
+                traces.append(_trace("round", started, len(queries), new, **detail, stop=stop))
+                break
+            passages = [group[0].text for group in collected.values()]
+            try:
+                verdict = await self._budget.run(
+                    functools.partial(self._judge, question, passages, ctx, profile), retries=0
+                )
+            except Exception:
+                logger.warning("deep search judge failed; stopping", exc_info=True)
+                degraded.append("judge_unavailable")
+                traces.append(_trace("round", started, len(queries), new, **detail, stop="judge"))
+                break
+            follow_up = [
+                q for q in getattr(verdict, "follow_up", []) if q.strip().casefold() not in tried
+            ]
+            if getattr(verdict, "sufficient", True) or not follow_up:
+                traces.append(
+                    _trace("round", started, len(queries), new, **detail, stop="sufficient")
+                )
+                break
+            traces.append(
+                _trace("round", started, len(queries), new, **detail, follow_up=follow_up)
+            )
+            tried.update(q.strip().casefold() for q in follow_up)
+            queries = follow_up
+
+        assert last is not None
+        chunks = [chunk for group in collected.values() for chunk in group]
+        budget = await self._budget_tokens(workspace_id, call)
+        started = time.monotonic()
+        packed = pack(chunks, budget=budget, count=count_tokens, order=call.order)
+        traces.append(
+            _trace(
+                "pack",
+                started,
+                len(chunks),
+                len(packed.chunks),
+                **({"budget": budget, "tokens": packed.tokens} if budget else {}),
+                **({"duplicates": packed.duplicates} if packed.duplicates else {}),
+            )
+        )
+        final = _cite(packed.chunks)
+        traces.append(StageTrace(name="cite", input_count=len(final), output_count=len(final)))
+        return RetrievalPayload(
+            chunks=final,
+            chunk_ids=[c.id for c in final],
+            used=replace(
+                last.used,
+                mode=f"deep:{last.used.mode}",
+                k=sum(1 for c in final if not c.is_context),
+                stages=traces,
+                degraded=list(dict.fromkeys(degraded)),
             ),
         )
 
@@ -781,6 +911,45 @@ class RetrievalPipeline:
                 call=lambda: source.provider.search(request),
             )
         return await source.provider.search(request)
+
+
+def _groups_of(chunks: Sequence[RetrievedChunk]) -> list[list[RetrievedChunk]]:
+    """Each hit with the context chunks that follow it."""
+    groups: list[list[RetrievedChunk]] = []
+    for chunk in chunks:
+        if chunk.is_context and groups:
+            groups[-1].append(chunk)
+        elif not chunk.is_context:
+            groups.append([chunk])
+    return groups
+
+
+def _rewritten(payload: RetrievalPayload) -> str:
+    """The question a transform rewrote it to, if one did."""
+    for stage in payload.used.stages:
+        if stage.name == "transform":
+            return str(stage.detail.get("rewritten") or "")
+    return ""
+
+
+class Verdict(Protocol):
+    @property
+    def sufficient(self) -> bool: ...
+
+    @property
+    def follow_up(self) -> list[str]: ...
+
+
+#: Whether passages answer a question, and what to search next if not.
+Judge = Callable[[str, list[str], PipelineContext, str], Awaitable[Verdict]]
+
+
+async def _default_judge(
+    question: str, passages: list[str], ctx: PipelineContext, profile: str
+) -> Verdict:
+    from tamtree_ai.deep_search import judge_sufficiency
+
+    return await judge_sufficiency(question, passages, ctx=ctx, profile=profile)
 
 
 def _is_outage(error: BaseException) -> bool:

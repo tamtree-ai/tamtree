@@ -88,6 +88,7 @@ class FixedRetriever:
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append({"workspace_id": workspace_id, "kb_id": kb_id, "query": query, "k": k})
         chunks = list(PASSAGES)

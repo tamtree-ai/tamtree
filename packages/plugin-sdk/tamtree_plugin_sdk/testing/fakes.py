@@ -207,6 +207,7 @@ class FakeRetriever:
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append(
             {
@@ -228,6 +229,9 @@ class FakeRetriever:
                 # 2.12.0: only when the node asked for several bases, so a
                 # one-base call records exactly what it always did.
                 **({"kb_ids": list(kb_ids)} if kb_ids else {}),
+                # Recorded, not honoured: one round of term overlap is all this
+                # fake does.
+                **({"max_rounds": max_rounds} if max_rounds else {}),
             }
         )
         if kb_ids:

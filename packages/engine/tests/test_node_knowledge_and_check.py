@@ -55,6 +55,7 @@ class SpyRetriever:
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload:
         self.calls.append(
             {

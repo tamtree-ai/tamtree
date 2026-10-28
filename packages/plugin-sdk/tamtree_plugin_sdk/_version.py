@@ -780,5 +780,6 @@ from typing import Final
 # several knowledge bases as one ranked list; `RetrievedChunk` gains `kb_id` and
 # `RetrievalUsed` gains `kb_ids`. Keyword-only and defaulted, so a single-base
 # call is unchanged. A `Retriever` implementation must accept the keyword; the
-# server's `EngineRetriever` is the only one outside tests.
+# server's `EngineRetriever` is the only one outside tests. D5 adds
+# `Retriever.search(max_rounds=)` the same way: above 1, a deep search.
 CONTRACTS_VERSION: Final = "2.12.0"

@@ -181,6 +181,18 @@ def _manifest() -> NodeManifest:
                     ),
                 },
                 {
+                    "name": "max_rounds",
+                    "label": "Search rounds",
+                    "type": "number",
+                    "default": 1,
+                    "description": (
+                        "1 searches once. 2 to 5 is a deep search: after each round a model"
+                        " judges whether the matches answer the question and, if not, searches"
+                        " again for what is missing. Each extra round is another search and"
+                        " model call."
+                    ),
+                },
+                {
                     "name": "filters",
                     "label": "Metadata filters",
                     "type": "json",
@@ -265,6 +277,7 @@ class KnowledgeSearchNode:
                     threshold=_as_float(ctx.param("min_score", item)),
                     neighbor_radius=_as_radius(ctx.param("neighbor_radius", item)),
                     rerank=_as_switch(ctx.param("rerank", item)),
+                    max_rounds=_as_rounds(ctx.param("max_rounds", item)),
                 )
             except LookupError as error:
                 # The service raises this for a KB outside the workspace as well
@@ -277,6 +290,10 @@ class KnowledgeSearchNode:
                     " It may have been deleted."
                 ) from error
 
+            # D5: a deep search's rounds, one line each, in the step's log.
+            rounds = [st for st in getattr(payload.used, "stages", []) if st.name == "round"]
+            if rounds:
+                ctx.report_logs([_round_line(stage.detail) for stage in rounds])
             results.extend(_shape(payload, item=item, kb_id=kb_id, query=query, ctx=ctx))
         return {"main": results}
 
@@ -400,6 +417,32 @@ def _as_radius(value: object) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _as_rounds(value: object) -> int | None:
+    """`None` (one ordinary search) for 1, empty or unparseable; else 2..5."""
+    try:
+        rounds = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return None
+    return min(rounds, 5) if rounds > 1 else None
+
+
+def _round_line(detail: dict[str, Any]) -> str:
+    """`Round 2: searched "x", "y" — 3 new; searching again for "z"`."""
+    queries = ", ".join(f'"{q}"' for q in detail.get("queries", []))
+    line = f"Round {detail.get('round')}: searched {queries} — {detail.get('new', 0)} new"
+    follow_up = detail.get("follow_up")
+    if follow_up:
+        return line + "; searching again for " + ", ".join(f'"{q}"' for q in follow_up)
+    reason = {
+        "sufficient": "the matches answer the question",
+        "nothing_new": "nothing new was found",
+        "max_rounds": "that was the last round",
+        "budget": "the time budget ran out",
+        "judge": "the judge could not be reached",
+    }.get(str(detail.get("stop") or ""), "")
+    return f"{line}; stopped: {reason}" if reason else line
 
 
 def _as_switch(value: object) -> bool | None:

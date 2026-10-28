@@ -25,6 +25,8 @@ the service:
 - `transforms` — query transforms by name (`condense`, `multi_query`,
   `decompose`, `hyde`, or a plugin's); falls back to the KB's `query_pipeline`.
   `[]` runs none.
+- `max_rounds` — above 1, a deep search: rounds of retrieval, each judged for
+  whether it answers the question (at most 5).
 """
 
 import time
@@ -97,6 +99,8 @@ class KnowledgeSearchRuntime:
                 # D3: the agent may choose its own transforms (`[]` for none);
                 # absent, the knowledge base's own run.
                 transforms=_as_names(input.get("transforms")),
+                # D5: a deep search when the agent asks for more than one round.
+                max_rounds=_maybe_number(input.get("max_rounds")),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)

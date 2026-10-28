@@ -273,6 +273,24 @@ async def test_without_also_search_the_call_is_unchanged() -> None:
     assert "kb_ids" not in call
 
 
+async def test_search_rounds_ask_for_a_deep_search_only_above_one() -> None:
+    _, retriever = await _run(params={"max_rounds": 3})
+    assert retriever.calls[0]["max_rounds"] == 3
+    _, retriever = await _run(params={"max_rounds": 1})
+    assert "max_rounds" not in retriever.calls[0]
+
+
+def test_round_lines_say_what_each_round_did() -> None:
+    from tamtree_nodes.rag import _round_line
+
+    assert _round_line({"round": 1, "queries": ["q"], "new": 2, "follow_up": ["x"]}) == (
+        'Round 1: searched "q" — 2 new; searching again for "x"'
+    )
+    assert _round_line({"round": 2, "queries": ["x"], "new": 0, "stop": "nothing_new"}) == (
+        'Round 2: searched "x" — 0 new; stopped: nothing new was found'
+    )
+
+
 def test_manifest_shape() -> None:
     manifest = KnowledgeSearchNode.manifest
     assert manifest.name == "tamtree.knowledge_search"

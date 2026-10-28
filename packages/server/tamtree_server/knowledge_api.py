@@ -878,6 +878,8 @@ class KbSearchRequest(BaseModel):
     order: Literal["rank", "edges"] = "rank"
     #: D4: the whole corpus when it fits; `null` decides by whether it does.
     full_context: bool | None = None
+    #: D5: above 1, a deep search of up to this many rounds.
+    max_rounds: int | None = Field(default=None, ge=1, le=5)
 
 
 class SearchChunkOut(BaseModel):
@@ -961,6 +963,7 @@ async def search_kb(
             budget_profile=body.budget_profile,
             order=body.order,
             full_context=body.full_context,
+            max_rounds=body.max_rounds,
         )
     except KnowledgeBaseNotFoundError as error:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error

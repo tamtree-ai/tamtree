@@ -217,6 +217,7 @@ class KnowledgeRetrievalService:
         budget_profile: str | None = None,
         order: PackOrder = "rank",
         full_context: bool | None = None,
+        max_rounds: int | None = None,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
 
@@ -230,30 +231,32 @@ class KnowledgeRetrievalService:
         `StageRef`s with params; `[]` runs none. `history` is the conversation
         so far, for `condense`. `token_budget` / `budget_profile`, `order`
         and `full_context` (D4) say what the context is for and how to pack it.
+        `max_rounds` above 1 is a deep search (D5): rounds of retrieval, each
+        judged by a model for whether it is enough.
         """
         bases = list(dict.fromkeys(str(kb) for kb in kb_ids if kb)) if kb_ids else [kb_id]
-        payload = await self._pipeline.run(
-            workspace_id,
-            bases,
-            RetrievalCall(
-                query=query,
-                k=k,
-                mode=mode,
-                alpha=alpha,
-                filters=_as_filters(filters),
-                threshold=threshold,
-                neighbor_radius=neighbor_radius,
-                rerank=rerank,
-                explain=explain,
-                variants=list(variants or []),
-                transforms=_as_refs(transforms),
-                history=list(history or []),
-                token_budget=token_budget,
-                budget_profile=budget_profile,
-                order=order,
-                full_context=full_context,
-            ),
+        call = RetrievalCall(
+            query=query,
+            k=k,
+            mode=mode,
+            alpha=alpha,
+            filters=_as_filters(filters),
+            threshold=threshold,
+            neighbor_radius=neighbor_radius,
+            rerank=rerank,
+            explain=explain,
+            variants=list(variants or []),
+            transforms=_as_refs(transforms),
+            history=list(history or []),
+            token_budget=token_budget,
+            budget_profile=budget_profile,
+            order=order,
+            full_context=full_context,
         )
+        if max_rounds is not None and max_rounds > 1:
+            payload = await self._pipeline.deep(workspace_id, bases, call, max_rounds=max_rounds)
+        else:
+            payload = await self._pipeline.run(workspace_id, bases, call)
         return _to_result(payload)
 
     async def _source(self, workspace_id: str, kb_id: str) -> Source:
@@ -428,6 +431,7 @@ class EngineRetriever:
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> SdkRetrievalPayload:
         try:
             result = await self._service.search(
@@ -435,6 +439,7 @@ class EngineRetriever:
                 kb_id,
                 query,
                 kb_ids=kb_ids,
+                max_rounds=max_rounds,
                 k=k,
                 mode=mode,
                 alpha=alpha,

@@ -157,6 +157,7 @@ class Scripted:
 def _pipeline(
     sources: dict[str, tuple[FakeSource, KbRetrievalConfig]],
     *,
+    judge: Any = None,
     reranker: CountingReranker | None = None,
     transforms: list[Scripted] = (),  # type: ignore[assignment]
 ) -> RetrievalPipeline:
@@ -179,6 +180,7 @@ def _pipeline(
         breakers=BreakerBoard(),
         budget=RetrievalBudget(timeout_s=5, retries=0),
         resolve_source=resolve,
+        judge=judge,
     )
 
 
@@ -535,3 +537,74 @@ async def test_a_budget_packs_a_single_base_search() -> None:
     assert [c.id for c in payload.chunks] == ["small"]
     (packed,) = [s for s in payload.used.stages if s.name == "pack"]
     assert packed.detail["budget"] == 50 and packed.detail["over_budget"] == 1
+
+
+# -- deep search (D5) ----------------------------------------------------------------------
+
+
+class ScriptedJudge:
+    """Answers from a script, one verdict per call; records what it read."""
+
+    def __init__(self, *verdicts: tuple[bool, list[str]], fail: bool = False) -> None:
+        self._verdicts = list(verdicts)
+        self._fail = fail
+        self.read: list[tuple[str, list[str]]] = []
+
+    async def __call__(self, question: str, passages: list[str], ctx: Any, profile: str) -> Any:
+        self.read.append((question, list(passages)))
+        if self._fail:
+            raise RuntimeError("judge down")
+        sufficient, follow_up = self._verdicts.pop(0)
+
+        class V:
+            pass
+
+        verdict = V()
+        verdict.sufficient = sufficient  # type: ignore[attr-defined]
+        verdict.follow_up = follow_up  # type: ignore[attr-defined]
+        return verdict
+
+
+def _rounds(payload: RetrievalPayload) -> list[dict[str, Any]]:
+    return [s.detail for s in payload.used.stages if s.name == "round"]
+
+
+async def test_deep_search_follows_up_until_the_judge_is_satisfied() -> None:
+    source = FakeSource({"q": [_chunk("a")], "missing piece": [_chunk("b")]})
+    judge = ScriptedJudge((False, ["missing piece"]), (True, []))
+    payload = await _pipeline({"kb1": (source, _config())}, judge=judge).deep(
+        WS, ["kb1"], RetrievalCall("q"), max_rounds=3
+    )
+    assert [c.id for c in payload.chunks] == ["a", "b"]
+    assert [r.query for r in source.requests] == ["q", "missing piece"]
+    rounds = _rounds(payload)
+    assert [(r["round"], r["new"]) for r in rounds] == [(1, 1), (2, 1)]
+    assert rounds[0]["follow_up"] == ["missing piece"] and rounds[1]["stop"] == "sufficient"
+    assert judge.read[1] == ("q", ["text of a", "text of b"])  # the question, all found so far
+    assert payload.used.mode == "deep:hybrid"
+    assert all(c.citation is not None for c in payload.chunks)
+
+
+async def test_deep_search_stops_at_max_rounds_and_when_nothing_is_new() -> None:
+    source = FakeSource({"q": [_chunk("a")], "again": [_chunk("a")]})
+    judge = ScriptedJudge((False, ["again"]), (False, ["more"]))
+    payload = await _pipeline({"kb1": (source, _config())}, judge=judge).deep(
+        WS, ["kb1"], RetrievalCall("q"), max_rounds=5
+    )
+    assert [r.get("stop") for r in _rounds(payload)] == [None, "nothing_new"]
+
+    capped = await _pipeline(
+        {"kb1": (FakeSource({"q": [_chunk("a")], "x": [_chunk("b")]}), _config())},
+        judge=ScriptedJudge((False, ["x"])),
+    ).deep(WS, ["kb1"], RetrievalCall("q"), max_rounds=2)
+    assert [r.get("stop") for r in _rounds(capped)] == [None, "max_rounds"]
+
+
+async def test_a_judge_that_fails_ends_the_search_with_what_was_found() -> None:
+    source = FakeSource({"q": [_chunk("a")]})
+    payload = await _pipeline({"kb1": (source, _config())}, judge=ScriptedJudge(fail=True)).deep(
+        WS, ["kb1"], RetrievalCall("q"), max_rounds=3
+    )
+    assert [c.id for c in payload.chunks] == ["a"]
+    assert payload.used.degraded == ["judge_unavailable"]
+    assert _rounds(payload)[0]["stop"] == "judge"

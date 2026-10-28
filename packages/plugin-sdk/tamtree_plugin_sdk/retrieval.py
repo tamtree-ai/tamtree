@@ -165,6 +165,10 @@ class Retriever(Protocol):
     2.12.0: `kb_ids` searches several knowledge bases as one and fuses the
     results; when given, `kb_id` is ignored and may be `""`. `kb_id` stays the
     way to search one, for this release at least.
+
+    2.12.0: `max_rounds` above 1 asks for a deep search — rounds of retrieval,
+    each judged for whether it answers the question, with follow-up searches
+    for what is missing. Each round is a `round` entry in `used.stages`.
     """
 
     async def search(
@@ -182,4 +186,5 @@ class Retriever(Protocol):
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
         explain: bool = False,
+        max_rounds: int | None = None,
     ) -> RetrievalPayload: ...

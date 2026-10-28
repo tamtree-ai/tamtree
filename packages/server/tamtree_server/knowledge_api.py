@@ -49,6 +49,12 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeRetrievalService,
     UnknownKnowledgeProviderError,
 )
+from tamtree_server.store_health import (
+    StoreHealthOut,
+    check_store_health,
+    host_breakers,
+    host_budget,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
@@ -692,6 +698,60 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                     409, "conflict", f"a knowledge base named {body.name!r} already exists"
                 ) from error
         return await _load(conn, kb_id)
+
+
+@knowledge_router.post("/{kb_id}/health")
+async def kb_health(
+    kb_id: str, ctx: WorkspaceDep, deps: DepsDep, refresh: bool = False
+) -> StoreHealthOut:
+    """B5: is the store this KB's knowledge lives in reachable? Its connection's
+    adapter, or its provider — the same answer a search would run into."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT backing, vector_store, vector_store_connection_id, provider,"
+                    " provider_config FROM knowledge_bases WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if row.backing is None:
+            raise ApiError(409, "needs_storage", "choose where this knowledge lives first")
+        try:
+            if row.backing == "vector_store":
+                store: object = await resolve_kb_adapter(
+                    conn,
+                    deps.registry,
+                    workspace_id=ctx.workspace_id,
+                    vector_store=str(row.vector_store or ""),
+                    connection_id=str(row.vector_store_connection_id),
+                )
+                key = f"connection:{row.vector_store_connection_id}"
+            else:
+                store = await resolve_provider(
+                    deps.registry,
+                    ctx.workspace_id,
+                    str(row.provider),
+                    _as_dict(row.provider_config),
+                )
+                key = f"provider:{row.provider}"
+        except (
+            UnknownVectorStoreError,
+            UnknownKnowledgeProviderError,
+            KnowledgeProviderError,
+        ) as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    return await check_store_health(
+        store,
+        workspace_id=ctx.workspace_id,
+        key=key,
+        breakers=host_breakers(deps.registry),
+        budget=host_budget(deps.registry),
+        refresh=refresh,
+    )
 
 
 @knowledge_router.delete("/{kb_id}", status_code=204, response_class=Response)

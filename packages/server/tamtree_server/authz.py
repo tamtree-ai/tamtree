@@ -419,6 +419,8 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/vector-store-connections"): _EDITOR,
     ("PATCH", "/api/vector-store-connections/{connection_id}"): _EDITOR,
     ("DELETE", "/api/vector-store-connections/{connection_id}"): _EDITOR,
+    # B5: a probe reads nothing private and changes nothing, so viewers may ask.
+    ("POST", "/api/vector-store-connections/{connection_id}/health"): _VIEWER,
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     # P1.2 playground: POST because a query with filters does not belong in a
@@ -428,6 +430,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # "check what the agent will actually find" out of reach of exactly the
     # people who need to check it.
     ("POST", "/api/knowledge-bases/{kb_id}/search"): _VIEWER,
+    ("POST", "/api/knowledge-bases/{kb_id}/health"): _VIEWER,
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,

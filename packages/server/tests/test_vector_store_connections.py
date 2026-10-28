@@ -530,3 +530,61 @@ async def test_a_kb_with_no_connection_is_refused(app_engine: AsyncEngine) -> No
                 vector_store="memory",
                 connection_id=None,
             )
+
+
+# -- knowledge-plugins B5: connection health ----------------------------------
+
+
+async def test_health_probes_the_store_and_caches_the_answer(api: httpx.AsyncClient) -> None:
+    connection_id = (await api_memory_backing(api))["vector_store_connection_id"]
+    first = await api.post(f"/api/vector-store-connections/{connection_id}/health", headers=CSRF)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert (body["ok"], body["breaker"], body["cached"]) == (True, "healthy", False)
+
+    again = (
+        await api.post(f"/api/vector-store-connections/{connection_id}/health", headers=CSRF)
+    ).json()
+    assert again["cached"] is True, "a page of rows must not become a probe storm"
+
+    fresh = (
+        await api.post(
+            f"/api/vector-store-connections/{connection_id}/health?refresh=true", headers=CSRF
+        )
+    ).json()
+    assert fresh["cached"] is False
+
+
+async def test_health_says_so_when_a_store_offers_no_probe(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """`None`, not a guess: the store simply does not report its health."""
+    connection = (await _connection(api, admin_engine)).json()
+    body = (
+        await api.post(f"/api/vector-store-connections/{connection['id']}/health", headers=CSRF)
+    ).json()
+    assert body["ok"] is None
+    assert "does not report" in body["detail"]
+
+
+async def test_health_of_an_unknown_connection_is_404(api: httpx.AsyncClient) -> None:
+    resp = await api.post(f"/api/vector-store-connections/{uuid.uuid4()}/health", headers=CSRF)
+    assert resp.status_code == 404
+
+
+async def test_connection_rows_carry_the_breaker_state(api: httpx.AsyncClient) -> None:
+    await api_memory_backing(api)
+    rows = (await api.get("/api/vector-store-connections")).json()["items"]
+    assert rows and all(row["health"] == "healthy" for row in rows)
+
+
+async def test_kb_health_probes_whatever_backs_the_kb(api: httpx.AsyncClient) -> None:
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={**await api_memory_backing(api), "name": "Probed", "embed_profile": "fake"},
+            headers=CSRF,
+        )
+    ).json()
+    body = (await api.post(f"/api/knowledge-bases/{kb['id']}/health", headers=CSRF)).json()
+    assert body["ok"] is True

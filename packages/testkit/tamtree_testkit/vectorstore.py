@@ -42,6 +42,7 @@ from tamtree_plugin_sdk import (
     VectorStoreAdapterBase,
 )
 from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
+from tamtree_plugin_sdk.knowledge_provider import ProviderHealth
 
 __all__ = [
     "MEMORY_STORE",
@@ -84,6 +85,10 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
 
     def _rows(self, workspace_id: str, kb_id: str) -> dict[str, Chunk]:
         return self._collections.setdefault((workspace_id, kb_id), {})
+
+    async def health(self) -> ProviderHealth:
+        """B5: always reachable — it is a dict in this process."""
+        return ProviderHealth(ok=True, detail="in-memory", latency_ms=0.0)
 
     def chunks(self, workspace_id: str, kb_id: str) -> list[Chunk]:
         """Test inspection: what this KB holds, in `(document_id, ord)` order."""

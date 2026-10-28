@@ -45,6 +45,7 @@ wanting production lexical scoring stay on pgvector's tsvector path.
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -57,6 +58,7 @@ from tamtree_plugin_sdk import (
     ExtensionManifest,
     ParamField,
     PluginRegistrar,
+    ProviderHealth,
     ScoredChunk,
     VectorStoreAdapterBase,
 )
@@ -151,6 +153,21 @@ class QdrantAdapter(VectorStoreAdapterBase):
 
             self._client_obj = AsyncQdrantClient(url=self._url, api_key=self._api_key)
         return self._client_obj
+
+    async def health(self) -> ProviderHealth:
+        """B5: a cheap reachability probe — list collections, search nothing.
+
+        The SDK's `HealthCheckable`, which a vector-store adapter may implement
+        as a provider does. A connection with no URL is not healthy, it is unset.
+        """
+        if not self._url:
+            return ProviderHealth(ok=False, detail="no URL configured")
+        started = time.monotonic()
+        try:
+            await self._client.get_collections()
+        except Exception as error:
+            return ProviderHealth(ok=False, detail=f"{type(error).__name__}: {error}"[:300])
+        return ProviderHealth(ok=True, latency_ms=(time.monotonic() - started) * 1000)
 
     @staticmethod
     def _collection(workspace_id: str, kb_id: str) -> str:

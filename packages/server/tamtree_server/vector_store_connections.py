@@ -36,6 +36,12 @@ from tamtree_plugin_sdk.manifest import ParamField
 from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.store_health import (
+    StoreHealthOut,
+    check_store_health,
+    host_breakers,
+    host_budget,
+)
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
@@ -367,6 +373,44 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
     if deleted is None:
         raise ApiError(404, "not_found", f"connection {connection_id} not found")
     return Response(status_code=204)
+
+
+@connections_router.post("/{connection_id}/health")
+async def connection_health_check(
+    connection_id: str, ctx: WorkspaceDep, deps: DepsDep, refresh: bool = False
+) -> StoreHealthOut:
+    """B5: probe this connection's store, cached for a short while.
+
+    The adapter's own `health()` when it has one (`HealthCheckable`), and this
+    process's breaker either way. Separate from the extensions probe, which
+    validates a configuration *before* it is saved; this asks whether a saved
+    one is reachable now.
+    """
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ctx.workspace_id}
+        )
+        row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"connection {connection_id} not found")
+        try:
+            adapter = await resolve_kb_adapter(
+                conn,
+                deps.registry,
+                workspace_id=ctx.workspace_id,
+                vector_store=str(row.provider),
+                connection_id=connection_id,
+            )
+        except UnknownVectorStoreError as error:
+            raise ApiError(422, "validation_error", str(error)) from error
+    return await check_store_health(
+        adapter,
+        workspace_id=ctx.workspace_id,
+        key=f"connection:{connection_id}",
+        breakers=host_breakers(deps.registry),
+        budget=host_budget(deps.registry),
+        refresh=refresh,
+    )
 
 
 async def resolve_kb_adapter(

@@ -39,6 +39,7 @@ from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
+from tamtree_server.knowledge_pipeline import KbPipeline, unknown_stages
 from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
@@ -84,6 +85,18 @@ def _validate_store(deps: V1Deps, name: str) -> None:
         resolve_adapter(deps.registry, name)
     except UnknownVectorStoreError as error:
         raise ApiError(422, "validation_error", str(error)) from error
+
+
+def _validate_pipeline(deps: V1Deps, pipeline: KbPipeline | None) -> None:
+    """Refuse a pipeline naming a stage this instance does not have (C3), with
+    a 422 that says which — not an ingest that falls back on every document."""
+    if pipeline is None:
+        return
+    missing = unknown_stages(deps.registry, pipeline)
+    if missing:
+        raise ApiError(
+            422, "validation_error", f"not installed on this instance: {', '.join(missing)}"
+        )
 
 
 async def _validate_backing(
@@ -326,6 +339,9 @@ class KbCreate(BaseModel):
     vector_store_connection_id: str | None = None
     provider: str | None = None
     provider_config: dict[str, object] = Field(default_factory=dict)
+    #: C3 (ADR D2): parser, chunker, enrichers and on_error; `None` for the
+    #: built-in stages. Stage names are checked against this instance.
+    pipeline: KbPipeline | None = None
     #: P6.1 (D-K7): how often the sweep re-fetches this KB's documents.
     #: `manual` (the default) means never — the pre-P6.1 behaviour.
     sync_frequency: str = Field(default="manual", pattern=_SYNC_PATTERN)
@@ -356,6 +372,8 @@ class KbUpdate(BaseModel):
     vector_store_connection_id: str | None = None
     provider: str | None = None
     provider_config: dict[str, object] | None = None
+    #: Send `null` to return to the built-in stages.
+    pipeline: KbPipeline | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
 
@@ -388,6 +406,8 @@ class KbOut(BaseModel):
     #: The registered provider a `provider` KB names, and its configuration.
     provider: str | None
     provider_config: dict[str, object]
+    #: C3: the ingest pipeline, or `None` for the built-in stages.
+    pipeline: dict[str, object] | None = None
     #: P3.4: the `provider/model` this KB's vectors were produced with;
     #: `""` until its first successful ingest records one.
     embed_model: str
@@ -424,7 +444,7 @@ _SELECT = (
     " k.retriever_hybrid_alpha, k.retriever_neighbor_radius,"
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
-    " k.backing, k.provider, k.provider_config,"
+    " k.backing, k.provider, k.provider_config, k.pipeline,"
     " k.sync_frequency, k.last_synced_at,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
@@ -479,6 +499,7 @@ def _kb_out(row: object) -> KbOut:
         vector_store=str(r.vector_store or ""),  # type: ignore[attr-defined]
         provider=r.provider,  # type: ignore[attr-defined]
         provider_config=_as_dict(r.provider_config),  # type: ignore[attr-defined]
+        pipeline=_as_dict(r.pipeline) or None,  # type: ignore[attr-defined]
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
@@ -514,6 +535,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
         connection_id=body.vector_store_connection_id,
         provider=body.provider,
     )
+    _validate_pipeline(deps, body.pipeline)
     kb_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
@@ -526,7 +548,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " backing, provider, provider_config, sync_frequency)"
+                    " backing, provider, provider_config, pipeline, sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -535,7 +557,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
-                    " :backing, :provider, CAST(:provider_config AS jsonb), :sync_frequency)"
+                    " :backing, :provider, CAST(:provider_config AS jsonb),"
+                    " CAST(:pipeline AS jsonb), :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -563,6 +586,11 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "backing": body.backing,
                     "provider": body.provider if body.backing == "provider" else None,
                     "provider_config": json.dumps(body.provider_config),
+                    "pipeline": (
+                        json.dumps(body.pipeline.model_dump(mode="json"))
+                        if body.pipeline is not None
+                        else None
+                    ),
                     "sync_frequency": body.sync_frequency,
                 },
             )
@@ -650,6 +678,14 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             )
         if "provider_config" in fields:
             fields["provider_config"] = json.dumps(fields["provider_config"])
+        if "pipeline" in body.model_fields_set:
+            # An explicit null returns the KB to the built-in stages.
+            _validate_pipeline(deps, body.pipeline)
+            fields["pipeline"] = (
+                json.dumps(body.pipeline.model_dump(mode="json"))
+                if body.pipeline is not None
+                else None
+            )
         if "distance_metric" in fields and fields["distance_metric"] != existing.distance_metric:
             _guard_metric_change(deps, str(existing.vector_store), int(existing.chunk_count))
         if fields:
@@ -677,7 +713,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if "prep" in fields:
                 fields["prep"] = json.dumps(fields["prep"])
 
-            _JSONB_FIELDS = ("retriever_filters", "prep", "provider_config")
+            _JSONB_FIELDS = ("retriever_filters", "prep", "provider_config", "pipeline")
 
             def _assign(key: str) -> str:
                 return (

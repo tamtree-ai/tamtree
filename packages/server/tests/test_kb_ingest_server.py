@@ -8,11 +8,12 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.models import IngestPlan
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
@@ -2484,3 +2485,149 @@ async def test_a_failed_ingest_drops_the_original_too(
     await kb_store.prepare_ingest(ws, doc)
     await kb_store.fail_ingest(ws, doc, error="boom")
     assert await store.get_bytes("REF") is None
+
+
+# -- knowledge-plugins C3 + B6: the per-KB pipeline ----------------------------------
+
+
+class _Prefixer:
+    """A test enricher: steers what is embedded, never what is shown."""
+
+    name: ClassVar[str] = "prefixer"
+
+    async def enrich(
+        self, doc: Any, chunks: list[Any], ctx: Any, params: dict[str, Any]
+    ) -> list[Any]:
+        from tamtree_plugin_sdk.pipeline import ChunkDraft
+
+        return [
+            ChunkDraft(
+                text=c.text, embed_text=f"About {doc.title}: {c.text}", metadata=dict(c.metadata)
+            )
+            for c in chunks
+        ]
+
+
+class _BrokenParser:
+    name: ClassVar[str] = "broken"
+    mime_types: ClassVar[tuple[str, ...]] = ("*/*",)
+
+    async def parse(self, data: bytes, mime_type: str, filename: str, ctx: Any) -> list[Any]:
+        raise ConnectionError("layout service unreachable")
+
+
+async def _set_pipeline(admin: AsyncEngine, kb: str, pipeline: dict[str, Any]) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET pipeline = CAST(:p AS jsonb) WHERE id = :id"),
+            {"p": json.dumps(pipeline), "id": kb},
+        )
+
+
+async def _ingest_markdown(
+    engine_role: AsyncEngine, admin: AsyncEngine, registry: PluginRegistry
+) -> tuple[str, str, str, Any]:
+    ws, kb, doc = await _seed(admin)
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"# Policy\n\nClaim within 30 days.")
+    plan = await PostgresKbStore(engine_role).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    return ws, kb, doc, result
+
+
+async def test_an_enricher_changes_what_is_embedded_not_what_is_shown(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """Batch C acceptance: contextual retrieval in miniature."""
+    from tamtree_ai.embeddings import fake_embedding
+    from tamtree_plugin_sdk.groups import GROUP_CHUNK_ENRICHERS
+
+    registry.register(GROUP_CHUNK_ENRICHERS, "prefixer", _Prefixer(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"enrichers": [{"name": "prefixer"}]})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Claim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+
+    (chunk,) = memory_chunks(kb)
+    assert chunk.text == "Claim within 30 days.", "the stored text is the document's"
+    assert chunk.embedding == fake_embedding(
+        f"About {chunk.metadata.get('title', '')}: {chunk.text}"
+    )
+    assert chunk.embedding != fake_embedding(chunk.text)
+
+
+async def test_b6_a_failing_parser_falls_back_to_the_built_in_and_says_so(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    from tamtree_plugin_sdk.groups import GROUP_DOCUMENT_PARSERS
+
+    registry.register(GROUP_DOCUMENT_PARSERS, "broken", _BrokenParser(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"parser": {"name": "broken"}})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"# Policy\n\nClaim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count > 0, "the built-in parsed it"
+    warning = await _warning_of(admin_engine, doc)
+    assert "parser 'broken' unavailable (ConnectionError)" in warning
+
+
+async def test_b6_under_fail_a_failing_parser_fails_the_document(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    from tamtree_plugin_sdk.groups import GROUP_DOCUMENT_PARSERS
+
+    registry.register(GROUP_DOCUMENT_PARSERS, "broken", _BrokenParser(), plugin="tests")
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"parser": {"name": "broken"}, "on_error": "fail"})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"text")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    with pytest.raises(ConnectionError):
+        await ServerIngestor(
+            engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+        ).ingest(plan)
+
+
+async def test_an_enricher_this_instance_lacks_is_skipped_with_a_warning(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    ws, kb, doc = await _seed(admin_engine)
+    await _set_pipeline(admin_engine, kb, {"enrichers": [{"name": "uninstalled"}]})
+    store = InMemoryObjectStore()
+    await store.put_bytes("REF", b"Claim within 30 days.")
+    plan = await PostgresKbStore(engine_role_engine).prepare_ingest(ws, doc)
+    result = await ServerIngestor(
+        engine=engine_role_engine, registry=registry, object_store=store, models=FakeModels()
+    ).ingest(plan)
+    assert result.chunk_count == 1
+    assert "enricher 'uninstalled' is not installed" in await _warning_of(admin_engine, doc)
+
+
+def test_a_pipeline_moves_the_fingerprint_and_the_default_does_not() -> None:
+    from tamtree_server.knowledge_ingest import _config_fingerprint
+    from tamtree_server.knowledge_pipeline import parse_pipeline
+
+    plan = IngestPlan(
+        workspace_id="ws",
+        kb_id="kb",
+        document_id="d",
+        embed_profile="fake",
+        chunk_target_tokens=800,
+        chunk_overlap_pct=15,
+        source_kind="upload",
+    )
+    base = _config_fingerprint(plan)
+    assert _config_fingerprint(plan, pipeline=parse_pipeline(None)) == base
+    assert _config_fingerprint(plan, pipeline=parse_pipeline({"on_error": "fail"})) == base
+    custom = parse_pipeline({"enrichers": [{"name": "prefixer"}]})
+    assert _config_fingerprint(plan, pipeline=custom) != base

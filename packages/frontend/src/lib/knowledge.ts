@@ -172,6 +172,9 @@ export interface KnowledgeBase {
   backing: KnowledgeBacking | null;
   provider: string | null;
   provider_config: Record<string, unknown>;
+  /** C3 (ADR D2): parser, chunker, enrichers and on_error, or `null` for the
+   *  built-in stages. Edited in Studio from Batch F; set over the API today. */
+  pipeline?: KnowledgePipeline | null;
   vector_store_connection_id: string | null;
   /** P3.4: the `provider/model` this KB's vectors were produced with; empty
    *  until its first successful ingest records one. */
@@ -190,6 +193,18 @@ export interface KnowledgeBase {
   chunk_count: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface KnowledgePipelineStage {
+  name: string;
+  params?: Record<string, unknown>;
+}
+
+export interface KnowledgePipeline {
+  parser: KnowledgePipelineStage | null;
+  chunker: KnowledgePipelineStage | null;
+  enrichers: KnowledgePipelineStage[];
+  on_error: 'fallback' | 'fail';
 }
 
 /** ADR D1: where a knowledge base's knowledge lives. Nothing defaults it. */

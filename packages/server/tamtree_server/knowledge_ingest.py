@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -40,6 +40,12 @@ from tamtree_server.knowledge_indexing import (
 # written twice. `EmbeddingDriftError` is re-exported here because this is where
 # it has always been imported from — moving the definition without the name
 # would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_pipeline import (
+    KbPipeline,
+    ServerPipelineContext,
+    parse_pipeline,
+    run_stage,
+)
 from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import KnowledgeBaseUnboundError
 from tamtree_server.vector_store_connections import resolve_kb_adapter
@@ -118,7 +124,11 @@ def _content_hash(
 
 
 def _config_fingerprint(
-    plan: IngestPlan, *, source_version: int = 1, prep: "PrepConfig | None" = None
+    plan: IngestPlan,
+    *,
+    source_version: int = 1,
+    prep: "PrepConfig | None" = None,
+    pipeline: "KbPipeline | None" = None,
 ) -> str:
     """sha256 over the settings that decide what the fetched bytes become.
 
@@ -157,6 +167,10 @@ def _config_fingerprint(
                 if prep is not None and not prep.is_noop
                 else {}
             ),
+            # C3 (ADR D2): a pipeline changes what a document becomes, so it
+            # re-ingests; only when one is set, for the reason `prep` is — the
+            # default pipeline must hash exactly as every document did before.
+            **({"pipeline": pipeline.fingerprint_payload()} if pipeline is not None else {}),
             "embed_profile": plan.embed_profile,
             "chunk_strategy": plan.chunk_strategy,
             "chunk_target_tokens": plan.chunk_target_tokens,
@@ -333,7 +347,7 @@ class PostgresKbStore:
                         " d.title, d.tags, d.uri,"
                         " d.content_hash, d.config_fingerprint, d.chunk_count,"
                         " k.embed_profile, k.chunk_target_tokens, k.chunk_overlap_pct,"
-                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep"
+                        " k.chunk_strategy, k.embed_model, k.embed_dim, k.prep, k.pipeline"
                         " FROM kb_documents d JOIN knowledge_bases k ON k.id = d.kb_id"
                         " WHERE d.id = :doc AND d.workspace_id = :ws"
                     ),
@@ -368,6 +382,7 @@ class PostgresKbStore:
             source_kind=str(row.source_kind),
             source_config=_as_dict(row.source_config),
             prep=_as_dict(row.prep),
+            pipeline=_as_dict(row.pipeline) or None,
         )
 
     async def complete_ingest(
@@ -1012,11 +1027,9 @@ class ServerIngestor:
         from tamtree_nodes.chunking import (
             Block,
             ChunkPiece,
-            chunk_document,
             chunk_records,
             extract_title,
             is_html,
-            parse_blocks,
             record_format,
             scope_html,
         )
@@ -1069,7 +1082,12 @@ class ServerIngestor:
         await self._prune_children(plan, ctx.emitted_uris, adapter)
 
         content_hash = _content_hash(fetched, ctx.emitted_uris)
-        fingerprint = _config_fingerprint(plan, source_version=resolved_version, prep=prep)
+        # C3 (ADR D2): the KB's pipeline, or `None` for the built-in stages.
+        pipeline = parse_pipeline(plan.pipeline)
+        pctx = self._pipeline_context(plan, ctx, warnings)
+        fingerprint = _config_fingerprint(
+            plan, source_version=resolved_version, prep=prep, pipeline=pipeline
+        )
         # A stored hash of `''` means "nothing recorded" — a document last
         # ingested before P6.1 — and never matches, so its next sync takes the
         # full path once and records both. That is the whole backfill story.
@@ -1160,7 +1178,7 @@ class ServerIngestor:
                 # At the call site rather than inside `parse_blocks` so
                 # `packages/nodes` stays sync-agnostic and the `knowledge_upsert`
                 # node path is unaffected.
-                blocks = await asyncio.to_thread(parse_blocks, data, doc.mime_type)
+                blocks = await self._parse(pipeline, pctx, data, doc, warnings)
                 # P7.3 (D-K16): redact the *blocks*, before prep and before
                 # chunking. Before prep so a raw secret never reaches a remote
                 # summarizer or a user's script; before chunking so a value
@@ -1177,14 +1195,7 @@ class ServerIngestor:
                 # overlapping pieces is the second-heaviest sync step here, and
                 # it sits between the parse and the embed with no await of its
                 # own to yield on.
-                piece_batch = await asyncio.to_thread(
-                    chunk_document,
-                    blocks,
-                    strategy=plan.chunk_strategy,
-                    target_tokens=plan.chunk_target_tokens,
-                    overlap_pct=plan.chunk_overlap_pct,
-                    mime_type=doc.mime_type,
-                )
+                piece_batch = await self._chunk(pipeline, blocks, plan, doc, data, warnings)
             if not doc_metadata:
                 # An author-set title always wins: extraction is a fallback for
                 # a document nobody has named, never a correction of one.
@@ -1203,6 +1214,11 @@ class ServerIngestor:
         if redactor is not None and redactor.counts:
             doc_metadata["redactions"] = dict(sorted(redactor.counts.items()))
             await self._record_redaction_event(plan, redactor)
+
+        # C3 (ADR D2): the KB's enrichers, in order, after chunking. `prep`
+        # already ran on the whole document above; these see the chunks.
+        if pipeline is not None and pipeline.enrichers and pieces:
+            pieces = await self._enrich(pipeline, pctx, plan, title, doc_metadata, pieces, warnings)
 
         # Reingest is idempotent: replace this document's chunks wholesale.
         if not pieces:
@@ -1242,6 +1258,190 @@ class ServerIngestor:
         await self._record_sync_state(plan, content_hash, fingerprint)
         await self._record_warning(plan, warnings)
         return IngestResult(chunk_count=stored.chunk_count, embed_dim=stored.embed_dim)
+
+    def _pipeline_context(
+        self, plan: IngestPlan, ctx: "_IngestContext", warnings: list[str]
+    ) -> ServerPipelineContext:
+        """What a pipeline stage reaches the platform through (ADR D2)."""
+
+        async def complete(prompt: str, profile: str, system: str) -> str:
+            from tamtree_ai.summarize import summarize_document
+
+            resolved = await self._models.resolve_profile(plan.workspace_id, profile or None)
+            if resolved is None:
+                raise RuntimeError(f"model profile {profile!r} not found")
+            result = await summarize_document(
+                resolved, prompt, prompt=system or "Follow the instructions exactly."
+            )
+            await self._ledger_prep(plan, resolved, result)
+            return result.text
+
+        return ServerPipelineContext(
+            workspace_id=plan.workspace_id,
+            kb_id=plan.kb_id,
+            host=self._registry.host,
+            report=ctx.report_stage,
+            warn=warnings.append,
+            complete=complete,
+        )
+
+    async def _parse(
+        self,
+        pipeline: KbPipeline | None,
+        pctx: ServerPipelineContext,
+        data: bytes,
+        doc: SourceDocument,
+        warnings: list[str],
+    ) -> "list[Block]":
+        """The KB's parser, or the built-in for the mime type (B6 fallback)."""
+        from tamtree_nodes.chunking import parse_blocks
+
+        async def builtin() -> "list[Block]":
+            # Off the event loop (W1/T1.3): pypdf on a long manual is minutes
+            # of CPU during which nothing else on this loop would run.
+            return await asyncio.to_thread(parse_blocks, data, doc.mime_type)
+
+        if pipeline is None or pipeline.parser is None:
+            return await builtin()
+        ref = pipeline.parser
+        parser = self._registry.document_parsers().get(ref.name)
+        if parser is None:
+            return await self._missing_stage("parser", ref.name, pipeline, builtin, warnings)
+        filename = str(doc.metadata.get("filename") or doc.uri)
+        return await run_stage(
+            kind="parser",
+            name=ref.name,
+            call=lambda: parser.parse(data, doc.mime_type, filename, pctx),
+            fallback=builtin,
+            on_error=pipeline.on_error,
+            warnings=warnings,
+        )
+
+    async def _chunk(
+        self,
+        pipeline: KbPipeline | None,
+        blocks: "list[Block]",
+        plan: IngestPlan,
+        doc: SourceDocument,
+        data: bytes,
+        warnings: list[str],
+    ) -> list[Any]:
+        """The KB's chunker, or `chunk_strategy` through the built-in."""
+        from tamtree_nodes.chunking import chunk_document
+        from tamtree_plugin_sdk.pipeline import ChunkerConfig
+
+        async def builtin() -> list[Any]:
+            # Also off the loop: splitting a manual into several thousand
+            # overlapping pieces is CPU with no await of its own to yield on.
+            return await asyncio.to_thread(
+                chunk_document,
+                blocks,
+                strategy=plan.chunk_strategy,
+                target_tokens=plan.chunk_target_tokens,
+                overlap_pct=plan.chunk_overlap_pct,
+                mime_type=doc.mime_type,
+            )
+
+        if pipeline is None or pipeline.chunker is None:
+            return await builtin()
+        ref = pipeline.chunker
+        chunker = self._registry.chunkers().get(ref.name)
+        if chunker is None:
+            return await self._missing_stage("chunker", ref.name, pipeline, builtin, warnings)
+        config = ChunkerConfig(
+            target_tokens=plan.chunk_target_tokens,
+            overlap_pct=plan.chunk_overlap_pct,
+            mime_type=doc.mime_type,
+            params=dict(ref.params),
+            source=data,
+        )
+
+        async def call() -> list[Any]:
+            return list(await chunker.chunk(blocks, config))
+
+        return await run_stage(
+            kind="chunker",
+            name=ref.name,
+            call=call,
+            fallback=builtin,
+            on_error=pipeline.on_error,
+            warnings=warnings,
+        )
+
+    async def _enrich(
+        self,
+        pipeline: KbPipeline,
+        pctx: ServerPipelineContext,
+        plan: IngestPlan,
+        title: str,
+        doc_metadata: dict[str, Any],
+        pieces: list[Any],
+        warnings: list[str],
+    ) -> list[Any]:
+        """Each enricher in order; under `fallback` a failing one is skipped."""
+        from tamtree_plugin_sdk.pipeline import ChunkDraft, DocumentInfo
+
+        drafts: list[Any] = [
+            piece
+            if isinstance(piece, ChunkDraft)
+            else ChunkDraft(text=piece.text, metadata=dict(piece.metadata))
+            for piece in pieces
+        ]
+        info = DocumentInfo(
+            document_id=plan.document_id,
+            title=title,
+            uri=plan.uri,
+            metadata=dict(doc_metadata),
+        )
+        enrichers = self._registry.chunk_enrichers()
+        for ref in pipeline.enrichers:
+            current = list(drafts)
+
+            async def unchanged(current: list[Any] = current) -> list[Any]:
+                return current
+
+            enricher = enrichers.get(ref.name)
+            if enricher is None:
+                drafts = await self._missing_stage(
+                    "enricher", ref.name, pipeline, unchanged, warnings, note="skipped it"
+                )
+                continue
+
+            async def call(
+                enricher: Any = enricher,
+                current: list[Any] = current,
+                params: dict[str, Any] = ref.params,
+            ) -> list[Any]:
+                return list(await enricher.enrich(info, list(current), pctx, dict(params)))
+
+            drafts = await run_stage(
+                kind="enricher",
+                name=ref.name,
+                call=call,
+                fallback=unchanged,
+                on_error=pipeline.on_error,
+                warnings=warnings,
+                fallback_note="skipped it",
+            )
+        return drafts
+
+    async def _missing_stage[T](
+        self,
+        kind: str,
+        name: str,
+        pipeline: KbPipeline,
+        fallback: Callable[[], Awaitable[T]],
+        warnings: list[str],
+        *,
+        note: str = "",
+    ) -> T:
+        """A stage the KB names that this instance does not have — uninstalled,
+        or quarantined at boot (B4). The same rule as a failing one (B6)."""
+        message = f"{kind} {name!r} is not installed on this instance"
+        if pipeline.on_error == "fail":
+            raise RuntimeError(message)
+        warnings.append(f"{message}; {note or f'used the built-in {kind}'}")
+        return await fallback()
 
     def _redactor(self, prep: "PrepConfig", workspace_id: str) -> "Redactor | None":
         """The redaction callable for this ingest, or `None` when it is off.

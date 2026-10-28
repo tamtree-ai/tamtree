@@ -19,6 +19,9 @@ dependencies = [
     # sheet-records: a Google service account signs its own token request
     # (RS256), which is all the Google Sheets source needs from an auth library.
     "pyjwt[crypto]>=2.8",
+    # knowledge-plugins C3 (ADR D2): Word documents, the one format gap core closes
+    # itself. Imported lazily, like pypdf.
+    "python-docx>=1.1",
 ]
 
 [project.entry-points."tamtree.nodes"]

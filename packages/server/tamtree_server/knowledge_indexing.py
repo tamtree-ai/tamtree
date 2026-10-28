@@ -48,6 +48,7 @@ from tamtree_server.vector_store_connections import resolve_kb_adapter
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import ChunkPiece
     from tamtree_nodes.prep import PrepConfig, Redactor
+    from tamtree_plugin_sdk.pipeline import ChunkDraft
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +250,7 @@ class ChunkWriter:
         workspace_id: str,
         kb_id: str,
         document_id: str,
-        pieces: "Sequence[ChunkPiece]",
+        pieces: "Sequence[ChunkPiece | ChunkDraft]",
         doc_metadata: dict[str, Any],
         embed_profile: str,
         embed_model: str,
@@ -291,9 +292,17 @@ class ChunkWriter:
         # P5.1: pass the registry so a registered in-process provider (D-G7) is
         # actually reachable — without it the code tier for embeddings is
         # unreachable outside `packages/ai`'s own tests.
+        # C3 (ADR D2): a piece is a `ChunkPiece` or an enricher's `ChunkDraft`.
+        # A draft's `embed_text` is what gets embedded (its `text` is what is
+        # stored and shown), and one that arrives with an `embedding` already
+        # (late chunking) is not embedded again. The drift guard above still
+        # applies to both: a precomputed vector must come from the KB's model.
+        to_embed = [
+            i for i, piece in enumerate(pieces) if getattr(piece, "embedding", None) is None
+        ]
         batch = await embed_texts(
             profile,
-            [piece.text for piece in pieces],
+            [getattr(pieces[i], "embed_text", None) or pieces[i].text for i in to_embed],
             registry=self._registry,
             # W2: `embed_texts` slices a document into provider-sized requests
             # and beats once per slice. This is the stage that most reliably
@@ -302,11 +311,18 @@ class ChunkWriter:
             heartbeat=heartbeat,
         )
 
+        vectors: list[list[float]] = [
+            list(getattr(piece, "embedding", None) or []) for piece in pieces
+        ]
+        for index, vector in zip(to_embed, batch.vectors, strict=True):
+            vectors[index] = vector
+        dim = len(vectors[0]) if vectors else batch.dim
+
         if report_stage is not None:
             await report_stage(STAGE_INDEXING)
         if heartbeat is not None:
             heartbeat()
-        await adapter.ensure_collection(workspace_id, kb_id, batch.dim)
+        await adapter.ensure_collection(workspace_id, kb_id, dim)
         # Replace, never append: a re-run of the same document (a reingest, a
         # workflow re-firing on the same doc_key) must leave the KB holding one
         # copy, and deleting first is what makes that true without a diff.
@@ -320,19 +336,24 @@ class ChunkWriter:
                 embedding=vector,
                 # Document facts first, so a per-piece key of the same name wins
                 # — it describes *this* piece and is the more specific claim.
-                metadata={**doc_metadata, **piece.metadata},
+                # A synthetic chunk (a summary, a generated question) says so.
+                metadata={
+                    **doc_metadata,
+                    **piece.metadata,
+                    **({"is_synthetic": True} if getattr(piece, "is_synthetic", False) else {}),
+                },
             )
-            for ordinal, (piece, vector) in enumerate(zip(pieces, batch.vectors, strict=True))
+            for ordinal, (piece, vector) in enumerate(zip(pieces, vectors, strict=True))
         ]
         await _upsert_with_heartbeat(adapter, workspace_id, kb_id, chunks, heartbeat=heartbeat)
         if heartbeat is not None:
             heartbeat()
-        await self._record_embedding(workspace_id, kb_id, batch)
+        await self._record_embedding(workspace_id, kb_id, batch, dim)
         await self.ledger_embedding(
             workspace_id, batch, node_id=ledger_node_id, run_id=run_id or None
         )
         token_count = await self._record_document(workspace_id, document_id, chunks)
-        return StoredChunks(chunk_count=len(chunks), embed_dim=batch.dim, token_count=token_count)
+        return StoredChunks(chunk_count=len(chunks), embed_dim=dim, token_count=token_count)
 
     async def _record_document(
         self, workspace_id: str, document_id: str, chunks: list[Chunk]
@@ -370,7 +391,7 @@ class ChunkWriter:
             )
         return tokens
 
-    async def _record_embedding(self, workspace_id: str, kb_id: str, batch: Any) -> None:
+    async def _record_embedding(self, workspace_id: str, kb_id: str, batch: Any, dim: int) -> None:
         """Stamp the KB with what its vectors were produced by (P3.4).
 
         `embed_dim` was already written by `ensure_collection`; this adds the
@@ -395,7 +416,7 @@ class ChunkWriter:
                     " updated_at = now()"
                     " WHERE id = :kb AND workspace_id = :ws AND embed_model = ''"
                 ),
-                {"model": model, "dim": batch.dim, "kb": kb_id, "ws": workspace_id},
+                {"model": model, "dim": dim, "kb": kb_id, "ws": workspace_id},
             )
 
     async def ledger_embedding(

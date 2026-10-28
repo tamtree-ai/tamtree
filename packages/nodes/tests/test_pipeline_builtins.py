@@ -158,3 +158,42 @@ def test_a_block_is_the_sdk_block() -> None:
     from tamtree_nodes.chunking import Block as NodesBlock
 
     assert NodesBlock is Block
+
+
+def _docx() -> bytes:
+    import io
+
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_heading("Handbook", level=1)
+    document.add_paragraph("Welcome to the team.")
+    document.add_heading("Expenses", level=2)
+    document.add_paragraph("Claim within 30 days.")
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "Item", "Limit"
+    table.cell(1, 0).text, table.cell(1, 1).text = "Hotel", "200"
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+class TestDocxParser(DocumentParserContract):
+    def make_parser(self) -> DocumentParser:
+        from tamtree_nodes.pipeline_builtins import DocxParser
+
+        return DocxParser()
+
+    def sample(self) -> tuple[bytes, str, str]:
+        mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return _docx(), mime, "handbook.docx"
+
+
+def test_docx_keeps_headings_and_tables() -> None:
+    mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    blocks = parse_blocks(_docx(), mime)
+    assert [b.headings_path for b in blocks if b.kind != "table"] == [
+        ["Handbook"],
+        ["Handbook", "Expenses"],
+    ]
+    (table,) = [b for b in blocks if b.kind == "table"]
+    assert "Hotel | 200" in table.text

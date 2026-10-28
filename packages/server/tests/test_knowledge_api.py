@@ -1998,3 +1998,42 @@ async def test_indexing_runs_on_another_workspaces_kb_is_404(
         assert (await other.get(f"/api/knowledge-bases/{kb_id}/indexing-runs")).status_code == 404
     finally:
         await other.aclose()
+
+
+async def test_a_pipeline_naming_an_uninstalled_stage_is_refused(api: httpx.AsyncClient) -> None:
+    """C3: said at write time, not discovered as a fallback on every ingest."""
+    resp = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Piped",
+            "pipeline": {"parser": {"name": "docling"}, "enrichers": [{"name": "raptor"}]},
+        },
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    message = resp.json()["error"]["message"]
+    assert "parser 'docling'" in message and "enricher 'raptor'" in message
+
+
+async def test_a_pipeline_of_built_ins_round_trips_and_can_be_cleared(
+    api: httpx.AsyncClient,
+) -> None:
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={
+            **await api_memory_backing(api),
+            "name": "Built-in stages",
+            "pipeline": {"parser": {"name": "markdown"}, "chunker": {"name": "heading"}},
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["pipeline"]["parser"]["name"] == "markdown"
+    assert kb["pipeline"]["on_error"] == "fallback"
+    cleared = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"pipeline": None}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["pipeline"] is None

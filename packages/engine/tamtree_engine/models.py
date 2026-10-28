@@ -1567,6 +1567,10 @@ class IngestPlan(BaseModel):
     #: over this one at ingest. Defaulted, so a plan already in flight through
     #: Temporal when this shipped still deserializes and prepares nothing.
     prep: dict[str, Any] = Field(default_factory=dict)
+    #: knowledge-plugins C3 (ADR D2): the KB's ingest pipeline — parser,
+    #: chunker, enrichers, on_error. `None` is the built-in behaviour, and the
+    #: default so a plan already in flight still deserializes.
+    pipeline: dict[str, Any] | None = None
 
 
 class IngestResult(BaseModel):

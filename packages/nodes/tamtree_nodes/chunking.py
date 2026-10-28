@@ -91,6 +91,7 @@ _MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 # behind it (the same objection that ruled out tiktoken, D-K3).
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _PDF_MIME = "application/pdf"
+_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _MARKDOWN_MIMES = ("text/markdown", "text/x-markdown")
 _HTML_MIMES = ("text/html", "application/xhtml+xml")
 _HEADING_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -258,6 +259,8 @@ def parse_blocks(data: bytes, mime_type: str) -> list[Block]:
     """
     if mime_type == _PDF_MIME or mime_type.endswith("/pdf"):
         return _pdf_blocks(data)
+    if mime_type == _DOCX_MIME:
+        return _docx_blocks(data)
     text = data.decode("utf-8", errors="replace")
     if mime_type in _MARKDOWN_MIMES:
         return _markdown_blocks(text)
@@ -468,6 +471,45 @@ def _pdf_blocks(data: bytes) -> list[Block]:
 
 
 # -- chunk ---------------------------------------------------------------------
+
+
+def _docx_blocks(data: bytes) -> list[Block]:
+    """Word paragraphs under their heading trail (knowledge-plugins C3).
+
+    Headings are paragraphs styled `Heading N`; each one resets the trail at its
+    level, as a markdown heading does. Tables become one block per table, rows
+    joined by newlines and cells by ` | `, so a row's facts stay together.
+    """
+    import io
+
+    import docx
+
+    document = docx.Document(io.BytesIO(data))
+    blocks: list[Block] = []
+    path: list[str] = []
+    buffer: list[str] = []
+
+    def flush() -> None:
+        text = "\n".join(line for line in buffer if line.strip())
+        if text:
+            blocks.append(Block(text=text, headings_path=list(path)))
+        buffer.clear()
+
+    for paragraph in document.paragraphs:
+        style = paragraph.style.name if paragraph.style is not None else ""
+        if style.startswith("Heading ") and style[8:].strip().isdigit():
+            flush()
+            level = int(style[8:].strip())
+            path[level - 1 :] = [paragraph.text.strip()]
+            continue
+        buffer.append(paragraph.text)
+    flush()
+    for table in document.tables:
+        rows = [" | ".join(cell.text.strip() for cell in row.cells) for row in table.rows]
+        text = "\n".join(row for row in rows if row.strip(" |"))
+        if text:
+            blocks.append(Block(text=text, kind="table", headings_path=list(path)))
+    return blocks
 
 
 def resolve_strategy(strategy: str, mime_type: str) -> str:

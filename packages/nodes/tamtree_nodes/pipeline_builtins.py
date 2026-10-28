@@ -18,10 +18,12 @@ from typing import Any, ClassVar
 from tamtree_plugin_sdk.pipeline import Block, ChunkDraft, ChunkerConfig, PipelineContext
 
 from tamtree_nodes.chunking import (
+    _DOCX_MIME,
     _HTML_MIMES,
     _MARKDOWN_MIMES,
     _PDF_MIME,
     ChunkPiece,
+    _docx_blocks,
     _html_blocks,
     _markdown_blocks,
     _pdf_blocks,
@@ -34,6 +36,7 @@ from tamtree_nodes.chunking import (
 __all__ = [
     "CHUNKERS",
     "DOCUMENT_PARSERS",
+    "DocxParser",
     "HtmlParser",
     "MarkdownParser",
     "PdfParser",
@@ -100,6 +103,20 @@ class PdfParser:
         if not data:
             return []
         return await asyncio.to_thread(_pdf_blocks, data)
+
+
+class DocxParser:
+    """Word documents: paragraphs under their heading trail, tables as blocks."""
+
+    name: ClassVar[str] = "docx"
+    mime_types: ClassVar[tuple[str, ...]] = (_DOCX_MIME,)
+
+    async def parse(
+        self, data: bytes, mime_type: str, filename: str, ctx: PipelineContext
+    ) -> list[Block]:
+        if not data:
+            return []
+        return await asyncio.to_thread(_docx_blocks, data)
 
 
 def _draft(piece: ChunkPiece) -> ChunkDraft:
@@ -169,5 +186,5 @@ class RecordsChunker:
 
 
 #: Entry-point targets (`packages/nodes/pyproject.toml`).
-DOCUMENT_PARSERS: list[Any] = [MarkdownParser, HtmlParser, PdfParser, TextParser]
+DOCUMENT_PARSERS: list[Any] = [MarkdownParser, HtmlParser, PdfParser, DocxParser, TextParser]
 CHUNKERS: list[Any] = [AutoChunker, HeadingChunker, FixedChunker, WholeChunker, RecordsChunker]

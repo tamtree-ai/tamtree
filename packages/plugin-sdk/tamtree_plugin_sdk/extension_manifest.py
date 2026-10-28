@@ -30,7 +30,7 @@ means "not yet declared", and the inventory synthesizes a minimal manifest from
 the registered name so the extension still appears, flagged as undeclared.
 """
 
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -40,10 +40,21 @@ from tamtree_plugin_sdk.tiers import ExtensionTier
 __all__ = [
     "MANIFEST_ATTR",
     "ExtensionManifest",
+    "RequiredService",
     "extension_manifest_of",
 ]
 
 MANIFEST_ATTR: Final = "manifest"
+
+
+class RequiredService(BaseModel):
+    """A service an extension needs (C4): a Docker Compose profile for running
+    it locally, and a link to its cloud setup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    docker_profile: str | None = None
+    cloud_docs_url: str | None = None
 
 
 class ExtensionManifest(BaseModel):
@@ -66,6 +77,15 @@ class ExtensionManifest(BaseModel):
     credentials: list[CredentialRequirement] = Field(default_factory=list)
     supports_probe: bool = False  # exposes POST /api/extensions/{family}/{name}/probe
     docs_url: str | None = None
+    # knowledge-plugins C4 (2.12.0): what Studio's catalogue needs to recommend
+    # an extension for a use case and say what it takes to run. All optional.
+    #: Use-case card ids it fits (e.g. "customer_support", "contracts").
+    use_cases: list[str] = Field(default_factory=list)
+    #: A service it needs running: how to start it locally, and where its
+    #: managed offering is documented.
+    requires_service: RequiredService | None = None
+    #: What using it costs, in the one word a picker can show.
+    cost_hint: Literal["free", "llm_per_chunk", "llm_per_query", "paid_api"] | None = None
 
 
 def extension_manifest_of(implementation: object) -> ExtensionManifest | None:

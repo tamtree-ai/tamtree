@@ -320,6 +320,9 @@ async def test_an_undeclared_implementation_gets_a_synthesized_manifest(
         "credentials": [],
         "supports_probe": False,
         "docs_url": None,
+        "use_cases": [],
+        "requires_service": None,
+        "cost_hint": None,
     }
 
 

@@ -44,3 +44,25 @@ def test_registering_qdrant_passes_the_manifest_checks() -> None:
         plugin="tamtree-vectorstore-qdrant",
     )
     assert QdrantAdapter.name in registry.vector_stores()
+
+
+def test_catalogue_fields_are_optional_and_validated() -> None:
+    """C4: what Studio's catalogue reads to recommend an extension. Optional,
+    so every manifest written before them still validates."""
+    import pytest
+    from pydantic import ValidationError
+    from tamtree_plugin_sdk.extension_manifest import RequiredService
+
+    bare = ExtensionManifest(name="x", display_name="X")
+    assert (bare.use_cases, bare.requires_service, bare.cost_hint) == ([], None, None)
+
+    full = ExtensionManifest(
+        name="docling",
+        display_name="Docling",
+        use_cases=["contracts", "manuals"],
+        requires_service=RequiredService(docker_profile="docling", cloud_docs_url=None),
+        cost_hint="free",
+    )
+    assert full.requires_service is not None and full.requires_service.docker_profile == "docling"
+    with pytest.raises(ValidationError):
+        ExtensionManifest(name="x", display_name="X", cost_hint="expensive")  # type: ignore[arg-type]

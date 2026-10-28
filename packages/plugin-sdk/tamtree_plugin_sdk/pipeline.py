@@ -7,8 +7,8 @@ write` — and each stage but the last two is filled by a plugin or a built-in:
 |---|---|---|
 | `tamtree.document_parsers` | `DocumentParser` | bytes → `Block`s, keeping page, box and kind |
 | `tamtree.chunkers` | `Chunker` | `Block`s → `ChunkDraft`s |
-| `tamtree.chunk_enrichers` | `ChunkEnricher` | `ChunkDraft`s → `ChunkDraft`s (an ordered list per KB) |
-| `tamtree.query_transforms` | `QueryTransform` | a question → `QueryVariant`s (used at query time) |
+| `tamtree.chunk_enrichers` | `ChunkEnricher` | `ChunkDraft`s → `ChunkDraft`s (ordered, per KB) |
+| `tamtree.query_transforms` | `QueryTransform` | a question → `QueryVariant`s (at query time) |
 
 **The engine owns the order.** Plugins fill stages and never reorder them; an
 enricher cannot run before the chunker, and a transform cannot skip retrieval.

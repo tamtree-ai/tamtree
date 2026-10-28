@@ -25,6 +25,12 @@ export const EXTENSION_FAMILIES = [
   'rerankers',
   'credential_providers',
   'credential_types',
+  // knowledge-plugins (ADR D1/D2): where a KB's knowledge lives, and its stages.
+  'knowledge_providers',
+  'document_parsers',
+  'chunkers',
+  'chunk_enrichers',
+  'query_transforms',
 ] as const;
 export type ExtensionFamily = (typeof EXTENSION_FAMILIES)[number];
 
@@ -49,6 +55,10 @@ export interface ExtensionManifest {
   credentials: CredentialRequirement[];
   supports_probe: boolean;
   docs_url: string | null;
+  /** C4: use-case card ids, a service it needs, and what it costs. */
+  use_cases?: string[];
+  requires_service?: { docker_profile: string | null; cloud_docs_url: string | null } | null;
+  cost_hint?: 'free' | 'llm_per_chunk' | 'llm_per_query' | 'paid_api' | null;
 }
 
 export interface Extension {

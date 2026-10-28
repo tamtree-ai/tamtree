@@ -46,7 +46,11 @@ from tamtree_plugin_sdk.curated import (
     PresetOutput,
 )
 from tamtree_plugin_sdk.embeddings import EmbeddingProvider
-from tamtree_plugin_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
+from tamtree_plugin_sdk.extension_manifest import (
+    ExtensionManifest,
+    RequiredService,
+    extension_manifest_of,
+)
 from tamtree_plugin_sdk.extensions import (
     CredentialProvider,
     DetectorVerdict,
@@ -445,6 +449,7 @@ __all__ = [
     "RecordSort",
     "RecordSource",
     "RecordSourceError",
+    "RequiredService",
     "Reranker",
     "ResponseTooLargeError",
     "ResumableNode",

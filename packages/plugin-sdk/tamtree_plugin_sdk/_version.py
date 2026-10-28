@@ -771,4 +771,8 @@ from typing import Final
 # `ConversationTurn` and the `PipelineContext` a stage reaches the platform
 # through. `testing` gains their four contract kits and `FakePipelineContext`.
 # New groups and names only.
+# Also in 2.12.0 (C4): `ExtensionManifest` gains three optional fields for
+# Studio's catalogue — `use_cases`, `requires_service` (`RequiredService`:
+# `docker_profile`, `cloud_docs_url`) and `cost_hint`. Defaulted, so every
+# manifest written before them validates unchanged.
 CONTRACTS_VERSION: Final = "2.12.0"

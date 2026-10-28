@@ -482,6 +482,42 @@ describe('EditorSidePanel', () => {
     expect(screen.queryByRole('button', { name: /Configure step/ })).toBeNull();
   });
 
+  /* A drawer opened over the plan (Configure, a double-click) and then its
+     Continue from here: the panel is already open, so only the signal says
+     it was asked for again — and the drawer must give way to it. */
+  it('shuts a step drawer opened over the run panel when the panel is opened again', () => {
+    stubChatApi();
+    const node = agentNode();
+    const panel = (reopenSignal: number, runPlanSignal: number) => (
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              flowId="flow-1"
+              selected={node}
+              selectedId="agent_1"
+              reopenSignal={reopenSignal}
+              runPlan={<div data-testid="the-plan">plan</div>}
+              runPlanSignal={runPlanSignal}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel(0, 1));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+    rerender(panel(1, 1));
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+    rerender(panel(1, 2));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+  });
+
   it('opens the step in the workbench drawer, over the canvas (D10)', () => {
     stubChatApi();
     renderPanel({

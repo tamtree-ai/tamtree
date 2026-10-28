@@ -1242,6 +1242,8 @@ export function FlowEditorPage() {
     entry: PlanEntry;
     startNodeId?: string;
     backTo?: string;
+    /** Bumped on every open, so the canvas shuts a step drawer opened over it. */
+    openSignal: number;
     /** R8: once its Run is pressed, the run, the rows it ran with and the
      *  request, so the rows can show progress and Run again can repeat it. */
     ran?: {
@@ -1260,7 +1262,7 @@ export function FlowEditorPage() {
   }, [readOnlyView, lockedOut]);
   const openRunPanel = useCallback((entry: PlanEntry, startNodeId?: string, backTo?: string) => {
     setPlanChoices({});
-    setRunPanel({ entry, startNodeId, backTo });
+    setRunPanel((current) => ({ entry, startNodeId, backTo, openSignal: (current?.openSignal ?? 0) + 1 }));
   }, []);
   /* R9: a whole-draft run (Run…) reuses nothing: a picked run gives it only
      its trigger's input, which the run mutation reads, as the toolbar's Run
@@ -2221,6 +2223,7 @@ export function FlowEditorPage() {
                     flowName: flowQuery.data?.name,
                     failure: panelFailure,
                     backTo: runPanel.backTo,
+                    openSignal: runPanel.openSignal,
                     running: run.isPending,
                     onChoose: (nodeId, source) => setPlanChoices((current) => ({ ...current, [nodeId]: source })),
                     onClose: () => setRunPanel(null),

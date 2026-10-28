@@ -557,6 +557,10 @@ export interface EditorSidePanelProps {
    *  width so the canvas stays in view. While it is open the step drawer is
    *  shut; the panel's Back reopens it. */
   runPlan?: ReactNode;
+  /** Bumped each time the run panel is opened, also onto a panel already
+   *  open (Continue from here in a drawer opened over it), so the drawer
+   *  shuts every time rather than only on the panel's first open. */
+  runPlanSignal?: number;
   onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
@@ -1259,6 +1263,7 @@ export function EditorSidePanel({
   inputStale,
   runChange,
   runPlan,
+  runPlanSignal,
   onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
@@ -1300,7 +1305,7 @@ export function EditorSidePanel({
   const planOpen = Boolean(runPlan);
   useEffect(() => {
     if (planOpen) setInspectorOpen(false);
-  }, [planOpen]);
+  }, [planOpen, runPlanSignal]);
   /* Whether the drawer existed-open from its very first render, which is the
      only case the arrival keyframe is for. Captured once: a later open is a
      transition, not an arrival. */
@@ -1674,6 +1679,8 @@ export interface ChildDraft {
 export type RunPlanDock = Omit<RunPlanPanelProps, 'onSelectRow' | 'selectedNodeId' | 'onBack' | 'backLabel'> & {
   /** Continue from here: the step whose panel Back returns to. */
   backTo?: string;
+  /** Bumped on every open, so an open over the step drawer shuts it. */
+  openSignal?: number;
 };
 
 export interface FlowCanvasProps {
@@ -7628,6 +7635,7 @@ function FlowCanvasInner({
         inputStale={selectedId ? staleInputs.has(selectedId) : false}
         runChange={selectedRunChange}
         runPlan={runPlanPanel}
+        runPlanSignal={runPlan?.openSignal}
         onRefreshInput={
           onRunFrom && pinnedRunId
             ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)

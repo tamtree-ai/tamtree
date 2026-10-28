@@ -31,6 +31,7 @@ from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.templates_api import gallery_dir
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -59,11 +60,9 @@ def ws_app(
 ) -> FastAPI:
     # Register the pgvector adapter (before discover) so the KB round-trip's
     # vector_store validation accepts the default 'pgvector' (P6.3 pattern).
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(
             db=app_engine,

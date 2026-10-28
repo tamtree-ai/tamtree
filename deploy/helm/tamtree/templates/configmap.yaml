@@ -19,7 +19,6 @@ data:
   TAMTREE_OBJECT_STORE: {{ include "tamtree.objectStoreUrl" . | quote }}
   TAMTREE_S3_ENDPOINT_URL: {{ include "tamtree.s3EndpointUrl" . | quote }}
   TAMTREE_S3_REGION: {{ .Values.config.objectStore.region | quote }}
-  TAMTREE_QDRANT_URL: {{ .Values.config.qdrantUrl | quote }}
   # Plugin set (SEC-G1): loading is boot-only and doubly gated — installed in
   # the image AND named here. Empty means allow-all, so any shared install
   # should set it.

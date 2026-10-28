@@ -173,15 +173,6 @@ export interface KnowledgeBase {
   embed_model: string;
   /** P7.3: the preparation block. Always present; `{}` is "prepare nothing". */
   prep: PrepConfig;
-  /** P10.1 (D-K13): whether this KB extracts a knowledge graph, and with which
-   *  chat profile (empty means the workspace default). */
-  graph_enabled: boolean;
-  graph_profile: string;
-  /** How many entities the graph currently holds. 0 both for a KB that never
-   *  enabled it and for one that enabled it and has not re-indexed yet — which
-   *  is why the settings card says so rather than letting the toggle look
-   *  effective on its own. */
-  graph_entity_count: number;
   /** P6.1 (D-K7): how often the sweep re-fetches this KB's documents. */
   sync_frequency: string;
   /** When the sweep last ran for this KB; `null` until it first does. */
@@ -238,16 +229,6 @@ export interface KnowledgeBaseUpdate {
   distance_metric?: string;
   /** Sync settings. Takes effect from the next sweep tick, not immediately. */
   sync_frequency?: string;
-  /** P10.1 (D-K13). Turning this on does **not** back-process what is already
-   *  indexed — a re-index is what builds the graph for existing documents. */
-  graph_enabled?: boolean;
-  graph_profile?: string;
-}
-
-export interface VectorStoreOption {
-  name: string;
-  native_hybrid: boolean;
-  native_keyword: boolean;
 }
 
 export interface KbDocument {
@@ -401,10 +382,6 @@ export interface KnowledgeSearchRequest {
   /** `undefined` inherits the KB's setting; `true` re-ranks even without a
    *  rerank profile (the chat-model fallback), `false` never does. */
   rerank?: boolean;
-  /** P10.2 (D-K13). `undefined` inherits the KB's setting, which is "follow the
-   *  graph if there is one"; `false` never does, `true` asks even of a KB that
-   *  has not built one — which simply finds nothing. */
-  graph_expand?: boolean;
   explain?: boolean;
 }
 
@@ -429,15 +406,6 @@ export interface SearchChunk {
    * be drawn for it.
    */
   is_context: boolean;
-  /**
-   * P10.2 (D-K13): `'graph'` when this piece was reached by following the
-   * knowledge graph rather than by sitting beside a match; `''` otherwise.
-   * Separate from `is_context` because "adjacent" is already visible from the
-   * ordinal while "related via Acme" is not visible at all unless it is said.
-   */
-  via: string;
-  /** The entity that linked it to the match. Empty unless `via === 'graph'`. */
-  via_entity: string;
 }
 
 /** What the search actually ran with, after per-call args merged over the KB's
@@ -454,10 +422,6 @@ export interface SearchUsedConfig {
   /** Whether a second pass actually reordered these — `false` covers both "not
    *  asked for" and "asked for and could not run". */
   reranked: boolean;
-  /** P10.2: whether following the graph actually added anything — `false`
-   *  covers "not asked for", "this KB has no graph" and "the store cannot fetch
-   *  chunks by id" alike. */
-  graph_expanded: boolean;
   /** P8.2: `"dense-only"` when hybrid was asked for and the store cannot do
    *  keyword search. `null` means the search ran as configured. */
   degraded: string | null;
@@ -481,9 +445,6 @@ export const searchKnowledgeBase = (kbId: string, body: KnowledgeSearchRequest) 
  *  (P4.2) — there is no declared schema for chunk metadata to read instead. */
 export const listMetadataKeys = (kbId: string) =>
   api<{ keys: MetadataKey[] }>(`/api/knowledge-bases/${kbId}/metadata-keys`);
-
-export const listVectorStores = () =>
-  api<{ items: VectorStoreOption[] }>('/api/vector-stores');
 
 export const createKnowledgeBase = (body: KnowledgeBaseCreate) =>
   api<KnowledgeBase>('/api/knowledge-bases', { method: 'POST', body });
@@ -613,6 +574,9 @@ export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   ingesting: 'Processing',
   ready: 'Ready',
   error: 'Failed',
+  // ADR D1: an upload's file is deleted once it is indexed, so re-indexing it
+  // needs the file again.
+  needs_reupload: 'Re-upload to re-index',
 };
 
 /** What to call a document in a list. Falls back to the uri, then to the
@@ -640,7 +604,6 @@ export const INGEST_STAGE_LABEL: Record<string, string> = {
   preparing: 'Preparing…',
   embedding: 'Indexing…',
   indexing: 'Saving…',
-  graphing: 'Mapping connections…',
 };
 
 /**
@@ -702,66 +665,3 @@ export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
 export function vectorStoreLabel(name: string): string {
   return name;
 }
-
-// -- the knowledge graph (P10.3, D-K13) ---------------------------------------
-
-export interface GraphEntity {
-  id: string;
-  name: string;
-  /** One of the fixed vocabulary: person | org | product | concept | place | other. */
-  type: string;
-  description: string;
-  /** How many of this KB's pieces mention it — the node's size on the canvas. */
-  chunk_count: number;
-}
-
-export interface GraphRelation {
-  source: string;
-  target: string;
-  label: string;
-}
-
-export interface KnowledgeGraphData {
-  entities: GraphEntity[];
-  relations: GraphRelation[];
-  /** Every entity the KB has, before the cap — so the canvas can say what it is
-   *  not showing rather than presenting a slice as the whole. */
-  total_entities: number;
-}
-
-export interface GraphEntityChunk {
-  chunk_id: string;
-  document_id: string;
-  document_title: string;
-  text: string;
-}
-
-export interface GraphEntityDetail {
-  entity: GraphEntity;
-  /** What it is connected to, in either direction, by name. */
-  related: string[];
-  chunks: GraphEntityChunk[];
-}
-
-/** Plain-language names for the extraction vocabulary. The API returns the
- *  stored value; nothing user-facing shows a raw enum (WS3). */
-export const ENTITY_TYPE_LABEL: Record<string, string> = {
-  person: 'People',
-  org: 'Organisations',
-  product: 'Products',
-  concept: 'Concepts',
-  place: 'Places',
-  other: 'Other',
-};
-
-export function entityTypeLabel(type: string): string {
-  return ENTITY_TYPE_LABEL[type] ?? type;
-}
-
-export const fetchKnowledgeGraph = (kbId: string, limit?: number) =>
-  api<KnowledgeGraphData>(
-    `/api/knowledge-bases/${kbId}/graph${limit === undefined ? '' : `?limit=${limit}`}`,
-  );
-
-export const fetchGraphEntity = (kbId: string, entityId: string) =>
-  api<GraphEntityDetail>(`/api/knowledge-bases/${kbId}/graph/entities/${entityId}`);

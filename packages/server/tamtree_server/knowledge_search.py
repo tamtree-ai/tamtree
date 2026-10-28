@@ -21,8 +21,6 @@ the service:
   Applied as a post-filter on the returned score (mode-dependent scale).
 - `neighbor_radius` — how many chunks either side of each hit to include as
   context (0-2); falls back to the KB's `retriever_neighbor_radius`.
-- `graph_expand` — also return chunks about things the hits mention (P10.2,
-  D-K13); falls back to whether the KB has a graph at all.
 """
 
 import time
@@ -87,7 +85,6 @@ class KnowledgeSearchRuntime:
                 filters=input.get("filters") if isinstance(input.get("filters"), dict) else None,
                 threshold=_maybe_float(input.get("threshold")),
                 neighbor_radius=_maybe_number(input.get("neighbor_radius")),
-                graph_expand=_maybe_bool(input.get("graph_expand")),
             )
         except KnowledgeBaseNotFoundError as error:
             return self._fail(str(error), start)
@@ -114,12 +111,6 @@ class KnowledgeSearchRuntime:
                 # mistake for a match. Only emitted when it is true, so an
                 # unexpanded search returns exactly the shape it always has.
                 **({"is_context": True} if chunk.is_context else {}),
-                # P10.2: *why* a graph-reached chunk is here. An agent handed a
-                # passage from an unrelated document with no explanation will
-                # either ignore it or cite it as if it answered the question;
-                # naming the link is what makes it usable evidence. Emitted only
-                # when true, so an unexpanded search keeps its exact shape.
-                **({"via": chunk.via, "via_entity": chunk.via_entity} if chunk.via else {}),
             }
             for chunk in result.chunks
         ]
@@ -180,18 +171,6 @@ def _maybe_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
-
-
-def _maybe_bool(value: object) -> bool | None:
-    """A three-valued tool argument (P10.2).
-
-    `None` is not "off": it means "use the KB's setting", which for graph
-    expansion is "follow the graph if there is one". So anything that is not
-    literally a boolean falls through to the KB rather than being coerced — a
-    model that answered `"yes"` has expressed an intent this cannot safely read,
-    and guessing changes what the agent gets shown without saying so.
-    """
-    return value if isinstance(value, bool) else None
 
 
 def _elapsed_ms(start: float) -> int:

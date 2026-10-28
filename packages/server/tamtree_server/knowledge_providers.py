@@ -49,7 +49,6 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.vector_store_connections import resolve_kb_adapter
-from tamtree_server.vectorstores import resolve_adapter
 
 __all__ = [
     "MAX_NEIGHBOR_RADIUS",
@@ -430,10 +429,8 @@ class VectorStoreProvider:
         return collected
 
     async def _adapter(self, workspace_id: str) -> VectorStoreAdapter:
-        """The KB's store, honouring a per-workspace connection (P8.1, D-K12)."""
+        """The KB's store, through its connection (P8.1, D-K12; ADR D1)."""
         config = self._config
-        if not config.vector_store_connection_id:
-            return resolve_adapter(self._registry, config.vector_store)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}

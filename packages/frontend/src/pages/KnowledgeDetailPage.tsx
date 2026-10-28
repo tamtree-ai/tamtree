@@ -7,7 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Scissors, Search, Share2, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Scissors, Search, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -17,8 +17,6 @@ import {
   EmbeddingProfileSelect,
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
-import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
-import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
 import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
@@ -152,6 +150,7 @@ function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
   if (status === 'error') return 'text-danger-ink';
   if (status === 'ingesting') return 'text-running-ink';
+  if (status === 'needs_reupload') return 'text-warn-ink';
   return 'text-ink-3';
 }
 
@@ -187,8 +186,6 @@ export interface SettingsDraft {
   storage: StorageChoice;
   sync_frequency: SyncFrequency;
   prep: PrepConfig;
-  graph_enabled: boolean;
-  graph_profile: string;
 }
 
 export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
@@ -219,8 +216,6 @@ export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
       output: kb.prep.output ?? 'replace',
       script: kb.prep.script ?? '',
     },
-    graph_enabled: kb.graph_enabled,
-    graph_profile: kb.graph_profile,
   };
 }
 
@@ -272,11 +267,6 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
   }
   if (stored.sync_frequency !== draft.sync_frequency) sections.push('Sync');
   if (!same(stored.prep, draft.prep)) sections.push('Prepare content');
-  if (
-    !same([stored.graph_enabled, stored.graph_profile], [draft.graph_enabled, draft.graph_profile])
-  ) {
-    sections.push('Knowledge graph');
-  }
   return sections;
 }
 
@@ -340,8 +330,6 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   }
   if (changed('sync_frequency')) patch.sync_frequency = draft.sync_frequency;
   if (changed('prep')) patch.prep = draft.prep;
-  if (changed('graph_enabled')) patch.graph_enabled = draft.graph_enabled;
-  if (changed('graph_profile')) patch.graph_profile = draft.graph_profile;
   return patch;
 }
 
@@ -409,12 +397,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
   };
 
-  // P10.3: the graph explorer hands a topic name to the playground — the
-  // question a node click provokes is "what does this base actually say about
-  // Acme", and the playground is the only thing on the page that answers it.
-  // Stamped rather than a bare string so asking twice about one topic refills
-  // the box both times.
-  const [graphQuery, setGraphQuery] = useState<{ text: string; at: number } | undefined>();
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmingDoc, setConfirmingDoc] = useState<KbDocument | null>(null);
@@ -585,25 +567,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           }
         />
 
-        {/* P10.3: only when the base has a graph, and full width above the
-            grid — a force layout squeezed into a 760px column is a hairball,
-            and this is the one thing on the page worth looking at large. */}
-        {kb.graph_enabled && (
-          <Section
-            density="page"
-            icon={Share2}
-            title="Graph"
-            description="What this knowledge base has worked out its documents are about, and how those things connect."
-          >
-            <div className="p-5">
-              <KnowledgeGraph
-                kb={kb}
-                onAsk={(query) => setGraphQuery({ text: query, at: Date.now() })}
-              />
-            </div>
-          </Section>
-        )}
-
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
             {/* Content first: the documents are what this page is about, and
@@ -766,15 +729,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               <SyncSettings kb={kb} draft={draft} onChange={edit} />
             </Section>
 
-            <Section
-              density="page"
-              icon={Sparkles}
-              title="Knowledge graph"
-              description="Pulls out the people, organisations and topics each document names, so a search can also follow what they are connected to."
-            >
-              <GraphSettings kb={kb} draft={draft} onChange={edit} />
-            </Section>
-
             {/* Advanced last and collapsed: preparation rewrites content before
                 it is indexed, which most bases never need, and it must not
                 compete for attention with the settings that do. */}
@@ -795,7 +749,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           </div>
 
           <div className={DETAIL_RAIL_SCROLLING}>
-            <SearchPlayground kb={kb} prefill={graphQuery} />
+            <SearchPlayground kb={kb} />
 
             {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
                 renders in its place, so the two cannot drift. */}
@@ -1957,69 +1911,6 @@ function PrepSettings({
         </div>
       )}
 
-    </div>
-  );
-}
-
-/**
- * P10.1 (D-K13) "Knowledge graph": whether this base also extracts the things
- * its documents are about, and how they relate.
- *
- * Off by default and labelled with its cost, because the cost is per document
- * and recurring — every re-read of every document is another extraction call.
- * The one thing this card must not do is imply that switching it on has done
- * anything: enabling deliberately does not back-process what is already indexed,
- * so the card says what will, and says it before the save rather than after.
- */
-function GraphSettings({
-  kb,
-  draft,
-  onChange,
-}: {
-  kb: KnowledgeBase;
-  draft: SettingsDraft;
-  onChange: (patch: Partial<SettingsDraft>) => void;
-}) {
-  // Only worth saying once the setting is actually on and there is something it
-  // has not covered. A base with no documents has nothing to back-process, and
-  // one whose entities are already there has been re-indexed.
-  const needsReindex = draft.graph_enabled && kb.document_count > 0 && kb.graph_entity_count === 0;
-
-  return (
-    <div className="flex flex-col gap-4 p-5">
-      <label className="flex items-start gap-2 text-sm text-ink">
-        <input
-          type="checkbox"
-          className="mt-1"
-          checked={draft.graph_enabled}
-          onChange={(event) => onChange({ graph_enabled: event.target.checked })}
-          aria-label="Build a knowledge graph"
-        />
-        <span>
-          Build a knowledge graph
-          <span className="block text-xs text-ink-3">
-            Uses the model on every document — expect extra cost on large knowledge bases.
-          </span>
-        </span>
-      </label>
-
-      {draft.graph_enabled && (
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`graph-profile-${kb.id}`}>Model for the graph</Label>
-          <GraphProfileSelect
-            id={`graph-profile-${kb.id}`}
-            value={draft.graph_profile}
-            onChange={(value) => onChange({ graph_profile: value })}
-          />
-        </div>
-      )}
-
-      {needsReindex && (
-        <p className="text-xs text-ink-3">
-          Re-index to build the graph for existing documents. New and changed documents are
-          covered from now on.
-        </p>
-      )}
     </div>
   );
 }

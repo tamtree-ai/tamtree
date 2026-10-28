@@ -170,21 +170,6 @@ def _manifest() -> NodeManifest:
                     ),
                 },
                 {
-                    "name": "graph_expand",
-                    "label": "Follow related topics",
-                    "type": "options",
-                    "default": NEIGHBOR_KB_DEFAULT,
-                    "options": [
-                        {"value": NEIGHBOR_KB_DEFAULT, "label": "Use the knowledge base's setting"},
-                        {"value": "on", "label": "On"},
-                        {"value": "off", "label": "Off"},
-                    ],
-                    "description": (
-                        "Also returns pieces about things the matches mention, using the"
-                        " knowledge base's graph. Does nothing if it has not built one."
-                    ),
-                },
-                {
                     "name": "filters",
                     "label": "Metadata filters",
                     "type": "json",
@@ -265,7 +250,6 @@ class KnowledgeSearchNode:
                     threshold=_as_float(ctx.param("min_score", item)),
                     neighbor_radius=_as_radius(ctx.param("neighbor_radius", item)),
                     rerank=_as_switch(ctx.param("rerank", item)),
-                    graph_expand=_as_switch(ctx.param("graph_expand", item)),
                 )
             except LookupError as error:
                 # The service raises this for a KB outside the workspace as well
@@ -303,7 +287,6 @@ def _shape(
         "embed_profile": payload.used.embed_profile,
         "vector_store": payload.used.vector_store,
         "neighbor_radius": payload.used.neighbor_radius,
-        "graph_expanded": payload.used.graph_expanded,
     }
     if str(ctx.param("output", item) or "items") == "single":
         return [
@@ -346,13 +329,6 @@ def _chunk_json(chunk: Any) -> dict[str, Any]:
     # a downstream Filter can select on it when it is there.
     if chunk.is_context:
         payload["is_context"] = True
-    # P10.2: and *why*, for one reached through the graph. The reason is the
-    # value — a passage from an unrelated document with no explanation reads as
-    # a non sequitur to a model and to a person alike. Omitted when absent, so
-    # an unexpanded search keeps the exact item shape it always had.
-    if chunk.via:
-        payload["via"] = chunk.via
-        payload["via_entity"] = chunk.via_entity
     # Only present when a hybrid search was asked to explain itself, so omitted
     # rather than emitted as nulls that every downstream item would carry.
     if chunk.dense_rank is not None or chunk.keyword_rank is not None:
@@ -400,9 +376,6 @@ def _as_switch(value: object) -> bool | None:
     answer, not the KB's. Anything unrecognised reads as the sentinel — the same
     posture the rest of this node takes toward a value it cannot parse.
 
-    Shared by `rerank` and, since P10.2, `graph_expand`: both are the same
-    three-valued question over the same three option values, and two identical
-    parsers is how the two would drift into disagreeing about `"On"`.
     """
     text = str(value if value is not None else "").strip().lower()
     if text == "on":

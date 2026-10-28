@@ -39,6 +39,7 @@ from tamtree_server.auth import AuthDeps
 from tamtree_server.template_io import InstallResult
 from tamtree_server.templates_api import _RESOURCE_KIND_FIELDS, _known_kind
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 TABLES = ("template_installs", "template_install_resources")
@@ -55,11 +56,9 @@ VERBS = ("SELECT", "INSERT", "UPDATE", "DELETE")
 # the gallery packages here include a `KnowledgeBase` resource.
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     return create_app(
         V1Deps(db=app_engine, registry=registry, workspace_id=str(uuid.uuid4())),
         auth=AuthDeps(db=app_engine, jwt_secret="prov-tpl-test-secret-0123456789ab"),

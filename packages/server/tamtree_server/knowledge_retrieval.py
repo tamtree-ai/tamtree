@@ -111,13 +111,6 @@ class RetrievedChunk:
     #: never ranked, so a UI that renders a match percentage here would be
     #: inventing one.
     is_context: bool = False
-    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
-    #: knowledge graph rather than by sitting beside a hit. Separate from
-    #: `is_context` because the two are different claims — "adjacent" is visible
-    #: from the ordinal, "related via Acme" is not visible at all unless said.
-    via: str = ""
-    #: The entity that linked it to the hit. Empty unless `via == "graph"`.
-    via_entity: str = ""
 
 
 @dataclass(frozen=True)
@@ -144,11 +137,6 @@ class UsedConfig:
     #: capabilities, never from its name, so it holds for adapters that do not
     #: exist yet. `None` means the search ran as configured.
     degraded: str | None = None
-    #: P10.2 (D-K13): whether following the graph actually added anything.
-    #: `False` covers "not asked for", "this KB has no graph" and "the store
-    #: cannot fetch chunks by id" alike, deliberately — the playground's
-    #: question is what happened, not what was intended.
-    graph_expanded: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,7 +170,6 @@ class KnowledgeRetrievalService:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> RetrievalResult:
         """Retrieve `k` chunks for `query`, per-call args overriding KB defaults.
@@ -190,11 +177,7 @@ class KnowledgeRetrievalService:
         Raises `KnowledgeBaseNotFoundError` for a KB outside this workspace and
         `KnowledgeBaseUnboundError` for one with no backing, and lets store
         failures propagate — each caller decides how to surface them.
-
-        `graph_expand` is accepted and ignored: the built-in graph is gone (ADR
-        D1), and the parameter leaves the signature with the SDK's in A6.
         """
-        del graph_expand
         config = await self._load_config(workspace_id, kb_id)
         # Per-call filters merge *over* the KB defaults (call keys win) rather
         # than replacing them — a KB-level filter is a scoping rule, not a
@@ -350,8 +333,7 @@ class EngineRetriever:
     the service satisfy the Protocol directly:
 
     - **The engine and nodes never see server types.** `RetrievalResult` grows
-      fields as later phases land (neighbour context, rerank provenance, graph
-      expansion); the node-facing `RetrievalPayload` grows only when a node
+      fields as later phases land (neighbour context, rerank provenance); the node-facing `RetrievalPayload` grows only when a node
       actually needs one. Translating here keeps that choice available instead
       of exporting the service's shape by accident.
     - **`KnowledgeBaseNotFoundError` becomes a plain `LookupError`.** A node
@@ -377,7 +359,6 @@ class EngineRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> SdkRetrievalPayload:
         try:
@@ -392,7 +373,6 @@ class EngineRetriever:
                 threshold=threshold,
                 neighbor_radius=neighbor_radius,
                 rerank=rerank,
-                graph_expand=graph_expand,
                 explain=explain,
             )
         except KnowledgeBaseNotFoundError as error:
@@ -410,8 +390,6 @@ class EngineRetriever:
                     dense_rank=chunk.dense_rank,
                     keyword_rank=chunk.keyword_rank,
                     is_context=chunk.is_context,
-                    via=chunk.via,
-                    via_entity=chunk.via_entity,
                 )
                 for chunk in result.chunks
             ],
@@ -425,6 +403,5 @@ class EngineRetriever:
                 vector_store=result.used.vector_store,
                 neighbor_radius=result.used.neighbor_radius,
                 reranked=result.used.reranked,
-                graph_expanded=result.used.graph_expanded,
             ),
         )

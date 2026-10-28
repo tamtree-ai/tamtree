@@ -31,6 +31,7 @@ from tamtree_plugin_sdk.vectorstore import (
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import install_memory_store
 
 CSRF = {"X-Tamtree-Client": "studio"}
 
@@ -131,11 +132,9 @@ class _UnconfigurableStore(VectorStoreAdapterBase):
 
 @pytest.fixture
 def ws_app(app_engine: AsyncEngine) -> FastAPI:
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
-
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
     # An adapter that declares a credential *requirement* must also contribute
     # the credential **type** (D-G6), or the user cannot create the thing it
@@ -464,10 +463,11 @@ async def test_the_connection_wins_over_the_store_column(
             json={
                 "name": "Resolving KB",
                 "embed_profile": "fake",
-                # The column still says pgvector; the connection is what should
+                # The column names another store; the connection is what should
                 # win, and a resolver that read the column first would silently
                 # write vectors to the wrong store.
-                "vector_store": "pgvector",
+                "backing": "vector_store",
+                "vector_store": "memory",
                 "vector_store_connection_id": connection["id"],
             },
             headers=CSRF,
@@ -476,6 +476,7 @@ async def test_the_connection_wins_over_the_store_column(
 
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     registry.register(GROUP_VECTOR_STORES, "novel-store", _NovelStore(), plugin="tests")
 
     async with admin_engine.begin() as conn:
@@ -507,20 +508,21 @@ async def test_the_connection_wins_over_the_store_column(
     assert adapter.params["endpoint"] == "https://vectors.internal"
 
 
-async def test_no_connection_resolves_exactly_as_before(app_engine: AsyncEngine) -> None:
-    from tamtree_server.pgvector_adapter import PgVectorAdapter
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+async def test_a_kb_with_no_connection_is_refused(app_engine: AsyncEngine) -> None:
+    """ADR D1: no fallback to the `vector_store` column or an instance-wide
+    store — a KB without a connection is unbound, and nothing is written."""
     from tamtree_server.vector_store_connections import resolve_kb_adapter
+    from tamtree_server.vectorstores import UnknownVectorStoreError
 
-    configure_pgvector(engine=app_engine)
     registry = PluginRegistry()
     registry.discover()
+    install_memory_store(registry)
     async with app_engine.begin() as conn:
-        adapter = await resolve_kb_adapter(
-            conn,
-            registry,
-            workspace_id=str(uuid.uuid4()),
-            vector_store="pgvector",
-            connection_id=None,
-        )
-    assert isinstance(adapter, PgVectorAdapter)
+        with pytest.raises(UnknownVectorStoreError):
+            await resolve_kb_adapter(
+                conn,
+                registry,
+                workspace_id=str(uuid.uuid4()),
+                vector_store="memory",
+                connection_id=None,
+            )

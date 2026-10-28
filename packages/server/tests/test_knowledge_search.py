@@ -17,8 +17,12 @@ from tamtree_plugin_sdk.vectorstore import Chunk
 from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
 from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
 from tamtree_server.knowledge_search import ENTRYPOINT, KnowledgeSearchRuntime
-from tamtree_server.pgvector_adapter import PgVectorAdapter
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
+from tamtree_testkit.vectorstore import (
+    MEMORY_STORE,
+    InMemoryVectorStore,
+    install_memory_store,
+    memory_kb_columns,
+)
 
 _FAKE_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",
@@ -59,9 +63,9 @@ class FakeModels:
 
 @pytest.fixture
 def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
 
 
@@ -74,13 +78,17 @@ async def _seed_and_ingest(
             text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
             {"id": ws, "s": f"ws-{ws[:8]}"},
         )
+    backing = await memory_kb_columns(admin, ws)
+    async with admin.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " chunk_target_tokens, chunk_overlap_pct, retriever_mode)"
-                " VALUES (:id, :ws, 'KB', 'fake', 20, 0, 'hybrid')"
+                " chunk_target_tokens, chunk_overlap_pct, retriever_mode,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, 'KB', 'fake', 20, 0, 'hybrid',"
+                " :backing, :vector_store, :vector_store_connection_id)"
             ),
-            {"id": kb, "ws": ws},
+            {"id": kb, "ws": ws, **backing},
         )
         await conn.execute(
             text(
@@ -98,6 +106,12 @@ async def _seed_and_ingest(
         engine=engine_role, registry=registry, object_store=store, models=FakeModels()
     ).ingest(plan)
     return ws, kb
+
+
+def _memory(registry: PluginRegistry) -> InMemoryVectorStore:
+    store = registry.vector_stores()[MEMORY_STORE]
+    assert isinstance(store, InMemoryVectorStore)
+    return store
 
 
 def _runtime(engine_role: AsyncEngine, registry: PluginRegistry) -> CompositeToolRuntime:
@@ -174,7 +188,7 @@ async def test_missing_args_and_unknown_kb(
 
 async def _seed_labeled_kb(
     admin: AsyncEngine,
-    engine_role: AsyncEngine,
+    registry: PluginRegistry,
     *,
     top_k: int = 5,
     min_score: float | None = None,
@@ -188,11 +202,15 @@ async def _seed_labeled_kb(
             text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
             {"id": ws, "s": f"ws-{ws[:8]}"},
         )
+    backing = await memory_kb_columns(admin, ws)
+    async with admin.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
-                " retriever_mode, retriever_top_k, retriever_min_score, retriever_filters)"
-                " VALUES (:id, :ws, 'KB', 'fake', 'keyword', :k, :min, CAST(:filters AS jsonb))"
+                " retriever_mode, retriever_top_k, retriever_min_score, retriever_filters,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, 'KB', 'fake', 'keyword', :k, :min, CAST(:filters AS jsonb),"
+                " :backing, :vector_store, :vector_store_connection_id)"
             ),
             {
                 "id": kb,
@@ -200,6 +218,7 @@ async def _seed_labeled_kb(
                 "k": top_k,
                 "min": min_score,
                 "filters": json.dumps(filters or {}),
+                **backing,
             },
         )
         await conn.execute(
@@ -209,7 +228,7 @@ async def _seed_labeled_kb(
             ),
             {"id": doc, "ws": ws, "kb": kb},
         )
-    adapter = PgVectorAdapter(engine_role)
+    adapter = _memory(registry)
     await adapter.ensure_collection(ws, kb, 8)
     langs = ["en", "en", "fr", "fr"]
     await adapter.upsert(
@@ -233,7 +252,7 @@ async def _seed_labeled_kb(
 async def test_kb_default_top_k_is_applied(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
-    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, top_k=2)
+    ws, kb = await _seed_labeled_kb(admin_engine, registry, top_k=2)
     runtime = _runtime(engine_role_engine, registry)
     # No per-call k → the KB's retriever_top_k (2) caps the four matching chunks.
     result = await runtime.execute(
@@ -252,7 +271,7 @@ async def test_min_score_threshold_filters_low_scores(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
     # A floor above every attainable keyword score removes all hits.
-    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, min_score=999.0)
+    ws, kb = await _seed_labeled_kb(admin_engine, registry, min_score=999.0)
     runtime = _runtime(engine_role_engine, registry)
     result = await runtime.execute(
         _SPEC,
@@ -269,7 +288,7 @@ async def test_metadata_filters_kb_default_and_per_call_override(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
 ) -> None:
     # KB default filter pins retrieval to en chunks.
-    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, filters={"lang": "en"})
+    ws, kb = await _seed_labeled_kb(admin_engine, registry, filters={"lang": "en"})
     runtime = _runtime(engine_role_engine, registry)
     default = await runtime.execute(
         _SPEC,
@@ -399,10 +418,9 @@ async def test_a_chunk_with_no_metadata_returns_the_pre_p43_shape(
     """Omitted when empty, matching how chunk metadata is written (P3.1): a key
     present-but-empty on every chunk is weight in a payload nobody reads."""
     ws, kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
-    async with admin_engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE kb_chunks SET metadata = '{}'::jsonb WHERE kb_id = :kb"), {"kb": kb}
-        )
+    store = _memory(registry)
+    for document_id in {chunk.document_id for chunk in store.chunks(ws, kb)}:
+        store.set_metadata(ws, kb, document_id=document_id, metadata={})
     result = await _runtime(engine_role_engine, registry).execute(
         _SPEC,
         {"kb_id": kb, "query": "banana", "k": 3},
@@ -503,7 +521,7 @@ async def test_per_call_overrides_fall_back_to_the_kb_settings(
     lets `Retrieve` expose 0 / "" in the editor as "leave it to the KB". The
     seam spells the score floor `threshold`; `ctx.knowledge_search` still
     publishes it to nodes as `min_score`."""
-    ws, kb = await _seed_labeled_kb(admin_engine, engine_role_engine, top_k=2)
+    ws, kb = await _seed_labeled_kb(admin_engine, registry, top_k=2)
     seam = EngineRetriever(
         KnowledgeRetrievalService(engine=engine_role_engine, registry=registry, models=FakeModels())
     )

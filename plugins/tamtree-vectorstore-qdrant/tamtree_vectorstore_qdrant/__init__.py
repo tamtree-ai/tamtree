@@ -13,11 +13,12 @@ any assertion. That is the acceptance criterion: if the contracts had been
 insufficient, the suite would have needed edits.
 
 **Installed as an extra**, not by default: `pip install tamtree-server[qdrant]`.
-A default install boots with pgvector only, which is what keeps the D10
-microkernel claim literally true. `register()` returns quietly when there is no
-host, when `TAMTREE_QDRANT_URL` is unset, or when `qdrant-client` is absent — the
-same three no-ops the in-server version had, now read from the host instead of
-module globals.
+
+**Connection-only** (knowledge-plugins A6, ADR D1). Every knowledge base names
+its own vector-store connection, so there is no instance-wide Qdrant any more:
+`register()` adds one unbound adapter whenever `qdrant-client` is installed, and
+`for_connection` binds a connection's URL and API key. The old
+`TAMTREE_QDRANT_URL` / `TAMTREE_QDRANT_API_KEY` settings are gone.
 
 **Tenant isolation is by construction.** Postgres RLS does not reach an external
 store, so isolation is enforced through the collection namespace: every KB lives
@@ -52,6 +53,7 @@ from tamtree_plugin_sdk import (
     GROUP_VECTOR_STORES,
     AdapterCapabilities,
     Chunk,
+    CredentialRequirement,
     ExtensionManifest,
     ParamField,
     PluginRegistrar,
@@ -74,37 +76,17 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def register(registry: PluginRegistrar) -> None:
-    """Register the adapter, or return quietly. Three reasons not to register:
+    """Register the unbound adapter, or nothing when `qdrant-client` is absent.
 
-    - **no host** — the ephemeral registries (`seed`, template validation, local
-      `run`) have no service behind them and no settings to read. Failing here
-      would break commands that never touch a vector store.
-    - **no URL** — `TAMTREE_QDRANT_URL` unset means the operator has not
-      configured Qdrant, which is the default and not an error.
-    - **no client** — `qdrant-client` is the extra's dependency; if the package
-      was installed some other way, an ImportError at boot would be a worse
-      failure than an absent adapter.
-
-    Settings come from `host.setting()` rather than module globals, which is the
-    whole point of the extraction: a plugin outside `packages/server` cannot be
-    handed configuration by boot code, so it asks the host. Both keys are on the
-    §17.8 host settings allowlist for exactly this.
+    Unbound because a connection supplies the endpoint (`for_connection`); an
+    ImportError at boot would be a worse failure than an absent adapter, since
+    `qdrant-client` is the extra's dependency and may legitimately be missing.
     """
-    host = registry.host
-    if host is None:
-        return
-    url = host.setting("TAMTREE_QDRANT_URL")
-    if not url:
-        return
     try:  # optional extra — absent in the default install
         import qdrant_client  # noqa: F401
     except ImportError:
         return
-    registry.register(
-        GROUP_VECTOR_STORES,
-        "qdrant",
-        QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
-    )
+    registry.register(GROUP_VECTOR_STORES, "qdrant", QdrantAdapter("", None))
 
 
 def _tokenize(text: str) -> list[str]:
@@ -140,15 +122,25 @@ class QdrantAdapter(VectorStoreAdapterBase):
                 label="Endpoint",
                 type="string",
                 required=True,
-                description="Set instance-wide with TAMTREE_QDRANT_URL.",
+                description="The Qdrant URL, e.g. http://qdrant:6333 or a Qdrant Cloud cluster.",
             )
         ],
+        # Qdrant Cloud needs an API key; a local container on a trusted network
+        # does not, which is a real deployment rather than a misconfiguration.
+        credentials=[CredentialRequirement(type="api_key", required=False)],
     )
 
     def __init__(self, url: str, api_key: str | None) -> None:
         self._url = url
         self._api_key = api_key
         self._client_obj: AsyncQdrantClient | None = None
+
+    def for_connection(
+        self, *, params: dict[str, Any], credential: dict[str, str]
+    ) -> QdrantAdapter:
+        """An adapter bound to one connection (D-K12). A new instance, never a
+        mutated one: one process serves every workspace."""
+        return QdrantAdapter(str(params.get("url") or ""), credential.get("api_key") or None)
 
     @property
     def _client(self) -> AsyncQdrantClient:

@@ -28,16 +28,17 @@ from tamtree_server.declarative_extensions import (
     declarative_source_specs,
     resolve_knowledge_source,
 )
-
-# P9.1: the embed→store tail is shared with the workflow write path rather than
-# written twice. `EmbeddingDriftError` is re-exported here because this is where
-# it has always been imported from — moving the definition without the name
-# would have been a rename dressed up as a refactor.
 from tamtree_server.knowledge_indexing import (
     ChunkWriter,
     EmbeddingDriftError,
     resolve_redactor,
 )
+
+# P9.1: the embed→store tail is shared with the workflow write path rather than
+# written twice. `EmbeddingDriftError` is re-exported here because this is where
+# it has always been imported from — moving the definition without the name
+# would have been a rename dressed up as a refactor.
+from tamtree_server.knowledge_retrieval import KnowledgeBaseUnboundError
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 
 if TYPE_CHECKING:
@@ -735,17 +736,28 @@ class ServerIngestor:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT vector_store, vector_store_connection_id FROM knowledge_bases"
-                        " WHERE id = :kb AND workspace_id = :ws"
+                        "SELECT backing, vector_store, vector_store_connection_id"
+                        " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
                 )
             ).one()
+            # ADR D1: an unbound KB has nowhere to write; a provider KB is
+            # written by its provider, not chunked and embedded here.
+            if row.backing is None:
+                raise KnowledgeBaseUnboundError(
+                    "choose where this knowledge lives before adding documents"
+                )
+            if row.backing != "vector_store":
+                raise RuntimeError(
+                    "this knowledge base is backed by a provider; its documents go to"
+                    " the provider, not through the vector-store pipeline"
+                )
             return await resolve_kb_adapter(
                 conn,
                 self._registry,
                 workspace_id=workspace_id,
-                vector_store=str(row.vector_store),
+                vector_store=str(row.vector_store or ""),
                 connection_id=(
                     str(row.vector_store_connection_id)
                     if row.vector_store_connection_id is not None

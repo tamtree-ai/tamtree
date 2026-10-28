@@ -747,7 +747,13 @@ from typing import Final
 # `RetrievedChunk` gains `citation: Citation | None`; `RetrievalUsed` gains
 # `stages: list[StageTrace]` and `degraded: list[str]`, and its
 # `distance_metric`/`embed_profile`/`vector_store` take `""` defaults, since a
-# provider has none of the three. `testing` gains `KnowledgeProviderContract`
+# provider has none of the three. **Removed** (A6, the built-in graph is gone):
+# `RetrievedChunk.via`/`via_entity`, `RetrievalUsed.graph_expanded`, and
+# `Retriever.search(graph_expand=)`. A removal under a minor bump on purpose:
+# knowledge was not live, no plugin in or out of the repo used them, and a
+# 3.0.0 would refuse every unrelated `^2.0` plugin at boot for their sake
+# (Malith, 2026-10-28: no backward compatibility for knowledge). Graph
+# retrieval is the `graph-lightrag` provider plugin. `testing` gains `KnowledgeProviderContract`
 # and `InMemoryKnowledgeProvider`. `vectorstore` gains the optional
 # `ChunkIterable` (`iter_chunks`), which `full_context` mode and the eval
 # golden-set helper now need since Tamtree keeps no chunk copy (A4).

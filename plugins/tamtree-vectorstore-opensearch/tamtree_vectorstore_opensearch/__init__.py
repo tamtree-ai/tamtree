@@ -3,12 +3,11 @@
 The only BYO store in the set with **both** halves of hybrid retrieval done
 properly: HNSW k-NN over a `knn_vector` field, and BM25 with **real scores** over
 an analyzed `text` field. Every other remote adapter has to fake one of the two,
-which is why this one is the closest a remote store gets to pgvector's local
-hybrid quality.
+which is why this one has the strongest hybrid retrieval of the remote stores.
 
-**Configured per connection, not per process** (D-K12). Unlike the Qdrant plugin —
-which reads a process-wide `TAMTREE_QDRANT_URL` and registers conditionally — this
-adapter registers unconditionally as a *template* instance that knows no endpoint,
+**Configured per connection, not per process** (D-K12). Like every vector store
+since knowledge-plugins A6, this adapter registers unconditionally as a
+*template* instance that knows no endpoint,
 and `for_connection()` hands back an instance bound to one workspace's row: its
 URL, its auth mode, its credential, its index prefix. That is what makes the same
 Tamtree instance serve two workspaces pointing at two different clusters.

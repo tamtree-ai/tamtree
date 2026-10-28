@@ -101,15 +101,6 @@ class RetrievedChunk:
     #: ranked. A node consuming chunks as prompt text can ignore this; a UI
     #: showing a match strength must not.
     is_context: bool = False
-    #: P10.2 (D-K13): how a context chunk got here — `"graph"` for one reached
-    #: by following the knowledge graph, `""` for a hit and for an ordinary
-    #: neighbour. Separate from `is_context` because "beside the match" and
-    #: "about something the match mentions" are different claims, and only the
-    #: second one needs explaining to whoever reads the answer.
-    via: str = ""
-    #: The entity that linked this chunk to the hit — what "related via Acme"
-    #: names. Empty unless `via == "graph"`.
-    via_entity: str = ""
     #: 2.12.0: where the chunk came from, when the store knows more than the
     #: document's title. `None` from a store that records nothing beyond it.
     citation: Citation | None = None
@@ -137,10 +128,6 @@ class RetrievalUsed:
     #: "not asked for" and "asked for and could not run" alike — the question a
     #: pipeline's record answers is what happened, not what was intended.
     reranked: bool = False
-    #: P10.2 (D-K13): whether following the knowledge graph actually added
-    #: anything. `False` covers "not asked for", "the KB has no graph" and "the
-    #: store cannot fetch chunks by id" alike, for the reason `reranked` does.
-    graph_expanded: bool = False
     #: 2.12.0: each pipeline stage that ran, in order (see `StageTrace`).
     stages: list[StageTrace] = field(default_factory=list)
     #: 2.12.0: what ran short of what was asked, one short tag each —
@@ -184,6 +171,5 @@ class Retriever(Protocol):
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload: ...

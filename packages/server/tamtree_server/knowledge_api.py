@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -27,13 +27,18 @@ from tamtree_kernel.kb_config import (
     MAX_CRAWL_PAGES,
     PREP_MODES,
 )
+from tamtree_plugin_sdk.knowledge_provider import (
+    Deletable,
+    KnowledgeProviderError,
+    StoreUnavailableError,
+)
 from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
-from tamtree_server.knowledge_graph import gc_orphan_entities
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
+from tamtree_server.knowledge_providers import resolve_provider
 from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
@@ -42,6 +47,7 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeRetrievalService,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.vector_store_connections import resolve_kb_adapter
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["knowledge_router"]
@@ -125,23 +131,78 @@ def _guard_metric_change(deps: V1Deps, vector_store: str, chunk_count: int) -> N
         )
 
 
-async def _best_effort_purge(
-    deps: V1Deps, workspace_id: str, kb_id: str, vector_store: str
+async def _delete_from_store(
+    deps: V1Deps,
+    conn: AsyncConnection,
+    workspace_id: str,
+    kb_id: str,
+    *,
+    document_ids: list[str] | None = None,
 ) -> None:
-    """Drop a KB's vectors from its (previous) store before the row is deleted
-    or repointed. External stores have no DB cascade; pgvector is cascaded
-    anyway, so this is harmless duplicate work there. Never fails the request —
-    the store may be down or since-unregistered."""
-    try:
-        adapter = resolve_adapter(deps.registry, vector_store)
-        await adapter.delete(workspace_id, kb_id)
-    except Exception:  # best-effort cleanup: a store failure must not fail the op
-        _log.warning(
-            "best-effort vector purge failed for kb %s on store %r",
-            kb_id,
-            vector_store,
-            exc_info=True,
+    """Delete a KB's content, or some documents' content, from where it lives.
+
+    ADR D1: content lives only in the KB's store — its vector-store connection
+    or its provider — and no database cascade reaches either, so every delete
+    of a document or a KB has to ask the store first. `document_ids=None` means
+    the whole KB. An unbound KB stored nothing. A provider without `Deletable`
+    cannot be asked, and raises, since saying "deleted" would be untrue.
+    """
+    row = (
+        await conn.execute(
+            text(
+                "SELECT backing, vector_store, vector_store_connection_id, provider,"
+                " provider_config FROM knowledge_bases WHERE id = :kb"
+            ),
+            {"kb": kb_id},
         )
+    ).first()
+    if row is None or row.backing is None:
+        return
+    if row.backing == "vector_store":
+        adapter = await resolve_kb_adapter(
+            conn,
+            deps.registry,
+            workspace_id=workspace_id,
+            vector_store=str(row.vector_store or ""),
+            connection_id=(
+                str(row.vector_store_connection_id)
+                if row.vector_store_connection_id is not None
+                else None
+            ),
+        )
+        if document_ids is None:
+            await adapter.delete(workspace_id, kb_id)
+        for document_id in document_ids or []:
+            await adapter.delete(workspace_id, kb_id, document_id=document_id)
+        return
+    provider = await resolve_provider(
+        deps.registry, workspace_id, str(row.provider or ""), dict(row.provider_config or {})
+    )
+    if not isinstance(provider, Deletable):
+        raise KnowledgeProviderError(f"knowledge provider {row.provider!r} cannot delete documents")
+    if document_ids is None:
+        document_ids = [
+            str(doc.id)
+            for doc in (
+                await conn.execute(
+                    text("SELECT id FROM kb_documents WHERE kb_id = :kb"), {"kb": kb_id}
+                )
+            ).all()
+        ]
+    if document_ids:
+        await provider.delete(workspace_id, kb_id, document_ids)
+
+
+async def _best_effort_purge(
+    deps: V1Deps, conn: AsyncConnection, workspace_id: str, kb_id: str
+) -> None:
+    """`_delete_from_store` for the whole KB, never failing the request: the
+    store may be down, or its plugin since uninstalled, and a KB someone is
+    deleting must still be deletable. Logged, so an orphaned index is findable."""
+    try:
+        await _delete_from_store(deps, conn, workspace_id, kb_id)
+    except Exception:  # best-effort cleanup: a store failure must not fail the op
+        _log.warning("best-effort store purge failed for kb %s", kb_id, exc_info=True)
 
 
 knowledge_router = APIRouter(
@@ -218,11 +279,6 @@ class KbCreate(BaseModel):
     #: P7.3: what to do to a document before it is chunked. Absent means
     #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
     prep: PrepIn | None = None
-    #: P10.1 (D-K13): build a knowledge graph from this KB's documents. Off by
-    #: default because it costs a model call per handful of chunks.
-    graph_enabled: bool = False
-    #: The chat profile extraction uses; empty means the workspace default.
-    graph_profile: str = ""
 
 
 class KbUpdate(BaseModel):
@@ -245,8 +301,6 @@ class KbUpdate(BaseModel):
     vector_store_connection_id: str | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
-    graph_enabled: bool | None = None
-    graph_profile: str | None = None
 
 
 class KbOut(BaseModel):
@@ -282,13 +336,6 @@ class KbOut(BaseModel):
     #: configured — the settings card renders from it and an absent field would
     #: make "off" and "unknown" the same thing on the client.
     prep: dict[str, object]
-    #: P10.1 (D-K13): whether this KB extracts a knowledge graph, and with what.
-    #: `graph_entity_count` is 0 both for a KB that never enabled it and for one
-    #: that enabled it and has not re-indexed yet — which is exactly why the
-    #: settings card says so rather than leaving the toggle looking effective.
-    graph_enabled: bool
-    graph_profile: str
-    graph_entity_count: int
     document_count: int
     #: P6.3 (D-K6): how many of this KB's documents are still being worked on,
     #: and how many ended in error. Counted here rather than derived on the
@@ -315,9 +362,7 @@ _SELECT = (
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
     " k.sync_frequency, k.last_synced_at,"
-    " k.graph_enabled, k.graph_profile,"
     " k.created_at, k.updated_at,"
-    " (SELECT count(*) FROM kb_entities e WHERE e.kb_id = k.id) AS graph_entity_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
     "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
@@ -370,9 +415,6 @@ def _kb_out(row: object) -> KbOut:
         embed_model=str(r.embed_model or ""),  # type: ignore[attr-defined]
         sync_frequency=str(r.sync_frequency),  # type: ignore[attr-defined]
         last_synced_at=r.last_synced_at,  # type: ignore[attr-defined]
-        graph_enabled=bool(r.graph_enabled),  # type: ignore[attr-defined]
-        graph_profile=str(r.graph_profile or ""),  # type: ignore[attr-defined]
-        graph_entity_count=int(r.graph_entity_count),  # type: ignore[attr-defined]
         document_count=int(r.document_count),  # type: ignore[attr-defined]
         active_document_count=int(r.active_document_count),  # type: ignore[attr-defined]
         error_document_count=int(r.error_document_count),  # type: ignore[attr-defined]
@@ -412,7 +454,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " retriever_hybrid_alpha, retriever_neighbor_radius,"
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
-                    " sync_frequency, graph_enabled, graph_profile)"
+                    " sync_frequency)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -421,7 +463,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :retriever_hybrid_alpha, :retriever_neighbor_radius,"
                     " :rerank_profile, :rerank_top_n,"
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
-                    " :sync_frequency, :graph_enabled, :graph_profile)"
+                    " :sync_frequency)"
                 ),
                 {
                     "id": kb_id,
@@ -445,8 +487,6 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     "vector_store": body.vector_store,
                     "vector_store_connection_id": body.vector_store_connection_id,
                     "sync_frequency": body.sync_frequency,
-                    "graph_enabled": body.graph_enabled,
-                    "graph_profile": body.graph_profile,
                 },
             )
         except IntegrityError as error:
@@ -516,7 +556,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             if store_changed:
                 fields["embed_dim"] = 0
                 fields["embed_model"] = ""
-                await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
+                await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
             # retriever_filters is jsonb — serialize + cast; every other column
             # binds directly.
             if "retriever_filters" in fields:
@@ -560,9 +600,8 @@ async def delete_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
-        # External stores have no DB cascade — purge their vectors first (pgvector
-        # is cascaded by the row delete below, so this is harmless there).
-        await _best_effort_purge(deps, ctx.workspace_id, kb_id, str(existing.vector_store))
+        # ADR D1: no DB cascade reaches the store, so its content goes first.
+        await _best_effort_purge(deps, conn, ctx.workspace_id, kb_id)
         await conn.execute(text("DELETE FROM knowledge_bases WHERE id = :id"), {"id": kb_id})
     return Response(status_code=204)
 
@@ -581,10 +620,6 @@ class KbSearchRequest(BaseModel):
     #: P5.2. `None` inherits the KB's setting; `true` re-ranks even on a KB with
     #: no rerank profile (the chat-model fallback), `false` never does.
     rerank: bool | None = None
-    #: P10.2 (D-K13). `None` inherits the KB's own setting, which is "follow the
-    #: graph if there is one"; `false` never does, `true` asks even of a KB that
-    #: has no graph — which simply finds nothing.
-    graph_expand: bool | None = None
     explain: bool = False
 
 
@@ -602,11 +637,6 @@ class SearchChunkOut(BaseModel):
     #: means nothing on these — the UI shows them attached to their hit
     #: rather than as results in their own right.
     is_context: bool = False
-    #: P10.2 (D-K13): `"graph"` when this chunk was reached by following the
-    #: knowledge graph rather than by sitting beside a hit; `""` otherwise.
-    via: str = ""
-    #: The entity that linked it to the hit — what "related via Acme" names.
-    via_entity: str = ""
 
 
 class UsedConfigOut(BaseModel):
@@ -618,7 +648,6 @@ class UsedConfigOut(BaseModel):
     vector_store: str
     neighbor_radius: int = 0
     reranked: bool = False
-    graph_expanded: bool = False
 
 
 class KbSearchResponse(BaseModel):
@@ -655,7 +684,6 @@ async def search_kb(
             threshold=body.threshold,
             neighbor_radius=body.neighbor_radius,
             rerank=body.rerank,
-            graph_expand=body.graph_expand,
             explain=body.explain,
         )
     except KnowledgeBaseNotFoundError as error:
@@ -675,8 +703,6 @@ async def search_kb(
                 dense_rank=chunk.dense_rank,
                 keyword_rank=chunk.keyword_rank,
                 is_context=chunk.is_context,
-                via=chunk.via,
-                via_entity=chunk.via_entity,
             )
             for chunk in result.chunks
         ],
@@ -689,7 +715,6 @@ async def search_kb(
             vector_store=result.used.vector_store,
             neighbor_radius=result.used.neighbor_radius,
             reranked=result.used.reranked,
-            graph_expanded=result.used.graph_expanded,
         ),
     )
 
@@ -849,225 +874,6 @@ async def list_indexing_runs(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> In
             )
             for row in rows
         ]
-    )
-
-
-# -- the knowledge graph (P10.3) -----------------------------------------------
-
-
-#: How many entities the explorer draws. A force layout stops being readable
-#: long before a browser stops coping, and the answer to "my graph has 4,000
-#: topics" is a search box rather than 4,000 circles — which is why the cap is
-#: stated in the UI rather than silently applied.
-_GRAPH_LIMIT_DEFAULT = 300
-_GRAPH_LIMIT_MAX = 1000
-
-#: How many passages the side panel lists for one entity. A hub entity is
-#: mentioned everywhere, and a panel is for recognising what a topic is about —
-#: the playground is where someone goes to read the corpus.
-_GRAPH_ENTITY_CHUNKS = 20
-
-
-class GraphEntityOut(BaseModel):
-    id: str
-    name: str
-    type: str
-    description: str
-    #: How many of this KB's chunks mention it. Node size in the explorer, and
-    #: the ranking the cap cuts on — the most connected topics are the ones
-    #: someone opening a graph is looking for.
-    chunk_count: int
-
-
-class GraphRelationOut(BaseModel):
-    source: str
-    target: str
-    label: str
-
-
-class KbGraphOut(BaseModel):
-    entities: list[GraphEntityOut]
-    relations: list[GraphRelationOut]
-    #: Every entity this KB has, before the cap. The UI says "showing the 300
-    #: most connected of 4,120" rather than presenting a slice as the whole,
-    #: which is the difference between a summary and a wrong answer.
-    total_entities: int
-
-
-class GraphEntityChunkOut(BaseModel):
-    """One chunk that mentions an entity, for the side panel."""
-
-    chunk_id: str
-    document_id: str
-    document_title: str
-    text: str
-
-
-class GraphEntityDetailOut(BaseModel):
-    entity: GraphEntityOut
-    #: Everything this entity relates to, in either direction, by name — the
-    #: panel lists them to read, not to traverse, so an id would be noise.
-    related: list[str]
-    chunks: list[GraphEntityChunkOut]
-
-
-@knowledge_router.get("/{kb_id}/graph")
-async def get_kb_graph(
-    kb_id: str,
-    ctx: WorkspaceDep,
-    deps: DepsDep,
-    limit: int = Query(default=_GRAPH_LIMIT_DEFAULT, ge=1, le=_GRAPH_LIMIT_MAX),
-) -> KbGraphOut:
-    """The top-N entities by degree, and the relations among *them* (D-K13).
-
-    **Among them, not all of theirs.** An edge whose other end the cap removed
-    would draw as a line to nowhere, so the relation query is scoped to the
-    entity set that survived. The cost is that a cut graph looks slightly
-    sparser than it is, which is honest; the alternative looks broken.
-
-    Two queries rather than one: the entity set has to be decided before the
-    relations can be filtered by it, and expressing that as a CTE would still be
-    two scans while being harder to read. Both are `kb_id`-scoped on top of RLS,
-    for the reason every knowledge query is (BC3).
-
-    **Viewer** in the authz matrix, matching the documents list and the search
-    endpoint: reading what a knowledge base knows is not an editing act. New
-    routes are default-deny there, so the row goes in with the route.
-    """
-    async with _tx(deps, ctx.workspace_id) as conn:
-        await _kb_exists(conn, kb_id)
-        entities = (
-            await conn.execute(
-                text(
-                    "SELECT e.id, e.name, e.type, e.description,"
-                    "       count(ce.chunk_id) AS chunk_count"
-                    " FROM kb_entities e"
-                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
-                    " WHERE e.kb_id = :kb"
-                    " GROUP BY e.id, e.name, e.type, e.description"
-                    # Name as the tiebreak so one graph draws the same way
-                    # twice — an explorer that reshuffles on refresh looks like
-                    # the data changed underneath it.
-                    " ORDER BY count(ce.chunk_id) DESC, e.name ASC"
-                    " LIMIT :limit"
-                ),
-                {"kb": kb_id, "limit": limit},
-            )
-        ).all()
-        total = (
-            await conn.execute(
-                text("SELECT count(*) FROM kb_entities WHERE kb_id = :kb"), {"kb": kb_id}
-            )
-        ).scalar_one()
-        ids = [str(row.id) for row in entities]
-        relations = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT source_entity_id, target_entity_id, label FROM kb_relations"
-                        " WHERE kb_id = :kb AND source_entity_id = ANY(:ids)"
-                        "   AND target_entity_id = ANY(:ids)"
-                        " ORDER BY label"
-                    ),
-                    {"kb": kb_id, "ids": ids},
-                )
-            ).all()
-            if ids
-            else []
-        )
-    return KbGraphOut(
-        entities=[_graph_entity_out(row) for row in entities],
-        relations=[
-            GraphRelationOut(
-                source=str(row.source_entity_id),
-                target=str(row.target_entity_id),
-                label=str(row.label),
-            )
-            for row in relations
-        ],
-        total_entities=int(total),
-    )
-
-
-@knowledge_router.get("/{kb_id}/graph/entities/{entity_id}")
-async def get_kb_graph_entity(
-    kb_id: str, entity_id: str, ctx: WorkspaceDep, deps: DepsDep
-) -> GraphEntityDetailOut:
-    """One entity: what it relates to, and the passages that mention it.
-
-    Separate from the graph endpoint rather than nested inside it, because the
-    graph is drawn once and this is asked only when someone clicks a node —
-    folding the chunk text of 300 entities into the first request would send
-    megabytes in order to draw circles.
-    """
-    async with _tx(deps, ctx.workspace_id) as conn:
-        await _kb_exists(conn, kb_id)
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT e.id, e.name, e.type, e.description,"
-                    "       count(ce.chunk_id) AS chunk_count"
-                    " FROM kb_entities e"
-                    " LEFT JOIN kb_chunk_entities ce ON ce.entity_id = e.id"
-                    " WHERE e.kb_id = :kb AND e.id = :id"
-                    " GROUP BY e.id, e.name, e.type, e.description"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).first()
-        if row is None:
-            raise ApiError(404, "not_found", f"entity {entity_id} not found")
-        related = (
-            await conn.execute(
-                text(
-                    "SELECT DISTINCT e.name FROM kb_relations r"
-                    " JOIN kb_entities e ON e.id = CASE WHEN r.source_entity_id = :id"
-                    "   THEN r.target_entity_id ELSE r.source_entity_id END"
-                    " WHERE r.kb_id = :kb"
-                    "   AND (r.source_entity_id = :id OR r.target_entity_id = :id)"
-                    " ORDER BY e.name"
-                    f" LIMIT {_GRAPH_LIMIT_DEFAULT}"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).all()
-        chunks = (
-            await conn.execute(
-                text(
-                    "SELECT c.id, c.document_id, c.text,"
-                    "       coalesce(nullif(d.title, ''), d.uri) AS document_title"
-                    " FROM kb_chunk_entities ce"
-                    " JOIN kb_chunks c ON c.id = ce.chunk_id"
-                    " JOIN kb_documents d ON d.id = c.document_id"
-                    " WHERE ce.kb_id = :kb AND ce.entity_id = :id"
-                    " ORDER BY d.uri, c.ord"
-                    f" LIMIT {_GRAPH_ENTITY_CHUNKS}"
-                ),
-                {"kb": kb_id, "id": entity_id},
-            )
-        ).all()
-    return GraphEntityDetailOut(
-        entity=_graph_entity_out(row),
-        related=[str(item.name) for item in related],
-        chunks=[
-            GraphEntityChunkOut(
-                chunk_id=str(item.id),
-                document_id=str(item.document_id),
-                document_title=str(item.document_title or ""),
-                text=str(item.text),
-            )
-            for item in chunks
-        ],
-    )
-
-
-def _graph_entity_out(row: Any) -> GraphEntityOut:
-    return GraphEntityOut(
-        id=str(row.id),
-        name=str(row.name),
-        type=str(row.type),
-        description=str(row.description or ""),
-        chunk_count=int(row.chunk_count),
     )
 
 
@@ -1825,17 +1631,29 @@ async def delete_document(
     kb_id: str, document_id: str, ctx: WorkspaceDep, deps: DepsDep
 ) -> Response:
     async with _tx(deps, ctx.workspace_id) as conn:
-        result = await conn.execute(
-            text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb RETURNING id"),
+        found = (
+            await conn.execute(
+                text("SELECT id FROM kb_documents WHERE id = :id AND kb_id = :kb"),
+                {"id": document_id, "kb": kb_id},
+            )
+        ).first()
+        if found is None:
+            raise ApiError(404, "not_found", f"document {document_id} not found")
+        # ADR D1: the store first, and strictly. The row is the only record of
+        # where the content went; deleting it while the store kept the chunks
+        # would leave them searchable and unfindable.
+        try:
+            await _delete_from_store(
+                deps, conn, ctx.workspace_id, kb_id, document_ids=[document_id]
+            )
+        except StoreUnavailableError as error:
+            raise ApiError(503, "store_unavailable", f"{error}; nothing was deleted") from error
+        except KnowledgeProviderError as error:
+            raise ApiError(409, "cannot_delete", str(error)) from error
+        await conn.execute(
+            text("DELETE FROM kb_documents WHERE id = :id AND kb_id = :kb"),
             {"id": document_id, "kb": kb_id},
         )
-        if result.first() is None:
-            raise ApiError(404, "not_found", f"document {document_id} not found")
-        # P10.1: the row delete cascades this document's chunk↔entity links; an
-        # entity it was the last mention of is now unreachable and would linger
-        # in the explorer as a node connected to nothing. Same transaction, so
-        # no reader ever sees the half-state.
-        await gc_orphan_entities(conn, kb_id)
     return Response(status_code=204)
 
 

@@ -22,8 +22,8 @@ __all__ = ["UnknownVectorStoreError", "resolve_adapter"]
 _EXTRA_HINTS: dict[str, str] = {
     "qdrant": (
         "The Qdrant adapter ships as an extra — install it with "
-        "`pip install 'tamtree-server[qdrant]'`, set TAMTREE_QDRANT_URL, and restart "
-        "(plugin discovery is boot-time)."
+        "`pip install 'tamtree-server[qdrant]'` and restart (plugin discovery is "
+        "boot-time), then add a Qdrant connection."
     ),
 }
 

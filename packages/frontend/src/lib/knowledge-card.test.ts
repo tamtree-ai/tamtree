@@ -17,7 +17,6 @@ const kb = (overrides: Partial<KnowledgeBase> = {}) =>
     description: 'HR docs',
     document_count: 0,
     chunk_count: 0,
-    graph_entity_count: 0,
     active_document_count: 0,
     error_document_count: 0,
     embed_model: '',
@@ -50,18 +49,6 @@ describe('kbCountChips', () => {
       { count: 2, label: 'documents' },
       { count: 9, label: 'passages' },
     ]);
-  });
-
-  it('shows topics only once a graph has actually been built', () => {
-    // A base with the setting on and no re-index yet has none, and `0 topics`
-    // would suggest otherwise.
-    expect(kbCountChips(kb({ graph_entity_count: 0 })).some((c) => c.label.includes('topic'))).toBe(
-      false,
-    );
-    expect(kbCountChips(kb({ graph_entity_count: 3 }))).toContainEqual({
-      count: 3,
-      label: 'topics',
-    });
   });
 });
 

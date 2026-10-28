@@ -5,16 +5,18 @@ The corpus is built so each modality alone has a blind spot: for every query one
 relevant chunk is a *lexical* match with a far embedding (only keyword finds it)
 and another is a *semantic* match with no shared terms (only dense finds it).
 RRF, seeing both ranked lists, recovers both — so recall@k(hybrid) exceeds each
-single modality. Deterministic (fixed 4-d embeddings, exact-scan width), so the
-inequality is a hard assertion, not a flaky benchmark.
+single modality. Deterministic (fixed 4-d embeddings), so the inequality is a
+hard assertion, not a flaky benchmark.
+
+knowledge-plugins A6: runs on the in-memory reference store, which scores
+dense by cosine and keyword by term frequency like a full-text rank — the
+property under test is the fusion, which lives in `VectorStoreAdapterBase`.
 """
 
 import uuid
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_plugin_sdk.vectorstore import Chunk
-from tamtree_server.pgvector_adapter import PgVectorAdapter
+from tamtree_testkit.vectorstore import InMemoryVectorStore
 
 # Chunk id -> (text, embedding). Dim 4 (outside the HNSW set -> exact scan).
 # dim-2 is the "earnings/finance" axis, dim-4 the "annual/summary" axis.
@@ -38,43 +40,14 @@ _QUERIES: list[tuple[str, list[float], set[str]]] = [
 _K = 2
 
 
-async def _seed(admin: AsyncEngine) -> tuple[str, str, dict[str, str]]:
-    """Superuser seed (bypasses RLS): a workspace + KB + document, and a label->
-    chunk-id map so the test can score results against the gold set."""
-    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    async with admin.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
-            {"id": ws, "s": f"ws-{ws[:8]}"},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile)"
-                " VALUES (:id, :ws, :name, 'fake')"
-            ),
-            {"id": kb, "ws": ws, "name": f"Quality {kb[:8]}"},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
-                " VALUES (:id, :ws, :kb, 'upload', 'ready')"
-            ),
-            {"id": doc, "ws": ws, "kb": kb},
-        )
-    ids = {label: str(uuid.uuid4()) for label in _CORPUS}
-    return ws, kb, {**ids, "_doc": doc}
-
-
 def _recall(hits: list[str], relevant: set[str]) -> float:
     return len(set(hits) & relevant) / len(relevant)
 
 
-async def test_hybrid_recall_beats_dense_and_keyword_only(
-    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
-) -> None:
-    adapter = PgVectorAdapter(engine_role_engine)
-    ws, kb, ids = await _seed(admin_engine)
-    doc = ids["_doc"]
+async def test_hybrid_recall_beats_dense_and_keyword_only() -> None:
+    adapter = InMemoryVectorStore()
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    ids = {label: str(uuid.uuid4()) for label in _CORPUS}
     await adapter.ensure_collection(ws, kb, 4)
     await adapter.upsert(
         ws,
@@ -84,7 +57,7 @@ async def test_hybrid_recall_beats_dense_and_keyword_only(
             for i, (label, (txt, emb)) in enumerate(_CORPUS.items())
         ],
     )
-    label_of = {cid: label for label, cid in ids.items() if label != "_doc"}
+    label_of = {cid: label for label, cid in ids.items()}
 
     async def recall_for(mode: str, query: str, emb: list[float], relevant: set[str]) -> float:
         if mode == "dense":

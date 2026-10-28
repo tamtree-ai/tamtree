@@ -156,10 +156,6 @@ class Settings(BaseSettings):
     # refused at the callback. Ten minutes covers a slow consent screen; an
     # abandoned state should not stay redeemable indefinitely.
     oauth_state_ttl_s: int = Field(default=600, validation_alias="TAMTREE_OAUTH_STATE_TTL_S")
-    # Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter
-    # stays unregistered and KBs use the built-in pgvector default.
-    qdrant_url: str = Field(default="", validation_alias="TAMTREE_QDRANT_URL")
-    qdrant_api_key: str = Field(default="", validation_alias="TAMTREE_QDRANT_API_KEY")
     env: str = Field(default="dev", validation_alias="TAMTREE_ENV")
     log_level: str = Field(default="info", validation_alias="TAMTREE_LOG_LEVEL")
     jwt_secret: str = Field(default="", validation_alias="TAMTREE_JWT_SECRET")

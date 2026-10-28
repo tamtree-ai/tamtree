@@ -77,10 +77,6 @@ config:
     prefix: ""
     endpointUrl: "" # derived from minio.* when minio.enabled and left empty
     region: us-east-1
-  # Optional external Qdrant vector store; empty ⇒ built-in pgvector.
-  # NB: the production image cannot reach Qdrant — the adapter is a dev-only
-  # plugin. To use it, declare it in your plugin set and rebuild the image.
-  qdrantUrl: ""
 
   # -- Settings that exist in code and used to reach no deploy artifact -------
   # Every default here is the one the application already applies, so surfacing

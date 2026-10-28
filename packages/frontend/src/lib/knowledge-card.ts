@@ -34,7 +34,7 @@ export interface CountChipSpec {
  * heuristic in the chip, per the benchmark.
  */
 export function kbCountChips(
-  kb: Pick<KnowledgeBase, 'document_count' | 'chunk_count' | 'graph_entity_count'>,
+  kb: Pick<KnowledgeBase, 'document_count' | 'chunk_count'>,
 ): CountChipSpec[] {
   const chips: CountChipSpec[] = [];
   if (kb.document_count > 0) {
@@ -45,14 +45,6 @@ export function kbCountChips(
   }
   if (kb.chunk_count > 0) {
     chips.push({ count: kb.chunk_count, label: kb.chunk_count === 1 ? 'passage' : 'passages' });
-  }
-  // Only when a graph was actually built — a base with the setting on and no
-  // re-index yet has none, and a `0 topics` chip would suggest otherwise.
-  if (kb.graph_entity_count > 0) {
-    chips.push({
-      count: kb.graph_entity_count,
-      label: kb.graph_entity_count === 1 ? 'topic' : 'topics',
-    });
   }
   return chips;
 }

@@ -30,9 +30,6 @@ const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
   error_document_count: 0,
   prep: {},
   vector_store_connection_id: null,
-  graph_enabled: false,
-  graph_profile: '',
-  graph_entity_count: 0,
   sync_frequency: 'manual',
   last_synced_at: null,
   retriever_mode: 'hybrid',
@@ -1056,69 +1053,6 @@ describe('fed by workflow (P9.3)', () => {
     expect(screen.getByText(/via a workflow/)).toBeTruthy();
   });
 
-  // -- P10.1 (D-K13): knowledge graph settings --------------------------------
-
-  it('names the cost of the graph before it is switched on', async () => {
-    stubApi([kb({})], []);
-    mount();
-    expect(await screen.findByLabelText('Build a knowledge graph')).toBeTruthy();
-    expect(screen.getByText(/expect extra cost on large knowledge bases/)).toBeTruthy();
-  });
-
-  it('hides the model picker until the graph is on', async () => {
-    stubApi([kb({})], []);
-    mount();
-    expect(screen.queryByLabelText('Model for the graph')).toBeNull();
-    fireEvent.click(await screen.findByLabelText('Build a knowledge graph'));
-    expect(await screen.findByLabelText('Model for the graph')).toBeTruthy();
-  });
-
-  it('says a re-index is what builds the graph for documents already indexed', async () => {
-    // The one thing this card must not do is imply that switching it on has
-    // done anything — enabling deliberately does not back-process.
-    stubApi([kb({ graph_enabled: true, document_count: 3, graph_entity_count: 0 })], []);
-    mount();
-    expect(await screen.findByText(/Re-index to build the graph/)).toBeTruthy();
-  });
-
-  it('stops saying so once the graph has actually been built', async () => {
-    stubApi([kb({ graph_enabled: true, document_count: 3, graph_entity_count: 42 })], []);
-    mount();
-    await screen.findByLabelText('Build a knowledge graph');
-    expect(screen.queryByText(/Re-index to build the graph/)).toBeNull();
-  });
-
-  it('saves the graph toggle and the profile together', async () => {
-    const fetchMock = stubApi([kb({})], []);
-    mount();
-    fireEvent.click(await screen.findByLabelText('Build a knowledge graph'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    const patch = await vi.waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([, init]) => (init as RequestInit)?.method === 'PATCH',
-      );
-      if (!call) throw new Error('no PATCH yet');
-      return call;
-    });
-    // Only what changed: the profile was already empty.
-    expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({ graph_enabled: true });
-  });
-
-  it('shows the graph section only when the knowledge base has one', async () => {
-    // Full width and above the settings, because a force layout squeezed into a
-    // half-width column is a hairball — and absent entirely for the KBs that
-    // never turned it on, which is most of them.
-    stubApi([kb({})], []);
-    const plain = mount();
-    await screen.findByText('Retrieval');
-    expect(screen.queryByText('Graph')).toBeNull();
-    plain.unmount();
-
-    stubApi([kb({ graph_enabled: true })], []);
-    mount();
-    expect(await screen.findByText('Graph')).toBeInTheDocument();
-  });
   // -- P11.2: one save bar for every setting ----------------------------------
 
   it('names which sections have unsaved changes, not how many', async () => {

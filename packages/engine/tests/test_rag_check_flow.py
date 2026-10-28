@@ -86,7 +86,6 @@ class FixedRetriever:
         threshold: float | None = None,
         neighbor_radius: int | None = None,
         rerank: bool | None = None,
-        graph_expand: bool | None = None,
         explain: bool = False,
     ) -> RetrievalPayload:
         self.calls.append({"workspace_id": workspace_id, "kb_id": kb_id, "query": query, "k": k})

@@ -67,7 +67,6 @@ tamtree = "tamtree_server.cli:run"
 
 [project.entry-points."tamtree.plugins"]
 server-credentials = "tamtree_server.credentials:register"
-server-pgvector = "tamtree_server.pgvector_adapter:register"
 server-pgvector-memory = "tamtree_server.pgvector_memory:register"
 # P7.1: registers `local_volume` only when TAMTREE_KB_VOLUME_ROOTS names a
 # usable folder, which is how the source stays absent from the inventory on

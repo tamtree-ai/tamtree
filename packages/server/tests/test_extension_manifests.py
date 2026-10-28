@@ -1,52 +1,46 @@
 """G2 backfill: the first-party extensions declare an `ExtensionManifest` (§17.8).
 
 No database needed — these assert the declaration, not the adapter's behaviour.
+knowledge-plugins A6: the built-in pgvector knowledge store is gone (ADR D1), so
+the first-party vector store asserted here is Qdrant, now connection-only.
 """
 
 from tamtree_kernel.registry import PluginRegistry
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
 from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
-from tamtree_server.pgvector_adapter import PgVectorAdapter
+from tamtree_vectorstore_qdrant import QdrantAdapter
 
 
-def _pgvector_manifest() -> ExtensionManifest:
-    manifest = extension_manifest_of(PgVectorAdapter.__new__(PgVectorAdapter))
-    assert manifest is not None, "pgvector declares no ExtensionManifest"
+def _qdrant_manifest() -> ExtensionManifest:
+    manifest = extension_manifest_of(QdrantAdapter("", None))
+    assert manifest is not None, "qdrant declares no ExtensionManifest"
     return manifest
 
 
-def test_pgvector_manifest_matches_its_registered_name() -> None:
-    assert _pgvector_manifest().name == PgVectorAdapter.name
+def test_qdrant_manifest_matches_its_registered_name() -> None:
+    assert _qdrant_manifest().name == QdrantAdapter.name
 
 
-def test_pgvector_declares_a_tier_the_family_supports() -> None:
-    assert _pgvector_manifest().tier in SUPPORTED_TIERS[GROUP_VECTOR_STORES]
+def test_qdrant_declares_a_tier_the_family_supports() -> None:
+    assert _qdrant_manifest().tier in SUPPORTED_TIERS[GROUP_VECTOR_STORES]
 
 
-def test_pgvector_is_zero_config() -> None:
-    """`params=[]` is the point: the default store needs no connection details."""
-    manifest = _pgvector_manifest()
-    assert manifest.params == []
-    assert manifest.credentials == []
-    assert manifest.supports_probe is False
+def test_qdrant_is_configured_per_connection() -> None:
+    """A URL on the connection, and an optional API key: Qdrant Cloud needs one,
+    a local container on a trusted network does not."""
+    manifest = _qdrant_manifest()
+    assert [(field.name, field.required) for field in manifest.params] == [("url", True)]
+    assert [(c.type, c.required) for c in manifest.credentials] == [("api_key", False)]
 
 
-def test_pgvector_manifest_carries_the_picker_copy() -> None:
-    manifest = _pgvector_manifest()
-    assert manifest.group_label == "Built-in"
-    assert manifest.display_name
-    assert manifest.description
-    assert "local hybrid" in manifest.badges
-
-
-def test_registering_pgvector_passes_the_manifest_checks() -> None:
+def test_registering_qdrant_passes_the_manifest_checks() -> None:
     """A name or tier mismatch would refuse the boot — assert it does not."""
     registry = PluginRegistry()
     registry.register(
         GROUP_VECTOR_STORES,
-        PgVectorAdapter.name,
-        PgVectorAdapter.__new__(PgVectorAdapter),
-        plugin="tamtree-server",
+        QdrantAdapter.name,
+        QdrantAdapter("", None),
+        plugin="tamtree-vectorstore-qdrant",
     )
-    assert PgVectorAdapter.name in registry.vector_stores()
+    assert QdrantAdapter.name in registry.vector_stores()

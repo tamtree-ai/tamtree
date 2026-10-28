@@ -29,8 +29,13 @@ from tamtree_server.knowledge_retrieval import (
     KnowledgeBaseNotFoundError,
     KnowledgeRetrievalService,
 )
-from tamtree_server.pgvector_adapter import configure as configure_pgvector
 from tamtree_server.v1 import V1Deps
+from tamtree_testkit.vectorstore import (
+    MEMORY_STORE,
+    InMemoryVectorStore,
+    install_memory_store,
+    memory_kb_columns,
+)
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x07" * 32
@@ -82,10 +87,16 @@ class FakeModels:
 
 @pytest.fixture
 def registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return reg
+
+
+def _memory(registry: PluginRegistry) -> InMemoryVectorStore:
+    store = registry.vector_stores()[MEMORY_STORE]
+    assert isinstance(store, InMemoryVectorStore)
+    return store
 
 
 async def _seed_workspace(admin: AsyncEngine) -> str:
@@ -100,6 +111,8 @@ async def _seed_workspace(admin: AsyncEngine) -> str:
 
 async def _seed_kb(admin: AsyncEngine, ws: str, **columns: Any) -> str:
     kb = str(uuid.uuid4())
+    # ADR D1: every KB names a store; the tests' is the in-memory one.
+    columns = {**await memory_kb_columns(admin, ws), **columns}
     extra_names = "".join(f", {name}" for name in columns)
     extra_binds = "".join(f", :{name}" for name in columns)
     async with admin.begin() as conn:
@@ -195,7 +208,7 @@ async def test_used_echoes_the_effective_config(
     assert defaults.alpha == pytest.approx(0.7)
     assert defaults.distance_metric == "l2"
     assert defaults.embed_profile == "fake"
-    assert defaults.vector_store == "pgvector"
+    assert defaults.vector_store == "memory"
 
     # Per-call args win over the KB's defaults, and `used` reports what ran —
     # not what the KB is configured with.
@@ -245,16 +258,10 @@ async def test_per_call_filters_merge_over_kb_defaults(
     ws = await _seed_workspace(admin_engine)
     kb = await _seed_kb(admin_engine, ws)
     doc = await _ingest(admin_engine, engine_role_engine, registry, ws, kb, _FRUIT, uri="fruit.txt")
-    # Chunk metadata is written `{}` until P3.3, so tag the rows directly — the
-    # behaviour under test is filter *merging*, not where metadata comes from.
+    # Tag the chunks directly — the behaviour under test is filter *merging*,
+    # not where metadata comes from.
+    _memory(registry).set_metadata(ws, kb, document_id=doc, metadata={"lang": "en"})
     async with admin_engine.begin() as conn:
-        await conn.execute(
-            text(
-                'UPDATE kb_chunks SET metadata = CAST(\'{"lang": "en"}\' AS jsonb)'
-                " WHERE document_id = :doc"
-            ),
-            {"doc": doc},
-        )
         await conn.execute(
             text("UPDATE knowledge_bases SET retriever_filters = CAST(:f AS jsonb) WHERE id = :id"),
             {"f": '{"lang": "en"}', "id": kb},
@@ -498,9 +505,9 @@ async def test_document_title_is_preferred_over_the_uri_once_there_is_one(
 
 @pytest.fixture
 def app(app_engine: AsyncEngine, engine_role_engine: AsyncEngine) -> FastAPI:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     return create_app(
         V1Deps(
             db=app_engine,
@@ -529,12 +536,32 @@ async def api(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
+async def api_memory_backing(api: httpx.AsyncClient) -> dict[str, str]:
+    """ADR D1: a KB created through the API names its store — a memory-store
+    connection made through the API too, in the caller's workspace."""
+    connection = await api.post(
+        "/api/vector-store-connections",
+        json={"name": f"memory-{uuid.uuid4().hex[:6]}", "provider": "memory", "params": {}},
+        headers=CSRF,
+    )
+    assert connection.status_code == 201, connection.text
+    return {
+        "backing": "vector_store",
+        "vector_store": "memory",
+        "vector_store_connection_id": connection.json()["id"],
+    }
+
+
 async def _api_kb(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> tuple[str, str]:
     """A KB created through the API, plus the workspace it landed in — needed
     because ingestion is seeded out of band with the superuser engine."""
     created = await api.post(
         "/api/knowledge-bases",
-        json={"name": f"Searchable {uuid.uuid4().hex[:6]}", "embed_profile": "fake"},
+        json={
+            "name": f"Searchable {uuid.uuid4().hex[:6]}",
+            "embed_profile": "fake",
+            **await api_memory_backing(api),
+        },
         headers=CSRF,
     )
     assert created.status_code == 201, created.text
@@ -586,10 +613,9 @@ async def test_search_endpoint_returns_ranked_chunks_and_used(
         "alpha": None,
         "distance_metric": "cosine",
         "embed_profile": "fake",
-        "vector_store": "pgvector",
+        "vector_store": "memory",
         "reranked": False,
         "neighbor_radius": 0,
-        "graph_expanded": False,
     }
 
 
@@ -711,9 +737,9 @@ class LocalModels(FakeModels):
 
 @pytest.fixture
 def local_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(GROUP_EMBEDDING_PROVIDERS, "localonnx", _LocalEmbedder(), plugin="p")
     return reg
 
@@ -818,9 +844,9 @@ class _InvertingReranker:
 
 @pytest.fixture
 def rerank_registry(engine_role_engine: AsyncEngine) -> PluginRegistry:
-    configure_pgvector(engine=engine_role_engine)
     reg = PluginRegistry()
     reg.discover()
+    install_memory_store(reg)
     reg.register(GROUP_RERANKERS, "llm", _InvertingReranker(), plugin="p")
     return reg
 

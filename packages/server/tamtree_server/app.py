@@ -85,7 +85,6 @@ from tamtree_server.telemetry import configure_telemetry
 from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
-from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
 from tamtree_server.widget_runtime import widget_runtime_router
 from tamtree_server.widgets_api import widgets_router
@@ -286,10 +285,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.warning("runtime-role boot guard skipped (database unavailable): %s", exc)
     crypto = EnvelopeCrypto(resolve_root_key(settings))
     configure_credentials(engine=engine, crypto=crypto)
-    from tamtree_server.pgvector_adapter import configure as configure_pgvector
+    # pgvector backs agent memory only (ADR D1); knowledge lives in the KB's own store.
     from tamtree_server.pgvector_memory import configure as configure_pgvector_memory
 
-    configure_pgvector(engine=engine)
     configure_pgvector_memory(engine=engine)
     # Built here rather than at V1Deps so `registry.host` can carry it (§17.8);
     # the same instance is handed to /v1 below.
@@ -573,7 +571,6 @@ def create_app(
         observability_router,  # trace export status + capture/retention config (OB-T4)
         observability_connectors_router,  # per-workspace vendor connectors (OB2-T11)
         change_proposals_router,  # trace-to-fix instruction edits (P7.7)
-        vector_stores_router,  # vector store inventory (P6.3) — superseded by extensions_router
         extensions_router,  # generic extension inventory + probe (G9, §17.8)
         agents_router,  # agents CRUD (P-AGENTS)
         widgets_router,  # embeddable widget builder CRUD (P8.4, WS6)

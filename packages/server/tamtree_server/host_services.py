@@ -30,18 +30,12 @@ __all__ = ["SETTING_ALLOWLIST", "ServerHostServices"]
 # are what lets that adapter live outside `packages/server`. Anything not listed
 # returns `None` — never an error, so a plugin can probe for optional config.
 #
-# Note the asymmetry with D-H2's declared plugin settings, which this list is
-# *not* a template for. These two are first-party `Settings` fields kept for the
-# BC1 fallback that G11 depends on; they carry no `TAMTREE_PLUGIN_` prefix and
-# `TAMTREE_QDRANT_API_KEY` would fail the secret-shape rule a third party's
-# declaration must pass. A new vendor key does not belong here — it belongs in
-# that vendor's manifest.
-SETTING_ALLOWLIST: frozenset[str] = frozenset(
-    {
-        "TAMTREE_QDRANT_URL",
-        "TAMTREE_QDRANT_API_KEY",
-    }
-)
+# Empty since knowledge-plugins A6. Its two entries were `TAMTREE_QDRANT_URL` /
+# `TAMTREE_QDRANT_API_KEY`, the instance-wide Qdrant that every knowledge base
+# now replaces with a connection of its own (ADR D1). Kept as the mechanism, not
+# as a template: a new vendor key does not belong here — it belongs in that
+# vendor's manifest as a declared setting (D-H2).
+SETTING_ALLOWLIST: frozenset[str] = frozenset()
 
 # Modules whose frames are transparent when resolving "who called `db()`" — this
 # module is the only one between the plugin and the gate.

@@ -1,0 +1,337 @@
+"""An in-memory vector store, and the connection a test KB needs to use it.
+
+knowledge-plugins A6 (ADR D1): Tamtree has no built-in knowledge store. Every
+knowledge base names a vector-store connection, so a test that ingests or
+searches needs one too. This is that store — promoted from the kernel's
+contract test, where it was the reference `VectorStoreAdapter` — plus the two
+helpers that wire it in:
+
+    store = install_memory_store(registry)            # register as "memory"
+    columns = await memory_kb_columns(admin, ws)      # backing + connection
+    INSERT INTO knowledge_bases (..., backing, vector_store,
+                                 vector_store_connection_id) ...
+
+It keeps text and metadata with every vector (the conformance rule A4 added),
+supports the optional `NeighborSearchable`, `ChunkFetchable` and `ChunkIterable`,
+and filters on metadata containment the way a real store's JSON filter does —
+so the retrieval suites that used to run on pgvector run here unchanged in
+what they assert.
+
+**One shared state across connections.** `for_connection` returns a new
+adapter over the *same* collections: ingest and search each resolve their own
+bound adapter, and two disconnected dicts would make every search miss what the
+ingest just wrote. Isolation is by `(workspace_id, kb_id)`, as for any store.
+"""
+
+from __future__ import annotations
+
+import math
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, ClassVar
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_plugin_sdk import (
+    AdapterCapabilities,
+    Chunk,
+    ExtensionManifest,
+    ParamField,
+    ScoredChunk,
+    VectorStoreAdapterBase,
+)
+from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
+
+__all__ = [
+    "MEMORY_STORE",
+    "InMemoryVectorStore",
+    "current_memory_store",
+    "install_memory_store",
+    "memory_chunks",
+    "memory_connection",
+    "memory_kb_columns",
+    "memory_kb_sql",
+]
+
+#: The registered name, and the `vector_store` a test KB carries.
+MEMORY_STORE = "memory"
+
+_Collections = dict[tuple[str, str], dict[str, Chunk]]
+
+
+class InMemoryVectorStore(VectorStoreAdapterBase):
+    """A `VectorStoreAdapter` over a dict, with every optional capability."""
+
+    name = MEMORY_STORE
+    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=True)
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name=MEMORY_STORE,
+        display_name="In-memory (tests)",
+        description="A test-only vector store. Everything is lost on restart.",
+        params=[ParamField(name="label", label="Label", type="string", required=False)],
+    )
+
+    def __init__(self, collections: _Collections | None = None) -> None:
+        self._collections: _Collections = collections if collections is not None else {}
+
+    def for_connection(
+        self, *, params: dict[str, Any], credential: dict[str, str]
+    ) -> InMemoryVectorStore:
+        return InMemoryVectorStore(self._collections)
+
+    def _rows(self, workspace_id: str, kb_id: str) -> dict[str, Chunk]:
+        return self._collections.setdefault((workspace_id, kb_id), {})
+
+    def chunks(self, workspace_id: str, kb_id: str) -> list[Chunk]:
+        """Test inspection: what this KB holds, in `(document_id, ord)` order."""
+        return sorted(self._rows(workspace_id, kb_id).values(), key=_position)
+
+    def set_metadata(
+        self, workspace_id: str, kb_id: str, *, document_id: str, metadata: dict[str, Any]
+    ) -> None:
+        """Test setup: replace one document's chunk metadata in place — what a
+        suite used to do with `UPDATE kb_chunks SET metadata = ...`."""
+        rows = self._rows(workspace_id, kb_id)
+        for chunk_id, chunk in list(rows.items()):
+            if chunk.document_id == document_id:
+                rows[chunk_id] = chunk.model_copy(update={"metadata": dict(metadata)})
+
+    async def ensure_collection(self, workspace_id: str, kb_id: str, dim: int) -> None:
+        self._rows(workspace_id, kb_id)
+
+    async def upsert(self, workspace_id: str, kb_id: str, chunks: list[Chunk]) -> None:
+        rows = self._rows(workspace_id, kb_id)
+        for chunk in chunks:
+            rows[chunk.id] = chunk
+
+    async def delete(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        *,
+        document_id: str | None = None,
+        chunk_ids: list[str] | None = None,
+    ) -> None:
+        rows = self._rows(workspace_id, kb_id)
+        if document_id is None and chunk_ids is None:
+            rows.clear()
+            return
+        for chunk_id in list(rows):
+            chunk = rows[chunk_id]
+            if (document_id is not None and chunk.document_id == document_id) or (
+                chunk_ids is not None and chunk_id in chunk_ids
+            ):
+                del rows[chunk_id]
+
+    async def dense_search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        embedding: list[float],
+        k: int,
+        filters: dict[str, Any] | None = None,
+        *,
+        metric: str = "cosine",
+    ) -> list[ScoredChunk]:
+        results = [
+            ScoredChunk(chunk=chunk, score=_similarity(embedding, chunk.embedding, metric))
+            for chunk in self._matching(workspace_id, kb_id, filters)
+            if chunk.embedding is not None
+        ]
+        results.sort(key=lambda s: (-s.score, s.chunk.id))
+        return results[:k]
+
+    async def keyword_search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[ScoredChunk]:
+        terms = [term for term in query.lower().split() if term]
+        results: list[ScoredChunk] = []
+        for chunk in self._matching(workspace_id, kb_id, filters):
+            words = chunk.text.lower().split()
+            hits = sum(words.count(term) for term in terms)
+            if hits:
+                # Normalised by length, like a full-text rank, so a long chunk
+                # that mentions a term once does not outrank a short one about it.
+                results.append(ScoredChunk(chunk=chunk, score=hits / (1 + math.log1p(len(words)))))
+        results.sort(key=lambda s: (-s.score, s.chunk.id))
+        return results[:k]
+
+    async def get_neighbors(
+        self, workspace_id: str, kb_id: str, document_id: str, ord: int, radius: int
+    ) -> list[Chunk]:
+        if radius <= 0:
+            return []
+        return sorted(
+            (
+                chunk
+                for chunk in self._rows(workspace_id, kb_id).values()
+                if chunk.document_id == document_id
+                and chunk.ord != ord
+                and abs(chunk.ord - ord) <= radius
+            ),
+            key=_position,
+        )
+
+    async def get_chunks(
+        self, workspace_id: str, kb_id: str, chunk_ids: Sequence[str]
+    ) -> list[Chunk]:
+        rows = self._rows(workspace_id, kb_id)
+        return [rows[chunk_id] for chunk_id in chunk_ids if chunk_id in rows]
+
+    async def iter_chunks(
+        self, workspace_id: str, kb_id: str, *, document_id: str | None = None
+    ) -> AsyncIterator[Chunk]:
+        for chunk in self.chunks(workspace_id, kb_id):
+            if document_id is None or chunk.document_id == document_id:
+                yield chunk
+
+    def _matching(
+        self, workspace_id: str, kb_id: str, filters: dict[str, Any] | None
+    ) -> list[Chunk]:
+        return [
+            chunk
+            for chunk in self._rows(workspace_id, kb_id).values()
+            if all(
+                _contains(chunk.metadata.get(key), value) for key, value in (filters or {}).items()
+            )
+        ]
+
+
+def _position(chunk: Chunk) -> tuple[str, int]:
+    return chunk.document_id, chunk.ord
+
+
+def _contains(actual: Any, wanted: Any) -> bool:
+    """JSON containment, the way `metadata @> filter` reads: a list holds a
+    wanted scalar or every element of a wanted list; anything else is equality."""
+    if isinstance(actual, list):
+        wanted_items = wanted if isinstance(wanted, list) else [wanted]
+        return all(item in actual for item in wanted_items)
+    return bool(actual == wanted)
+
+
+def _similarity(a: Sequence[float], b: Sequence[float] | None, metric: str) -> float:
+    if b is None:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    if metric == "dot":
+        return dot
+    if metric == "l2":
+        return -math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=False)))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return dot / norm if norm else 0.0
+
+
+#: The store `install_memory_store` registered most recently in this process.
+#: A test's registry fixture is function-scoped and installs a fresh one, and
+#: xdist workers are separate processes, so this is always the running test's.
+_current: InMemoryVectorStore | None = None
+
+
+def install_memory_store(registry: Any) -> InMemoryVectorStore:
+    """Register a fresh `InMemoryVectorStore` as `memory` on a `PluginRegistry`."""
+    global _current
+    store = InMemoryVectorStore()
+    registry.register(GROUP_VECTOR_STORES, MEMORY_STORE, store, plugin="tamtree-testkit")
+    _current = store
+    return store
+
+
+def current_memory_store() -> InMemoryVectorStore:
+    """The running test's store (see `_current`), for seeding chunks directly."""
+    if _current is None:
+        raise RuntimeError("no memory store installed; call install_memory_store(registry)")
+    return _current
+
+
+def memory_chunks(kb_id: str | None = None, *, document_id: str | None = None) -> list[Chunk]:
+    """The current test's chunks for a KB, in `(document_id, ord)` order — what a
+    suite used to read with `SELECT ... FROM kb_chunks WHERE kb_id = :kb`.
+
+    Across workspaces, as that query was under the admin engine: the KB id is
+    unique on its own, and a test asserting isolation asks the store directly.
+    """
+    found = [
+        chunk
+        for (_, kb), rows in current_memory_store()._collections.items()
+        if kb_id is None or kb == kb_id
+        for chunk in rows.values()
+        if document_id is None or chunk.document_id == document_id
+    ]
+    return sorted(found, key=_position)
+
+
+async def memory_connection(engine: AsyncEngine, workspace_id: str) -> str:
+    """A `vector_store_connections` row naming the memory store; returns its id.
+
+    Through an engine that can write the table (a test's admin engine): this is
+    fixture setup, not the code under test.
+    """
+    connection_id = str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO vector_store_connections (id, workspace_id, name, provider)"
+                " VALUES (:id, :ws, :name, :provider)"
+            ),
+            {
+                "id": connection_id,
+                "ws": workspace_id,
+                "name": f"memory-{connection_id[:8]}",
+                "provider": MEMORY_STORE,
+            },
+        )
+    return connection_id
+
+
+async def memory_kb_columns(engine: AsyncEngine, workspace_id: str) -> dict[str, str]:
+    """The `knowledge_bases` columns that bind a KB to a fresh memory connection."""
+    return {
+        "backing": "vector_store",
+        "vector_store": MEMORY_STORE,
+        "vector_store_connection_id": await memory_connection(engine, workspace_id),
+    }
+
+
+def memory_kb_sql(insert_sql: str, *, workspace_param: str = "ws") -> str:
+    """Rewrite `INSERT INTO knowledge_bases (...) VALUES (...)` to bind a memory store.
+
+    For suites that seed KBs with hand-written SQL inside one transaction, where
+    a separate connection insert would not see the uncommitted workspace. The
+    statement gains a data-modifying CTE that creates a fresh memory connection
+    in `:<workspace_param>`, and the KB names it — one statement, no new binds.
+    """
+    head = "INSERT INTO knowledge_bases ("
+    start = insert_sql.index(head)
+    columns_end = _closing(insert_sql, start + len(head) - 1)
+    values_open = insert_sql.index("(", insert_sql.index("VALUES", columns_end))
+    values_end = _closing(insert_sql, values_open)
+    return (
+        "WITH tt_memory AS ("
+        "INSERT INTO vector_store_connections (workspace_id, name, provider)"
+        f" VALUES (:{workspace_param}, 'memory-' || gen_random_uuid(), '{MEMORY_STORE}')"
+        " RETURNING id) "
+        + insert_sql[:columns_end]
+        + ", backing, vector_store, vector_store_connection_id"
+        + insert_sql[columns_end:values_end]
+        + f", 'vector_store', '{MEMORY_STORE}', (SELECT id FROM tt_memory)"
+        + insert_sql[values_end:]
+    )
+
+
+def _closing(sql: str, open_index: int) -> int:
+    """Index of the `)` matching the `(` at `open_index`."""
+    depth = 0
+    for index in range(open_index, len(sql)):
+        if sql[index] == "(":
+            depth += 1
+        elif sql[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    raise ValueError("unbalanced parentheses in the INSERT")

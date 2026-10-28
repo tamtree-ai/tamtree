@@ -54,6 +54,17 @@ from tamtree_plugin_sdk.functions import (
     WaitMode,
 )
 from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.knowledge_provider import (
+    Deletable,
+    HealthCheckable,
+    Ingestable,
+    IngestDocument,
+    KnowledgeProvider,
+    ProviderCapabilities,
+    ProviderHealth,
+    RetrievalRequest,
+    Syncable,
+)
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.records import (
     RecordConflict,
@@ -1094,3 +1105,121 @@ class RecordSourceContract:
         missing = RecordRef(source=source.name, location=location, id="nope", key_column="Title")
         with pytest.raises(RecordNotFound):
             await source.update(ctx, missing, {"Status": "DONE"})
+
+
+# -- knowledge providers (2.12.0) ------------------------------------------------
+
+
+class KnowledgeProviderContract:
+    """Conformance for `tamtree.knowledge_providers` (knowledge-plugins, ADR D1).
+
+    Override `make_provider()`. Every test seeds its documents through `seed()`,
+    which defaults to `ingest` and so works for any provider declaring it. A
+    provider that owns its own ingestion (a managed service that syncs from S3)
+    overrides `seed()` to point at a recorded corpus instead, and
+    `make_kb()` to name it.
+
+    The isolation test is the one that matters most: it seeds `ws_a` and searches
+    `ws_b` for the same `kb_id`, and anything but an empty result fails.
+    """
+
+    DOCS: ClassVar[dict[str, str]] = {
+        "tea": "green tea brewing guide: steep at eighty degrees",
+        "coffee": "black coffee roasting notes for a dark espresso",
+        "cocoa": "cocoa from bean to bar, and why tea is not involved",
+    }
+
+    def make_provider(self) -> KnowledgeProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_kb(self) -> str:
+        return "kb_contract"
+
+    async def seed(
+        self, provider: KnowledgeProvider, workspace_id: str, kb_id: str, docs: dict[str, str]
+    ) -> None:
+        if not isinstance(provider, Ingestable):
+            raise NotImplementedError(
+                "this provider does not ingest; override seed() to stage its corpus"
+            )
+        outcomes = await provider.ingest(
+            workspace_id,
+            kb_id,
+            [
+                IngestDocument(
+                    document_id=doc_id, title=doc_id, mime_type="text/plain", content=text.encode()
+                )
+                for doc_id, text in docs.items()
+            ],
+        )
+        assert [o.error for o in outcomes if o.error] == []
+
+    async def _seeded(self) -> tuple[KnowledgeProvider, str]:
+        provider, kb = self.make_provider(), self.make_kb()
+        await self.seed(provider, "ws_a", kb, self.DOCS)
+        return provider, kb
+
+    async def test_declares_name_and_capabilities(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, KnowledgeProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.capabilities, ProviderCapabilities)
+
+    async def test_declared_capabilities_match_the_implemented_protocols(self) -> None:
+        """A capability Studio offers must be one the provider can perform."""
+        provider = self.make_provider()
+        assert provider.capabilities.ingest == isinstance(provider, Ingestable)
+        assert provider.capabilities.sync == isinstance(provider, Syncable)
+
+    async def test_search_finds_a_seeded_document(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert payload.chunks and payload.chunks[0].document_id == "coffee"
+        assert payload.chunks[0].text, "a hit carries its text; the run record shows it"
+
+    async def test_search_returns_at_most_k(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea coffee cocoa", k=1)
+        )
+        assert len(payload.chunks) <= 1
+
+    async def test_chunk_ids_are_the_chunks_in_order(self) -> None:
+        """The groundedness judge and the run record both read `chunk_ids`."""
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea", k=3)
+        )
+        assert payload.chunk_ids == [chunk.id for chunk in payload.chunks]
+
+    async def test_an_empty_kb_is_an_empty_result_not_an_error(self) -> None:
+        provider = self.make_provider()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id="kb_empty", query="tea", k=3)
+        )
+        assert payload.chunks == [] and payload.chunk_ids == []
+
+    async def test_tenant_isolation_is_unbypassable(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_b", kb_id=kb, query="green tea", k=3)
+        )
+        assert payload.chunks == []
+
+    async def test_delete_removes_a_document(self) -> None:
+        provider, kb = await self._seeded()
+        if not isinstance(provider, Deletable):
+            pytest.skip("provider does not implement Deletable")
+        await provider.delete("ws_a", kb, ["coffee"])
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert all(chunk.document_id != "coffee" for chunk in payload.chunks)
+
+    async def test_health_reports_without_searching(self) -> None:
+        provider = self.make_provider()
+        if not isinstance(provider, HealthCheckable):
+            pytest.skip("provider does not implement HealthCheckable")
+        assert isinstance(await provider.health(), ProviderHealth)

@@ -52,6 +52,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
@@ -115,6 +116,12 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # the part an `HttpOperationSpec` cannot say. Claiming is the nodes', not
     # the source's, so there is nothing declarative left to offer.
     GROUP_RECORD_SOURCES: frozenset({"code"}),
+    # Code-only, on the function providers' reasoning (knowledge-plugins). "Search
+    # my endpoint" is already declarative without being an extension: a KB on
+    # core's `http` provider reaches any service that speaks
+    # `docs/contracts/knowledge-http.yaml`. A provider plugin exists for what that
+    # contract cannot say — a vendor's own API, SigV4, a graph query language.
+    GROUP_KNOWLEDGE_PROVIDERS: frozenset({"code"}),
     # Code-only, and only the computed half (ADR: credential setup steps). A
     # credential type's setup steps and their static guidance are data on
     # `CredentialTypeSpec.setup`, so the declarative tier already has them

@@ -41,6 +41,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
@@ -54,6 +55,7 @@ from tamtree_plugin_sdk.groups import (
     RESERVED_ENTRY_POINT_GROUPS,
 )
 from tamtree_plugin_sdk.host import HostServices
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
 from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
 from tamtree_plugin_sdk.records import RecordSource
 from tamtree_plugin_sdk.registrar import PluginRegistrar
@@ -89,6 +91,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_CURATED_BACKENDS: CuratedBackend,
     GROUP_FUNCTION_PROVIDERS: FunctionProvider,
     GROUP_RECORD_SOURCES: RecordSource,
+    GROUP_KNOWLEDGE_PROVIDERS: KnowledgeProvider,
     GROUP_CREDENTIAL_SETUP: CredentialSetupProvider,
 }
 
@@ -625,6 +628,11 @@ class PluginRegistry:
         """Where the Records nodes read and take work from (sheet-records), by
         `name`. Google Sheets is core; other providers are plugins."""
         return cast(dict[str, RecordSource], dict(self._families[GROUP_RECORD_SOURCES]))
+
+    def knowledge_providers(self) -> dict[str, KnowledgeProvider]:
+        """Providers a knowledge base may name as its backing (ADR D1), by
+        `name`. `http` and `mcp` are core; every vendor is a plugin."""
+        return cast(dict[str, KnowledgeProvider], dict(self._families[GROUP_KNOWLEDGE_PROVIDERS]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

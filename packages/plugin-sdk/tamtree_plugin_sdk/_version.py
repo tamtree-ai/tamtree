@@ -734,4 +734,20 @@ from typing import Final
 # `DryRunSendError`, unless the call is marked `extensions=AUTH_REQUEST` (a
 # credential exchange that changes nothing outside Tamtree). A node that
 # honours `ctx.dry_run()` never meets it. `^2.0` pins load unchanged.
-CONTRACTS_VERSION: Final = "2.11.0"
+#
+# 2.12.0 (knowledge-plugins A1; ADR D1): additive — a new family,
+# `tamtree.knowledge_providers` (kind `knowledge_provider`, code only): a knowledge
+# base whose storage and retrieval a provider owns. `knowledge_provider` holds the
+# `KnowledgeProvider` Protocol (`name`, `capabilities`, `search(RetrievalRequest)`),
+# `ProviderCapabilities`, and the optional Protocols asked for with `isinstance`:
+# `ProviderConfigurable`, `Ingestable`, `Syncable`, `Deletable`, `HealthCheckable`
+# — optional for the reason `NeighborSearchable` is, so no member is ever added to
+# the family Protocol itself. `StoreUnavailableError` is the typed, retryable
+# answer for an unreachable store (there is no local fallback). In `retrieval`,
+# `RetrievedChunk` gains `citation: Citation | None`; `RetrievalUsed` gains
+# `stages: list[StageTrace]` and `degraded: list[str]`, and its
+# `distance_metric`/`embed_profile`/`vector_store` take `""` defaults, since a
+# provider has none of the three. `testing` gains `KnowledgeProviderContract`
+# and `InMemoryKnowledgeProvider`. Every new field defaults to today's value and
+# no existing Protocol gained a member, so `^2.0` pins load unchanged.
+CONTRACTS_VERSION: Final = "2.12.0"

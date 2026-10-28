@@ -15,6 +15,7 @@ from tamtree_plugin_sdk.testing.contracts import (
     FunctionProviderContract,
     FunctionScenario,
     GuardrailDetectorContract,
+    KnowledgeProviderContract,
     KnowledgeSourceContract,
     MemoryStoreContract,
     NodeContract,
@@ -33,6 +34,7 @@ from tamtree_plugin_sdk.testing.fakes import (
     FakeRetriever,
     FakeSetupContext,
 )
+from tamtree_plugin_sdk.testing.knowledge import InMemoryKnowledgeProvider
 from tamtree_plugin_sdk.testing.node_test_kit import (
     Cassette,
     FakeContext,
@@ -59,7 +61,9 @@ __all__ = [
     "FunctionProviderContract",
     "FunctionScenario",
     "GuardrailDetectorContract",
+    "InMemoryKnowledgeProvider",
     "InMemoryRecordSource",
+    "KnowledgeProviderContract",
     "KnowledgeSourceContract",
     "MemoryStoreContract",
     "NodeContract",

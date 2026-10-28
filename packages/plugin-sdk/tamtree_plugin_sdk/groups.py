@@ -41,6 +41,12 @@ GROUP_FUNCTION_PROVIDERS: Final = "tamtree.function_providers"
 # record again; a source owns only how its rows are read and written, so a new
 # provider (Airtable, Excel, a database view) never re-implements claiming.
 GROUP_RECORD_SOURCES: Final = "tamtree.record_sources"
+# knowledge-plugins (ADR D1): a knowledge base whose storage and retrieval a
+# provider owns — a managed RAG service, a graph service, the customer's own
+# endpoint. Distinct from GROUP_VECTOR_STORES, where Tamtree ingests and the store
+# only holds vectors, and from GROUP_KNOWLEDGE_SOURCES, which is where documents
+# come *from*. Core's `http` and `mcp` providers register here.
+GROUP_KNOWLEDGE_PROVIDERS: Final = "tamtree.knowledge_providers"
 # Unlike every other family this group carries **data, not an implementation**:
 # its entry points yield `CredentialTypeSpec` values, so there is no Protocol to
 # check and no `_FAMILY_PROTOCOLS` entry. Read it through
@@ -75,6 +81,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_TELEMETRY_EXPORTERS,
         GROUP_FUNCTION_PROVIDERS,
         GROUP_RECORD_SOURCES,
+        GROUP_KNOWLEDGE_PROVIDERS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,
     }

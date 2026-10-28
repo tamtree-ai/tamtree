@@ -48,6 +48,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_EVAL_JUDGES,
     GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
     GROUP_NODES,
@@ -786,6 +787,77 @@ class __CLASS__:
         return ConsoleSpanExporter()
 '''
 
+_KNOWLEDGE_PROVIDER_BODY = '''\
+class __CLASS__:
+    \"\"\"A knowledge provider: a knowledge base whose storage and retrieval you own.
+
+    Write one for a service that keeps the documents itself (a managed RAG
+    service, a graph store, a search engine). A plain vector database is a
+    `vector_stores` adapter instead: Tamtree then does the chunking and
+    embedding, and the store holds the vectors.
+
+    This stub keeps one chunk per document in a dict so the contract suite
+    passes on day one. Replace `search` with a call to your service through
+    `host.http()`, and delete `ingest` and `delete` if your service fills
+    itself (set `capabilities.ingest` to match). `KnowledgeProviderContract`
+    keeps you honest, and its isolation test is the one never to weaken.
+    \"\"\"
+
+    name: ClassVar[str] = "__NAME__"
+
+    manifest: ClassVar[ExtensionManifest] = ExtensionManifest(
+        name="__NAME__",
+        display_name="__NAME__",
+        description="Replace this with where the knowledge lives.",
+    )
+
+    def __init__(self) -> None:
+        self.capabilities = ProviderCapabilities(ingest=True)
+        self._docs: dict[tuple[str, str], dict[str, str]] = {}
+
+    async def search(self, request: RetrievalRequest) -> RetrievalPayload:
+        # Every read is scoped by (workspace_id, kb_id): never search wider.
+        docs = self._docs.get((request.workspace_id, request.kb_id), {})
+        wanted = set(request.query.lower().split())
+        hits = sorted(
+            (
+                (len(wanted & set(text.lower().split())), doc_id, text)
+                for doc_id, text in docs.items()
+            ),
+            reverse=True,
+        )
+        chunks = [
+            RetrievedChunk(
+                id=f"{doc_id}:0",
+                document_id=doc_id,
+                document_title=doc_id,
+                ord=0,
+                text=text,
+                score=float(score),
+            )
+            for score, doc_id, text in hits[: request.k]
+            if score > 0
+        ]
+        return RetrievalPayload(
+            chunks=chunks,
+            chunk_ids=[chunk.id for chunk in chunks],
+            used=RetrievalUsed(mode="provider", k=request.k, alpha=None),
+        )
+
+    async def ingest(
+        self, workspace_id: str, kb_id: str, docs: list[IngestDocument]
+    ) -> list[IngestOutcome]:
+        store = self._docs.setdefault((workspace_id, kb_id), {})
+        for doc in docs:
+            store[doc.document_id] = doc.content.decode("utf-8", errors="replace")
+        return [IngestOutcome(document_id=doc.document_id, chunk_count=1) for doc in docs]
+
+    async def delete(self, workspace_id: str, kb_id: str, doc_ids: list[str]) -> None:
+        store = self._docs.get((workspace_id, kb_id), {})
+        for doc_id in doc_ids:
+            store.pop(doc_id, None)
+'''
+
 _RECORD_SOURCE_BODY = """\
 class __CLASS__:
     \"\"\"A record source: where the Records nodes read and take work from.
@@ -1127,6 +1199,22 @@ _TABLE: dict[str, _Family] = {
             "ProviderLimits",
         ),
         contract_test=_FUNCTION_PROVIDER_TEST,
+    ),
+    GROUP_KNOWLEDGE_PROVIDERS: _Family(
+        protocol="KnowledgeProvider",
+        contract="KnowledgeProviderContract",
+        factory="make_provider",
+        body=_KNOWLEDGE_PROVIDER_BODY,
+        imports=(
+            "ExtensionManifest",
+            "IngestDocument",
+            "IngestOutcome",
+            "ProviderCapabilities",
+            "RetrievalPayload",
+            "RetrievalRequest",
+            "RetrievalUsed",
+            "RetrievedChunk",
+        ),
     ),
     GROUP_RECORD_SOURCES: _Family(
         protocol="RecordSource",

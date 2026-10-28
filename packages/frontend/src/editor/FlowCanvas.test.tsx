@@ -464,6 +464,24 @@ describe('EditorSidePanel', () => {
      a deselection. Nothing is hidden by it: the canvas frames the selected step
      against the width left beside the card (covered live, not here — jsdom
      computes no layout). */
+  /* resume-plan R7c (D12): the run panel floats at the narrow inspector width
+     so the canvas stays in view, and the step drawer shuts under it. */
+  it('floats the run panel at the inspector width and shuts the step drawer', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+      runPlan: <div data-testid="the-plan">plan</div>,
+    });
+    const dock = screen.getByTestId('run-plan-dock');
+    expect(within(dock).getByTestId('the-plan')).toBeInTheDocument();
+    expect(dock.innerHTML).toContain(INSPECTOR_WIDTH_CLASS);
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+    // No "Configure step" pill under the plan.
+    expect(screen.queryByRole('button', { name: /Configure step/ })).toBeNull();
+  });
+
   it('opens the step in the workbench drawer, over the canvas (D10)', () => {
     stubChatApi();
     renderPanel({

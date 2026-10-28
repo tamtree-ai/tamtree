@@ -1068,6 +1068,9 @@ export interface TestRunOptions {
   rerun?: string[];
   /** resume-plan R5: the run ends cleanly before these steps. */
   stopBefore?: string[];
+  /** resume-plan R7c, client-only: the run panel compiled `live`/`dryRun` from
+   *  its rows, so the flow's send setting must not overwrite them. */
+  planned?: boolean;
 }
 
 /** resume-plan R5 (D7): the one source a run-plan row picks. */

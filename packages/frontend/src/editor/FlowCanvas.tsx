@@ -86,6 +86,7 @@ import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './upstream-ref';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
+import { RunPlanPanel, type RunPlanPanelProps } from './RunPlanPanel';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -550,6 +551,10 @@ export interface EditorSidePanelProps {
   inputStale?: boolean;
   /** resume-plan R3: what changed since the run, for the Output pane. */
   runChange?: RunChange | null;
+  /** resume-plan R7c (D12): the run panel, floated at the narrow inspector
+   *  width so the canvas stays in view. While it is open the step drawer is
+   *  shut; the panel's Back reopens it. */
+  runPlan?: ReactNode;
   onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
@@ -1250,6 +1255,7 @@ export function EditorSidePanel({
   changedSinceRun: selectedChanged,
   inputStale,
   runChange,
+  runPlan,
   onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
@@ -1286,6 +1292,12 @@ export function EditorSidePanel({
      member used to open on selection alone, which made every pass over the crew
      canvas throw the dock open under every click. */
   const [memberPanelOpen, setMemberPanelOpen] = useState(false);
+  /* resume-plan R7c: the run panel takes the right edge; the step drawer
+     shuts under it rather than covering the canvas the plan points at. */
+  const planOpen = Boolean(runPlan);
+  useEffect(() => {
+    if (planOpen) setInspectorOpen(false);
+  }, [planOpen]);
   /* Whether the drawer existed-open from its very first render, which is the
      only case the arrival keyframe is for. Captured once: a later open is a
      transition, not an arrival. */
@@ -1458,6 +1470,13 @@ export function EditorSidePanel({
           Configure member
         </button>
       )}
+      {runPlan && (
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-[45] flex min-h-0" data-testid="run-plan-dock">
+          <div className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}>
+            {runPlan}
+          </div>
+        </div>
+      )}
       {stepPanel && (
         <>
           {/* Floating, not docked. The canvas runs the full width of the editor
@@ -1611,7 +1630,7 @@ export function EditorSidePanel({
               scrolled the step off screen. The lit tile is the other way, and
               the more likely one — this is the belt to its braces, so it is a
               quiet pill rather than a second primary. */}
-          {!inspectorOpen && (
+          {!inspectorOpen && !runPlan && (
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
@@ -1636,7 +1655,17 @@ export interface ChildDraft {
   readonly definition: FlowDefinition;
 }
 
+/** resume-plan R7c: the run panel as the page hands it to the canvas, which
+ *  adds what only it can do — select and frame a row's step, and reopen the
+ *  step drawer for Back. */
+export type RunPlanDock = Omit<RunPlanPanelProps, 'onSelectRow' | 'selectedNodeId' | 'onBack' | 'backLabel'> & {
+  /** Continue from here: the step whose panel Back returns to. */
+  backTo?: string;
+};
+
 export interface FlowCanvasProps {
+  /** resume-plan R7c: the run panel, while it is open. */
+  runPlan?: RunPlanDock | null;
   /** Send plan S5: the plan of the run button being hovered, focused or whose
    *  Sends control is open — dims what the run won't touch and forecasts each
    *  send on its tile. Null when nothing previews. */
@@ -1805,6 +1834,7 @@ function FlowCanvasInner({
   runPending,
   onStopAndRun,
   onTestRun,
+  runPlan,
   focusNodeId,
   publishedVersion,
   focusMode,
@@ -2618,6 +2648,30 @@ function FlowCanvasInner({
       ),
     [changedSinceRun, edges],
   );
+  /* resume-plan R7c (D10): a row selects and frames its step; clicking a step
+     selects its row (the panel follows `selectedId`). Back closes the panel
+     onto the step's own drawer. */
+  const runPlanPanel = runPlan ? (
+    <RunPlanPanel
+      {...runPlan}
+      selectedNodeId={selectedId}
+      onSelectRow={(nodeId) => {
+        selectNodeById(nodeId);
+        void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
+      }}
+      backLabel={runPlan.backTo ? `Back to ${runPlan.backTo}` : undefined}
+      onBack={
+        runPlan.backTo
+          ? () => {
+              const backTo = runPlan.backTo!;
+              runPlan.onClose();
+              selectNodeById(backTo);
+              setInspectorReopen((signal) => signal + 1);
+            }
+          : undefined
+      }
+    />
+  ) : null;
   /* resume-plan R3: the selected step's changed fields, and the changed steps
      feeding it, so the Output pane says exactly what is out of date. */
   const selectedRunChange = useMemo(() => {
@@ -7570,6 +7624,7 @@ function FlowCanvasInner({
         changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}
         inputStale={selectedId ? staleInputs.has(selectedId) : false}
         runChange={selectedRunChange}
+        runPlan={runPlanPanel}
         onRefreshInput={
           onRunFrom && pinnedRunId
             ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)

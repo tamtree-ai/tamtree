@@ -579,6 +579,9 @@ class SegmentResult(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # knowledge-plugins E2: on `final_answer`, the passages its `[n]` markers
+    # cite (already published to the run's stream as a `citations` event).
+    citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SuspensionInfo(BaseModel):

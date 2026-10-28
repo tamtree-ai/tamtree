@@ -291,6 +291,23 @@ class ComposerDoneEvent(_Base):
 FLOW_EDIT_DETAIL_MAX = 500
 
 
+class CitationsEvent(_Base):
+    """knowledge-plugins E2: the sources behind the answer just streamed.
+
+    Published once per final answer, after its tokens. `citations` are the
+    passages the answer's `[n]` markers point to, in the order first cited —
+    each `{n, chunk_id, kb_id, document_id, title, uri, page, bbox, image_ref,
+    provider_doc_id, snippet}`, empty fields omitted. Numbers come from the
+    platform, which numbered every passage the knowledge tool returned this
+    turn, so a marker can only point at something the agent was shown. A
+    client renders `[n]` as a link to `citations[n]`; one that predates this
+    event shows the answer with its markers as plain text.
+    """
+
+    event: Literal["citations"] = "citations"
+    citations: list[dict[str, Any]]
+
+
 RunEvent = Annotated[
     TokenEvent
     | StepStartEvent
@@ -312,7 +329,9 @@ RunEvent = Annotated[
     | FlowEditEvent
     | ComposerDoneEvent
     # Additive (cloud-functions F2): a suspended step's wait.
-    | StepWaitingEvent,
+    | StepWaitingEvent
+    # Additive (knowledge-plugins E2): the sources behind a final answer.
+    | CitationsEvent,
     Field(discriminator="event"),
 ]
 

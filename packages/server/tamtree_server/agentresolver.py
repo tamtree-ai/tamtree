@@ -224,7 +224,14 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
         # E1: `history_turns` asks the harness for the last turns of the
         # conversation, so a follow-up ("and the second one?") can be condensed
         # into a question that searches well.
-        "config": {"kb_ids": kb_ids, "kbs": bases, "history_turns": KNOWLEDGE_HISTORY_TURNS},
+        # E2: `cites` asks the harness to number the passages this tool returns
+        # and resolve the answer's `[n]` markers against them.
+        "config": {
+            "kb_ids": kb_ids,
+            "kbs": bases,
+            "history_turns": KNOWLEDGE_HISTORY_TURNS,
+            "cites": True,
+        },
         "description": (
             "Search the attached knowledge bases and return the matching passages,"
             " each with its document id, metadata and citation so you can cite it."
@@ -268,7 +275,8 @@ def _knowledge_addendum(bases: list[dict[str, str]]) -> str:
     listed = ", ".join(f"{base['name']} ({base['id']})" for base in bases)
     return (
         f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
-        " Leave kb_ids out to search all of them at once."
+        " Leave kb_ids out to search all of them at once. Each passage it returns has a"
+        " number n; when you use a passage, cite it as [n] right after what it supports."
     )
 
 

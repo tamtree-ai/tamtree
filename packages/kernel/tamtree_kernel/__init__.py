@@ -37,6 +37,7 @@ from tamtree_kernel.errors import (
 from tamtree_kernel.events import (
     ActEvent,
     AwaitingHumanEvent,
+    CitationsEvent,
     ComposerDoneEvent,
     FlowEditEvent,
     GuardrailEvent,
@@ -147,6 +148,7 @@ __all__ = [
     "AuditSink",
     "AuthProvider",
     "AwaitingHumanEvent",
+    "CitationsEvent",
     "ComposerDoneEvent",
     "Connection",
     "ContractField",

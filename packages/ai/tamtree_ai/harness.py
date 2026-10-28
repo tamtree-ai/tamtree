@@ -723,11 +723,80 @@ def _attachment_block(att: dict[str, Any], data: bytes | None) -> dict[str, Any]
 
 
 class _TurnClock:
-    """Shared mutable turn counter: the segment loop advances it, tool
-    shims read it for the §17.6 idempotency key."""
+    """Segment state every tool shim shares: the turn counter (the segment
+    loop advances it, shims read it for the §17.6 idempotency key) and, E2,
+    the citation book the knowledge tool's passages are numbered in."""
 
     def __init__(self, start: int = 0) -> None:
         self.turn = start
+        self.citations = CitationBook()
+
+
+#: `[3]`, the citation marker the agent is told to use.
+_CITATION_MARKER = re.compile(r"\[(\d{1,3})\]")
+#: How much of a cited passage travels with the citation, for a popover.
+_SNIPPET_CHARS = 300
+
+
+class CitationBook:
+    """knowledge-plugins E2: every passage a citing tool returned this
+    segment, numbered in the order first seen.
+
+    The numbers are the platform's, written into the tool output the model
+    reads (`"n": 3`), so a `[3]` in the answer can be resolved to the passage
+    it names — and a number the agent was never shown resolves to nothing,
+    rather than to an invented source. The same passage returned twice keeps
+    its first number."""
+
+    def __init__(self) -> None:
+        self._numbers: dict[str, int] = {}
+        self._entries: list[dict[str, Any]] = []
+
+    def number(self, output: dict[str, Any]) -> dict[str, Any]:
+        chunks = output.get("chunks")
+        if not isinstance(chunks, list):
+            return output
+        numbered: list[Any] = []
+        for chunk in chunks:
+            if not isinstance(chunk, dict) or not chunk.get("id"):
+                numbered.append(chunk)
+                continue
+            key = f"{chunk.get('kb_id') or ''}\x1f{chunk['id']}"
+            n = self._numbers.get(key)
+            if n is None:
+                n = len(self._entries) + 1
+                self._numbers[key] = n
+                self._entries.append(_citation_entry(n, chunk))
+            numbered.append({"n": n, **chunk})
+        return {**output, "chunks": numbered}
+
+    def resolve(self, answer: str) -> list[dict[str, Any]]:
+        """The passages `answer` cites, in the order first cited."""
+        cited: list[int] = []
+        for match in _CITATION_MARKER.finditer(answer):
+            n = int(match.group(1))
+            if 1 <= n <= len(self._entries) and n not in cited:
+                cited.append(n)
+        return [self._entries[n - 1] for n in cited]
+
+
+def _citation_entry(n: int, chunk: dict[str, Any]) -> dict[str, Any]:
+    raw = chunk.get("citation")
+    citation: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    entry = {
+        "n": n,
+        "chunk_id": chunk.get("id"),
+        "kb_id": chunk.get("kb_id"),
+        "document_id": chunk.get("document_id"),
+        "title": citation.get("title"),
+        "uri": citation.get("uri"),
+        "page": citation.get("page"),
+        "bbox": citation.get("bbox"),
+        "image_ref": citation.get("image_ref"),
+        "provider_doc_id": citation.get("provider_doc_id"),
+        "snippet": " ".join(str(chunk.get("text") or "").split())[:_SNIPPET_CHARS],
+    }
+    return {key: value for key, value in entry.items() if value not in (None, "", [])}
 
 
 class _CrewBinaryPutter:
@@ -806,10 +875,14 @@ def runtime_tool(
         )
         if not result.ok:
             return json.dumps({"error": result.error})
+        output = result.output
+        if spec.config.get("cites") and isinstance(output, dict):
+            # E2: number the passages so the answer can cite them as `[n]`.
+            output = clock.citations.number(output)
         if binary_sink is not None and result.binary:
             for name, ref in result.binary.items():
                 binary_sink[f"{tool_call_id}:{name}"] = ref
-        return json.dumps({"output": result.output, "deduplicated": result.deduplicated})
+        return json.dumps({"output": output, "deduplicated": result.deduplicated})
 
     async def _execute(
         input: dict[str, Any],
@@ -1865,6 +1938,12 @@ class CrewSegmentRunner:
                 "",
             )
             result |= {"kind": "final_answer", "answer": answer}
+            # E2: the passages the answer's `[n]` markers point to, published
+            # after its tokens and carried on the result.
+            cited = clock.citations.resolve(answer)
+            if cited:
+                result["citations"] = cited
+                await emitter.on_citations(cited)
         if binary_sink:
             # P14 T6/F1: refs only (§6.2). Attach on EVERY segment kind — a
             # segment that produced binary then parked (awaiting_human,

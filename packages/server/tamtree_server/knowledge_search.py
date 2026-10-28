@@ -29,6 +29,7 @@ the service:
   whether it answers the question (at most 5).
 """
 
+import dataclasses
 import time
 from typing import Any
 
@@ -36,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.pipeline import ConversationTurn
+from tamtree_plugin_sdk.retrieval import Citation
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 from tamtree_server.knowledge_retrieval import (
@@ -138,6 +140,9 @@ class KnowledgeSearchRuntime:
                 **({"is_context": True} if chunk.is_context else {}),
                 # D2: which base, when the search covered more than one.
                 **({"kb_id": chunk.kb_id} if len(kb_ids) > 1 else {}),
+                # E2: where it came from — the page, the box, the source's own
+                # id — for the answer's citations. Empty fields left out.
+                **({"citation": _citation_json(chunk.citation)} if chunk.citation else {}),
             }
             for chunk in result.chunks
         ]
@@ -196,6 +201,11 @@ def _as_kb_ids(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return list(dict.fromkeys(str(entry) for entry in value if entry))
+
+
+def _citation_json(citation: Citation) -> dict[str, Any]:
+    data = dataclasses.asdict(citation)
+    return {key: value for key, value in data.items() if value not in ("", None)}
 
 
 def _as_history(value: object) -> list[ConversationTurn]:

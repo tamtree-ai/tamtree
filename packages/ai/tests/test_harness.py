@@ -2220,6 +2220,68 @@ async def test_a_tool_that_asks_for_the_conversation_gets_its_recent_turns() -> 
     assert history[-1]["role"] == "user"
 
 
+async def test_an_answers_citation_markers_resolve_to_the_passages_it_was_shown() -> None:
+    """E2: the knowledge tool's passages are numbered by the platform, the
+    answer cites them as `[n]`, and the result and the stream carry exactly
+    the cited ones — a number the agent was never shown resolves to nothing."""
+    from tamtree_kernel.events import CitationsEvent
+
+    knowledge_tool = {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "entrypoint": "knowledge.search",
+        "config": {"kb_ids": ["kb-1"], "kbs": [], "cites": True},
+    }
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "knowledge_search",
+                        "args": {"input": {"query": "refund time"}},
+                        "id": "call-kb",
+                    }
+                ],
+            ),
+            AIMessage(content="Refunds take 5 business days [1]. Also see [7]."),
+        ]
+    )
+    events = RecordingEvents()
+    agents = StaticAgents({"agent-1": {"instructions": "Cite.", "tools": [knowledge_tool]}})
+    runner, _ = _runner(
+        model,
+        crew_flow(agent_id="agent-1"),
+        tool_runtime=_ChunkReturningRuntime(),
+        agents=agents,
+        events=events,
+    )
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    # The model read the number beside the passage.
+    observation = next(
+        str(m.content) for m in reversed(model.calls[1]) if "Refunds take 5" in str(m.content)
+    )
+    assert '"n": 1' in observation
+    (cited,) = result["citations"]
+    assert cited["n"] == 1 and cited["chunk_id"] == "c1"
+    assert cited["snippet"] == "Refunds take 5 business days."
+    published = [e for e in events.lifecycle if isinstance(e, CitationsEvent)]
+    assert [e.citations for e in published] == [result["citations"]]
+
+
+def test_the_citation_book_keeps_first_numbers_and_ignores_unknown_markers() -> None:
+    from tamtree_ai.harness import CitationBook
+
+    book = CitationBook()
+    first = book.number({"chunks": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}]})
+    again = book.number({"chunks": [{"id": "b", "text": "B"}, {"id": "c", "text": "C"}]})
+    assert [c["n"] for c in first["chunks"]] == [1, 2]
+    assert [c["n"] for c in again["chunks"]] == [2, 3]
+    assert [c["chunk_id"] for c in book.resolve("x [3] y [1] z [3] [9] [0]")] == ["c", "a"]
+
+
 def test_recent_turns_reads_text_and_skips_tools() -> None:
     from langchain_core.messages import HumanMessage, ToolMessage
     from tamtree_ai.harness import recent_turns

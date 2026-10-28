@@ -37,6 +37,7 @@ class KbCreate:
         query_pipeline (Union['KbQueryPipeline', None, Unset]):
         rerank_profile (Union[Unset, str]):  Default: ''.
         rerank_top_n (Union[None, Unset, int]):
+        restricted (Union[Unset, bool]):  Default: False.
         retriever_filters (Union[Unset, KbCreateRetrieverFilters]):
         retriever_hybrid_alpha (Union[None, Unset, float]):
         retriever_min_score (Union[None, Unset, float]):
@@ -62,6 +63,7 @@ class KbCreate:
     query_pipeline: Union["KbQueryPipeline", None, Unset] = UNSET
     rerank_profile: Union[Unset, str] = ""
     rerank_top_n: Union[None, Unset, int] = UNSET
+    restricted: Union[Unset, bool] = False
     retriever_filters: Union[Unset, "KbCreateRetrieverFilters"] = UNSET
     retriever_hybrid_alpha: Union[None, Unset, float] = UNSET
     retriever_min_score: Union[None, Unset, float] = UNSET
@@ -135,6 +137,8 @@ class KbCreate:
         else:
             rerank_top_n = self.rerank_top_n
 
+        restricted = self.restricted
+
         retriever_filters: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.retriever_filters, Unset):
             retriever_filters = self.retriever_filters.to_dict()
@@ -199,6 +203,8 @@ class KbCreate:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
             field_dict["rerank_top_n"] = rerank_top_n
+        if restricted is not UNSET:
+            field_dict["restricted"] = restricted
         if retriever_filters is not UNSET:
             field_dict["retriever_filters"] = retriever_filters
         if retriever_hybrid_alpha is not UNSET:
@@ -321,6 +327,8 @@ class KbCreate:
 
         rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n", UNSET))
 
+        restricted = d.pop("restricted", UNSET)
+
         _retriever_filters = d.pop("retriever_filters", UNSET)
         retriever_filters: Union[Unset, KbCreateRetrieverFilters]
         if isinstance(_retriever_filters, Unset):
@@ -379,6 +387,7 @@ class KbCreate:
             query_pipeline=query_pipeline,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
+            restricted=restricted,
             retriever_filters=retriever_filters,
             retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,

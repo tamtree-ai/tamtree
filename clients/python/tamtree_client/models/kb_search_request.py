@@ -30,6 +30,7 @@ class KbSearchRequest:
         mode (Union[None, Unset, str]):
         neighbor_radius (Union[None, Unset, int]):
         order (Union[Unset, KbSearchRequestOrder]):  Default: KbSearchRequestOrder.RANK.
+        principal (Union[None, Unset, str]):
         rerank (Union[None, Unset, bool]):
         threshold (Union[None, Unset, float]):
         token_budget (Union[None, Unset, int]):
@@ -48,6 +49,7 @@ class KbSearchRequest:
     mode: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[None, Unset, int] = UNSET
     order: Union[Unset, KbSearchRequestOrder] = KbSearchRequestOrder.RANK
+    principal: Union[None, Unset, str] = UNSET
     rerank: Union[None, Unset, bool] = UNSET
     threshold: Union[None, Unset, float] = UNSET
     token_budget: Union[None, Unset, int] = UNSET
@@ -119,6 +121,12 @@ class KbSearchRequest:
         if not isinstance(self.order, Unset):
             order = self.order.value
 
+        principal: Union[None, Unset, str]
+        if isinstance(self.principal, Unset):
+            principal = UNSET
+        else:
+            principal = self.principal
+
         rerank: Union[None, Unset, bool]
         if isinstance(self.rerank, Unset):
             rerank = UNSET
@@ -175,6 +183,8 @@ class KbSearchRequest:
             field_dict["neighbor_radius"] = neighbor_radius
         if order is not UNSET:
             field_dict["order"] = order
+        if principal is not UNSET:
+            field_dict["principal"] = principal
         if rerank is not UNSET:
             field_dict["rerank"] = rerank
         if threshold is not UNSET:
@@ -284,6 +294,15 @@ class KbSearchRequest:
         else:
             order = KbSearchRequestOrder(_order)
 
+        def _parse_principal(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        principal = _parse_principal(d.pop("principal", UNSET))
+
         def _parse_rerank(data: object) -> Union[None, Unset, bool]:
             if data is None:
                 return data
@@ -341,6 +360,7 @@ class KbSearchRequest:
             mode=mode,
             neighbor_radius=neighbor_radius,
             order=order,
+            principal=principal,
             rerank=rerank,
             threshold=threshold,
             token_budget=token_budget,

@@ -252,6 +252,10 @@ from .function_options import FunctionOptions
 from .gallery_entry import GalleryEntry
 from .gallery_page import GalleryPage
 from .gate_result_out import GateResultOut
+from .golden_case_out import GoldenCaseOut
+from .golden_case_out_assertions_item import GoldenCaseOutAssertionsItem
+from .golden_set_out import GoldenSetOut
+from .golden_set_request import GoldenSetRequest
 from .grant_addition_out import GrantAdditionOut
 from .grant_credential_out import GrantCredentialOut
 from .grant_endpoint_out import GrantEndpointOut
@@ -1011,6 +1015,10 @@ __all__ = (
     "GalleryEntry",
     "GalleryPage",
     "GateResultOut",
+    "GoldenCaseOut",
+    "GoldenCaseOutAssertionsItem",
+    "GoldenSetOut",
+    "GoldenSetRequest",
     "GrantAdditionOut",
     "GrantCredentialOut",
     "GrantEndpointOut",

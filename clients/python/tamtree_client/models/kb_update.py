@@ -37,6 +37,7 @@ class KbUpdate:
         query_pipeline (Union['KbQueryPipeline', None, Unset]):
         rerank_profile (Union[None, Unset, str]):
         rerank_top_n (Union[None, Unset, int]):
+        restricted (Union[None, Unset, bool]):
         retriever_filters (Union['KbUpdateRetrieverFiltersType0', None, Unset]):
         retriever_hybrid_alpha (Union[None, Unset, float]):
         retriever_min_score (Union[None, Unset, float]):
@@ -62,6 +63,7 @@ class KbUpdate:
     query_pipeline: Union["KbQueryPipeline", None, Unset] = UNSET
     rerank_profile: Union[None, Unset, str] = UNSET
     rerank_top_n: Union[None, Unset, int] = UNSET
+    restricted: Union[None, Unset, bool] = UNSET
     retriever_filters: Union["KbUpdateRetrieverFiltersType0", None, Unset] = UNSET
     retriever_hybrid_alpha: Union[None, Unset, float] = UNSET
     retriever_min_score: Union[None, Unset, float] = UNSET
@@ -179,6 +181,12 @@ class KbUpdate:
         else:
             rerank_top_n = self.rerank_top_n
 
+        restricted: Union[None, Unset, bool]
+        if isinstance(self.restricted, Unset):
+            restricted = UNSET
+        else:
+            restricted = self.restricted
+
         retriever_filters: Union[None, Unset, dict[str, Any]]
         if isinstance(self.retriever_filters, Unset):
             retriever_filters = UNSET
@@ -262,6 +270,8 @@ class KbUpdate:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
             field_dict["rerank_top_n"] = rerank_top_n
+        if restricted is not UNSET:
+            field_dict["restricted"] = restricted
         if retriever_filters is not UNSET:
             field_dict["retriever_filters"] = retriever_filters
         if retriever_hybrid_alpha is not UNSET:
@@ -466,6 +476,15 @@ class KbUpdate:
 
         rerank_top_n = _parse_rerank_top_n(d.pop("rerank_top_n", UNSET))
 
+        def _parse_restricted(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        restricted = _parse_restricted(d.pop("restricted", UNSET))
+
         def _parse_retriever_filters(data: object) -> Union["KbUpdateRetrieverFiltersType0", None, Unset]:
             if data is None:
                 return data
@@ -562,6 +581,7 @@ class KbUpdate:
             query_pipeline=query_pipeline,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
+            restricted=restricted,
             retriever_filters=retriever_filters,
             retriever_hybrid_alpha=retriever_hybrid_alpha,
             retriever_min_score=retriever_min_score,

@@ -57,6 +57,7 @@ class KbOut:
         vector_store_connection_id (Union[None, str]):
         pipeline (Union['KbOutPipelineType0', None, Unset]):
         query_pipeline (Union['KbOutQueryPipelineType0', None, Unset]):
+        restricted (Union[Unset, bool]):  Default: False.
     """
 
     active_document_count: int
@@ -93,6 +94,7 @@ class KbOut:
     vector_store_connection_id: Union[None, str]
     pipeline: Union["KbOutPipelineType0", None, Unset] = UNSET
     query_pipeline: Union["KbOutQueryPipelineType0", None, Unset] = UNSET
+    restricted: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -189,6 +191,8 @@ class KbOut:
         else:
             query_pipeline = self.query_pipeline
 
+        restricted = self.restricted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +235,8 @@ class KbOut:
             field_dict["pipeline"] = pipeline
         if query_pipeline is not UNSET:
             field_dict["query_pipeline"] = query_pipeline
+        if restricted is not UNSET:
+            field_dict["restricted"] = restricted
 
         return field_dict
 
@@ -384,6 +390,8 @@ class KbOut:
 
         query_pipeline = _parse_query_pipeline(d.pop("query_pipeline", UNSET))
 
+        restricted = d.pop("restricted", UNSET)
+
         kb_out = cls(
             active_document_count=active_document_count,
             backing=backing,
@@ -419,6 +427,7 @@ class KbOut:
             vector_store_connection_id=vector_store_connection_id,
             pipeline=pipeline,
             query_pipeline=query_pipeline,
+            restricted=restricted,
         )
 
         kb_out.additional_properties = d

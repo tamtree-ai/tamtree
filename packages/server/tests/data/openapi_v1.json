@@ -8920,6 +8920,74 @@
         "title": "GateResultOut",
         "type": "object"
       },
+      "GoldenCaseOut": {
+        "properties": {
+          "assertions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assertions",
+            "type": "array"
+          },
+          "input": {
+            "title": "Input",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_document_id": {
+            "title": "Source Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "input",
+          "assertions",
+          "source_document_id"
+        ],
+        "title": "GoldenCaseOut",
+        "type": "object"
+      },
+      "GoldenSetOut": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/GoldenCaseOut"
+            },
+            "title": "Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cases"
+        ],
+        "title": "GoldenSetOut",
+        "type": "object"
+      },
+      "GoldenSetRequest": {
+        "properties": {
+          "count": {
+            "default": 10,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "k": {
+            "default": 5,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "K",
+            "type": "integer"
+          }
+        },
+        "title": "GoldenSetRequest",
+        "type": "object"
+      },
       "GrantAdditionOut": {
         "properties": {
           "kind": {
@@ -11100,6 +11168,11 @@
             ],
             "title": "Rerank Top N"
           },
+          "restricted": {
+            "default": false,
+            "title": "Restricted",
+            "type": "boolean"
+          },
           "retriever_filters": {
             "additionalProperties": {
               "anyOf": [
@@ -11332,6 +11405,11 @@
               }
             ],
             "title": "Rerank Top N"
+          },
+          "restricted": {
+            "default": false,
+            "title": "Restricted",
+            "type": "boolean"
           },
           "retriever_filters": {
             "additionalProperties": true,
@@ -11656,6 +11734,18 @@
             "title": "Order",
             "type": "string"
           },
+          "principal": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal"
+          },
           "query": {
             "maxLength": 2000,
             "minLength": 1,
@@ -11917,6 +12007,17 @@
               }
             ],
             "title": "Rerank Top N"
+          },
+          "restricted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restricted"
           },
           "retriever_filters": {
             "anyOf": [

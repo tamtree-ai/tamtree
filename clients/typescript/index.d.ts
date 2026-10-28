@@ -4223,6 +4223,37 @@ export interface components {
             /** Threshold */
             threshold: number;
         };
+        /** GoldenCaseOut */
+        GoldenCaseOut: {
+            /** Assertions */
+            assertions: {
+                [key: string]: unknown;
+            }[];
+            /** Input */
+            input: string;
+            /** Name */
+            name: string;
+            /** Source Document Id */
+            source_document_id: string;
+        };
+        /** GoldenSetOut */
+        GoldenSetOut: {
+            /** Cases */
+            cases: components["schemas"]["GoldenCaseOut"][];
+        };
+        /** GoldenSetRequest */
+        GoldenSetRequest: {
+            /**
+             * Count
+             * @default 10
+             */
+            count: number;
+            /**
+             * K
+             * @default 5
+             */
+            k: number;
+        };
         /** GrantAdditionOut */
         GrantAdditionOut: {
             /** Kind */
@@ -5131,6 +5162,11 @@ export interface components {
             rerank_profile: string;
             /** Rerank Top N */
             rerank_top_n?: number | null;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;
@@ -5223,6 +5259,11 @@ export interface components {
             rerank_profile: string;
             /** Rerank Top N */
             rerank_top_n: number | null;
+            /**
+             * Restricted
+             * @default false
+             */
+            restricted: boolean;
             /** Retriever Filters */
             retriever_filters: {
                 [key: string]: unknown;
@@ -5323,6 +5364,8 @@ export interface components {
              * @enum {string}
              */
             order: "rank" | "edges";
+            /** Principal */
+            principal?: string | null;
             /** Query */
             query: string;
             /** Rerank */
@@ -5371,6 +5414,8 @@ export interface components {
             rerank_profile?: string | null;
             /** Rerank Top N */
             rerank_top_n?: number | null;
+            /** Restricted */
+            restricted?: boolean | null;
             /** Retriever Filters */
             retriever_filters?: {
                 [key: string]: string | number | boolean;

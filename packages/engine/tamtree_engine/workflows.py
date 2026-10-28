@@ -2096,6 +2096,7 @@ class CrewWorkflow:
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
+        citations: list[dict[str, Any]] = []
         # P14 T6/F1: refs accumulate across every segment (a tool may emit
         # binary in a segment that then parks or rolls the turn budget) and
         # across Continue-As-New (via `carried_binary`), so the crew node's
@@ -2141,6 +2142,7 @@ class CrewWorkflow:
                 return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
             if seg.kind == "final_answer":
                 answer = seg.answer
+                citations = seg.citations
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -2202,7 +2204,9 @@ class CrewWorkflow:
             # Best-effort; a no-op unless a gateway and async detectors are
             # wired. Inline-tier checks ran per model call in the harness
             # middleware.
-            await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
+            await _run_async_guardrails(
+                AsyncGuardrailInput(run=run, text=answer, citations=citations)
+            )
         return await self._finish(inp, run, "succeeded", answer=answer, binary=binary)
 
     async def _pipeline_call_resume(

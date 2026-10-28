@@ -780,6 +780,9 @@ class AsyncGuardrailInput(BaseModel):
     output_ref: str | None = None
     text: str | None = None
     chunk_ids: list[str] = Field(default_factory=list)
+    #: knowledge-plugins G3: the answer's citations (`n`, `chunk_id`, `text`),
+    #: so groundedness can check each cited claim against what it cites.
+    citations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PersistErrorOutputInput(BaseModel):

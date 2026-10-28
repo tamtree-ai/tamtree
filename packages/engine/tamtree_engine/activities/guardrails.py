@@ -322,6 +322,9 @@ class GuardrailActivities:
         config: dict[str, Any] = {}
         if chunks:
             config["chunks"] = chunks
+        if inp.citations:
+            # G3: the passages the answer cites, by their `[n]`.
+            config["citations"] = list(inp.citations)
         policies = await gateway.policy_docs(inp.run.workspace_id)
         if policies:
             config["policies"] = policies

@@ -745,6 +745,8 @@ class _TurnClock:
 _CITATION_MARKER = re.compile(r"\[(\d{1,3})\]")
 #: How much of a cited passage travels with the citation, for a popover.
 _SNIPPET_CHARS = 300
+#: How much travels for the groundedness check of the claims that cite it.
+_CITED_TEXT_CHARS = 2000
 
 
 class CitationBook:
@@ -804,6 +806,8 @@ def _citation_entry(n: int, chunk: dict[str, Any]) -> dict[str, Any]:
         "image_ref": citation.get("image_ref"),
         "provider_doc_id": citation.get("provider_doc_id"),
         "snippet": " ".join(str(chunk.get("text") or "").split())[:_SNIPPET_CHARS],
+        # G3: enough of the passage for groundedness to check what cites it.
+        "text": str(chunk.get("text") or "")[:_CITED_TEXT_CHARS],
     }
     return {key: value for key, value in entry.items() if value not in (None, "", [])}
 

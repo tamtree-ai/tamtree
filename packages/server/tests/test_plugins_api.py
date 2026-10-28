@@ -97,3 +97,32 @@ async def test_disable_plugin_hides_nodes_from_palette(api: tuple[httpx.AsyncCli
         json={"enabled": True},
         headers=CSRF,
     )
+
+
+async def test_a_quarantined_plugin_is_listed_as_failed_and_counted_by_health(
+    plugins_app: FastAPI, api: tuple[httpx.AsyncClient, str]
+) -> None:
+    """B4 (ADR D3): an operator looking for a missing store sees that its plugin
+    failed to load, and monitoring sees the count on /api/health."""
+    from tamtree_kernel import FailedPlugin
+
+    http, _ws = api
+    registry = plugins_app.state.registry
+    registry._failed["tamtree-vectorstore-broken"] = FailedPlugin(
+        name="tamtree-vectorstore-broken",
+        group="tamtree.plugins",
+        error="ModuleNotFoundError: No module named 'broken_sdk'",
+        traceback_digest="abc123def456",
+        at="2026-10-28T00:00:00+00:00",
+        version="0.4.0",
+        kinds=("vector_store", "plugin"),
+    )
+    listed = (await http.get("/api/plugins")).json()["items"]
+    (broken,) = [item for item in listed if item["name"] == "tamtree-vectorstore-broken"]
+    assert broken["status"] == "failed"
+    assert "broken_sdk" in broken["error"] and "abc123def456" in broken["error"]
+    assert broken["enabled"] is False
+    assert all(item["status"] == "loaded" for item in listed if item is not broken)
+
+    health = (await http.get("/api/health")).json()
+    assert health == {"status": "ok", "plugins_failed": 1}

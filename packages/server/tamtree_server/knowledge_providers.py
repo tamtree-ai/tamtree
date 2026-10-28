@@ -52,6 +52,7 @@ from tamtree_server.knowledge_http import HttpKnowledgeProvider
 from tamtree_server.knowledge_mcp import McpKnowledgeProvider
 from tamtree_server.retrieval_budget import RetrievalBudget, guarded, is_transient
 from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.vectorstores import quarantine_hint
 
 __all__ = [
     "MAX_NEIGHBOR_RADIUS",
@@ -132,8 +133,11 @@ async def resolve_provider(
     """
     provider = registry.knowledge_providers().get(name)
     if provider is None:
+        # B4 (ADR D3): fail closed, and say why when a plugin was quarantined.
+        why = quarantine_hint(registry, "knowledge_provider")
         raise UnknownKnowledgeProviderError(
             f"knowledge provider {name!r} is not installed on this instance"
+            + (f" ({why})" if why else "")
         )
     if not isinstance(provider, ProviderConfigurable):
         return provider

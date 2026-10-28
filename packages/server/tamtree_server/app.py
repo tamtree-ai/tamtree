@@ -505,8 +505,12 @@ def create_app(
         app.state.registry = deps.registry
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, str | int]:
+        # B4 (ADR D3): quarantined plugins, so monitoring can alert on a boot
+        # that went on without one. Still `ok` — the process is serving.
+        registry = deps.registry if deps is not None else None
+        failed = len(registry.failed()) if registry is not None else 0
+        return {"status": "ok", "plugins_failed": failed}
 
     @app.get("/metrics")
     async def metrics() -> Response:

@@ -35,7 +35,7 @@ class UnknownVectorStoreError(LookupError):
     API, a tool-level failure for `knowledge.search`, an ingest error otherwise.
     """
 
-    def __init__(self, name: str, registered: list[str]) -> None:
+    def __init__(self, name: str, registered: list[str], *, quarantined: str = "") -> None:
         self.name = name
         self.registered = registered
         listed = ", ".join(registered) or "(none)"
@@ -43,7 +43,23 @@ class UnknownVectorStoreError(LookupError):
         hint = _EXTRA_HINTS.get(name)
         if hint is not None:
             message += f". {hint}"
+        if quarantined:
+            message += f". {quarantined}"
         super().__init__(message)
+
+
+def quarantine_hint(registry: object, kind: str) -> str:
+    """Why an implementation of `kind` may be missing: a plugin that declares
+    that kind and was quarantined at boot (B4, ADR D3). `""` when none was.
+
+    The quarantined plugin's registrations are gone, so which *name* it would
+    have provided is unknowable here; naming every failed plugin of the kind
+    is the honest answer, and in practice it is one."""
+    failed = getattr(registry, "failed", None)
+    if failed is None:
+        return ""
+    culprits = [plugin for plugin in failed().values() if kind in plugin.kinds]
+    return "; ".join(f"plugin {p.name!r} failed to load: {p.error}" for p in culprits)
 
 
 def resolve_adapter(registry: PluginRegistry, name: str) -> VectorStoreAdapter:
@@ -55,5 +71,7 @@ def resolve_adapter(registry: PluginRegistry, name: str) -> VectorStoreAdapter:
     stores = registry.vector_stores()
     adapter = stores.get(name)
     if adapter is None:
-        raise UnknownVectorStoreError(name, sorted(stores))
+        raise UnknownVectorStoreError(
+            name, sorted(stores), quarantined=quarantine_hint(registry, "vector_store")
+        )
     return adapter

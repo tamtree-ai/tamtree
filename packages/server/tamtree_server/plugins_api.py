@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -36,6 +37,10 @@ class PluginOut(BaseModel):
     enabled: bool
     node_count: int
     updated_at: datetime | None = None
+    #: B4 (ADR D3): `failed` for a plugin quarantined at boot — it crashed while
+    #: loading, so none of what it provides is available. `error` says why.
+    status: Literal["loaded", "failed"] = "loaded"
+    error: str | None = None
 
 
 class PluginPage(BaseModel):
@@ -83,6 +88,20 @@ async def list_plugins(ctx: WorkspaceDep, deps: DepsDep) -> PluginPage:
                 enabled=enabled,
                 node_count=nodes_by_plugin.get(name, 0),
                 updated_at=override["updated_at"] if override is not None else None,
+            )
+        )
+    # Quarantined plugins are listed too: an operator looking for a missing
+    # store must see that its plugin failed, not that it was never there.
+    for failed in registry.failed().values():
+        items.append(
+            PluginOut(
+                name=failed.name,
+                version=failed.version,
+                kinds=list(failed.kinds),
+                enabled=False,
+                node_count=0,
+                status="failed",
+                error=f"{failed.error} (trace {failed.traceback_digest})",
             )
         )
     return PluginPage(items=items)

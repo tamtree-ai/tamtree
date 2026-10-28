@@ -299,6 +299,11 @@ class Settings(BaseSettings):
     # SEC-G1 comma-separated boot allowlist of plugin manifest names; empty =
     # all installed plugins allowed.
     plugins_allowed: str = Field(default="", validation_alias="TAMTREE_PLUGINS_ALLOWED")
+    # knowledge-plugins B4 (ADR D3): a plugin that crashes on load is
+    # quarantined and boot continues. `true` makes such a crash stop boot again.
+    # False in every image, production included (Malith, 2026-10-28). A refused
+    # plugin (manifest, permission, contract) stops boot either way.
+    plugins_strict: bool = Field(default=False, validation_alias="TAMTREE_PLUGINS_STRICT")
     # P9.5 observability (WS7). OTel traces are OFF by default (D7 — no
     # phone-home): a run only leaves the box when the operator names an
     # exporter. Standard OTEL_* env vars are honoured as aliases.

@@ -919,6 +919,23 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     expect(screen.getByTestId('save-status')).toBeInTheDocument();
   });
 
+  it('shuts the run panel when the run is viewed as it ran, and leaves it shut', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    expect(await screen.findByTestId('run-plan-panel')).toBeInTheDocument();
+
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View this run as it ran' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1'));
+    await waitFor(() => expect(screen.queryByTestId('run-plan-panel')).toBeNull());
+
+    openRunMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
+    await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
+    expect(screen.queryByTestId('run-plan-panel')).toBeNull();
+  });
+
   it('opens straight into editing when the link says so', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');

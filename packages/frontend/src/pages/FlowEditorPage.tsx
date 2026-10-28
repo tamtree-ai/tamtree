@@ -1252,6 +1252,12 @@ export function FlowEditorPage() {
     };
   } | null>(null);
   const [planChoices, setPlanChoices] = useState<RowChoices>({});
+  /* The panel plans and runs the draft: switching to a viewed run ("As it
+     ran", a version) or losing the edit lock shuts it, as the drawer's other
+     draft-only controls go away. It does not come back on the way out. */
+  useEffect(() => {
+    if (readOnlyView || lockedOut) setRunPanel(null);
+  }, [readOnlyView, lockedOut]);
   const openRunPanel = useCallback((entry: PlanEntry, startNodeId?: string, backTo?: string) => {
     setPlanChoices({});
     setRunPanel({ entry, startNodeId, backTo });
@@ -2191,7 +2197,7 @@ export function FlowEditorPage() {
                 : undefined
             )}
             runPlan={
-              runPanel && affordance.kind === 'test_run'
+              runPanel && affordance.kind === 'test_run' && !readOnlyView && !lockedOut
                 ? {
                     entry: runPanel.entry,
                     rows: panelRows,

@@ -21,7 +21,6 @@ class KbSearchRequest:
         alpha (Union[None, Unset, float]):
         explain (Union[Unset, bool]):  Default: False.
         filters (Union['KbSearchRequestFiltersType0', None, Unset]):
-        graph_expand (Union[None, Unset, bool]):
         k (Union[None, Unset, int]):
         mode (Union[None, Unset, str]):
         neighbor_radius (Union[None, Unset, int]):
@@ -33,7 +32,6 @@ class KbSearchRequest:
     alpha: Union[None, Unset, float] = UNSET
     explain: Union[Unset, bool] = False
     filters: Union["KbSearchRequestFiltersType0", None, Unset] = UNSET
-    graph_expand: Union[None, Unset, bool] = UNSET
     k: Union[None, Unset, int] = UNSET
     mode: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[None, Unset, int] = UNSET
@@ -61,12 +59,6 @@ class KbSearchRequest:
             filters = self.filters.to_dict()
         else:
             filters = self.filters
-
-        graph_expand: Union[None, Unset, bool]
-        if isinstance(self.graph_expand, Unset):
-            graph_expand = UNSET
-        else:
-            graph_expand = self.graph_expand
 
         k: Union[None, Unset, int]
         if isinstance(self.k, Unset):
@@ -111,8 +103,6 @@ class KbSearchRequest:
             field_dict["explain"] = explain
         if filters is not UNSET:
             field_dict["filters"] = filters
-        if graph_expand is not UNSET:
-            field_dict["graph_expand"] = graph_expand
         if k is not UNSET:
             field_dict["k"] = k
         if mode is not UNSET:
@@ -160,15 +150,6 @@ class KbSearchRequest:
             return cast(Union["KbSearchRequestFiltersType0", None, Unset], data)
 
         filters = _parse_filters(d.pop("filters", UNSET))
-
-        def _parse_graph_expand(data: object) -> Union[None, Unset, bool]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, bool], data)
-
-        graph_expand = _parse_graph_expand(d.pop("graph_expand", UNSET))
 
         def _parse_k(data: object) -> Union[None, Unset, int]:
             if data is None:
@@ -220,7 +201,6 @@ class KbSearchRequest:
             alpha=alpha,
             explain=explain,
             filters=filters,
-            graph_expand=graph_expand,
             k=k,
             mode=mode,
             neighbor_radius=neighbor_radius,

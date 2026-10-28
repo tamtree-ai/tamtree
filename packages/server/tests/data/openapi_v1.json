@@ -8966,119 +8966,6 @@
         "title": "GrantsOut",
         "type": "object"
       },
-      "GraphEntityChunkOut": {
-        "description": "One chunk that mentions an entity, for the side panel.",
-        "properties": {
-          "chunk_id": {
-            "title": "Chunk Id",
-            "type": "string"
-          },
-          "document_id": {
-            "title": "Document Id",
-            "type": "string"
-          },
-          "document_title": {
-            "title": "Document Title",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "chunk_id",
-          "document_id",
-          "document_title",
-          "text"
-        ],
-        "title": "GraphEntityChunkOut",
-        "type": "object"
-      },
-      "GraphEntityDetailOut": {
-        "properties": {
-          "chunks": {
-            "items": {
-              "$ref": "#/components/schemas/GraphEntityChunkOut"
-            },
-            "title": "Chunks",
-            "type": "array"
-          },
-          "entity": {
-            "$ref": "#/components/schemas/GraphEntityOut"
-          },
-          "related": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Related",
-            "type": "array"
-          }
-        },
-        "required": [
-          "entity",
-          "related",
-          "chunks"
-        ],
-        "title": "GraphEntityDetailOut",
-        "type": "object"
-      },
-      "GraphEntityOut": {
-        "properties": {
-          "chunk_count": {
-            "title": "Chunk Count",
-            "type": "integer"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "type": {
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "type",
-          "description",
-          "chunk_count"
-        ],
-        "title": "GraphEntityOut",
-        "type": "object"
-      },
-      "GraphRelationOut": {
-        "properties": {
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "target": {
-            "title": "Target",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source",
-          "target",
-          "label"
-        ],
-        "title": "GraphRelationOut",
-        "type": "object"
-      },
       "GuardrailBucketOut": {
         "description": "One point on the Trust Centre timeline (TC-D13): a fixed-width slice\nof the window, gap-filled to zero so the chart never has holes.",
         "properties": {
@@ -11039,6 +10926,14 @@
       },
       "KbCreate": {
         "properties": {
+          "backing": {
+            "enum": [
+              "vector_store",
+              "provider"
+            ],
+            "title": "Backing",
+            "type": "string"
+          },
           "chunk_overlap_pct": {
             "default": 15,
             "maximum": 50.0,
@@ -11075,16 +10970,6 @@
             "title": "Embed Profile",
             "type": "string"
           },
-          "graph_enabled": {
-            "default": false,
-            "title": "Graph Enabled",
-            "type": "boolean"
-          },
-          "graph_profile": {
-            "default": "",
-            "title": "Graph Profile",
-            "type": "string"
-          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -11100,6 +10985,22 @@
                 "type": "null"
               }
             ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "additionalProperties": true,
+            "title": "Provider Config",
+            "type": "object"
           },
           "rerank_profile": {
             "default": "",
@@ -11187,11 +11088,6 @@
             "title": "Sync Frequency",
             "type": "string"
           },
-          "vector_store": {
-            "default": "pgvector",
-            "title": "Vector Store",
-            "type": "string"
-          },
           "vector_store_connection_id": {
             "anyOf": [
               {
@@ -11205,38 +11101,10 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "backing"
         ],
         "title": "KbCreate",
-        "type": "object"
-      },
-      "KbGraphOut": {
-        "properties": {
-          "entities": {
-            "items": {
-              "$ref": "#/components/schemas/GraphEntityOut"
-            },
-            "title": "Entities",
-            "type": "array"
-          },
-          "relations": {
-            "items": {
-              "$ref": "#/components/schemas/GraphRelationOut"
-            },
-            "title": "Relations",
-            "type": "array"
-          },
-          "total_entities": {
-            "title": "Total Entities",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "entities",
-          "relations",
-          "total_entities"
-        ],
-        "title": "KbGraphOut",
         "type": "object"
       },
       "KbOut": {
@@ -11244,6 +11112,17 @@
           "active_document_count": {
             "title": "Active Document Count",
             "type": "integer"
+          },
+          "backing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backing"
           },
           "chunk_count": {
             "title": "Chunk Count",
@@ -11294,18 +11173,6 @@
             "title": "Error Document Count",
             "type": "integer"
           },
-          "graph_enabled": {
-            "title": "Graph Enabled",
-            "type": "boolean"
-          },
-          "graph_entity_count": {
-            "title": "Graph Entity Count",
-            "type": "integer"
-          },
-          "graph_profile": {
-            "title": "Graph Profile",
-            "type": "string"
-          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -11329,6 +11196,22 @@
           "prep": {
             "additionalProperties": true,
             "title": "Prep",
+            "type": "object"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "additionalProperties": true,
+            "title": "Provider Config",
             "type": "object"
           },
           "rerank_profile": {
@@ -11428,15 +11311,15 @@
           "rerank_profile",
           "rerank_top_n",
           "distance_metric",
+          "backing",
           "vector_store",
           "vector_store_connection_id",
+          "provider",
+          "provider_config",
           "embed_model",
           "sync_frequency",
           "last_synced_at",
           "prep",
-          "graph_enabled",
-          "graph_profile",
-          "graph_entity_count",
           "document_count",
           "active_document_count",
           "error_document_count",
@@ -11506,17 +11389,6 @@
               }
             ],
             "title": "Filters"
-          },
-          "graph_expand": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Graph Expand"
           },
           "k": {
             "anyOf": [
@@ -11613,6 +11485,21 @@
       },
       "KbUpdate": {
         "properties": {
+          "backing": {
+            "anyOf": [
+              {
+                "enum": [
+                  "vector_store",
+                  "provider"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backing"
+          },
           "chunk_overlap_pct": {
             "anyOf": [
               {
@@ -11685,28 +11572,6 @@
             ],
             "title": "Embed Profile"
           },
-          "graph_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Graph Enabled"
-          },
-          "graph_profile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Graph Profile"
-          },
           "name": {
             "anyOf": [
               {
@@ -11729,6 +11594,29 @@
                 "type": "null"
               }
             ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Config"
           },
           "rerank_profile": {
             "anyOf": [
@@ -11852,17 +11740,6 @@
               }
             ],
             "title": "Sync Frequency"
-          },
-          "vector_store": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vector Store"
           },
           "vector_store_connection_id": {
             "anyOf": [
@@ -15401,6 +15278,18 @@
             "title": "Kb Documents Deleted",
             "type": "integer"
           },
+          "kb_documents_pending": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kb Documents Pending",
+            "type": "array"
+          },
+          "kb_partial": {
+            "default": false,
+            "title": "Kb Partial",
+            "type": "boolean"
+          },
           "memories_deleted": {
             "title": "Memories Deleted",
             "type": "integer"
@@ -17263,16 +17152,6 @@
           },
           "text": {
             "title": "Text",
-            "type": "string"
-          },
-          "via": {
-            "default": "",
-            "title": "Via",
-            "type": "string"
-          },
-          "via_entity": {
-            "default": "",
-            "title": "Via Entity",
             "type": "string"
           }
         },
@@ -21675,11 +21554,6 @@
             "title": "Embed Profile",
             "type": "string"
           },
-          "graph_expanded": {
-            "default": false,
-            "title": "Graph Expanded",
-            "type": "boolean"
-          },
           "k": {
             "title": "K",
             "type": "integer"
@@ -21824,45 +21698,6 @@
           "type"
         ],
         "title": "VariableSpec",
-        "type": "object"
-      },
-      "VectorStoreOut": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "native_hybrid": {
-            "title": "Native Hybrid",
-            "type": "boolean"
-          },
-          "native_keyword": {
-            "title": "Native Keyword",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "native_hybrid",
-          "native_keyword"
-        ],
-        "title": "VectorStoreOut",
-        "type": "object"
-      },
-      "VectorStorePage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/VectorStoreOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "VectorStorePage",
         "type": "object"
       },
       "VersionDeleteIn": {

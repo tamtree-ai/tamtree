@@ -1,8 +1,10 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, Union, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="PrivacyEraseResult")
 
@@ -21,6 +23,8 @@ class PrivacyEraseResult:
         thread_erase_dispatched (bool):
         threads_dispatched (int):
         trace_events_deleted (int):
+        kb_documents_pending (Union[Unset, list[str]]):
+        kb_partial (Union[Unset, bool]):  Default: False.
     """
 
     assets_deleted: int
@@ -33,6 +37,8 @@ class PrivacyEraseResult:
     thread_erase_dispatched: bool
     threads_dispatched: int
     trace_events_deleted: int
+    kb_documents_pending: Union[Unset, list[str]] = UNSET
+    kb_partial: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +62,12 @@ class PrivacyEraseResult:
 
         trace_events_deleted = self.trace_events_deleted
 
+        kb_documents_pending: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.kb_documents_pending, Unset):
+            kb_documents_pending = self.kb_documents_pending
+
+        kb_partial = self.kb_partial
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,6 +84,10 @@ class PrivacyEraseResult:
                 "trace_events_deleted": trace_events_deleted,
             }
         )
+        if kb_documents_pending is not UNSET:
+            field_dict["kb_documents_pending"] = kb_documents_pending
+        if kb_partial is not UNSET:
+            field_dict["kb_partial"] = kb_partial
 
         return field_dict
 
@@ -98,6 +114,10 @@ class PrivacyEraseResult:
 
         trace_events_deleted = d.pop("trace_events_deleted")
 
+        kb_documents_pending = cast(list[str], d.pop("kb_documents_pending", UNSET))
+
+        kb_partial = d.pop("kb_partial", UNSET)
+
         privacy_erase_result = cls(
             assets_deleted=assets_deleted,
             conversations_deleted=conversations_deleted,
@@ -109,6 +129,8 @@ class PrivacyEraseResult:
             thread_erase_dispatched=thread_erase_dispatched,
             threads_dispatched=threads_dispatched,
             trace_events_deleted=trace_events_deleted,
+            kb_documents_pending=kb_documents_pending,
+            kb_partial=kb_partial,
         )
 
         privacy_erase_result.additional_properties = d

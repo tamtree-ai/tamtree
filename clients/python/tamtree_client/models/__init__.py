@@ -253,10 +253,6 @@ from .grant_addition_out import GrantAdditionOut
 from .grant_credential_out import GrantCredentialOut
 from .grant_endpoint_out import GrantEndpointOut
 from .grants_out import GrantsOut
-from .graph_entity_chunk_out import GraphEntityChunkOut
-from .graph_entity_detail_out import GraphEntityDetailOut
-from .graph_entity_out import GraphEntityOut
-from .graph_relation_out import GraphRelationOut
 from .guardrail_bucket_out import GuardrailBucketOut
 from .guardrail_drift_alert_out import GuardrailDriftAlertOut
 from .guardrail_drift_alerts import GuardrailDriftAlerts
@@ -335,16 +331,20 @@ from .item_binary_type_0 import ItemBinaryType0
 from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
 from .kb_create import KbCreate
+from .kb_create_backing import KbCreateBacking
+from .kb_create_provider_config import KbCreateProviderConfig
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
-from .kb_graph_out import KbGraphOut
 from .kb_out import KbOut
 from .kb_out_prep import KbOutPrep
+from .kb_out_provider_config import KbOutProviderConfig
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
 from .kb_search_request import KbSearchRequest
 from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
 from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
+from .kb_update_backing_type_0 import KbUpdateBackingType0
+from .kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
 from .kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
 from .key_create import KeyCreate
 from .key_created import KeyCreated
@@ -715,8 +715,6 @@ from .validation_error_context import ValidationErrorContext
 from .value_block import ValueBlock
 from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
-from .vector_store_out import VectorStoreOut
-from .vector_store_page import VectorStorePage
 from .version_delete_in import VersionDeleteIn
 from .version_delete_out import VersionDeleteOut
 from .version_out import VersionOut
@@ -997,10 +995,6 @@ __all__ = (
     "GrantCredentialOut",
     "GrantEndpointOut",
     "GrantsOut",
-    "GraphEntityChunkOut",
-    "GraphEntityDetailOut",
-    "GraphEntityOut",
-    "GraphRelationOut",
     "GuardrailBucketOut",
     "GuardrailDriftAlertOut",
     "GuardrailDriftAlerts",
@@ -1079,16 +1073,20 @@ __all__ = (
     "ItemJson",
     "JudgeProfileOut",
     "KbCreate",
+    "KbCreateBacking",
+    "KbCreateProviderConfig",
     "KbCreateRetrieverFilters",
-    "KbGraphOut",
     "KbOut",
     "KbOutPrep",
+    "KbOutProviderConfig",
     "KbOutRetrieverFilters",
     "KbPage",
     "KbSearchRequest",
     "KbSearchRequestFiltersType0",
     "KbSearchResponse",
     "KbUpdate",
+    "KbUpdateBackingType0",
+    "KbUpdateProviderConfigType0",
     "KbUpdateRetrieverFiltersType0",
     "KeyCreate",
     "KeyCreated",
@@ -1457,8 +1455,6 @@ __all__ = (
     "ValueBlock",
     "VariableSpec",
     "VariableSpecType",
-    "VectorStoreOut",
-    "VectorStorePage",
     "VersionDeleteIn",
     "VersionDeleteOut",
     "VersionOut",

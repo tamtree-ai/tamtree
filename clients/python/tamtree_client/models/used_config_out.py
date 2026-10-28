@@ -19,7 +19,6 @@ class UsedConfigOut:
         k (int):
         mode (str):
         vector_store (str):
-        graph_expanded (Union[Unset, bool]):  Default: False.
         neighbor_radius (Union[Unset, int]):  Default: 0.
         reranked (Union[Unset, bool]):  Default: False.
     """
@@ -30,7 +29,6 @@ class UsedConfigOut:
     k: int
     mode: str
     vector_store: str
-    graph_expanded: Union[Unset, bool] = False
     neighbor_radius: Union[Unset, int] = 0
     reranked: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -49,8 +47,6 @@ class UsedConfigOut:
 
         vector_store = self.vector_store
 
-        graph_expanded = self.graph_expanded
-
         neighbor_radius = self.neighbor_radius
 
         reranked = self.reranked
@@ -67,8 +63,6 @@ class UsedConfigOut:
                 "vector_store": vector_store,
             }
         )
-        if graph_expanded is not UNSET:
-            field_dict["graph_expanded"] = graph_expanded
         if neighbor_radius is not UNSET:
             field_dict["neighbor_radius"] = neighbor_radius
         if reranked is not UNSET:
@@ -97,8 +91,6 @@ class UsedConfigOut:
 
         vector_store = d.pop("vector_store")
 
-        graph_expanded = d.pop("graph_expanded", UNSET)
-
         neighbor_radius = d.pop("neighbor_radius", UNSET)
 
         reranked = d.pop("reranked", UNSET)
@@ -110,7 +102,6 @@ class UsedConfigOut:
             k=k,
             mode=mode,
             vector_store=vector_store,
-            graph_expanded=graph_expanded,
             neighbor_radius=neighbor_radius,
             reranked=reranked,
         )

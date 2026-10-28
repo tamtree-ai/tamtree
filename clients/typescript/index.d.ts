@@ -4258,50 +4258,6 @@ export interface components {
             settings?: string[];
         };
         /**
-         * GraphEntityChunkOut
-         * @description One chunk that mentions an entity, for the side panel.
-         */
-        GraphEntityChunkOut: {
-            /** Chunk Id */
-            chunk_id: string;
-            /** Document Id */
-            document_id: string;
-            /** Document Title */
-            document_title: string;
-            /** Text */
-            text: string;
-        };
-        /** GraphEntityDetailOut */
-        GraphEntityDetailOut: {
-            /** Chunks */
-            chunks: components["schemas"]["GraphEntityChunkOut"][];
-            entity: components["schemas"]["GraphEntityOut"];
-            /** Related */
-            related: string[];
-        };
-        /** GraphEntityOut */
-        GraphEntityOut: {
-            /** Chunk Count */
-            chunk_count: number;
-            /** Description */
-            description: string;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Type */
-            type: string;
-        };
-        /** GraphRelationOut */
-        GraphRelationOut: {
-            /** Label */
-            label: string;
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-        };
-        /**
          * GuardrailBucketOut
          * @description One point on the Trust Centre timeline (TC-D13): a fixed-width slice
          *     of the window, gap-filled to zero so the chart never has holes.
@@ -5110,6 +5066,11 @@ export interface components {
         /** KbCreate */
         KbCreate: {
             /**
+             * Backing
+             * @enum {string}
+             */
+            backing: "vector_store" | "provider";
+            /**
              * Chunk Overlap Pct
              * @default 15
              */
@@ -5139,19 +5100,15 @@ export interface components {
              * @default
              */
             embed_profile: string;
-            /**
-             * Graph Enabled
-             * @default false
-             */
-            graph_enabled: boolean;
-            /**
-             * Graph Profile
-             * @default
-             */
-            graph_profile: string;
             /** Name */
             name: string;
             prep?: components["schemas"]["PrepIn"] | null;
+            /** Provider */
+            provider?: string | null;
+            /** Provider Config */
+            provider_config?: {
+                [key: string]: unknown;
+            };
             /**
              * Rerank Profile
              * @default
@@ -5187,27 +5144,15 @@ export interface components {
              * @default manual
              */
             sync_frequency: string;
-            /**
-             * Vector Store
-             * @default pgvector
-             */
-            vector_store: string;
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
-        };
-        /** KbGraphOut */
-        KbGraphOut: {
-            /** Entities */
-            entities: components["schemas"]["GraphEntityOut"][];
-            /** Relations */
-            relations: components["schemas"]["GraphRelationOut"][];
-            /** Total Entities */
-            total_entities: number;
         };
         /** KbOut */
         KbOut: {
             /** Active Document Count */
             active_document_count: number;
+            /** Backing */
+            backing: string | null;
             /** Chunk Count */
             chunk_count: number;
             /** Chunk Overlap Pct */
@@ -5235,12 +5180,6 @@ export interface components {
             embed_profile: string;
             /** Error Document Count */
             error_document_count: number;
-            /** Graph Enabled */
-            graph_enabled: boolean;
-            /** Graph Entity Count */
-            graph_entity_count: number;
-            /** Graph Profile */
-            graph_profile: string;
             /** Id */
             id: string;
             /** Last Synced At */
@@ -5249,6 +5188,12 @@ export interface components {
             name: string;
             /** Prep */
             prep: {
+                [key: string]: unknown;
+            };
+            /** Provider */
+            provider: string | null;
+            /** Provider Config */
+            provider_config: {
                 [key: string]: unknown;
             };
             /** Rerank Profile */
@@ -5299,8 +5244,6 @@ export interface components {
             filters?: {
                 [key: string]: string | number | boolean;
             } | null;
-            /** Graph Expand */
-            graph_expand?: boolean | null;
             /** K */
             k?: number | null;
             /** Mode */
@@ -5322,6 +5265,8 @@ export interface components {
         };
         /** KbUpdate */
         KbUpdate: {
+            /** Backing */
+            backing?: ("vector_store" | "provider") | null;
             /** Chunk Overlap Pct */
             chunk_overlap_pct?: number | null;
             /** Chunk Strategy */
@@ -5334,13 +5279,15 @@ export interface components {
             distance_metric?: string | null;
             /** Embed Profile */
             embed_profile?: string | null;
-            /** Graph Enabled */
-            graph_enabled?: boolean | null;
-            /** Graph Profile */
-            graph_profile?: string | null;
             /** Name */
             name?: string | null;
             prep?: components["schemas"]["PrepIn"] | null;
+            /** Provider */
+            provider?: string | null;
+            /** Provider Config */
+            provider_config?: {
+                [key: string]: unknown;
+            } | null;
             /** Rerank Profile */
             rerank_profile?: string | null;
             /** Rerank Top N */
@@ -5361,8 +5308,6 @@ export interface components {
             retriever_top_k?: number | null;
             /** Sync Frequency */
             sync_frequency?: string | null;
-            /** Vector Store */
-            vector_store?: string | null;
             /** Vector Store Connection Id */
             vector_store_connection_id?: string | null;
         };
@@ -6825,6 +6770,13 @@ export interface components {
             feedback_deleted: number;
             /** Kb Documents Deleted */
             kb_documents_deleted: number;
+            /** Kb Documents Pending */
+            kb_documents_pending?: string[];
+            /**
+             * Kb Partial
+             * @default false
+             */
+            kb_partial: boolean;
             /** Memories Deleted */
             memories_deleted: number;
             /** Runs Deleted */
@@ -7663,16 +7615,6 @@ export interface components {
             score: number;
             /** Text */
             text: string;
-            /**
-             * Via
-             * @default
-             */
-            via: string;
-            /**
-             * Via Entity
-             * @default
-             */
-            via_entity: string;
         };
         /**
          * SecuritySummary
@@ -9360,11 +9302,6 @@ export interface components {
             distance_metric: string;
             /** Embed Profile */
             embed_profile: string;
-            /**
-             * Graph Expanded
-             * @default false
-             */
-            graph_expanded: boolean;
             /** K */
             k: number;
             /** Mode */
@@ -9439,20 +9376,6 @@ export interface components {
              * @enum {string}
              */
             type: "string" | "number" | "boolean" | "json";
-        };
-        /** VectorStoreOut */
-        VectorStoreOut: {
-            /** Name */
-            name: string;
-            /** Native Hybrid */
-            native_hybrid: boolean;
-            /** Native Keyword */
-            native_keyword: boolean;
-        };
-        /** VectorStorePage */
-        VectorStorePage: {
-            /** Items */
-            items: components["schemas"]["VectorStoreOut"][];
         };
         /**
          * VersionDeleteIn

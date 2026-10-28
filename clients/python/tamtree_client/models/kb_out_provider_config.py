@@ -1,60 +1,31 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-if TYPE_CHECKING:
-    from ..models.vector_store_out import VectorStoreOut
-
-
-T = TypeVar("T", bound="VectorStorePage")
+T = TypeVar("T", bound="KbOutProviderConfig")
 
 
 @_attrs_define
-class VectorStorePage:
-    """
-    Attributes:
-        items (list['VectorStoreOut']):
-    """
+class KbOutProviderConfig:
+    """ """
 
-    items: list["VectorStoreOut"]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        items = []
-        for items_item_data in self.items:
-            items_item = items_item_data.to_dict()
-            items.append(items_item)
-
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update(
-            {
-                "items": items,
-            }
-        )
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.vector_store_out import VectorStoreOut
-
         d = dict(src_dict)
-        items = []
-        _items = d.pop("items")
-        for items_item_data in _items:
-            items_item = VectorStoreOut.from_dict(items_item_data)
+        kb_out_provider_config = cls()
 
-            items.append(items_item)
-
-        vector_store_page = cls(
-            items=items,
-        )
-
-        vector_store_page.additional_properties = d
-        return vector_store_page
+        kb_out_provider_config.additional_properties = d
+        return kb_out_provider_config
 
     @property
     def additional_keys(self) -> list[str]:

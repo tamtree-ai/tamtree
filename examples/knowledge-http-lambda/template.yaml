@@ -1,5 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
+# Long-form intrinsics (Ref:, Fn::Sub:) rather than !Ref/!Sub, so the file is
+# plain YAML: the repo scans examples/ with a safe YAML loader.
 Description: Tamtree knowledge HTTP contract in front of an Amazon Bedrock Knowledge Base.
 
 Parameters:
@@ -26,14 +28,18 @@ Resources:
       MemorySize: 256
       Environment:
         Variables:
-          KNOWLEDGE_BASE_ID: !Ref KnowledgeBaseId
-          KNOWLEDGE_TOKEN: !Ref KnowledgeToken
-          ALLOWED_KB_IDS: !Ref AllowedKbIds
+          KNOWLEDGE_BASE_ID:
+            Ref: KnowledgeBaseId
+          KNOWLEDGE_TOKEN:
+            Ref: KnowledgeToken
+          ALLOWED_KB_IDS:
+            Ref: AllowedKbIds
       Policies:
         - Statement:
             - Effect: Allow
               Action: bedrock:Retrieve
-              Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${KnowledgeBaseId}
+              Resource:
+                Fn::Sub: arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${KnowledgeBaseId}
       FunctionUrlConfig:
         # The bearer token is the gate. Use AWS_IAM instead if Tamtree reaches
         # this through an aws_role credential and a signing proxy.
@@ -42,4 +48,5 @@ Resources:
 Outputs:
   ServiceUrl:
     Description: Put this on the knowledge_http credential as the Service URL.
-    Value: !GetAtt KnowledgeFunctionUrl.FunctionUrl
+    Value:
+      Fn::GetAtt: [KnowledgeFunctionUrl, FunctionUrl]

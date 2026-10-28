@@ -8,6 +8,7 @@ from dateutil.parser import isoparse
 
 if TYPE_CHECKING:
     from ..models.kb_out_prep import KbOutPrep
+    from ..models.kb_out_provider_config import KbOutProviderConfig
     from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
 
@@ -19,6 +20,7 @@ class KbOut:
     """
     Attributes:
         active_document_count (int):
+        backing (Union[None, str]):
         chunk_count (int):
         chunk_overlap_pct (int):
         chunk_strategy (str):
@@ -31,13 +33,12 @@ class KbOut:
         embed_model (str):
         embed_profile (str):
         error_document_count (int):
-        graph_enabled (bool):
-        graph_entity_count (int):
-        graph_profile (str):
         id (str):
         last_synced_at (Union[None, datetime.datetime]):
         name (str):
         prep (KbOutPrep):
+        provider (Union[None, str]):
+        provider_config (KbOutProviderConfig):
         rerank_profile (str):
         rerank_top_n (Union[None, int]):
         retriever_filters (KbOutRetrieverFilters):
@@ -53,6 +54,7 @@ class KbOut:
     """
 
     active_document_count: int
+    backing: Union[None, str]
     chunk_count: int
     chunk_overlap_pct: int
     chunk_strategy: str
@@ -65,13 +67,12 @@ class KbOut:
     embed_model: str
     embed_profile: str
     error_document_count: int
-    graph_enabled: bool
-    graph_entity_count: int
-    graph_profile: str
     id: str
     last_synced_at: Union[None, datetime.datetime]
     name: str
     prep: "KbOutPrep"
+    provider: Union[None, str]
+    provider_config: "KbOutProviderConfig"
     rerank_profile: str
     rerank_top_n: Union[None, int]
     retriever_filters: "KbOutRetrieverFilters"
@@ -88,6 +89,9 @@ class KbOut:
 
     def to_dict(self) -> dict[str, Any]:
         active_document_count = self.active_document_count
+
+        backing: Union[None, str]
+        backing = self.backing
 
         chunk_count = self.chunk_count
 
@@ -113,12 +117,6 @@ class KbOut:
 
         error_document_count = self.error_document_count
 
-        graph_enabled = self.graph_enabled
-
-        graph_entity_count = self.graph_entity_count
-
-        graph_profile = self.graph_profile
-
         id = self.id
 
         last_synced_at: Union[None, str]
@@ -130,6 +128,11 @@ class KbOut:
         name = self.name
 
         prep = self.prep.to_dict()
+
+        provider: Union[None, str]
+        provider = self.provider
+
+        provider_config = self.provider_config.to_dict()
 
         rerank_profile = self.rerank_profile
 
@@ -164,6 +167,7 @@ class KbOut:
         field_dict.update(
             {
                 "active_document_count": active_document_count,
+                "backing": backing,
                 "chunk_count": chunk_count,
                 "chunk_overlap_pct": chunk_overlap_pct,
                 "chunk_strategy": chunk_strategy,
@@ -176,13 +180,12 @@ class KbOut:
                 "embed_model": embed_model,
                 "embed_profile": embed_profile,
                 "error_document_count": error_document_count,
-                "graph_enabled": graph_enabled,
-                "graph_entity_count": graph_entity_count,
-                "graph_profile": graph_profile,
                 "id": id,
                 "last_synced_at": last_synced_at,
                 "name": name,
                 "prep": prep,
+                "provider": provider,
+                "provider_config": provider_config,
                 "rerank_profile": rerank_profile,
                 "rerank_top_n": rerank_top_n,
                 "retriever_filters": retriever_filters,
@@ -203,10 +206,18 @@ class KbOut:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_out_prep import KbOutPrep
+        from ..models.kb_out_provider_config import KbOutProviderConfig
         from ..models.kb_out_retriever_filters import KbOutRetrieverFilters
 
         d = dict(src_dict)
         active_document_count = d.pop("active_document_count")
+
+        def _parse_backing(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        backing = _parse_backing(d.pop("backing"))
 
         chunk_count = d.pop("chunk_count")
 
@@ -232,12 +243,6 @@ class KbOut:
 
         error_document_count = d.pop("error_document_count")
 
-        graph_enabled = d.pop("graph_enabled")
-
-        graph_entity_count = d.pop("graph_entity_count")
-
-        graph_profile = d.pop("graph_profile")
-
         id = d.pop("id")
 
         def _parse_last_synced_at(data: object) -> Union[None, datetime.datetime]:
@@ -258,6 +263,15 @@ class KbOut:
         name = d.pop("name")
 
         prep = KbOutPrep.from_dict(d.pop("prep"))
+
+        def _parse_provider(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        provider = _parse_provider(d.pop("provider"))
+
+        provider_config = KbOutProviderConfig.from_dict(d.pop("provider_config"))
 
         rerank_profile = d.pop("rerank_profile")
 
@@ -305,6 +319,7 @@ class KbOut:
 
         kb_out = cls(
             active_document_count=active_document_count,
+            backing=backing,
             chunk_count=chunk_count,
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
@@ -317,13 +332,12 @@ class KbOut:
             embed_model=embed_model,
             embed_profile=embed_profile,
             error_document_count=error_document_count,
-            graph_enabled=graph_enabled,
-            graph_entity_count=graph_entity_count,
-            graph_profile=graph_profile,
             id=id,
             last_synced_at=last_synced_at,
             name=name,
             prep=prep,
+            provider=provider,
+            provider_config=provider_config,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,

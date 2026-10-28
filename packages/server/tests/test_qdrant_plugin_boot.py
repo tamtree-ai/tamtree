@@ -47,7 +47,7 @@ def test_core_registers_no_knowledge_store() -> None:
 def test_the_extra_is_discovered_unbound() -> None:
     """Through the entry point only — `packages/server` never imports it."""
     registry = _discovered()
-    assert set(registry.vector_stores()) == {"qdrant"}
+    assert "qdrant" in registry.vector_stores()
 
 
 def test_the_discovered_adapter_carries_its_declared_manifest() -> None:

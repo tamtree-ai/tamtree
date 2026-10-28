@@ -26,6 +26,7 @@ ingest just wrote. Isolation is by `(workspace_id, kb_id)`, as for any store.
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, ClassVar
@@ -57,6 +58,7 @@ __all__ = [
 MEMORY_STORE = "memory"
 
 _Collections = dict[tuple[str, str], dict[str, Chunk]]
+_WORD = re.compile(r"\w+")
 
 
 class InMemoryVectorStore(VectorStoreAdapterBase):
@@ -149,10 +151,10 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[ScoredChunk]:
-        terms = [term for term in query.lower().split() if term]
+        terms = _words(query)
         results: list[ScoredChunk] = []
         for chunk in self._matching(workspace_id, kb_id, filters):
-            words = chunk.text.lower().split()
+            words = _words(chunk.text)
             hits = sum(words.count(term) for term in terms)
             if hits:
                 # Normalised by length, like a full-text rank, so a long chunk
@@ -200,6 +202,11 @@ class InMemoryVectorStore(VectorStoreAdapterBase):
                 _contains(chunk.metadata.get(key), value) for key, value in (filters or {}).items()
             )
         ]
+
+
+def _words(text: str) -> list[str]:
+    """Lowercased word tokens, punctuation dropped — as a full-text index reads."""
+    return _WORD.findall(text.lower())
 
 
 def _position(chunk: Chunk) -> tuple[str, int]:

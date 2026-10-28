@@ -362,6 +362,48 @@ async def test_a_case_saved_from_a_run_pins_every_output_and_records_its_setting
     assert body["suggested_checks"] == [{"type": "equals", "path": "greeting", "value": "hello"}]
 
 
+async def test_a_case_saved_from_a_resumed_run_pins_a_reused_output_as_its_source_made_it(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """resume-plan R10: a step the resumed run reused was made by the run it
+    was reused from. Its pin records that run and that run's settings, so a
+    reuse of a step that had changed since (here `greet`, now "bonjour")
+    doesn't read as made by today's settings."""
+    flow = await _flow(api)
+    source_run = await _seed_draft_run(api, admin_engine, object_store, flow)
+    resumed = await _seed_draft_run(api, admin_engine, object_store, flow)
+    changed = json.loads(json.dumps(DEFINITION))
+    changed["nodes"][1]["params"] = {"fields": {"greeting": "bonjour"}}
+    async with admin_engine.begin() as conn:
+        ws = str(
+            (
+                await conn.execute(
+                    text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+                )
+            ).scalar_one()
+        )
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET origin = 'pinned', source = 'recorded',"
+                " source_run_id = :source, stale = true"
+                " WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"source": source_run, "run": resumed},
+        )
+    await object_store.put_json(draft_definition_key(ws, resumed), changed)
+
+    seeded = await api.post(
+        f"/api/flows/{flow['id']}/test-cases/from-run/{resumed}", json={}, headers=CSRF
+    )
+    assert seeded.status_code == 201, seeded.text
+    fixture = seeded.json()["fixture"]
+    greet = fixture["mocks"]["greet"]
+    assert greet["items"] == [{"json": {"greeting": "hello"}}]
+    assert greet["recorded"]["at_run"] == source_run
+    assert greet["recorded"]["params"]["fields"] == {"greeting": "hello"}
+    assert greet["recorded"]["definition_hash"] != fixture["basis"]["definition_hash"]
+
+
 async def test_an_unpinned_step_keeps_its_recording_and_may_run_live(
     api: httpx.AsyncClient,
 ) -> None:

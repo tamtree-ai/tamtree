@@ -1,9 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import type { PlanStep } from '../lib/flows';
 import { newRunProgress, type NodeRunState, type RunProgress } from './run';
-import { plannedMode, runChipTag, runModeBanner } from './run-mode';
+import { runChipTag, runModeBanner } from './run-mode';
 import { RunModeBanner } from './RunModeBanner';
 
 const done = (overrides: Partial<NodeRunState> = {}): NodeRunState => ({
@@ -21,49 +20,16 @@ function progress(nodes: Record<string, NodeRunState>, overrides: Partial<RunPro
 }
 
 const SENDING = ['voice', 's3', 'yt'];
-const plan = (steps: Array<Pick<PlanStep, 'node_id' | 'mode'> & Partial<PlanStep>>): PlanStep[] =>
-  steps.map((step) => ({ node_type: 't', name: step.node_id, how: 'run', from_run_id: null, side_effecting: true, ...step }));
-
-describe('plannedMode', () => {
-  it('splits the run’s sends into live and everything else', () => {
-    expect(
-      plannedMode(plan([{ node_id: 'voice', mode: 'live' }, { node_id: 's3', mode: 'dry_run' }, { node_id: 'yt', mode: 'blocked' }])),
-    ).toEqual({ live: ['voice'], dry: ['s3', 'yt'] });
-    expect(plannedMode(null)).toBeNull();
-  });
-});
-
 describe('runModeBanner while the run is going', () => {
   const going = progress({ topic: done() }, { status: 'running' });
 
-  it('is a dry run when nothing is planned live', () => {
-    expect(runModeBanner(going, SENDING, { live: [], dry: ['voice', 's3'] })).toEqual({
-      tone: 'dry',
-      text: 'Dry run · nothing is sent',
-      dryNote: null,
-      meta: 'step 2 of 6',
-      running: true,
-    });
-  });
-
-  it('counts what is sending and what stays dry', () => {
-    expect(runModeBanner(going, SENDING, { live: ['voice', 's3'], dry: ['yt'] })).toMatchObject({
-      tone: 'sending',
-      text: 'Live · 2 sending',
-      dryNote: '· 1 dry',
-    });
-    expect(runModeBanner(going, SENDING, { live: ['voice'], dry: [] })).toMatchObject({
-      text: 'Live · sending for real',
-    });
-  });
-
-  it('reads a run it did not start from its steps', () => {
+  it('reads the run from its steps', () => {
     const elsewhere = progress({ voice: done({ dryRun: true }) }, { status: 'running' });
-    expect(runModeBanner(elsewhere, SENDING, null)).toMatchObject({ tone: 'dry' });
+    expect(runModeBanner(elsewhere, SENDING)).toMatchObject({ tone: 'dry' });
   });
 
   it('says nothing for a run that touches nothing outside Tamtree', () => {
-    expect(runModeBanner(going, [], { live: [], dry: [] })).toBeNull();
+    expect(runModeBanner(going, [])).toBeNull();
     expect(runModeBanner(null, SENDING)).toBeNull();
   });
 });
@@ -99,10 +65,6 @@ describe('runModeBanner once the run has ended', () => {
       tone: 'sending',
       text: 'Live · nothing was sent',
       meta: 'stopped at voice',
-    });
-    const early = progress({ topic: done({ status: 'failed', stepStatus: 'failed' }) }, { status: 'failed' });
-    expect(runModeBanner(early, SENDING, { live: ['voice'], dry: [] })).toMatchObject({
-      text: 'Live · nothing was sent',
     });
   });
 });

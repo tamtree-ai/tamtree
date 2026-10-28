@@ -137,4 +137,26 @@ describe('RunPlanPanel phases (resume-plan R8)', () => {
     expect(onBackToPlan).toHaveBeenCalledOnce();
     expect(onRunAgain).toHaveBeenCalledOnce();
   });
+
+  it('says where the reused outputs came from, and saves the run as a test case (R10)', () => {
+    const onSaveAsCase = vi.fn();
+    panel(
+      { voice: 'reuse' },
+      {
+        phase: 'result',
+        outcomes: { settings: 'ran', voice: 'reused', render: 'sent' },
+        runStatus: 'succeeded',
+        reusedFrom: 'run #e8f61d',
+        onSaveAsCase,
+      },
+    );
+    expect(screen.getByTestId('run-plan-result')).toHaveTextContent('Finished · 1 ran · 1 sent · 1 reused from run #e8f61d');
+    fireEvent.click(screen.getByTestId('run-plan-save-case'));
+    expect(onSaveAsCase).toHaveBeenCalledOnce();
+  });
+
+  it('offers no save before the run has a result', () => {
+    panel({ voice: 'reuse' }, { phase: 'progress', outcomes: { voice: 'reused' } });
+    expect(screen.queryByTestId('run-plan-save-case')).toBeNull();
+  });
 });

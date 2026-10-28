@@ -374,7 +374,10 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
     detail: [
       usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : null,
       usage.unpricedSteps > 0 ? `${usage.unpricedSteps} not priced` : null,
-      usage.pinnedSteps > 0 ? `${usage.pinnedSteps} pinned, not re-run` : null,
+      usage.reusedSteps > 0 ? `${usage.reusedSteps} reused, not re-run` : null,
+      usage.pinnedSteps > usage.reusedSteps
+        ? `${usage.pinnedSteps - usage.reusedSteps} pinned, not re-run`
+        : null,
     ]
       .filter(Boolean)
       .join(' · ') || (usage.meteredSteps > 0 ? 'no tokens' : 'no metered calls'),

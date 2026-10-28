@@ -41,6 +41,8 @@ export interface RunUsage {
   meteredSteps: number;
   /** Steps that replayed pinned data and never ran. */
   pinnedSteps: number;
+  /** resume-plan R10: of those, the ones that reused a past run's output. */
+  reusedSteps: number;
 }
 
 export function runUsage(
@@ -54,6 +56,7 @@ export function runUsage(
     unpricedSteps: steps.filter((step) => step.cost_source === 'unpriced').length,
     meteredSteps: steps.filter((step) => step.cost_source != null).length,
     pinnedSteps: steps.filter((step) => step.origin === 'pinned').length,
+    reusedSteps: steps.filter((step) => step.origin === 'pinned' && step.source === 'recorded').length,
   };
   if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
     return {

@@ -177,14 +177,15 @@ export const OUTCOME_LABEL: Record<RowOutcome, string> = {
   not_reached: 'Not reached',
 };
 
-/** The result line: "3 ran · 1 sent · 2 reused · stopped before 1". */
-export function outcomeSummary(outcomes: readonly RowOutcome[]): string {
+/** The result line: "3 ran · 1 sent · 2 reused from run #e8f61d · stopped
+ *  before 1". `reusedFrom` names the run the reused outputs came from (R10). */
+export function outcomeSummary(outcomes: readonly RowOutcome[], reusedFrom?: string): string {
   const count = (outcome: RowOutcome) => outcomes.filter((each) => each === outcome).length;
   return [
     count('ran') && `${count('ran')} ran`,
     count('sent') && `${count('sent')} sent`,
     count('previewed') && `${count('previewed')} previewed`,
-    count('reused') && `${count('reused')} reused`,
+    count('reused') && `${count('reused')} reused${reusedFrom ? ` from ${reusedFrom}` : ''}`,
     count('failed') && `${count('failed')} failed`,
     count('stopped') && `stopped before ${count('stopped')}`,
   ]

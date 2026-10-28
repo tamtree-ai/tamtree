@@ -103,4 +103,9 @@ describe('rowOutcome / outcomeSummary (resume-plan R8)', () => {
     );
     expect(outcomeSummary([])).toBe('');
   });
+
+  it('names the run the reused outputs came from (R10)', () => {
+    expect(outcomeSummary(['reused', 'reused', 'sent'], 'run #e8f61d')).toBe('1 sent · 2 reused from run #e8f61d');
+    expect(outcomeSummary(['ran'], 'run #e8f61d')).toBe('1 ran');
+  });
 });

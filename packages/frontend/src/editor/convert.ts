@@ -97,13 +97,6 @@ export interface TamtreeNodeData {
   /** resume-plan R8: the pointer is on this step's row in the run panel.
    *  Undefined otherwise, like `outOfScope`. */
   planHover?: boolean;
-  /** Send plan S5: what this step will do to the outside world in the run a
-   *  hovered button (or open Sends control) would start — a forecast, drawn
-   *  dashed, never glowing. Undefined outside a preview and on steps that send
-   *  nothing. */
-  sendForecast?: 'send' | 'dry' | 'blocked';
-  /** Send plan S5: the dry-run steps whose placeholder this step will get. */
-  placeholderFrom?: string[];
   /** B1: what a *pending composer proposal* would do to this step — or, for
    *  `applied`, what the turn the user just approved did to it. Undefined (not
    *  a `'none'` member) when there is no proposal, so the common case adds no

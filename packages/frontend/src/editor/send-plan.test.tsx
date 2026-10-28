@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cannotDryRun, previewOf, sendingSteps } from './send-plan';
+import { cannotDryRun, sendingSteps } from './send-plan';
 import type { NodeManifest, PortSpec } from './types';
 
 const port = (name: string, type: PortSpec['type'] = 'main'): PortSpec => ({
@@ -55,34 +55,5 @@ describe('sendingSteps', () => {
     const manifests = new Map(MANIFESTS);
     manifests.set('t.send', { ...manifests.get('t.send')!, supports_dry_run: false });
     expect(cannotDryRun(NODES, manifests)).toEqual(['s3', 'upload']);
-  });
-});
-
-const plan = (overrides: Array<Partial<import('../lib/flows').PlanStep>>) =>
-  overrides.map((step, index) => ({
-    node_id: `s${index}`,
-    node_type: 't',
-    name: 'step',
-    how: 'run' as const,
-    from_run_id: null,
-    side_effecting: false,
-    mode: null,
-    ...step,
-  }));
-
-describe('previewOf', () => {
-  it('scopes to what runs or stands in, and forecasts each send', () => {
-    const preview = previewOf(
-      plan([
-        { node_id: 'topic', how: 'pinned' },
-        { node_id: 'voice', side_effecting: true, mode: 'dry_run' },
-        { node_id: 's3', side_effecting: true, mode: 'live', fed_by_dry_run: ['voice'] },
-        { node_id: 'yt', side_effecting: true, mode: 'blocked' },
-        { node_id: 'rejected', how: 'skipped' },
-      ]),
-    );
-    expect([...preview.scope]).toEqual(['topic', 'voice', 's3', 'yt']);
-    expect(Object.fromEntries(preview.forecast)).toEqual({ voice: 'dry', s3: 'send', yt: 'blocked' });
-    expect(preview.placeholderFrom.get('s3')).toEqual(['voice']);
   });
 });

@@ -54,7 +54,7 @@ const step = (overrides: Partial<StepOut> = {}): StepOut => ({
 function mount(
   run: Partial<StudioRun> = {},
   steps: StepOut[] = [],
-  usage: RunUsage = { tokens: 140, cost: 0.42, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0 },
+  usage: RunUsage = { tokens: 140, cost: 0.42, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0, reusedSteps: 0 },
 ) {
   return render(
     <MemoryRouter>
@@ -86,10 +86,10 @@ describe('RunDetailsFold — §4.8', () => {
   });
 
   it('tells a run that cost nothing apart from one that has not finished', () => {
-    mount({ status: 'succeeded' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0 });
+    mount({ status: 'succeeded' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0, reusedSteps: 0 });
     expect(screen.getByText('Nothing in this run reports usage, so it spent nothing.')).toBeInTheDocument();
 
-    mount({ status: 'running' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0 });
+    mount({ status: 'running' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0, reusedSteps: 0 });
     expect(
       screen.getByText('Nothing totalled yet — the cost is written when the run ends.'),
     ).toBeInTheDocument();

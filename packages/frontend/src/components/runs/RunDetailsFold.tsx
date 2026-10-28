@@ -141,7 +141,9 @@ export function RunDetailsFold({
               the step this panel must not describe as costing nothing. */}
           {usage.meteredSteps === 0 ? (
             <Note>
-              {usage.pinnedSteps > 0
+              {usage.reusedSteps > 0
+                ? `No spend in this run: ${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'} reused earlier outputs and did not re-run. What those outputs cost was paid by the runs that made them.`
+                : usage.pinnedSteps > 0
                 ? `No spend in this run: ${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'} replayed pinned data and did not re-run. What that data cost was paid by the run it was pinned from.`
                 : run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
                   ? 'Nothing in this run reports usage, so it spent nothing.'
@@ -173,10 +175,16 @@ export function RunDetailsFold({
                   v={`${usage.unpricedSteps} ${usage.unpricedSteps === 1 ? 'step' : 'steps'}`}
                 />
               )}
-              {usage.pinnedSteps > 0 && (
+              {usage.reusedSteps > 0 && (
+                <Row
+                  k="Reused, not re-run"
+                  v={`${usage.reusedSteps} ${usage.reusedSteps === 1 ? 'step' : 'steps'}`}
+                />
+              )}
+              {usage.pinnedSteps > usage.reusedSteps && (
                 <Row
                   k="Pinned, not re-run"
-                  v={`${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'}`}
+                  v={`${usage.pinnedSteps - usage.reusedSteps} ${usage.pinnedSteps - usage.reusedSteps === 1 ? 'step' : 'steps'}`}
                 />
               )}
             </>

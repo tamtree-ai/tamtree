@@ -76,7 +76,6 @@ import {
   listRuns,
   listTriggerHealth,
   publishFlow,
-  type PlanStep,
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
@@ -134,8 +133,8 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
-import { cannotDryRun, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
-import { runModeBanner, type RunSendMode } from './run-mode';
+import { cannotDryRun, sendingSteps, type SendPlanSteps } from './send-plan';
+import { runModeBanner } from './run-mode';
 import { RunModeBanner } from './RunModeBanner';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
@@ -1670,13 +1669,6 @@ export type RunPlanDock = Omit<RunPlanPanelProps, 'onSelectRow' | 'selectedNodeI
 export interface FlowCanvasProps {
   /** resume-plan R7c: the run panel, while it is open. */
   runPlan?: RunPlanDock | null;
-  /** Send plan S5: the plan of the run button being hovered, focused or whose
-   *  Sends control is open — dims what the run won't touch and forecasts each
-   *  send on its tile. Null when nothing previews. */
-  planPreview?: PlanStep[] | null;
-  /** Send plan S7a: the run on screen's planned mode, when this session
-   *  started it (read before it started, so the banner is right at once). */
-  runSendMode?: RunSendMode | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
    *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
    *  Absent: docked on a pinned run, else collapsed. */
@@ -1811,8 +1803,6 @@ export interface FlowCanvasProps {
 }
 
 function FlowCanvasInner({
-  planPreview,
-  runSendMode,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -5941,33 +5931,17 @@ function FlowCanvasInner({
      about?" — and two mechanisms writing `outOfScope` would fight over any
      frame in which both are set. `runScope` wins, because it is the one whose
      button the pointer is physically resting on. */
-  /* Send plan S5 joins it too, for the same reason: a hovered run button's
-     plan (or an open Sends control's) is the server's answer to the same
-     question, and it carries each send's forecast. It wins over C5's local
-     walk, because it is the plan the run will actually execute. */
-  const preview = useMemo(() => (planPreview ? previewOf(planPreview) : null), [planPreview]);
-  const runBanner = useMemo(
-    () => runModeBanner(live, sendPlanSteps.sending, runSendMode),
-    [live, sendPlanSteps.sending, runSendMode],
-  );
+  const runBanner = useMemo(() => runModeBanner(live, sendPlanSteps.sending), [live, sendPlanSteps.sending]);
   useEffect(() => {
-    const scope = preview?.scope ?? runScope ?? changeScope;
+    const scope = runScope ?? changeScope;
     setNodes((current) =>
       current.map((node) => {
         const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
-        const sendForecast = preview?.forecast.get(node.id);
-        const placeholderFrom = preview?.placeholderFrom.get(node.id);
-        if (
-          node.data.outOfScope === outOfScope &&
-          node.data.sendForecast === sendForecast &&
-          node.data.placeholderFrom === placeholderFrom
-        ) {
-          return node;
-        }
-        return { ...node, data: { ...node.data, outOfScope, sendForecast, placeholderFrom } };
+        if (node.data.outOfScope === outOfScope) return node;
+        return { ...node, data: { ...node.data, outOfScope } };
       }),
     );
-  }, [preview, runScope, changeScope, setNodes]);
+  }, [runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the params of the step **the panel
      is on**, not of whatever the canvas has selected, and re-emits (autosave
@@ -6841,6 +6815,7 @@ function FlowCanvasInner({
                     unpricedSteps: 0,
                     meteredSteps: 0,
                     pinnedSteps: 0,
+                    reusedSteps: 0,
                   }
                 }
                 traceLinks={Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : []}

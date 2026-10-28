@@ -655,6 +655,8 @@ export function FlowEditorPage() {
     drawerMode.current = mode;
   }, []);
   const [savingRunAsCase, setSavingRunAsCase] = useState(false);
+  /* resume-plan R10: the run panel's own run, being saved as a test case. */
+  const [savingPanelRun, setSavingPanelRun] = useState<string | null>(null);
   const viewedDefinition = useQuery({
     queryKey: ['run-definition', editorRun.runId],
     queryFn: () => getRunDefinition(editorRun.runId as string),
@@ -2196,6 +2198,15 @@ export function FlowEditorPage() {
                       ? () => startPanelRun(runPanel.ran!.request, runPanel.ran!.rows)
                       : undefined,
                     onResumeFrom: (nodeId) => openRunPanel('resume', nodeId),
+                    /* R10: the result line says which run the reused rows came
+                       from, and the ended run can be saved as a test case. */
+                    reusedFrom: runPanel.ran?.request.options.sourceRunId
+                      ? `run #${shortRunId(runPanel.ran.request.options.sourceRunId)}`
+                      : undefined,
+                    onSaveAsCase:
+                      runPanel.ran && panelPhase === 'result'
+                        ? () => setSavingPanelRun(runPanel.ran!.runId)
+                        : undefined,
                   }
                 : null
             }
@@ -2240,6 +2251,14 @@ export function FlowEditorPage() {
           runId={editorRun.runId as string}
           open={savingRunAsCase}
           onClose={() => setSavingRunAsCase(false)}
+        />
+      )}
+      {savingPanelRun && (
+        <SaveRunAsCaseDialog
+          flowId={id}
+          runId={savingPanelRun}
+          open
+          onClose={() => setSavingPanelRun(null)}
         />
       )}
       {historyOpen && (

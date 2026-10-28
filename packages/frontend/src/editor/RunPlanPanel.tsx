@@ -23,6 +23,7 @@ import {
   ChevronDown,
   CircleAlert,
   ArrowLeft,
+  FlaskConical,
   History,
   Loader2,
   Play,
@@ -121,6 +122,10 @@ export interface RunPlanPanelProps {
   onRunAgain?: () => void;
   /** Result: a failed row's way back in, the plan again started on it. */
   onResumeFrom?: (nodeId: string) => void;
+  /** R10: the run the reused outputs came from ("run #e8f61d"), for the result line. */
+  reusedFrom?: string;
+  /** R10: Result: save the run as a test case, its reused outputs as the case's pins. */
+  onSaveAsCase?: () => void;
 }
 
 const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
@@ -150,6 +155,8 @@ export function RunPlanPanel({
   onBackToPlan,
   onRunAgain,
   onResumeFrom,
+  reusedFrom,
+  onSaveAsCase,
 }: RunPlanPanelProps) {
   const planning = phase === 'plan';
   const totals = rows ? planTotals(rows) : null;
@@ -257,6 +264,8 @@ export function RunPlanPanel({
             onBackToPlan={onBackToPlan}
             onRunAgain={onRunAgain}
             running={running}
+            reusedFrom={reusedFrom}
+            onSaveAsCase={onSaveAsCase}
           />
         ) : (
           <>
@@ -341,6 +350,8 @@ function ResultFooter({
   onBackToPlan,
   onRunAgain,
   running,
+  reusedFrom,
+  onSaveAsCase,
 }: {
   rows: PlanRow[] | undefined;
   outcomes: Readonly<Record<string, RowOutcome>>;
@@ -348,8 +359,13 @@ function ResultFooter({
   onBackToPlan?: () => void;
   onRunAgain?: () => void;
   running: boolean;
+  reusedFrom?: string;
+  onSaveAsCase?: () => void;
 }) {
-  const summary = outcomeSummary((rows ?? []).map((row) => outcomes[row.step.node_id] ?? 'not_reached'));
+  const summary = outcomeSummary(
+    (rows ?? []).map((row) => outcomes[row.step.node_id] ?? 'not_reached'),
+    reusedFrom,
+  );
   return (
     <>
       <p className="text-xs text-ink-3" data-testid="run-plan-result">
@@ -372,6 +388,19 @@ function ResultFooter({
           </Button>
         )}
       </div>
+      {/* R10: a case saved from this run pins every step as the run left it,
+          so a reused output becomes the case's pin, with the run that made it. */}
+      {onSaveAsCase && (
+        <button
+          type="button"
+          onClick={onSaveAsCase}
+          className="flex items-center gap-1 self-start rounded-btn px-1 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+          data-testid="run-plan-save-case"
+        >
+          <FlaskConical className="size-3.5" aria-hidden />
+          Save as test case
+        </button>
+      )}
     </>
   );
 }

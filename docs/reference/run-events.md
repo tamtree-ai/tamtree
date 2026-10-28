@@ -5,7 +5,7 @@
 
 The events a live run streams over server-sent events (SSE), generated from the `RunEvent` union. The app, the embeddable widget and `tamtree run --watch` all read this stream.
 
-**16 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
+**17 event types**, discriminated on `event`. Every event carries `run_id`, `seq` and `ts`; `seq` is monotonic per run.
 
 | `event` | Type | Extra fields |
 |---|---|---|
@@ -25,6 +25,7 @@ The events a live run streams over server-sent events (SSE), generated from the 
 | `flow_edit` | `FlowEditEvent` | `op`, `node_id`, `summary`, `detail`, `revision` |
 | `composer_done` | `ComposerDoneEvent` | `status`, `definition`, `open_items`, `revision` |
 | `step_waiting` | `StepWaitingEvent` | `step_id`, `kind`, `deadline`, `step_path` |
+| `citations` | `CitationsEvent` | `citations` |
 
 !!! note "Delivery is not uniform"
     `token` rides a best-effort pub/sub channel and is **excluded from replay**. Every other event rides a durable stream with `Last-Event-ID` replay, so a reconnecting consumer misses nothing but tokens.
@@ -202,3 +203,11 @@ Composer: the terminal *payload* of one composer turn — the full     definitio
 | `kind` | `Literal` | yes |
 | `deadline` | `datetime` | yes |
 | `step_path` | `str \| None` | no |
+
+### `citations`
+
+knowledge-plugins E2: the sources behind the answer just streamed.      Published once per final answer, after its tokens. `citations` are the     passages the answer's `[n]` markers point to, in the order first cited —     each `{n, chunk_id, kb_id, document_id, title, uri, page, bbox, image_ref,     provider_doc_id, snippet}`, empty fields omitted. Numbers come from the     platform, which numbered every passage the knowledge tool returned this     turn, so a marker can only point at something the agent was shown. A     client renders `[n]` as a link to `citations[n]`; one that predates this     event shows the answer with its markers as plain text.
+
+| Field | Type | Required |
+|---|---|---|
+| `citations` | `list` | yes |

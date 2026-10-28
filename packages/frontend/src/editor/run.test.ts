@@ -115,6 +115,15 @@ describe('applyRunEvent', () => {
     expect(assistant).toMatchObject({ content: 'Hello', streaming: true });
   });
 
+  it('attaches an answer\'s citations to that answer (knowledge-plugins E2)', () => {
+    const progress = play([
+      { event: 'token', step_id: 'crew', delta: 'Five days [1].' },
+      { event: 'citations', citations: [{ n: 1, title: 'Refund policy' }, { title: 'no n' }] },
+    ]);
+    const assistant = progress.messages.find((item) => item.type === 'assistant');
+    expect(assistant).toMatchObject({ citations: [{ n: 1, title: 'Refund policy' }] });
+  });
+
   it('renders think/act/observe trace bubbles', () => {
     const progress = play([
       { event: 'think', iteration: 1, summary: 'plan' },

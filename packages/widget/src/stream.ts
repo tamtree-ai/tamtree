@@ -20,6 +20,8 @@ const STREAM_EVENTS = [
   'human_message',
   'guardrail',
   'usage',
+  // knowledge-plugins E2: the sources behind an answer, after its tokens.
+  'citations',
 ] as const;
 
 export interface RunFollower {

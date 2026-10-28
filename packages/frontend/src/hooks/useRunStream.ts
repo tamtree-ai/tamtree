@@ -28,6 +28,8 @@ export const RUN_STREAM_EVENTS = [
   'human_message',
   'guardrail',
   'usage',
+  // knowledge-plugins E2: the sources behind an answer, after its tokens.
+  'citations',
   // §20.3 composer turns. Additive: every other consumer simply never sees
   // these names, because only the composer stream emits them.
   'flow_edit',

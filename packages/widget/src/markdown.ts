@@ -26,7 +26,7 @@ function escapeHtml(text: string): string {
 
 /** Inline formatting on an already-escaped line. Inline code spans are pulled
  * out first (so `*`/`_`/`[` inside them stay literal) and restored last. */
-function inline(escaped: string): string {
+function inline(escaped: string, citations?: ReadonlyMap<number, string>): string {
   const codeSpans: string[] = [];
   let text = escaped.replace(/`([^`]+)`/g, (_m, code: string) => {
     codeSpans.push(`<code>${code}</code>`);
@@ -39,6 +39,17 @@ function inline(escaped: string): string {
     if (!SAFE_LINK.test(url)) return whole;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${label}</a>`;
   });
+
+  // E2: `[n]` markers the run actually cited become superscripts naming their
+  // source. The label is escaped here (it comes from documents); a number the
+  // run did not cite stays literal text.
+  if (citations?.size) {
+    text = text.replace(/\[(\d{1,3})\](?!\()/g, (whole, n: string) => {
+      const label = citations.get(Number(n));
+      if (label === undefined) return whole;
+      return `<sup class="tt-cite" title="${escapeHtml(label)}">[${n}]</sup>`;
+    });
+  }
 
   text = text
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -56,7 +67,10 @@ type Block =
 
 /** Render a markdown string to sanitized HTML. Safe to pass to
  * `dangerouslySetInnerHTML` — the output contains only allowlisted tags. */
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(
+  source: string,
+  citations?: ReadonlyMap<number, string>,
+): string {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
   let i = 0;
@@ -119,11 +133,11 @@ export function renderMarkdown(source: string): string {
           return `<pre><code>${escapeHtml(block.lines.join('\n'))}</code></pre>`;
         case 'ul':
         case 'ol': {
-          const items = block.items.map((item) => `<li>${inline(escapeHtml(item))}</li>`).join('');
+          const items = block.items.map((item) => `<li>${inline(escapeHtml(item), citations)}</li>`).join('');
           return `<${block.kind}>${items}</${block.kind}>`;
         }
         case 'p':
-          return `<p>${block.lines.map((l) => inline(escapeHtml(l))).join('<br>')}</p>`;
+          return `<p>${block.lines.map((l) => inline(escapeHtml(l), citations)).join('<br>')}</p>`;
       }
     })
     .join('');

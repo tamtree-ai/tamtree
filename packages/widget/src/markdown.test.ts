@@ -54,3 +54,29 @@ describe('renderMarkdown — sanitizer (SEC-E4)', () => {
     expect(renderMarkdown('line one\nline two')).toBe('<p>line one<br>line two</p>');
   });
 });
+
+describe('renderMarkdown — citation markers (knowledge-plugins E2)', () => {
+  const cited = new Map([[1, 'Handbook, p. 4'], [2, '<b>"Policy"</b>']]);
+
+  it('turns a cited [n] into a superscript naming its source', () => {
+    const html = renderMarkdown('Refunds take 5 days [1].', cited);
+    expect(html).toContain('<sup class="tt-cite" title="Handbook, p. 4">[1]</sup>');
+  });
+
+  it('leaves a number the run never cited as literal text', () => {
+    expect(renderMarkdown('See [9].', cited)).toContain('See [9].');
+    expect(renderMarkdown('See [1].')).toContain('See [1].');
+  });
+
+  it('escapes the label, which comes from a document', () => {
+    const html = renderMarkdown('Per policy [2].', cited);
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('title="&lt;b&gt;&quot;Policy&quot;&lt;/b&gt;"');
+  });
+
+  it('keeps a markdown link a link', () => {
+    const html = renderMarkdown('[1](https://example.com)', cited);
+    expect(html).toContain('<a href="https://example.com"');
+    expect(html).not.toContain('tt-cite');
+  });
+});

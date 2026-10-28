@@ -86,6 +86,27 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
     expect(onChoose).toHaveBeenCalledWith('voice', 'preview');
   });
 
+  it('warns about a stale input only once Reuse is picked, and says why', () => {
+    const steps = [
+      PLAN[0],
+      step('voice', 'recorded', ['reuse', 'send', 'preview'], { default: null, input_changed: ['settings'] }),
+      PLAN[2],
+    ];
+    const rows = (choices: Record<string, PlanSource>) => planRows(steps, 'render', choices);
+    const { rerender } = render(
+      <RunPlanPanel entry="resume" rows={rows({ voice: 'send' })} dataFrom="Run #e8f61d" onChoose={vi.fn()} onRun={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.queryByTestId('run-plan-input-changed')).toBeNull();
+    openMenu(within(screen.getAllByTestId('run-plan-row')[1]).getByTestId('run-plan-source'));
+    expect(screen.getByRole('menu')).toHaveTextContent('Made from the old output of settings: settings runs again now');
+    rerender(
+      <RunPlanPanel entry="resume" rows={rows({ voice: 'reuse' })} dataFrom="Run #e8f61d" onChoose={vi.fn()} onRun={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.getByTestId('run-plan-input-changed')).toHaveTextContent(
+      'Reuses output made from the old output of settings: settings runs again now, so it may be out of date.',
+    );
+  });
+
   it('shows Data from as the editor’s data, not a choice', () => {
     panel();
     const dataFrom = screen.getByTestId('run-plan-data-from');

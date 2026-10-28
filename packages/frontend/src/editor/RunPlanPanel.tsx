@@ -174,6 +174,23 @@ export interface RunPlanPanelProps {
   onSaveAsCase?: () => void;
 }
 
+/** Why a reused output may be out of date: the steps it was made from, and
+ *  for each whether it runs again in this plan or changed since the run.
+ *  Null when the step reads nothing that moved. */
+function staleInput(step: PlanStep, rowById: ReadonlyMap<string, PlanRow>) {
+  const ids = step.input_changed ?? [];
+  if (ids.length === 0) return null;
+  const and = (names: string[]) =>
+    names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const again = ids.filter((id) => ['run', 'send'].includes(rowById.get(id)?.choice ?? ''));
+  const changed = ids.filter((id) => !again.includes(id));
+  const why = [
+    again.length > 0 && `${and(again)} ${again.length === 1 ? 'runs' : 'run'} again now`,
+    changed.length > 0 && `${and(changed)} changed since the run`,
+  ].filter(Boolean);
+  return { from: and(ids), why: why.join('; ') };
+}
+
 const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
 const dollars = (usd: number) => `$${usd.toFixed(3)}`;
 
@@ -223,6 +240,7 @@ export function RunPlanPanel({
   const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
   const noData = dataFrom === 'No data';
   const list = useRef<HTMLDivElement>(null);
+  const rowById = new Map((rows ?? []).map((row) => [row.step.node_id, row]));
   /* D15: the title names what the run button does, without its send count. */
   const title = runButtonLabel(entry, start, 0);
 
@@ -346,6 +364,7 @@ export function RunPlanPanel({
                     <PlanRowItem
                       key={row.step.node_id}
                       row={row}
+                      stale={staleInput(row.step, rowById)}
                       manifest={manifests?.get(row.step.node_type)}
                       failedInRun={failure?.step === row.step.node_id}
                       selected={row.step.node_id === selectedNodeId}
@@ -634,6 +653,7 @@ function Note({ tone = 'warn', children }: { tone?: 'warn' | 'quiet' | 'bad'; ch
 
 function PlanRowItem({
   row,
+  stale,
   manifest,
   failedInRun,
   selected,
@@ -646,6 +666,7 @@ function PlanRowItem({
   onResumeFrom,
 }: {
   row: PlanRow;
+  stale: ReturnType<typeof staleInput>;
   manifest?: NodeManifest;
   failedInRun: boolean;
   selected: boolean;
@@ -666,8 +687,6 @@ function PlanRowItem({
   /* Stopped by a Stop before further up: nothing to pick. */
   const unreached = planning && step.how === 'stopped' && choice !== 'stop';
   const cost = step.recorded_cost;
-  /* What it reads only matters while reusing it is on the table. */
-  const canReuse = step.options?.some((option) => option.source === 'reuse' && option.available) ?? false;
   return (
     <li
       data-row={step.node_id}
@@ -727,10 +746,14 @@ function PlanRowItem({
         {planning && unreached && <Note tone="quiet">Not reached: the run stops before an earlier step.</Note>}
         {planning && !unreached && (
           <>
-            {canReuse && (step.input_changed?.length ?? 0) > 0 && (
+            {/* Only a reused output can be out of date: a step that runs
+                reads its inputs' new output. Before Reuse is picked, the
+                same reason is the Reuse option's hint. */}
+            {choice === 'reuse' && stale && (
               <Note>
                 <span data-testid="run-plan-input-changed">
-                  ⚠ Reads <b>{step.input_changed!.join(', ')}</b>, which changed or runs.
+                  ⚠ Reuses output made from the old output of <b>{stale.from}</b>: {stale.why}, so it may be out of
+                  date.
                 </span>
               </Note>
             )}
@@ -791,6 +814,7 @@ function PlanRowItem({
             step={step}
             choice={choice}
             isStart={isStart}
+            stale={stale}
             onChoose={(source) => onChoose(step.node_id, source)}
           />
         )}
@@ -820,10 +844,11 @@ const PICK =
   'inline-flex min-w-[150px] items-center justify-between gap-1.5 rounded-btn border border-line-2 px-[9px] py-1 text-xs font-semibold';
 
 /** What each source does for this step: the menu's second line. */
-function hintFor(source: PlanSource, step: PlanStep): string {
+function hintFor(source: PlanSource, step: PlanStep, stale: ReturnType<typeof staleInput>): string {
   const cost = step.recorded_cost;
   switch (source) {
     case 'reuse':
+      if (stale) return `Made from the old output of ${stale.from}: ${stale.why}`;
       return cost && cost.duration_ms > 0
         ? `Recorded output · last time ${seconds(cost.duration_ms)}${cost.cost_usd > 0 ? ` · ${dollars(cost.cost_usd)}` : ''}`
         : 'Recorded output';
@@ -845,11 +870,13 @@ function SourcePicker({
   step,
   choice,
   isStart,
+  stale,
   onChoose,
 }: {
   step: PlanStep;
   choice: PlanSource | null;
   isStart: boolean;
+  stale: ReturnType<typeof staleInput>;
   onChoose: (source: PlanSource) => void;
 }) {
   const options = step.options ?? [];
@@ -911,7 +938,7 @@ function SourcePicker({
                 {labelOf(option.source)}
                 {option.source === step.default && <span className="text-xs font-normal text-ink-3">default</span>}
               </span>
-              <span className="col-start-2 text-xs font-normal text-ink-3">{hintFor(option.source, step)}</span>
+              <span className="col-start-2 text-xs font-normal text-ink-3">{hintFor(option.source, step, stale)}</span>
             </MenuItem>
           );
         })}

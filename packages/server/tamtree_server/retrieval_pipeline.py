@@ -567,6 +567,10 @@ class RetrievalPipeline:
                 extra.extend(v for v in out if v.kind != "original")
         return question, extra, degraded
 
+    def query_context(self, workspace_id: str, kb_id: str) -> ServerPipelineContext:
+        """The query-time context, for a caller outside the stages (G1)."""
+        return self._query_context(workspace_id, kb_id)
+
     def _query_context(self, workspace_id: str, kb_id: str) -> ServerPipelineContext:
         """`PipelineContext` at query time: the model call ledgered as this KB's
         query spend; stage reports and warnings only logged."""

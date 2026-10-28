@@ -160,6 +160,10 @@ class RecordedToolCall(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     key: str | None = None
     mocked: bool = False
+    #: knowledge-plugins G1: the passages a retrieval tool returned, in rank
+    #: order (`{id, text, document_id, kb_id}`), so a retrieval assertion can
+    #: judge what the run was shown. Empty for every other tool.
+    retrieved: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SimulatedToolRuntime:
@@ -205,7 +209,7 @@ class SimulatedToolRuntime:
                 error="tool runtime is not configured",
                 duration_ms=0,
             )
-        return await self._inner.execute(
+        result = await self._inner.execute(
             tool,
             input,
             workspace_id=workspace_id,
@@ -213,3 +217,28 @@ class SimulatedToolRuntime:
             limits=limits,
             binary_store=binary_store,
         )
+        if result.ok and isinstance(result.output, dict):
+            record.retrieved = _passages(result.output.get("chunks"))
+        return result
+
+
+#: A recorded passage keeps enough text to judge it, not the whole chunk.
+_PASSAGE_CHARS = 2000
+
+
+def _passages(chunks: object) -> list[dict[str, Any]]:
+    """The `{id, text, document_id, kb_id}` of each retrieved chunk, in order."""
+    if not isinstance(chunks, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for chunk in chunks:
+        if isinstance(chunk, dict) and chunk.get("id") is not None:
+            out.append(
+                {
+                    "id": str(chunk["id"]),
+                    "text": str(chunk.get("text") or "")[:_PASSAGE_CHARS],
+                    "document_id": str(chunk.get("document_id") or ""),
+                    "kb_id": str(chunk.get("kb_id") or ""),
+                }
+            )
+    return out

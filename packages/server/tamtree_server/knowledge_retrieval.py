@@ -31,6 +31,7 @@ unmodified.
 """
 
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,12 +41,12 @@ from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
 from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
-from tamtree_plugin_sdk.pipeline import ConversationTurn, QueryVariant
+from tamtree_plugin_sdk.pipeline import ConversationTurn, PipelineContext, QueryVariant
 from tamtree_plugin_sdk.retrieval import Citation, StageTrace
 from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
 from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
-from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC
+from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, Chunk
 
 from tamtree_server.context_packing import PackOrder
 from tamtree_server.knowledge_pipeline import StageRef, parse_query_pipeline
@@ -258,6 +259,19 @@ class KnowledgeRetrievalService:
         else:
             payload = await self._pipeline.run(workspace_id, bases, call)
         return _to_result(payload)
+
+    async def chunks(self, workspace_id: str, kb_id: str) -> AsyncIterator[Chunk] | None:
+        """G1: the KB's chunks from its store, or `None` when its store (or
+        provider) cannot list them."""
+        source = await self._source(workspace_id, kb_id)
+        if isinstance(source.provider, VectorStoreProvider):
+            return await source.provider.iter_chunks(workspace_id, kb_id)
+        return None
+
+    def model_context(self, workspace_id: str, kb_id: str) -> PipelineContext:
+        """G1: a model call ledgered as this KB's query spend, as the query
+        transforms make it."""
+        return self._pipeline.query_context(workspace_id, kb_id)
 
     async def _source(self, workspace_id: str, kb_id: str) -> Source:
         config = await self._load_config(workspace_id, kb_id)

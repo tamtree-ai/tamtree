@@ -23,7 +23,7 @@ Graph expansion did not move. The built-in graph is removed (ADR D1, decision
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
@@ -531,6 +531,14 @@ class VectorStoreProvider:
             num_retries=0,
         )
         return batch.vectors[0]
+
+    async def iter_chunks(self, workspace_id: str, kb_id: str) -> AsyncIterator[Chunk] | None:
+        """Every chunk of the KB from its store, streamed (G1's golden-set
+        sampler), or `None` when the store cannot enumerate them."""
+        adapter = await self._adapter(workspace_id)
+        if not isinstance(adapter, ChunkIterable):
+            return None
+        return adapter.iter_chunks(workspace_id, kb_id)
 
     async def read_all(
         self,

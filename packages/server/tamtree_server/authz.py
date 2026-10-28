@@ -431,6 +431,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # people who need to check it.
     ("POST", "/api/knowledge-bases/{kb_id}/search"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/health"): _VIEWER,
+    # G1: drafting a starter golden set writes nothing, but it spends a model
+    # call per passage — editor, like the other actions that cost money.
+    ("POST", "/api/knowledge-bases/{kb_id}/golden-set"): _EDITOR,
     # -- asset library (P14) — workspace binary content, an editor surface -----
     ("GET", "/api/assets"): _VIEWER,
     ("POST", "/api/assets"): _EDITOR,

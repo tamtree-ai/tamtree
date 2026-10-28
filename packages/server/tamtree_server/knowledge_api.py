@@ -37,6 +37,7 @@ from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_MET
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source
+from tamtree_server.golden_set import MAX_GOLDEN_CASES, draft_cases, sample_chunks
 from tamtree_server.kb_sync import SYNC_INTERVALS, kind_is_re_syncable
 from tamtree_server.knowledge_indexing import WORKFLOW_SOURCE_KIND
 from tamtree_server.knowledge_pipeline import (
@@ -1020,6 +1021,56 @@ async def search_kb(
             ],
         ),
     )
+
+
+class GoldenSetRequest(BaseModel):
+    count: int = Field(default=10, ge=1, le=MAX_GOLDEN_CASES)
+    k: int = Field(default=5, ge=1, le=MAX_K)
+
+
+class GoldenCaseOut(BaseModel):
+    name: str
+    input: str
+    assertions: list[dict[str, object]]
+    source_document_id: str
+
+
+class GoldenSetOut(BaseModel):
+    cases: list[GoldenCaseOut]
+
+
+@knowledge_router.post("/{kb_id}/golden-set")
+async def draft_golden_set(
+    kb_id: str, body: GoldenSetRequest, ctx: WorkspaceDep, deps: DepsDep
+) -> GoldenSetOut:
+    """G1: draft eval cases from this KB — a question per sampled passage, each
+    with a retrieval check expecting that passage. Nothing is saved: the
+    drafts are a starting point a person reviews before any gate uses them."""
+    service = _retrieval_service(deps)
+    try:
+        chunks = await service.chunks(ctx.workspace_id, kb_id)
+    except KnowledgeBaseNotFoundError as error:
+        raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
+    except KnowledgeBaseUnboundError as error:
+        raise ApiError(409, "needs_storage", str(error)) from error
+    if chunks is None:
+        raise ApiError(
+            422,
+            "validation_error",
+            "this knowledge base's store cannot list its passages, so a starter set cannot be"
+            " drawn from it",
+        )
+    model = service.model_context(ctx.workspace_id, kb_id)
+    try:
+        samples = await sample_chunks(chunks, body.count)
+        cases = await draft_cases(
+            samples,
+            lambda passage, system: model.complete(passage, system=system),
+            k=body.k,
+        )
+    except StoreUnavailableError as error:
+        raise ApiError(503, "store_unavailable", str(error)) from error
+    return GoldenSetOut(cases=[GoldenCaseOut.model_validate(case) for case in cases])
 
 
 def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:

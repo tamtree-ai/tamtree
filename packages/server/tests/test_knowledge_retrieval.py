@@ -599,6 +599,28 @@ async def test_search_endpoint_also_searches_other_bases_and_names_each_chunks_b
     assert {chunk["kb_id"] for chunk in resp.json()["chunks"]} == {kb_id, other_id}
 
 
+async def test_golden_set_drafts_a_question_per_passage_without_saving_anything(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    engine_role_engine: AsyncEngine,
+    registry: PluginRegistry,
+) -> None:
+    """G1: drafts come back with a retrieval check expecting their passage."""
+    kb_id, ws = await _api_kb(api, admin_engine)
+    long_text = b"Refunds are paid within thirty days of purchase for every plan we sell. " * 3
+    await _ingest(admin_engine, engine_role_engine, registry, ws, kb_id, long_text, uri="r.txt")
+
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/golden-set", json={"count": 2, "k": 4}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    cases = resp.json()["cases"]
+    assert cases and all(case["input"] for case in cases)
+    (check,) = cases[0]["assertions"]
+    assert check["type"] == "retrieval_recall_at_k" and check["k"] == 4
+    assert len(check["expected_chunks"]) == 1
+
+
 async def test_search_endpoint_returns_ranked_chunks_and_used(
     api: httpx.AsyncClient,
     admin_engine: AsyncEngine,

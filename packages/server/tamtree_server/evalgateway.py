@@ -42,6 +42,7 @@ from tamtree_evals import (
     CaseResult,
     EvalContext,
     FlowFixture,
+    RetrievedPassage,
     RunResult,
     StepResult,
     ToolCall,
@@ -622,6 +623,18 @@ class PgEvalGateway:
                 for call in recorded
                 if isinstance(call, dict)
             ]
+        # G1: the passages retrieval tools returned, in the order they came
+        # back across the run — what the retrieval assertions rank.
+        retrieved: list[RetrievedPassage] = []
+        if isinstance(recorded, list):
+            for call in recorded:
+                passages = call.get("retrieved") if isinstance(call, dict) else None
+                if isinstance(passages, list):
+                    retrieved.extend(
+                        RetrievedPassage.model_validate(passage)
+                        for passage in passages
+                        if isinstance(passage, dict) and passage.get("id") is not None
+                    )
 
         latency_ms: int | None = None
         if run is not None and run.started_at is not None and run.completed_at is not None:
@@ -634,6 +647,7 @@ class PgEvalGateway:
             latency_ms=latency_ms,
             tokens=int(usage.tokens) if usage is not None else None,
             steps=steps,
+            retrieved=retrieved,
         )
 
     async def evaluate_case_run(

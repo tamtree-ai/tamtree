@@ -1666,7 +1666,12 @@ class CrewSegmentRunner:
         for record in recorder.calls:
             if record.key is not None and record.key in seen:
                 continue
-            calls.append(record.model_dump(mode="json"))
+            data = record.model_dump(mode="json")
+            if not data.get("retrieved"):
+                # G1: only retrieval tools carry passages; every other call
+                # keeps the shape it was recorded in before.
+                data.pop("retrieved", None)
+            calls.append(data)
         await self._store.put_json(key, calls)
 
     async def _initial_message(self, run: _SegmentRun) -> str:

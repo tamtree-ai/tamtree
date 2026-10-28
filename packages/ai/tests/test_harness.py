@@ -3371,3 +3371,21 @@ async def test_a_bare_member_prompt_is_unchanged() -> None:
     runner, _ = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
     prompt = await runner._member_prompt("ws-1", config.members[0])
     assert prompt == "You look things up."
+
+
+async def test_simulate_mode_records_what_a_retrieval_tool_returned() -> None:
+    """knowledge-plugins G1: the passages a read-only retrieval tool returned
+    are kept beside the recorded call, in rank order, for the retrieval
+    assertions; other tools record none."""
+    from tamtree_ai.tool_runtime import SimulatedToolRuntime
+    from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
+
+    recorder = SimulatedToolRuntime(inner=_ChunkReturningRuntime())
+    spec = ToolSpec(id="knowledge_search", kind="native", entrypoint="knowledge.search")
+    await recorder.execute(
+        spec, {"query": "refunds"}, workspace_id="ws", idempotency_key="k", limits=ToolLimits()
+    )
+    (call,) = recorder.calls
+    assert call.retrieved == [
+        {"id": "c1", "text": "Refunds take 5 business days.", "document_id": "", "kb_id": ""}
+    ]

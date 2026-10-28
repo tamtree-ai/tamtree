@@ -653,6 +653,12 @@ class StudioStepOut(StepOut):
     #: `executed`, or `pinned` when the step replayed pinned data and never
     #: ran — its zero cost then means "not re-run in this run", not "free".
     origin: str = "executed"
+    #: resume-plan R6: a precompleted step's stand-in (`recorded`, `case`,
+    #: `pinned`), the run a recording came from, and whether it was reused
+    #: although the step or its input had changed. Studio-only, like `origin`.
+    source: str | None = None
+    source_run_id: str | None = None
+    stale: bool = False
 
 
 class StudioStepPage(BaseModel):
@@ -2949,6 +2955,13 @@ async def _plan_test_run(
         recorded=recorded,
         mocked=options.mocks,
     )
+    # resume-plan R6: a step reused although it, or its input, changed since
+    # the source run is recorded as stale on its row.
+    options.stale = sorted(
+        step.node_id
+        for step in steps
+        if step.how == "recorded" and (step.changed or step.input_changed)
+    )
     return options, plan, steps
 
 
@@ -4636,7 +4649,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
                     " s.findings,"
-                    " s.origin,"
+                    " s.origin, s.source, s.source_run_id, s.stale,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -4677,6 +4690,9 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         logs=row.logs,
         findings=row.findings,
         origin=row.origin,
+        source=row.source,
+        source_run_id=str(row.source_run_id) if row.source_run_id is not None else None,
+        stale=bool(row.stale),
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

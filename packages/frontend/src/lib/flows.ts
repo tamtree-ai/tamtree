@@ -137,6 +137,11 @@ export interface StepOut {
    * "not re-run", not "free". Absent on a server that predates the field.
    */
   origin?: 'executed' | 'pinned';
+  /** resume-plan R6: a reused row's stand-in, the run it came from, and
+   *  whether it was reused although it or its input had changed. */
+  source?: 'recorded' | 'case' | 'pinned' | null;
+  source_run_id?: string | null;
+  stale?: boolean;
   /** From `usage_ledger` — null for steps that never called a model. */
   model: string | null;
   provider: string | null;

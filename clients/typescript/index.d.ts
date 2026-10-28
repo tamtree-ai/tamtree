@@ -8650,6 +8650,15 @@ export interface components {
             } | null;
             /** Provider */
             provider: string | null;
+            /** Source */
+            source?: string | null;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
             /** Started At */
             started_at: string | null;
             /** Status */

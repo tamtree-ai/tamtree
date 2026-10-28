@@ -18,8 +18,14 @@
  * which owns the run, re-plans as the picks change, and moves the canvas when a
  * row is selected. The look follows the design mock's `.plan` panel
  * (02-design-resume-plan.html): a header with Start at and Data from, rows
- * tinted for the start and for changed steps, one coloured source chip per
- * row, and a footer band with the totals and the run button.
+ * tinted for the start and for changed steps, one source picker per row, and
+ * a footer band with the totals and the run button.
+ *
+ * D15 (design v6): the panel says it is a plan and nothing has run yet. A
+ * stage line heads it (Run plan · not started → Running → Result), the title
+ * names what the run button does, the pickers are outlined selects with a
+ * hue dot under "This run will…" (filled chips are kept for live status, so a
+ * plan never looks like a result), and the totals start with "Plan:".
  */
 
 import { ArrowLeft, ChevronDown, CircleAlert, FlaskConical, Loader2, Play, RotateCw, Square, X } from 'lucide-react';
@@ -66,6 +72,16 @@ const SOURCE_CHIP: Record<PlanSource, string> = {
   send: 'bg-danger-soft text-danger-ink',
   preview: 'bg-dry-run-soft text-dry-run-ink',
   stop: 'bg-surface-2 text-ink-3',
+};
+
+/* The picker's hue dot (D15): the source's colour without a filled chip. */
+const SOURCE_DOT: Record<PlanSource, string> = {
+  reuse: 'bg-reuse',
+  case: 'bg-reuse',
+  run: 'bg-brand',
+  send: 'bg-danger',
+  preview: 'bg-dry-run',
+  stop: 'bg-line-2',
 };
 
 const OUTCOME_CHIP: Record<RowOutcome, string> = {
@@ -207,14 +223,8 @@ export function RunPlanPanel({
   const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
   const noData = dataFrom === 'No data';
   const list = useRef<HTMLDivElement>(null);
-  const title =
-    entry === 'resume'
-      ? dataFrom.startsWith('Run ')
-        ? `Resume run ${dataFrom.slice(4)}`
-        : 'Resume'
-      : entry === 'continue' && start
-        ? `Continue from ${start}`
-        : 'Run draft';
+  /* D15: the title names what the run button does, without its send count. */
+  const title = runButtonLabel(entry, start, 0);
 
   /* Clicking a node selects its row: bring it into view (D10). */
   useEffect(() => {
@@ -236,16 +246,19 @@ export function RunPlanPanel({
       data-testid="run-plan-panel"
     >
       <header className="flex-none border-b border-line px-4 pb-3 pt-3.5">
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="pb-1.5 text-xs font-semibold text-brand-ink hover:underline"
-            data-testid="run-plan-back"
-          >
-            ← {backLabel ?? 'Back'}
-          </button>
-        )}
+        <div className="flex items-center justify-between gap-2 pb-1.5">
+          <StageLine phase={phase} rows={rows} outcomes={outcomes} runStatus={runStatus} />
+          {onBack && planning && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="text-xs font-semibold text-brand-ink hover:underline"
+              data-testid="run-plan-back"
+            >
+              ← {backLabel ?? 'Back'}
+            </button>
+          )}
+        </div>
         <div className="flex items-center justify-between gap-2.5">
           <h2 className="truncate text-base font-[650] text-ink">{title}</h2>
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close the run plan">
@@ -316,10 +329,17 @@ export function RunPlanPanel({
           (['before', 'start', 'after'] as const).map((group) => {
             const inGroup = rows.filter((row) => row.group === group);
             if (inGroup.length === 0) return null;
+            /* The column's heading, on the first group only (D15). */
+            const first = group === rows[0].group;
             return (
               <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
-                <p className="sticky top-0 z-[2] border-t border-line bg-surface-2 px-4 pb-1 pt-[7px] text-xs font-bold uppercase tracking-[.06em] text-ink-3">
+                <p className="sticky top-0 z-[2] flex justify-between gap-2 border-t border-line bg-surface-2 px-4 pb-1 pt-[7px] text-xs font-bold uppercase tracking-[.06em] text-ink-3">
                   {GROUP_LABEL[group]}
+                  {first && (
+                    <span className="font-semibold normal-case tracking-normal" data-testid="run-plan-column">
+                      {planning ? 'This run will…' : 'Status'}
+                    </span>
+                  )}
                 </p>
                 <ul>
                   {inGroup.map((row) => (
@@ -384,6 +404,39 @@ export function RunPlanPanel({
   );
 }
 
+/** The panel's first line (D15): which stage it is in, so a plan is never
+ *  mistaken for a run that happened. */
+function StageLine({
+  phase,
+  rows,
+  outcomes,
+  runStatus,
+}: {
+  phase: PlanPhase;
+  rows: PlanRow[] | undefined;
+  outcomes: Readonly<Record<string, RowOutcome>>;
+  runStatus: RunProgress['status'] | null;
+}) {
+  const done = rows?.filter((row) => !['pending', 'running'].includes(outcomes[row.step.node_id] ?? 'pending')).length;
+  const [text, tone, dot] =
+    phase === 'plan'
+      ? ['Run plan · not started', 'text-ink-3', 'border-[1.5px] border-dashed border-ink-3']
+      : phase === 'progress'
+        ? runStatus === 'awaiting_human'
+          ? ['Paused · waiting for approval', 'text-warn-ink', 'bg-warn']
+          : [`Running${rows ? ` · ${done} of ${rows.length}` : ''}`, 'text-brand-ink', 'animate-pulse bg-brand']
+        : ['Result', runStatus === 'failed' ? 'text-danger-ink' : 'text-good-ink', runStatus === 'failed' ? 'bg-danger' : 'bg-good'];
+  return (
+    <p
+      className={cn('inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[.06em]', tone)}
+      data-testid="run-plan-stage"
+    >
+      <span className={cn('size-[7px] rounded-full', dot)} aria-hidden />
+      {text}
+    </p>
+  );
+}
+
 /* A select's look for a value that can't change here. */
 const STATIC_SELECT =
   'inline-flex items-center rounded-btn border border-line-2 bg-surface px-2 py-0.5 font-semibold text-ink';
@@ -396,8 +449,9 @@ function PlanTotalsLine({ rows, onJumpToChoice }: { rows: PlanRow[]; onJumpToCho
   const executes = count('run') + count('send');
   return (
     <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-2" data-testid="run-plan-totals">
+      <span className="text-ink-3">Plan:</span>
       <span>
-        <b className="text-ink">{executes}</b> execute
+        <b className="text-ink">{executes}</b> will run
       </span>
       {count('reuse') + count('case') > 0 && (
         <span>
@@ -731,9 +785,14 @@ function PlanRowItem({
         {!planning ? (
           <OutcomeChip outcome={outcome ?? 'pending'} />
         ) : unreached ? (
-          <span className={cn(PICK, 'cursor-default bg-surface-2 text-ink-3')}>Not reached</span>
+          <span className={cn(PICK, 'cursor-default border-dashed bg-surface-2 text-ink-3')}>Not reached</span>
         ) : (
-          <SourcePicker step={step} choice={choice} onChoose={(source) => onChoose(step.node_id, source)} />
+          <SourcePicker
+            step={step}
+            choice={choice}
+            isStart={isStart}
+            onChoose={(source) => onChoose(step.node_id, source)}
+          />
         )}
       </div>
     </li>
@@ -756,7 +815,7 @@ function OutcomeChip({ outcome }: { outcome: RowOutcome }) {
   );
 }
 
-/* The picker's button, after the mock's `.pick`. */
+/* The picker's button, after the mock's `.pick`: an outlined select (D15). */
 const PICK =
   'inline-flex min-w-[150px] items-center justify-between gap-1.5 rounded-btn border border-line-2 px-[9px] py-1 text-xs font-semibold';
 
@@ -785,10 +844,12 @@ function hintFor(source: PlanSource, step: PlanStep): string {
 function SourcePicker({
   step,
   choice,
+  isStart,
   onChoose,
 }: {
   step: PlanStep;
   choice: PlanSource | null;
+  isStart: boolean;
   onChoose: (source: PlanSource) => void;
 }) {
   const options = step.options ?? [];
@@ -804,14 +865,26 @@ function SourcePicker({
           type="button"
           className={cn(
             PICK,
-            choice ? SOURCE_CHIP[choice] : 'border-warn bg-warn-soft text-warn-ink shadow-[0_0_0_3px_var(--warn-soft)]',
-            fixed ? 'cursor-default' : 'cursor-pointer',
+            !choice
+              ? 'border-warn bg-warn-soft text-warn-ink shadow-[0_0_0_3px_var(--warn-soft)]'
+              : fixed
+                ? 'cursor-default border-dashed bg-surface-2 text-ink-2'
+                : 'cursor-pointer bg-surface text-ink hover:bg-surface-2',
           )}
           data-testid="run-plan-source"
+          data-source={choice ?? undefined}
           aria-label={`${step.node_id}: ${choice ? labelOf(choice) : 'choose a source'}`}
+          title={fixed ? (isStart ? 'The start point always runs' : 'The only choice here') : undefined}
         >
-          {choice ? labelOf(choice) : 'Choose…'}
-          {!fixed && <ChevronDown className="size-3 opacity-60" aria-hidden />}
+          <span className="inline-flex items-center gap-[7px]">
+            {choice && <span className={cn('size-2 shrink-0 rounded-full', SOURCE_DOT[choice])} aria-hidden />}
+            {choice ? labelOf(choice) : 'Choose…'}
+          </span>
+          {fixed ? (
+            <span className="text-[10.5px] font-semibold text-ink-3">{isStart ? 'start' : 'fixed'}</span>
+          ) : (
+            <ChevronDown className="size-3 opacity-60" aria-hidden />
+          )}
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-[290px] max-w-[290px] p-1">

@@ -959,7 +959,11 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
           .map(([, init]) => JSON.parse(String((init as RequestInit).body))),
       ).toContainEqual(expect.objectContaining({ start_node_id: 'step_1', scope: 'from', source_run_id: 'run-1' })),
     );
-    expect(within(panel).getByRole('heading')).toHaveTextContent('Continue from step_1');
+    expect(within(panel).getByRole('heading')).toHaveTextContent('Run from step_1');
+    /* D15: the open panel's run button is the only filled one. */
+    const toolbarRun = screen.getByRole('button', { name: /^Run draft…$/ });
+    expect(toolbarRun).toHaveAttribute('aria-pressed', 'true');
+    expect(toolbarRun).not.toHaveClass('bg-brand-solid');
     fireEvent.click(within(panel).getByRole('combobox', { name: 'Start at' }));
     expect(await screen.findByRole('option', { name: 'step_1' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /whole draft/ })).toBeNull();

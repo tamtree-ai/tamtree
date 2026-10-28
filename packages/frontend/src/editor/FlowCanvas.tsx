@@ -2667,6 +2667,8 @@ function FlowCanvasInner({
      the canvas. Cleared when the panel closes, so no ring outlives it. */
   const [planHoverId, setPlanHoverId] = useState<string | null>(null);
   const planHoverShown = runPlan ? planHoverId : null;
+  /* D15: the panel is open on a plan that hasn't run. */
+  const planning = Boolean(runPlan) && (runPlan?.phase ?? 'plan') === 'plan';
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
@@ -2691,7 +2693,7 @@ function FlowCanvasInner({
         selectNodeById(nodeId);
         void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
       }}
-      backLabel={runPlan.backTo ? `Back to ${runPlan.backTo}` : undefined}
+      backLabel={runPlan.backTo ? `${runPlan.backTo}’s settings` : undefined}
       onBack={
         runPlan.backTo
           ? () => {
@@ -7151,8 +7153,25 @@ function FlowCanvasInner({
         )}
         {/* Send plan S7a: the run's mode for the whole flow, in the strip the
             composer and propose pills use — which win it when they are up. */}
-        {runBanner && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+        {runBanner && !planning && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
           <RunModeBanner banner={runBanner} className={focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS} />
+        )}
+        {/* resume-plan D15: while the run panel holds a plan, the canvas says
+            nothing has run yet. It takes the run mode's place in the strip:
+            the plan's rows already say what sends. */}
+        {planning && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+          <div
+            data-testid="run-plan-flag"
+            className={cn(
+              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-dashed border-line-2 bg-surface/95 px-3.5 py-1 text-sm text-ink-2 backdrop-blur',
+              focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
+            )}
+          >
+            <span>
+              Planning a run{runPlan?.startName ? <> from <b className="font-semibold text-ink">{runPlan.startName}</b></> : null}: nothing
+              has run yet
+            </span>
+          </div>
         )}
         {composerBusy && (
           <div

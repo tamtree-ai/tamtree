@@ -99,6 +99,42 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
   });
 });
 
+describe('RunPlanPanel says it is a plan (resume-plan D15)', () => {
+  it('names the stage, what the button does, and the column of choices', () => {
+    panel({ voice: 'reuse' });
+    expect(screen.getByTestId('run-plan-stage')).toHaveTextContent('Run plan · not started');
+    expect(screen.getByRole('heading')).toHaveTextContent('Resume from Render');
+    expect(screen.getByTestId('run-plan-column')).toHaveTextContent('This run will…');
+    expect(screen.getByTestId('run-plan-totals')).toHaveTextContent(/^Plan:2 will run/);
+  });
+
+  it('draws a choice as a select, and marks the start point’s as fixed', () => {
+    panel({ voice: 'reuse' });
+    const [settings, , render] = screen.getAllByTestId('run-plan-source');
+    expect(settings).toHaveClass('bg-surface');
+    expect(settings).not.toHaveClass('bg-brand-soft');
+    expect(render).toBeDisabled();
+    expect(render).toHaveTextContent(/Sendstart$/);
+  });
+
+  it('moves the stage on as the run goes and pauses', () => {
+    panel({ voice: 'reuse' }, { phase: 'progress', outcomes: { settings: 'ran', voice: 'reused', render: 'running' }, runStatus: 'running' });
+    expect(screen.getByTestId('run-plan-stage')).toHaveTextContent('Running · 2 of 3');
+    expect(screen.getByTestId('run-plan-column')).toHaveTextContent('Status');
+  });
+
+  it('says a run waiting for approval is paused', () => {
+    panel({ voice: 'reuse' }, { phase: 'progress', runStatus: 'awaiting_human' });
+    expect(screen.getByTestId('run-plan-stage')).toHaveTextContent('Paused · waiting for approval');
+  });
+
+  it('ends on Result, with Back to the step kept for the plan', () => {
+    panel({ voice: 'reuse' }, { phase: 'result', runStatus: 'succeeded', onBack: vi.fn(), backLabel: 'Voice’s settings' });
+    expect(screen.getByTestId('run-plan-stage')).toHaveTextContent('Result');
+    expect(screen.queryByTestId('run-plan-back')).toBeNull();
+  });
+});
+
 describe('RunPlanPanel phases (resume-plan R8)', () => {
   it('shows each row’s live status and Stop run while the run goes', () => {
     const onStop = vi.fn();

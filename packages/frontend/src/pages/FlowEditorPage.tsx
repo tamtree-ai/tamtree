@@ -1817,9 +1817,12 @@ export function FlowEditorPage() {
             }
           >
           {/* R9 (D5): Run… opens the run panel, and closes it while it is
-              open; the panel's own button is the one that runs. */}
+              open; the panel's own button is the one that runs. D15: while
+              the panel is open it steps back to an outline, so the panel's
+              run button is the only filled one on screen. */}
           <Button
             size="sm"
+            variant={affordance.kind === 'test_run' && runPanel ? 'run' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
                 ? setChatFocusSignal((signal) => signal + 1)

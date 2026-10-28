@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import { AUTOSAVE_DEBOUNCE_MS } from '../editor/SaveStatus';
-import { resetSendPlanCache } from '../editor/send-plan';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
 import type { StudioFlow } from '../lib/flows';
@@ -317,7 +316,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
-  resetSendPlanCache();
 });
 
 // -- phase-4 T4.7: focus mode ------------------------------------------------
@@ -1233,17 +1231,6 @@ describe('FlowEditorPage test data', () => {
     await waitFor(() => expect(go).toBeEnabled());
     fireEvent.click(go);
     await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true, live: ['voice'] }));
-  });
-
-  it('ignores the old session send setting: the panel’s rows decide', async () => {
-    sessionStorage.setItem('tamtree:send-plan:flow-1', JSON.stringify(['voice']));
-    resetSendPlanCache();
-    stubApi(flow('pipeline'));
-    renderEditor();
-
-    await runDraft();
-
-    await waitFor(() => expect(testRunBody()).toEqual({ dry_run: true }));
   });
 
   it('toggles the run panel from the toolbar', async () => {

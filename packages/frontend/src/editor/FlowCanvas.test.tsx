@@ -2169,15 +2169,17 @@ describe('FlowCanvas "Move into a loop" (T3.1)', () => {
     fireEvent.click(button());
 
     await waitFor(() => expect(drafts.length).toBeGreaterThan(before));
-    // Create, then publish — in that order.
-    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
+    // Create, then publish — in that order. (The step panel's inline Test
+    // step plan reads `/run-plan`, which writes nothing.)
+    expect(calls.filter((call) => call.startsWith('POST') && !call.endsWith('/run-plan'))).toEqual([
       'POST /api/flows',
       'POST /api/flows/body-1/publish',
     ]);
     // The body carries the moved step behind a Sub-workflow Trigger.
     const created = JSON.parse(
       (vi.mocked(fetch).mock.calls.find(
-        ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+        ([input, init]) =>
+          (init as RequestInit | undefined)?.method === 'POST' && String(input).endsWith('/api/flows'),
       )![1] as RequestInit).body as string,
     );
     expect(created.name).toBe('Scenes — loop body');

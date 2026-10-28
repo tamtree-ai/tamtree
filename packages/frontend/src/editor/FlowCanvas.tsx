@@ -134,7 +134,7 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
-import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
+import { cannotDryRun, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
 import { runModeBanner, type RunSendMode } from './run-mode';
 import { RunModeBanner } from './RunModeBanner';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
@@ -1405,7 +1405,6 @@ export function EditorSidePanel({
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
-      sendPlanSteps={sendPlanSteps}
       onSettingsChange={casePin ? ignoreEdit : onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
@@ -5910,20 +5909,12 @@ function FlowCanvasInner({
         : [],
     [selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams],
   );
-  /* Send plan S4: what the Sends controls need from the graph. The Run-from
-     notice that named the steps above is gone (D5): the control's This run
-     list names them, from the server's plan. */
+  /* What the step panel's Test step needs from the graph: whether the step can
+     send, and whether it can preview (resume-plan R9). */
   const sendPlanSteps = useMemo((): SendPlanSteps => {
     const instances = nodes.map((node) => node.data.instance);
-    const sending = sendingSteps(instances, manifests);
-    return {
-      sending,
-      blocked: cannotDryRun(instances, manifests),
-      upTo: selectedId
-        ? liveUpTo(selectedId, sending, { nodeTypes, manifests, edges, params: nodeParams })
-        : [],
-    };
-  }, [nodes, manifests, selectedId, nodeTypes, edges, nodeParams]);
+    return { sending: sendingSteps(instances, manifests), blocked: cannotDryRun(instances, manifests) };
+  }, [nodes, manifests]);
 
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while

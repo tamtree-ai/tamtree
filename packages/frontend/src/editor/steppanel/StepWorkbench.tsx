@@ -92,14 +92,14 @@ import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { ItemTable } from './ItemTable';
-import { WorkbenchHeader } from './WorkbenchHeader';
+import { TestStepPlan, WorkbenchHeader } from './WorkbenchHeader';
 import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls, useCaseMock } from './CaseControls';
 import type { FixtureMock } from '../../lib/evals';
 import { shortRunId } from '../use-editor-run';
 import type { RunChange } from '../staleness';
-import { type SendPlanSteps, useCaseSendPlan, useSendPlan } from '../send-plan';
+import type { SendPlanSteps } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import { RECORD_KEY, recordLocation, resultPhrase } from './result-phrase';
@@ -272,7 +272,9 @@ export function StepWorkbench({
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
   // Send plan S1: the flow's one send setting, shared with the toolbar's Run.
-  const sendPlan = useSendPlan(flowId ?? '', useCaseSendPlan(flowId).picked);
+  /* resume-plan R9 (D7): whether Test step sends this step for real — its own
+     choice on its button, never a flow setting. Preview until picked. */
+  const [testSends, setTestSends] = useState(false);
   const testWithLabel =
     selection.kind === 'case'
       ? `"${caseName ?? 'the selected case'}"`
@@ -389,11 +391,10 @@ export function StepWorkbench({
   const test = useMutation({
     mutationFn: (mode: TestStepMode) =>
       testStep(flowId!, nodeId, {
-        // Send plan S2: the step sends when it is in the flow's send setting,
-        // which travels as `live`; the mode only says whether to use the pin.
+        // The step sends only when Send is its choice, which travels as
+        // `live`; the mode only says whether to use the pin.
         mode: mode === 'pinned' ? 'pinned' : 'dry_run',
-        // A picked case brings its own live list, which the server adds (D2).
-        live: selection.kind === 'case' ? [] : [...sendPlan.live],
+        live: testSends && mode !== 'pinned' ? [nodeId] : [],
         ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
         source: testSource,
@@ -568,7 +569,7 @@ export function StepWorkbench({
   const header =
     flowId !== undefined || railShown || closeButton ? (
       <div
-        className="@container/bar pointer-events-auto mb-2 flex min-h-12 items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-1.5"
+        className="@container/bar pointer-events-auto mb-2 flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border border-line-2 bg-surface px-3 py-1.5"
         data-testid="workbench-bar"
       >
         <div className="min-w-0 flex-1">{stepTitle}</div>
@@ -595,6 +596,8 @@ export function StepWorkbench({
                 hasPin={Boolean(pinnedData?.[nodeId]?.length)}
                 testing={test.isPending}
                 sendPlanSteps={sendPlanSteps}
+                sends={testSends}
+                onSendsChange={setTestSends}
                 onTestStep={(mode) => test.mutate(mode)}
                 onContinue={onContinue}
               />
@@ -603,6 +606,9 @@ export function StepWorkbench({
           {closeButton && flowId !== undefined && <span className="h-5 w-px bg-line-2" aria-hidden />}
           {closeButton}
         </div>
+        {flowId !== undefined && (
+          <TestStepPlan flowId={flowId} nodeId={nodeId} selection={selection} onFullPlan={onContinue} />
+        )}
       </div>
     ) : null;
 

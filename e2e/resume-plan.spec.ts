@@ -71,11 +71,6 @@ async function shot(page: Page, name: string) {
 const row = (page: Page, name: string) =>
   page.getByTestId('run-plan-row').filter({ hasText: new RegExp(name, 'i') }).first();
 
-async function choose(page: Page, name: string, source: string) {
-  await row(page, name).getByTestId('run-plan-source').click();
-  await page.getByRole('menuitem', { name: new RegExp(`^${source}`) }).click();
-}
-
 async function latestRun(page: Page, flowId: string, not?: string): Promise<string> {
   let id = '';
   await expect
@@ -157,12 +152,16 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   await page.getByRole('button', { name: 'Close the step panel' }).click();
   await expect(page.getByTestId('step-workbench')).toBeHidden();
 
-  // Resume from Render: Settings has changed; reuse it anyway, and Script too.
+  // Resume from Render: Settings has changed, but before the start every step
+  // reuses, with nothing to pick (D16).
   await page.getByTestId('canvas-mode-resume').click();
   await expect(panel).toBeVisible();
   await expect(row(page, 'settings').getByTestId('run-plan-changed')).toBeVisible();
-  await choose(page, 'settings', 'Reuse');
-  await choose(page, 'script', 'Reuse');
+  for (const name of ['settings', 'script']) {
+    const source = row(page, name).getByTestId('run-plan-source');
+    await expect(source).toContainText('Reuse');
+    await expect(source).toBeDisabled();
+  }
   await expect(page.getByTestId('run-plan-run')).toBeEnabled();
   await shot(page, 'resume-4-resume-plan');
   await page.getByTestId('run-plan-run').click();

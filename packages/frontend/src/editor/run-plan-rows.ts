@@ -44,11 +44,15 @@ export function planRows(
   // A whole-flow run starts at the trigger, which the plan lists first.
   const startIndex = startNodeId ? shown.findIndex((step) => step.node_id === startNodeId) : 0;
   return shown.map((step, index) => {
-    const pick = choices[step.node_id];
+    const group: RowGroup = index < startIndex ? 'before' : index === startIndex ? 'start' : 'after';
+    // Before the start the server's default stands (D16): a pick made while
+    // the step was after the start no longer applies. Only a step with no
+    // default (nothing recorded, and it sends) is still the author's.
+    const pick = group === 'before' && step.default ? undefined : choices[step.node_id];
     const picked = pick !== undefined && possible(step, pick);
     return {
       step,
-      group: index < startIndex ? 'before' : index === startIndex ? 'start' : 'after',
+      group,
       choice: picked ? pick : (step.default ?? null),
       picked,
     };

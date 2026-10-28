@@ -71,6 +71,13 @@ describe('run plan rows (resume-plan R7a)', () => {
     expect(planTotals(rows).sends).toBe(1);
   });
 
+  it('keeps the default before the start, over a pick made when the step came later (D16)', () => {
+    const rows = planRows(PLAN, 'render', { start: 'run', voice: 'reuse' });
+    expect(rows[0]).toMatchObject({ group: 'before', choice: 'reuse', picked: false });
+    // No default (nothing to fall back on): the pick still counts.
+    expect(rows[2]).toMatchObject({ group: 'before', choice: 'reuse', picked: true });
+  });
+
   it('drops a pick that is no longer possible back to the default', () => {
     const rows = planRows(PLAN, 'render', { settings: 'send' });
     expect(rows[1]).toMatchObject({ choice: 'run', picked: false });

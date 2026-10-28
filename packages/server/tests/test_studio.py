@@ -1659,7 +1659,7 @@ async def test_a_step_reused_after_it_changed_is_recorded_stale(api: httpx.Async
     greet = next(step for step in preflight.json()["plan"] if step["node_id"] == "greet")
     assert greet["how"] == "recorded"
     assert [change["path"] for change in greet["changed"]] == ["params.fields.edited"]
-    assert greet["default"] == "run"  # changed, cheap and pure
+    assert greet["default"] == "reuse"  # changed, but before the start (D16)
 
     started = await api.post(f"/api/flows/{flow_id}/test-run", json=body, headers=CSRF)
     finished = await _wait_terminal(api, started.json()["id"])

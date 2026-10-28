@@ -62,10 +62,6 @@ executes a step with no outside effect; `send` executes one for real; `preview`
 builds its request and sends nothing (the engine's dry run); `stop` ends the run
 cleanly before it."""
 
-#: A step whose last run took this long, or spent anything, is not re-run by
-#: default after a change (D1): the author picks.
-EXPENSIVE_MS = 5000
-
 
 class PlanOptionOut(BaseModel):
     """One source a row could pick, and why not when it can't (D7: an absent
@@ -262,10 +258,12 @@ def _plan_rows(
     mocked: set[str],
 ) -> None:
     """resume-plan R5: fill each row's options, changes, recorded cost and
-    default (D1, D7). Before the start point a recorded, unchanged step reuses;
-    a changed step that is cheap and pure runs; a changed step that is expensive
-    or sends has no default and needs a choice. From the start on, a sending
-    step previews if it can, else stops before; the start itself sends."""
+    default (D1, D7). Before the start point a step reuses what the run (or
+    the test case) recorded, changed or not: the run starts later, so the
+    steps before it are not the author's to pick (D16). Only a step with
+    nothing recorded runs, and a sender with nothing recorded needs a choice.
+    From the start on, a sending step previews if it can, else stops before;
+    the start itself sends."""
     nodes = {node.id: node for node in definition.nodes}
     triggers = {
         node.id
@@ -352,13 +350,6 @@ def _plan_rows(
                 else "Only steps after the start can be stopped before",
             ),
         ]
-        cost = record.cost if record is not None else None
-        expensive = cost is not None and (
-            cost.cost_usd > 0
-            or cost.tokens_in + cost.tokens_out > 0
-            or cost.duration_ms >= EXPENSIVE_MS
-        )
-        stale = node_id in changed or bool(step.input_changed)
         default: PlanSource | None
         if is_start:
             default = ("preview" if can_preview else "send") if sends else "run"
@@ -366,10 +357,10 @@ def _plan_rows(
             default = ("preview" if can_preview else "stop") if sends else "run"
         elif node_id in mocked:
             default = "case"
-        elif record is not None and not stale:
-            default = "reuse"
-        elif sends or (record is not None and expensive):
-            default = None  # D1: the author picks
+        elif record is not None:
+            default = "reuse"  # D16: changed or not, before the start reuses
+        elif sends:
+            default = None  # D1: nothing recorded, so the author picks
         else:
             default = "run"
         step.default = default

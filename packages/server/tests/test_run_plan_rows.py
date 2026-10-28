@@ -103,17 +103,17 @@ def test_a_changed_step_names_its_fields() -> None:
     assert rows["voice"].changed == []
 
 
-def test_defaults_reuse_unchanged_run_cheap_changed_and_ask_for_an_expensive_sender() -> None:
+def test_before_the_start_every_recorded_step_reuses_changed_or_not() -> None:
     rows = _rows()
     assert rows["start"].default == "reuse"
-    # Changed, cheap and pure: it runs again.
-    assert rows["settings"].default == "run"
+    # Changed: still reused, the run starts later (D16).
+    assert rows["settings"].default == "reuse"
     assert rows["settings"].needs_choice is False
-    # Unchanged, but fed by a step that changed: a sender with a cost, so the
-    # author picks (D1) — never Send by default before the start.
+    # Fed by a step that changed, and a sender with a cost: reused all the same,
+    # never Send by default before the start.
     assert rows["voice"].input_changed == ["settings"]
-    assert rows["voice"].default is None
-    assert rows["voice"].needs_choice is True
+    assert rows["voice"].default == "reuse"
+    assert rows["voice"].needs_choice is False
     assert rows["voice"].recorded_cost == PlanCostOut(duration_ms=74000, cost_usd=0.02)
 
 

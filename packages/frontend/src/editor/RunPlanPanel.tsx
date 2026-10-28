@@ -109,6 +109,8 @@ const OUTCOME_MARK: Record<RowOutcome, string> = {
   not_reached: 'skipped',
 };
 
+const GROUPS: RowGroup[] = ['before', 'start', 'after'];
+
 const GROUP_LABEL: Record<RowGroup, string> = {
   before: 'Before the start',
   start: 'Start',
@@ -344,43 +346,67 @@ export function RunPlanPanel({
             Planning the run…
           </p>
         ) : (
-          (['before', 'start', 'after'] as const).map((group) => {
-            const inGroup = rows.filter((row) => row.group === group);
-            if (inGroup.length === 0) return null;
-            /* The column's heading, on the first group only (D15). */
-            const first = group === rows[0].group;
-            return (
-              <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
-                <p className="sticky top-0 z-[2] flex justify-between gap-2 border-t border-line bg-surface-2 px-4 pb-1 pt-[7px] text-xs font-bold uppercase tracking-[.06em] text-ink-3">
-                  {GROUP_LABEL[group]}
-                  {first && (
-                    <span className="font-semibold normal-case tracking-normal" data-testid="run-plan-column">
-                      {planning ? 'This run will…' : 'Status'}
+          /* Each group is a card of its own, apart from the next (design v7). */
+          <div className="flex flex-col gap-4 px-3 pb-3 pt-1">
+            {GROUPS.filter((group) => rows.some((row) => row.group === group)).map((group, index) => {
+              const inGroup = rows.filter((row) => row.group === group);
+              const isStart = group === 'start';
+              return (
+                <div key={group} role="group" aria-label={GROUP_LABEL[group]} className="flex flex-col gap-1.5">
+                  <p
+                    className={cn(
+                      'sticky top-0 z-[2] flex items-center gap-2 bg-surface-2 px-1 pb-1 pt-2 text-xs font-bold uppercase tracking-[.06em]',
+                      isStart ? 'text-brand-ink' : 'text-ink-2',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'grid size-[18px] place-items-center rounded-full text-[10.5px] tracking-normal',
+                        isStart ? 'bg-brand text-white' : 'bg-surface text-ink-2 ring-1 ring-line',
+                      )}
+                      aria-hidden
+                    >
+                      {index + 1}
                     </span>
-                  )}
-                </p>
-                <ul>
-                  {inGroup.map((row) => (
-                    <PlanRowItem
-                      key={row.step.node_id}
-                      row={row}
-                      stale={staleInput(row.step, rowById)}
-                      manifest={manifests?.get(row.step.node_type)}
-                      failedInRun={failure?.step === row.step.node_id}
-                      selected={row.step.node_id === selectedNodeId}
-                      onSelect={onSelectRow}
-                      onHover={onHoverRow}
-                      onChoose={onChoose}
-                      phase={phase}
-                      outcome={outcomes[row.step.node_id]}
-                      error={errors[row.step.node_id] ?? null}
-                      onResumeFrom={onResumeFrom}
-                    />
-                  ))}
-                </ul>
-              </div>
-            );
-          })
+                    {GROUP_LABEL[group]}
+                    <span className="font-normal normal-case tracking-normal text-ink-3">
+                      {isStart ? 'runs first' : `${inGroup.length} ${inGroup.length === 1 ? 'step' : 'steps'}`}
+                    </span>
+                    {/* The column's heading, on the first group only (D15). */}
+                    {index === 0 && (
+                      <span className="ml-auto font-semibold normal-case tracking-normal" data-testid="run-plan-column">
+                        {planning ? 'This run will…' : 'Status'}
+                      </span>
+                    )}
+                  </p>
+                  <ul
+                    className={cn(
+                      'overflow-hidden rounded-lg bg-surface',
+                      isStart ? 'border-[1.5px] border-brand' : 'border border-line',
+                    )}
+                  >
+                    {inGroup.map((row) => (
+                      <PlanRowItem
+                        key={row.step.node_id}
+                        row={row}
+                        stale={staleInput(row.step, rowById)}
+                        manifest={manifests?.get(row.step.node_type)}
+                        failedInRun={failure?.step === row.step.node_id}
+                        selected={row.step.node_id === selectedNodeId}
+                        onSelect={onSelectRow}
+                        onHover={onHoverRow}
+                        onChoose={onChoose}
+                        phase={phase}
+                        outcome={outcomes[row.step.node_id]}
+                        error={errors[row.step.node_id] ?? null}
+                        onResumeFrom={onResumeFrom}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -697,7 +723,7 @@ function PlanRowItem({
       onMouseLeave={() => onHover?.(null)}
       className={cn(
         'grid cursor-pointer grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-l-[3px] border-t border-l-transparent border-t-line py-[9px] pl-[13px] pr-4 first:border-t-0',
-        isStart ? 'border-l-brand bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
+        isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
         selected && 'shadow-[inset_0_0_0_2px_var(--brand)]',
         unreached && 'opacity-50',
       )}
@@ -813,7 +839,7 @@ function PlanRowItem({
           <SourcePicker
             step={step}
             choice={choice}
-            isStart={isStart}
+            group={group}
             stale={stale}
             onChoose={(source) => onChoose(step.node_id, source)}
           />
@@ -869,13 +895,13 @@ function hintFor(source: PlanSource, step: PlanStep, stale: ReturnType<typeof st
 function SourcePicker({
   step,
   choice,
-  isStart,
+  group,
   stale,
   onChoose,
 }: {
   step: PlanStep;
   choice: PlanSource | null;
-  isStart: boolean;
+  group: RowGroup;
   stale: ReturnType<typeof staleInput>;
   onChoose: (source: PlanSource) => void;
 }) {
@@ -884,7 +910,11 @@ function SourcePicker({
   const missing = options.filter((option) => !option.available && option.reason);
   const reuseLabel = step.from_run_id ? `Reuse run #${shortRunId(step.from_run_id)}` : SOURCE_LABEL.reuse;
   const labelOf = (source: PlanSource) => (source === 'reuse' ? reuseLabel : SOURCE_LABEL[source]);
-  const fixed = available.length < 2 && choice !== null;
+  const isStart = group === 'start';
+  /* Before the start the step keeps the server's default (D16): nothing to
+     pick, unless there is no default (nothing recorded, and it sends). */
+  const before = group === 'before' && step.default != null;
+  const fixed = (before || available.length < 2) && choice !== null;
   return (
     <Menu>
       <MenuTrigger asChild disabled={fixed}>
@@ -901,14 +931,24 @@ function SourcePicker({
           data-testid="run-plan-source"
           data-source={choice ?? undefined}
           aria-label={`${step.node_id}: ${choice ? labelOf(choice) : 'choose a source'}`}
-          title={fixed ? (isStart ? 'The start point always runs' : 'The only choice here') : undefined}
+          title={
+            !fixed
+              ? undefined
+              : isStart
+                ? 'The start point always runs'
+                : before
+                  ? choice === 'reuse' || choice === 'case'
+                    ? 'Steps before the start keep what was recorded'
+                    : 'Nothing recorded to reuse, so it runs'
+                  : 'The only choice here'
+          }
         >
           <span className="inline-flex items-center gap-[7px]">
             {choice && <span className={cn('size-2 shrink-0 rounded-full', SOURCE_DOT[choice])} aria-hidden />}
             {choice ? labelOf(choice) : 'Choose…'}
           </span>
           {fixed ? (
-            <span className="text-[10.5px] font-semibold text-ink-3">{isStart ? 'start' : 'fixed'}</span>
+            <span className="text-[10.5px] font-semibold text-ink-3">{isStart ? 'start' : before ? 'before' : 'fixed'}</span>
           ) : (
             <ChevronDown className="size-3 opacity-60" aria-hidden />
           )}

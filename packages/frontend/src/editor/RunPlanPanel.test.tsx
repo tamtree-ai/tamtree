@@ -131,11 +131,27 @@ describe('RunPlanPanel says it is a plan (resume-plan D15)', () => {
 
   it('draws a choice as a select, and marks the start point’s as fixed', () => {
     panel({ voice: 'reuse' });
-    const [settings, , render] = screen.getAllByTestId('run-plan-source');
-    expect(settings).toHaveClass('bg-surface');
-    expect(settings).not.toHaveClass('bg-brand-soft');
+    const [, voice, render] = screen.getAllByTestId('run-plan-source');
+    expect(voice).toHaveClass('bg-surface');
+    expect(voice).not.toHaveClass('bg-brand-soft');
+    expect(voice).toBeEnabled();
     expect(render).toBeDisabled();
     expect(render).toHaveTextContent(/Sendstart$/);
+  });
+
+  it('offers no choice before the start when the step has a default (D16)', () => {
+    panel({ voice: 'reuse', settings: 'reuse' });
+    const settings = screen.getAllByTestId('run-plan-source')[0];
+    expect(settings).toBeDisabled();
+    expect(settings).toHaveTextContent(/Runbefore$/);
+  });
+
+  it('draws each group as its own card, numbered in run order', () => {
+    panel({ voice: 'reuse' });
+    const groups = screen.getAllByRole('group');
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['Before the start', 'Start']);
+    expect(groups[0]).toHaveTextContent(/^1Before the start2 steps/);
+    expect(groups[1]).toHaveTextContent(/^2Startruns first/);
   });
 
   it('moves the stage on as the run goes and pauses', () => {

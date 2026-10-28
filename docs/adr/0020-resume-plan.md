@@ -54,10 +54,12 @@ reusing it gives the wrong answer, and the right choice depends on the step. Opt
   nothing, and the steps after it get an empty result. There is no Blocked state: a step that can't preview doesn't
   list Preview. The engine keeps `RunOptions.dry_run` / `live`, compiled from the rows, and gains `rerun` and
   `stop_before` in `scoped_plan` / `load_execution_plan`.
-- **Defaults are cheap and honest.** Before the start point: a recorded, unchanged step defaults to Reuse. A
-  changed step that is cheap and pure defaults to Run. A changed step that is expensive or sends gets **no
-  default**: the run button stays disabled until the user picks. Send is never a default before the start point.
-  After it, a sending step defaults to Preview only if it can preview, else to Stop before.
+- **Defaults are cheap and honest.** Before the start point every recorded step Reuses, changed or not, and
+  the row offers no picker: the run starts later, so the steps before it are not the user's to choose (to run a
+  changed step again, start there). With a test case it uses the case's data; with nothing recorded it Runs, and
+  a sending step with nothing recorded gets **no default**: the run button stays disabled until the user picks.
+  Send is never a default before the start point. After it, a sending step defaults to Preview only if it can
+  preview, else to Stop before.
 - **Plan → progress → result in one panel.** After Run, the rows show live status and then the result. A
   failed row offers Resume from here. The run drawer keeps the run history.
 - **A changed step's past output is shown and explained (reverses ADR 0014's withholding).** The Output pane

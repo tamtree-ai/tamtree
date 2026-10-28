@@ -207,7 +207,7 @@ export function RunPlanPanel({
   onSaveAsCase,
 }: RunPlanPanelProps) {
   const planning = phase === 'plan';
-  const start = startName ?? rows?.find((row) => row.group === 'start')?.step.name;
+  const start = startName ?? rows?.find((row) => row.group === 'start')?.step.node_id;
   const totals = rows ? planTotals(rows) : null;
   const label = runButtonLabel(entry, start, totals?.sends ?? 0);
   const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
@@ -266,7 +266,7 @@ export function RunPlanPanel({
           >
             <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>
-              <b>{rows?.find((row) => row.step.node_id === failure.step)?.step.name ?? failure.step}</b> failed in {dataFrom.toLowerCase()}: <span className="font-mono">{failure.error}</span>
+              <b>{failure.step}</b> failed in {dataFrom.toLowerCase()}: <span className="font-mono">{failure.error}</span>
             </span>
           </p>
         )}
@@ -348,7 +348,7 @@ export function RunPlanPanel({
                       key={row.step.node_id}
                       row={row}
                       manifest={manifests?.get(row.step.node_type)}
-                      failedInRun={failure?.step === row.step.name || failure?.step === row.step.node_id}
+                      failedInRun={failure?.step === row.step.node_id}
                       selected={row.step.node_id === selectedNodeId}
                       onSelect={onSelectRow}
                       onHover={onHoverRow}
@@ -482,7 +482,7 @@ function ProgressFooter({
         {current && (
           <>
             {' · '}
-            <b className="text-ink">{current.step.name}</b>
+            <b className="text-ink">{current.step.node_id}</b>
           </>
         )}
         {rows && ` · ${done} of ${rows.length} steps`}
@@ -633,6 +633,8 @@ function PlanRowItem({
   /* Stopped by a Stop before further up: nothing to pick. */
   const unreached = planning && step.how === 'stopped' && choice !== 'stop';
   const cost = step.recorded_cost;
+  /* What it reads only matters while reusing it is on the table. */
+  const canReuse = step.options?.some((option) => option.source === 'reuse' && option.available) ?? false;
   return (
     <li
       data-row={step.node_id}
@@ -661,9 +663,9 @@ function PlanRowItem({
             }}
             className="min-w-0 truncate text-left"
           >
-            {step.name}
+            {step.node_id}
           </button>
-          <span className="text-xs font-normal text-ink-3">{manifest?.display_name ?? step.node_type}</span>
+          <span className="text-xs font-normal text-ink-3">{manifest?.display_name ?? step.name}</span>
           {isChanged && <Chip className="border border-warn bg-warn-soft text-warn-ink">changed</Chip>}
           {failedInRun && planning && <Chip className="bg-danger-soft text-danger-ink">failed in run</Chip>}
           {step.side_effecting && <Chip className="bg-surface-2 text-ink-2">sends</Chip>}
@@ -692,7 +694,7 @@ function PlanRowItem({
         {planning && unreached && <Note tone="quiet">Not reached: the run stops before an earlier step.</Note>}
         {planning && !unreached && (
           <>
-            {(step.input_changed?.length ?? 0) > 0 && (
+            {canReuse && (step.input_changed?.length ?? 0) > 0 && (
               <Note>
                 <span data-testid="run-plan-input-changed">
                   ⚠ Reads <b>{step.input_changed!.join(', ')}</b>, which changed or runs.
@@ -827,7 +829,7 @@ function SourcePicker({
             fixed ? 'cursor-default' : 'cursor-pointer',
           )}
           data-testid="run-plan-source"
-          aria-label={`${step.name}: ${choice ? labelOf(choice) : 'choose a source'}`}
+          aria-label={`${step.node_id}: ${choice ? labelOf(choice) : 'choose a source'}`}
         >
           {choice ? labelOf(choice) : 'Choose…'}
           {!fixed && <ChevronDown className="size-3 opacity-60" aria-hidden />}
@@ -839,7 +841,6 @@ function SourcePicker({
           return (
             <MenuItem
               key={option.source}
-              role="menuitemradio"
               aria-checked={checked}
               onSelect={() => onChoose(option.source)}
               className={cn(

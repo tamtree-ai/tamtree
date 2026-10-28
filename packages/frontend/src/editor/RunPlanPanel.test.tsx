@@ -107,7 +107,7 @@ describe('RunPlanPanel phases (resume-plan R8)', () => {
     expect(screen.queryByTestId('run-plan-source')).not.toBeInTheDocument();
     const outcomes = screen.getAllByTestId('run-plan-outcome').map((chip) => chip.textContent);
     expect(outcomes).toEqual(['Ran', 'Reused', 'Running…']);
-    expect(screen.getByTestId('run-plan-progress')).toHaveTextContent('Running · Render · 2 of 3 steps');
+    expect(screen.getByTestId('run-plan-progress')).toHaveTextContent('Running · render · 2 of 3 steps');
     fireEvent.click(screen.getByTestId('run-plan-stop'));
     expect(onStop).toHaveBeenCalledOnce();
   });

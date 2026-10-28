@@ -1323,12 +1323,12 @@ export function FlowEditorPage() {
   const panelStartOptions = (() => {
     const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
     const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
-    const named = new Map((panelRows ?? []).map((row) => [row.step.node_id, row.step.name]));
+    const planned = (panelRows ?? []).map((row) => row.step.node_id);
     const ordered = [
-      ...(panelRows ?? []).map((row) => row.step.node_id).filter((nodeId) => steps.some((node) => node.id === nodeId)),
-      ...steps.map((node) => node.id).filter((nodeId) => !named.has(nodeId)),
+      ...planned.filter((nodeId) => steps.some((node) => node.id === nodeId)),
+      ...steps.map((node) => node.id).filter((nodeId) => !planned.includes(nodeId)),
     ];
-    return ordered.map((nodeId) => ({ id: nodeId, name: named.get(nodeId) ?? nodeId }));
+    return ordered.map((nodeId) => ({ id: nodeId, name: nodeId }));
   })();
   /* R8: the panel's own run, while the stream still describes it. */
   const panelRun =

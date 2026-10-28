@@ -86,6 +86,13 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
     expect(onChoose).toHaveBeenCalledWith('voice', 'preview');
   });
 
+  it('shows Data from as the editor’s data, not a choice', () => {
+    panel();
+    const dataFrom = screen.getByTestId('run-plan-data-from');
+    expect(dataFrom).toHaveTextContent('↺ Run #e8f61d');
+    expect(screen.queryByRole('combobox', { name: 'Data from' })).toBeNull();
+  });
+
   it('says the steps before the start will run when there is no data', () => {
     panel({}, { dataFrom: 'No data', entry: 'continue', startName: 'Voice' });
     expect(screen.getByTestId('run-plan-no-data')).toHaveTextContent('Steps before Voice will run');

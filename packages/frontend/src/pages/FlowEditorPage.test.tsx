@@ -942,8 +942,8 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   it('starts Run… after the trigger when the data is a past run', async () => {
     const withStep = flow('pipeline');
     withStep.definition = {
-      ...withStep.definition,
-      nodes: [...withStep.definition.nodes, node('step_1', 'tamtree.set')],
+      ...withStep.definition!,
+      nodes: [...withStep.definition!.nodes, node('step_1', 'tamtree.set')],
       connections: [{ from_node: 'root_1', to_node: 'step_1' }],
       nodes_in_order: ['root_1', 'step_1'],
     } as unknown as FlowDefinition;

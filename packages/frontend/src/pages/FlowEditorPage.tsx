@@ -1205,7 +1205,7 @@ export function FlowEditorPage() {
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
   // Read at run time, from the router rather than `window.location`.
-  const { selection: testWith, clear: clearTestWith, chooseCase, chooseRun } = useTestWith();
+  const { selection: testWith, clear: clearTestWith } = useTestWith();
   /* Send plan S4: the toolbar's Sends control and Run's label read the flow's
      one send setting (or a picked case's, D2) — the same the step panel does. */
   const sendSteps = useMemo(() => {
@@ -1326,23 +1326,6 @@ export function FlowEditorPage() {
       : testWith.kind === 'case'
         ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
         : 'No data';
-  /* Data from in the panel: the picked run, the flow's test cases, or none. */
-  const panelDataChoice = {
-    dataValue: testWith.kind === 'run' ? `run:${testWith.runId}` : testWith.kind === 'case' ? `case:${testWith.caseId}` : 'none',
-    dataOptions: [
-      ...(testWith.kind === 'run' ? [{ value: `run:${testWith.runId}`, label: `↺ Run #${shortRunId(testWith.runId)}` }] : []),
-      ...(flowSuites.data?.own?.cases ?? []).map((testCase) => ({
-        value: `case:${testCase.id}`,
-        label: `Test case “${testCase.name || '…'}”`,
-      })),
-      { value: 'none', label: 'No data' },
-    ],
-    onDataChange: (value: string) => {
-      if (value === 'none') clearTestWith();
-      else if (value.startsWith('case:')) chooseCase(value.slice(5));
-      else if (value.startsWith('run:')) chooseRun(value.slice(4));
-    },
-  };
   /* Start at: the plan's steps in run order, then any it left out; never
      the trigger, which is the whole-draft choice. */
   const panelStartOptions = (() => {
@@ -2223,7 +2206,6 @@ export function FlowEditorPage() {
                     loading: panelPlan.isFetching,
                     error: panelPlan.error ? 'Couldn’t plan this run — try again.' : null,
                     dataFrom: panelDataFrom,
-                    ...panelDataChoice,
                     startNodeId: panelStart,
                     wholeDraft: testWith.kind !== 'run',
                     startOptions: panelStartOptions,

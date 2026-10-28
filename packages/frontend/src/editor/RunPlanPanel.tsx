@@ -102,23 +102,16 @@ const GROUP_LABEL: Record<RowGroup, string> = {
 /** Start at's value for a whole-draft run (Radix Select refuses ''). */
 const WHOLE_DRAFT = '__draft__';
 
-export interface RunPlanDataOption {
-  value: string;
-  label: string;
-}
-
 export interface RunPlanPanelProps {
   entry: PlanEntry;
   /** Undefined until the first plan arrives. */
   rows: PlanRow[] | undefined;
   loading?: boolean;
   error?: string | null;
-  /** What Data from names ("Run #x", "Test case “Ada”", "No data"). */
+  /** What Data from names ("Run #x", "Test case “Ada”", "No data"). Shown,
+   *  not picked: it is the editor's mode (a run's data in run edit mode, a
+   *  test case in test case mode), so the panel never switches it. */
   dataFrom: string;
-  /** Data from's choices and the picked one; without them it is read-only. */
-  dataOptions?: RunPlanDataOption[];
-  dataValue?: string;
-  onDataChange?: (value: string) => void;
   startName?: string;
   /** Start at: the step the run starts on (none: the whole draft), the steps
    *  it can start on, and the way to move it. */
@@ -178,9 +171,6 @@ export function RunPlanPanel({
   loading = false,
   error = null,
   dataFrom,
-  dataOptions,
-  dataValue,
-  onDataChange,
   startName,
   startNodeId,
   startOptions,
@@ -300,31 +290,16 @@ export function RunPlanPanel({
             </span>
           )}
           Data from
-          {dataOptions && onDataChange && dataValue ? (
-            <Select value={dataValue} onValueChange={onDataChange} disabled={!planning}>
-              <SelectTrigger className={HEAD_SELECT} aria-label="Data from" data-testid="run-plan-data-from">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="w-auto min-w-[12rem]">
-                {dataOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className={STATIC_SELECT} data-testid="run-plan-data-from">
-              {dataFrom}
-            </span>
-          )}
+          <span className={STATIC_SELECT} data-testid="run-plan-data-from">
+            {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
+          </span>
         </div>
         {planning && noData && entry !== 'run' && start && (
           <p
             className="mt-2.5 rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs text-warn-ink"
             data-testid="run-plan-no-data"
           >
-            Steps before {start} will run: nothing to reuse. Pick a run or test case in Data from to reuse their outputs.
+            Steps before {start} will run: there is no run’s data to reuse.
           </p>
         )}
       </header>

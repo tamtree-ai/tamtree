@@ -341,12 +341,15 @@ from .kb_out import KbOut
 from .kb_out_pipeline_type_0 import KbOutPipelineType0
 from .kb_out_prep import KbOutPrep
 from .kb_out_provider_config import KbOutProviderConfig
+from .kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
 from .kb_out_retriever_filters import KbOutRetrieverFilters
 from .kb_page import KbPage
 from .kb_pipeline import KbPipeline
 from .kb_pipeline_on_error import KbPipelineOnError
+from .kb_query_pipeline import KbQueryPipeline
 from .kb_search_request import KbSearchRequest
 from .kb_search_request_filters_type_0 import KbSearchRequestFiltersType0
+from .kb_search_request_order import KbSearchRequestOrder
 from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
 from .kb_update_backing_type_0 import KbUpdateBackingType0
@@ -612,6 +615,8 @@ from .skill_version_page import SkillVersionPage
 from .source_out import SourceOut
 from .stage_ref import StageRef
 from .stage_ref_params import StageRefParams
+from .stage_trace_out import StageTraceOut
+from .stage_trace_out_detail import StageTraceOutDetail
 from .step_contract_out import StepContractOut
 from .step_contract_out_json_schema import StepContractOutJsonSchema
 from .step_contract_out_provenance_type_0 import StepContractOutProvenanceType0
@@ -1095,12 +1100,15 @@ __all__ = (
     "KbOutPipelineType0",
     "KbOutPrep",
     "KbOutProviderConfig",
+    "KbOutQueryPipelineType0",
     "KbOutRetrieverFilters",
     "KbPage",
     "KbPipeline",
     "KbPipelineOnError",
+    "KbQueryPipeline",
     "KbSearchRequest",
     "KbSearchRequestFiltersType0",
+    "KbSearchRequestOrder",
     "KbSearchResponse",
     "KbUpdate",
     "KbUpdateBackingType0",
@@ -1366,6 +1374,8 @@ __all__ = (
     "SourceOut",
     "StageRef",
     "StageRefParams",
+    "StageTraceOut",
+    "StageTraceOutDetail",
     "StepContractOut",
     "StepContractOutJsonSchema",
     "StepContractOutProvenanceType0",

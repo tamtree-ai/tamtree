@@ -11072,6 +11072,16 @@
             "title": "Provider Config",
             "type": "object"
           },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbQueryPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rerank_profile": {
             "default": "",
             "title": "Rerank Profile",
@@ -11296,6 +11306,18 @@
             "title": "Provider Config",
             "type": "object"
           },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Pipeline"
+          },
           "rerank_profile": {
             "title": "Rerank Profile",
             "type": "string"
@@ -11471,6 +11493,34 @@
         "title": "KbPipeline",
         "type": "object"
       },
+      "KbQueryPipeline": {
+        "description": "D3: what a search of this KB does before it retrieves.\n\n`transforms` run in order (`condense` first if it is used: it rewrites the\nquestion the others then vary). `profile` is the chat model they call, `\"\"`\nfor the workspace default. `weight` is this KB's share in a federated\nsearch's fusion.",
+        "properties": {
+          "profile": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Profile",
+            "type": "string"
+          },
+          "transforms": {
+            "items": {
+              "$ref": "#/components/schemas/StageRef"
+            },
+            "maxItems": 5,
+            "title": "Transforms",
+            "type": "array"
+          },
+          "weight": {
+            "default": 1.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 10.0,
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "title": "KbQueryPipeline",
+        "type": "object"
+      },
       "KbSearchRequest": {
         "properties": {
           "alpha": {
@@ -11485,6 +11535,18 @@
               }
             ],
             "title": "Alpha"
+          },
+          "budget_profile": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Profile"
           },
           "explain": {
             "default": false,
@@ -11515,6 +11577,17 @@
             ],
             "title": "Filters"
           },
+          "full_context": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Context"
+          },
           "k": {
             "anyOf": [
               {
@@ -11527,6 +11600,19 @@
               }
             ],
             "title": "K"
+          },
+          "max_rounds": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rounds"
           },
           "mode": {
             "anyOf": [
@@ -11552,6 +11638,15 @@
               }
             ],
             "title": "Neighbor Radius"
+          },
+          "order": {
+            "default": "rank",
+            "enum": [
+              "rank",
+              "edges"
+            ],
+            "title": "Order",
+            "type": "string"
           },
           "query": {
             "maxLength": 2000,
@@ -11580,6 +11675,34 @@
               }
             ],
             "title": "Threshold"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "maximum": 2000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget"
+          },
+          "transforms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transforms"
           }
         },
         "required": [
@@ -11752,6 +11875,16 @@
               }
             ],
             "title": "Provider Config"
+          },
+          "query_pipeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KbQueryPipeline"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rerank_profile": {
             "anyOf": [
@@ -18394,6 +18527,40 @@
         "title": "StageRef",
         "type": "object"
       },
+      "StageTraceOut": {
+        "properties": {
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "input_count": {
+            "title": "Input Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_count": {
+            "title": "Output Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "duration_ms",
+          "input_count",
+          "output_count",
+          "detail"
+        ],
+        "title": "StageTraceOut",
+        "type": "object"
+      },
       "StepContractOut": {
         "additionalProperties": false,
         "description": "What every downstream consumer reads: the pill menu, the form seeder,\nthe validator. None of them knows where the schema came from \u2014 that is the\npoint of resolving it in one place \u2014 except to *show* the provenance.",
@@ -21844,6 +22011,13 @@
             "default": false,
             "title": "Reranked",
             "type": "boolean"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageTraceOut"
+            },
+            "title": "Stages",
+            "type": "array"
           },
           "vector_store": {
             "title": "Vector Store",

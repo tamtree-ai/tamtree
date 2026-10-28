@@ -385,7 +385,7 @@ function MultiOptionsChecklist({
   const options = field.options?.length ? field.options : (loaded.data ?? []);
   const selected = Array.isArray(value) ? (value as unknown[]) : [];
   if (loader && loaded.isPending) {
-    return <p className="text-sm text-ink-muted">Loading choices…</p>;
+    return <p className="text-sm text-ink-3">Loading choices…</p>;
   }
   return (
     <div className="flex flex-col gap-1.5">

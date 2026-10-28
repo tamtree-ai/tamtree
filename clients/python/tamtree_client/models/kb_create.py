@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from ..models.kb_create_provider_config import KbCreateProviderConfig
     from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
     from ..models.kb_pipeline import KbPipeline
+    from ..models.kb_query_pipeline import KbQueryPipeline
     from ..models.prep_in import PrepIn
 
 
@@ -33,6 +34,7 @@ class KbCreate:
         prep (Union['PrepIn', None, Unset]):
         provider (Union[None, Unset, str]):
         provider_config (Union[Unset, KbCreateProviderConfig]):
+        query_pipeline (Union['KbQueryPipeline', None, Unset]):
         rerank_profile (Union[Unset, str]):  Default: ''.
         rerank_top_n (Union[None, Unset, int]):
         retriever_filters (Union[Unset, KbCreateRetrieverFilters]):
@@ -57,6 +59,7 @@ class KbCreate:
     prep: Union["PrepIn", None, Unset] = UNSET
     provider: Union[None, Unset, str] = UNSET
     provider_config: Union[Unset, "KbCreateProviderConfig"] = UNSET
+    query_pipeline: Union["KbQueryPipeline", None, Unset] = UNSET
     rerank_profile: Union[Unset, str] = ""
     rerank_top_n: Union[None, Unset, int] = UNSET
     retriever_filters: Union[Unset, "KbCreateRetrieverFilters"] = UNSET
@@ -71,6 +74,7 @@ class KbCreate:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.prep_in import PrepIn
 
         backing = self.backing.value
@@ -114,6 +118,14 @@ class KbCreate:
         provider_config: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.provider_config, Unset):
             provider_config = self.provider_config.to_dict()
+
+        query_pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.query_pipeline, Unset):
+            query_pipeline = UNSET
+        elif isinstance(self.query_pipeline, KbQueryPipeline):
+            query_pipeline = self.query_pipeline.to_dict()
+        else:
+            query_pipeline = self.query_pipeline
 
         rerank_profile = self.rerank_profile
 
@@ -181,6 +193,8 @@ class KbCreate:
             field_dict["provider"] = provider
         if provider_config is not UNSET:
             field_dict["provider_config"] = provider_config
+        if query_pipeline is not UNSET:
+            field_dict["query_pipeline"] = query_pipeline
         if rerank_profile is not UNSET:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
@@ -209,6 +223,7 @@ class KbCreate:
         from ..models.kb_create_provider_config import KbCreateProviderConfig
         from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
         from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
@@ -278,6 +293,23 @@ class KbCreate:
         else:
             provider_config = KbCreateProviderConfig.from_dict(_provider_config)
 
+        def _parse_query_pipeline(data: object) -> Union["KbQueryPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                query_pipeline_type_0 = KbQueryPipeline.from_dict(data)
+
+                return query_pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbQueryPipeline", None, Unset], data)
+
+        query_pipeline = _parse_query_pipeline(d.pop("query_pipeline", UNSET))
+
         rerank_profile = d.pop("rerank_profile", UNSET)
 
         def _parse_rerank_top_n(data: object) -> Union[None, Unset, int]:
@@ -344,6 +376,7 @@ class KbCreate:
             prep=prep,
             provider=provider,
             provider_config=provider_config,
+            query_pipeline=query_pipeline,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,

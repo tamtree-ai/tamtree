@@ -5123,6 +5123,7 @@ export interface components {
             provider_config?: {
                 [key: string]: unknown;
             };
+            query_pipeline?: components["schemas"]["KbQueryPipeline"] | null;
             /**
              * Rerank Profile
              * @default
@@ -5214,6 +5215,10 @@ export interface components {
             provider_config: {
                 [key: string]: unknown;
             };
+            /** Query Pipeline */
+            query_pipeline?: {
+                [key: string]: unknown;
+            } | null;
             /** Rerank Profile */
             rerank_profile: string;
             /** Rerank Top N */
@@ -5262,10 +5267,35 @@ export interface components {
             on_error: "fallback" | "fail";
             parser?: components["schemas"]["StageRef"] | null;
         };
+        /**
+         * KbQueryPipeline
+         * @description D3: what a search of this KB does before it retrieves.
+         *
+         *     `transforms` run in order (`condense` first if it is used: it rewrites the
+         *     question the others then vary). `profile` is the chat model they call, `""`
+         *     for the workspace default. `weight` is this KB's share in a federated
+         *     search's fusion.
+         */
+        KbQueryPipeline: {
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /** Transforms */
+            transforms?: components["schemas"]["StageRef"][];
+            /**
+             * Weight
+             * @default 1
+             */
+            weight: number;
+        };
         /** KbSearchRequest */
         KbSearchRequest: {
             /** Alpha */
             alpha?: number | null;
+            /** Budget Profile */
+            budget_profile?: string | null;
             /**
              * Explain
              * @default false
@@ -5275,18 +5305,32 @@ export interface components {
             filters?: {
                 [key: string]: string | number | boolean;
             } | null;
+            /** Full Context */
+            full_context?: boolean | null;
             /** K */
             k?: number | null;
+            /** Max Rounds */
+            max_rounds?: number | null;
             /** Mode */
             mode?: string | null;
             /** Neighbor Radius */
             neighbor_radius?: number | null;
+            /**
+             * Order
+             * @default rank
+             * @enum {string}
+             */
+            order: "rank" | "edges";
             /** Query */
             query: string;
             /** Rerank */
             rerank?: boolean | null;
             /** Threshold */
             threshold?: number | null;
+            /** Token Budget */
+            token_budget?: number | null;
+            /** Transforms */
+            transforms?: string[] | null;
         };
         /** KbSearchResponse */
         KbSearchResponse: {
@@ -5320,6 +5364,7 @@ export interface components {
             provider_config?: {
                 [key: string]: unknown;
             } | null;
+            query_pipeline?: components["schemas"]["KbQueryPipeline"] | null;
             /** Rerank Profile */
             rerank_profile?: string | null;
             /** Rerank Top N */
@@ -8061,6 +8106,21 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** StageTraceOut */
+        StageTraceOut: {
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Duration Ms */
+            duration_ms: number;
+            /** Input Count */
+            input_count: number;
+            /** Name */
+            name: string;
+            /** Output Count */
+            output_count: number;
+        };
         /**
          * StepContractOut
          * @description What every downstream consumer reads: the pill menu, the form seeder,
@@ -9405,6 +9465,8 @@ export interface components {
              * @default false
              */
             reranked: boolean;
+            /** Stages */
+            stages?: components["schemas"]["StageTraceOut"][];
             /** Vector Store */
             vector_store: string;
         };

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.kb_search_request_order import KbSearchRequestOrder
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -19,24 +20,36 @@ class KbSearchRequest:
     Attributes:
         query (str):
         alpha (Union[None, Unset, float]):
+        budget_profile (Union[None, Unset, str]):
         explain (Union[Unset, bool]):  Default: False.
         filters (Union['KbSearchRequestFiltersType0', None, Unset]):
+        full_context (Union[None, Unset, bool]):
         k (Union[None, Unset, int]):
+        max_rounds (Union[None, Unset, int]):
         mode (Union[None, Unset, str]):
         neighbor_radius (Union[None, Unset, int]):
+        order (Union[Unset, KbSearchRequestOrder]):  Default: KbSearchRequestOrder.RANK.
         rerank (Union[None, Unset, bool]):
         threshold (Union[None, Unset, float]):
+        token_budget (Union[None, Unset, int]):
+        transforms (Union[None, Unset, list[str]]):
     """
 
     query: str
     alpha: Union[None, Unset, float] = UNSET
+    budget_profile: Union[None, Unset, str] = UNSET
     explain: Union[Unset, bool] = False
     filters: Union["KbSearchRequestFiltersType0", None, Unset] = UNSET
+    full_context: Union[None, Unset, bool] = UNSET
     k: Union[None, Unset, int] = UNSET
+    max_rounds: Union[None, Unset, int] = UNSET
     mode: Union[None, Unset, str] = UNSET
     neighbor_radius: Union[None, Unset, int] = UNSET
+    order: Union[Unset, KbSearchRequestOrder] = KbSearchRequestOrder.RANK
     rerank: Union[None, Unset, bool] = UNSET
     threshold: Union[None, Unset, float] = UNSET
+    token_budget: Union[None, Unset, int] = UNSET
+    transforms: Union[None, Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +63,12 @@ class KbSearchRequest:
         else:
             alpha = self.alpha
 
+        budget_profile: Union[None, Unset, str]
+        if isinstance(self.budget_profile, Unset):
+            budget_profile = UNSET
+        else:
+            budget_profile = self.budget_profile
+
         explain = self.explain
 
         filters: Union[None, Unset, dict[str, Any]]
@@ -60,11 +79,23 @@ class KbSearchRequest:
         else:
             filters = self.filters
 
+        full_context: Union[None, Unset, bool]
+        if isinstance(self.full_context, Unset):
+            full_context = UNSET
+        else:
+            full_context = self.full_context
+
         k: Union[None, Unset, int]
         if isinstance(self.k, Unset):
             k = UNSET
         else:
             k = self.k
+
+        max_rounds: Union[None, Unset, int]
+        if isinstance(self.max_rounds, Unset):
+            max_rounds = UNSET
+        else:
+            max_rounds = self.max_rounds
 
         mode: Union[None, Unset, str]
         if isinstance(self.mode, Unset):
@@ -78,6 +109,10 @@ class KbSearchRequest:
         else:
             neighbor_radius = self.neighbor_radius
 
+        order: Union[Unset, str] = UNSET
+        if not isinstance(self.order, Unset):
+            order = self.order.value
+
         rerank: Union[None, Unset, bool]
         if isinstance(self.rerank, Unset):
             rerank = UNSET
@@ -90,6 +125,21 @@ class KbSearchRequest:
         else:
             threshold = self.threshold
 
+        token_budget: Union[None, Unset, int]
+        if isinstance(self.token_budget, Unset):
+            token_budget = UNSET
+        else:
+            token_budget = self.token_budget
+
+        transforms: Union[None, Unset, list[str]]
+        if isinstance(self.transforms, Unset):
+            transforms = UNSET
+        elif isinstance(self.transforms, list):
+            transforms = self.transforms
+
+        else:
+            transforms = self.transforms
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -99,20 +149,32 @@ class KbSearchRequest:
         )
         if alpha is not UNSET:
             field_dict["alpha"] = alpha
+        if budget_profile is not UNSET:
+            field_dict["budget_profile"] = budget_profile
         if explain is not UNSET:
             field_dict["explain"] = explain
         if filters is not UNSET:
             field_dict["filters"] = filters
+        if full_context is not UNSET:
+            field_dict["full_context"] = full_context
         if k is not UNSET:
             field_dict["k"] = k
+        if max_rounds is not UNSET:
+            field_dict["max_rounds"] = max_rounds
         if mode is not UNSET:
             field_dict["mode"] = mode
         if neighbor_radius is not UNSET:
             field_dict["neighbor_radius"] = neighbor_radius
+        if order is not UNSET:
+            field_dict["order"] = order
         if rerank is not UNSET:
             field_dict["rerank"] = rerank
         if threshold is not UNSET:
             field_dict["threshold"] = threshold
+        if token_budget is not UNSET:
+            field_dict["token_budget"] = token_budget
+        if transforms is not UNSET:
+            field_dict["transforms"] = transforms
 
         return field_dict
 
@@ -131,6 +193,15 @@ class KbSearchRequest:
             return cast(Union[None, Unset, float], data)
 
         alpha = _parse_alpha(d.pop("alpha", UNSET))
+
+        def _parse_budget_profile(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        budget_profile = _parse_budget_profile(d.pop("budget_profile", UNSET))
 
         explain = d.pop("explain", UNSET)
 
@@ -151,6 +222,15 @@ class KbSearchRequest:
 
         filters = _parse_filters(d.pop("filters", UNSET))
 
+        def _parse_full_context(data: object) -> Union[None, Unset, bool]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, bool], data)
+
+        full_context = _parse_full_context(d.pop("full_context", UNSET))
+
         def _parse_k(data: object) -> Union[None, Unset, int]:
             if data is None:
                 return data
@@ -159,6 +239,15 @@ class KbSearchRequest:
             return cast(Union[None, Unset, int], data)
 
         k = _parse_k(d.pop("k", UNSET))
+
+        def _parse_max_rounds(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        max_rounds = _parse_max_rounds(d.pop("max_rounds", UNSET))
 
         def _parse_mode(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -178,6 +267,13 @@ class KbSearchRequest:
 
         neighbor_radius = _parse_neighbor_radius(d.pop("neighbor_radius", UNSET))
 
+        _order = d.pop("order", UNSET)
+        order: Union[Unset, KbSearchRequestOrder]
+        if isinstance(_order, Unset):
+            order = UNSET
+        else:
+            order = KbSearchRequestOrder(_order)
+
         def _parse_rerank(data: object) -> Union[None, Unset, bool]:
             if data is None:
                 return data
@@ -196,16 +292,48 @@ class KbSearchRequest:
 
         threshold = _parse_threshold(d.pop("threshold", UNSET))
 
+        def _parse_token_budget(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        token_budget = _parse_token_budget(d.pop("token_budget", UNSET))
+
+        def _parse_transforms(data: object) -> Union[None, Unset, list[str]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                transforms_type_0 = cast(list[str], data)
+
+                return transforms_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list[str]], data)
+
+        transforms = _parse_transforms(d.pop("transforms", UNSET))
+
         kb_search_request = cls(
             query=query,
             alpha=alpha,
+            budget_profile=budget_profile,
             explain=explain,
             filters=filters,
+            full_context=full_context,
             k=k,
+            max_rounds=max_rounds,
             mode=mode,
             neighbor_radius=neighbor_radius,
+            order=order,
             rerank=rerank,
             threshold=threshold,
+            token_budget=token_budget,
+            transforms=transforms,
         )
 
         kb_search_request.additional_properties = d

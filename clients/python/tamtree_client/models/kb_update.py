@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.kb_pipeline import KbPipeline
+    from ..models.kb_query_pipeline import KbQueryPipeline
     from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
     from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
     from ..models.prep_in import PrepIn
@@ -33,6 +34,7 @@ class KbUpdate:
         prep (Union['PrepIn', None, Unset]):
         provider (Union[None, Unset, str]):
         provider_config (Union['KbUpdateProviderConfigType0', None, Unset]):
+        query_pipeline (Union['KbQueryPipeline', None, Unset]):
         rerank_profile (Union[None, Unset, str]):
         rerank_top_n (Union[None, Unset, int]):
         retriever_filters (Union['KbUpdateRetrieverFiltersType0', None, Unset]):
@@ -57,6 +59,7 @@ class KbUpdate:
     prep: Union["PrepIn", None, Unset] = UNSET
     provider: Union[None, Unset, str] = UNSET
     provider_config: Union["KbUpdateProviderConfigType0", None, Unset] = UNSET
+    query_pipeline: Union["KbQueryPipeline", None, Unset] = UNSET
     rerank_profile: Union[None, Unset, str] = UNSET
     rerank_top_n: Union[None, Unset, int] = UNSET
     retriever_filters: Union["KbUpdateRetrieverFiltersType0", None, Unset] = UNSET
@@ -71,6 +74,7 @@ class KbUpdate:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -154,6 +158,14 @@ class KbUpdate:
             provider_config = self.provider_config.to_dict()
         else:
             provider_config = self.provider_config
+
+        query_pipeline: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.query_pipeline, Unset):
+            query_pipeline = UNSET
+        elif isinstance(self.query_pipeline, KbQueryPipeline):
+            query_pipeline = self.query_pipeline.to_dict()
+        else:
+            query_pipeline = self.query_pipeline
 
         rerank_profile: Union[None, Unset, str]
         if isinstance(self.rerank_profile, Unset):
@@ -244,6 +256,8 @@ class KbUpdate:
             field_dict["provider"] = provider
         if provider_config is not UNSET:
             field_dict["provider_config"] = provider_config
+        if query_pipeline is not UNSET:
+            field_dict["query_pipeline"] = query_pipeline
         if rerank_profile is not UNSET:
             field_dict["rerank_profile"] = rerank_profile
         if rerank_top_n is not UNSET:
@@ -270,6 +284,7 @@ class KbUpdate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_pipeline import KbPipeline
+        from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -416,6 +431,23 @@ class KbUpdate:
 
         provider_config = _parse_provider_config(d.pop("provider_config", UNSET))
 
+        def _parse_query_pipeline(data: object) -> Union["KbQueryPipeline", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                query_pipeline_type_0 = KbQueryPipeline.from_dict(data)
+
+                return query_pipeline_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbQueryPipeline", None, Unset], data)
+
+        query_pipeline = _parse_query_pipeline(d.pop("query_pipeline", UNSET))
+
         def _parse_rerank_profile(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -527,6 +559,7 @@ class KbUpdate:
             prep=prep,
             provider=provider,
             provider_config=provider_config,
+            query_pipeline=query_pipeline,
             rerank_profile=rerank_profile,
             rerank_top_n=rerank_top_n,
             retriever_filters=retriever_filters,

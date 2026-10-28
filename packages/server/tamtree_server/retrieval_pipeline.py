@@ -58,7 +58,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
-from tamtree_nodes.chunking import count_tokens
 from tamtree_plugin_sdk.knowledge_provider import (
     KnowledgeProvider,
     RetrievalRequest,
@@ -911,6 +910,15 @@ class RetrievalPipeline:
                 call=lambda: source.provider.search(request),
             )
         return await source.provider.search(request)
+
+
+def count_tokens(text: str) -> int:
+    """The token estimate chunks were sized with at ingest, so a budget here
+    means what a chunk size meant there. Imported per call: `tamtree_nodes` is
+    a plugin, and the API must boot without paying for it (§20.1)."""
+    from tamtree_nodes.chunking import count_tokens as estimate
+
+    return estimate(text)
 
 
 def _groups_of(chunks: Sequence[RetrievedChunk]) -> list[list[RetrievedChunk]]:

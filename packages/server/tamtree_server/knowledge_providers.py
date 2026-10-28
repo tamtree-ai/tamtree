@@ -30,7 +30,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
-from tamtree_plugin_sdk.knowledge_provider import ProviderCapabilities, RetrievalRequest
+from tamtree_plugin_sdk.knowledge_provider import (
+    KnowledgeProvider,
+    ProviderCapabilities,
+    ProviderConfigurable,
+    RetrievalRequest,
+)
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
@@ -46,8 +51,10 @@ __all__ = [
     "MAX_NEIGHBOR_RADIUS",
     "Backing",
     "KbRetrievalConfig",
+    "UnknownKnowledgeProviderError",
     "VectorStoreProvider",
     "as_radius",
+    "resolve_provider",
 ]
 
 logger = logging.getLogger(__name__)
@@ -85,6 +92,30 @@ class KbRetrievalConfig:
     #: The registered `KnowledgeProvider` name when `backing == "provider"`.
     provider: str | None = None
     provider_config: dict[str, Any] = field(default_factory=dict)
+
+
+class UnknownKnowledgeProviderError(LookupError):
+    """The KB names a provider no installed plugin registers — typically a
+    plugin that was uninstalled, or one that failed to load."""
+
+
+def resolve_provider(
+    registry: PluginRegistry, name: str, config: dict[str, Any]
+) -> KnowledgeProvider:
+    """The registered provider `name`, bound to one KB's `provider_config`.
+
+    The one resolver for a provider-backed KB, so search, ingest and erase all
+    reach the same instance shape. Credential binding arrives with core's
+    `http` provider (A5).
+    """
+    provider = registry.knowledge_providers().get(name)
+    if provider is None:
+        raise UnknownKnowledgeProviderError(
+            f"knowledge provider {name!r} is not installed on this instance"
+        )
+    if isinstance(provider, ProviderConfigurable):
+        return provider.for_config(config=dict(config), credential={})
+    return provider
 
 
 #: How many candidates to fetch before re-ranking: enough for the re-ranker to

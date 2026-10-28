@@ -748,6 +748,13 @@ from typing import Final
 # `stages: list[StageTrace]` and `degraded: list[str]`, and its
 # `distance_metric`/`embed_profile`/`vector_store` take `""` defaults, since a
 # provider has none of the three. `testing` gains `KnowledgeProviderContract`
-# and `InMemoryKnowledgeProvider`. Every new field defaults to today's value and
-# no existing Protocol gained a member, so `^2.0` pins load unchanged.
+# and `InMemoryKnowledgeProvider`. `vectorstore` gains the optional
+# `ChunkIterable` (`iter_chunks`), which `full_context` mode and the eval
+# golden-set helper now need since Tamtree keeps no chunk copy (A4).
+# `VectorStoreAdapterContract` gains a test that a search returns the text and
+# metadata it was upserted with — stricter conformance, not a Protocol change:
+# a store that kept only vectors could never have answered a search usefully
+# without Tamtree's copy, and now there is none. Every new field defaults to
+# today's value and no existing Protocol gained a member, so `^2.0` pins load
+# unchanged.
 CONTRACTS_VERSION: Final = "2.12.0"

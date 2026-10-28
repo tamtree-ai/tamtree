@@ -423,7 +423,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # above, so a tool executes identically whichever end calls it.
         tool_runtime=tool_runtime,
         composer=composer,
-        knowledge=PostgresKbStore(db_engine),
+        # ADR D1: it deletes a document's original once ingest is terminal.
+        knowledge=PostgresKbStore(db_engine, object_store),
         # P6.1 (D-K7): the 30-minute re-sync scan. Takes the registry as well
         # as the engine because re-syncability is asked of each document's
         # registered source rather than matched against a list of kinds.

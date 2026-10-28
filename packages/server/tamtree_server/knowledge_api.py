@@ -323,7 +323,8 @@ _SELECT = (
     "    AND d.status IN ('pending', 'ingesting')) AS active_document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
     "    AND d.status = 'error') AS error_document_count,"
-    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+    " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d WHERE d.kb_id = k.id)"
+    " AS chunk_count"
     " FROM knowledge_bases k"
 )
 
@@ -488,7 +489,8 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             await conn.execute(
                 text(
                     "SELECT embed_profile, vector_store, distance_metric,"
-                    " (SELECT count(*) FROM kb_chunks c WHERE c.kb_id = k.id) AS chunk_count"
+                    " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d"
+                    "  WHERE d.kb_id = k.id) AS chunk_count"
                     " FROM knowledge_bases k WHERE id = :id"
                 ),
                 {"id": kb_id},
@@ -713,23 +715,14 @@ def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
 
 # -- metadata keys (P4.2) ------------------------------------------------------
 
-#: Chunks read to work out a KB's metadata vocabulary. Every chunk of one
-#: document carries the same keys, so a sample answers the question a full scan
-#: would answer at a cost that grows with the corpus — and the endpoint exists to
-#: populate a dropdown, not to audit the data.
-_KEYS_SAMPLE_CHUNKS = 5000
 _KEYS_LIMIT = 200
-#: Values longer than this are prose, not filter values. Offering the first 60
-#: characters of a chunk title as something to match on wastes the row.
-_KEYS_VALUE_MAX_LEN = 60
-_KEYS_SAMPLES_PER_KEY = 10
 
 
 class MetadataKeyOut(BaseModel):
     name: str
-    #: A few short scalar values seen under this key, to suggest in the value
-    #: box. Empty when every value is long, structured, or there are no chunks
-    #: yet — the key is still worth listing, so this is never a reason to omit it.
+    #: Always empty since knowledge-plugins A4 (ADR D1): values are knowledge
+    #: content and stay in the customer's store. Kept so the response shape
+    #: does not change under the Studio value box, which already handles empty.
     sample_values: list[str]
 
 
@@ -741,38 +734,31 @@ class MetadataKeysOut(BaseModel):
 async def list_metadata_keys(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> MetadataKeysOut:
     """What this KB's chunks can be filtered on (P4.2).
 
-    Read from the chunks themselves rather than from a declared schema, because
-    there is no declared schema: keys arrive from the document's structure
-    (P3.1's `headings_path`, `page`), from the document row (P3.3's `title`,
-    `tags`), and from a field map (P4.1). Anything that writes chunk metadata
-    shows up here without teaching this endpoint about itself.
+    Read from what was actually written rather than from a declared schema,
+    because there is no declared schema: keys arrive from the document's
+    structure (P3.1's `headings_path`, `page`), from the document row (P3.3's
+    `title`, `tags`), and from a field map (P4.1).
 
-    Only string/number/boolean values are suggested. A `headings_path` is a JSON
-    array, and an equality filter against it is written as an array, not as the
-    text of one — suggesting `["Handbook","Travel"]` as a value would produce a
-    filter that matches nothing.
+    knowledge-plugins A4 (ADR D1): read off `kb_documents.metadata_keys`, which
+    the chunk writer records at ingest, since the chunks themselves live only in
+    the customer's store. Key names only.
     """
     async with _tx(deps, ctx.workspace_id) as conn:
         await _kb_exists(conn, kb_id)
         rows = (
             await conn.execute(
                 text(
-                    "SELECT kv.key AS name,"
-                    " (array_agg(DISTINCT kv.value #>> '{}')"
-                    "   FILTER (WHERE jsonb_typeof(kv.value) IN ('string', 'number', 'boolean')"
-                    f"     AND length(kv.value #>> '{{}}') <= {_KEYS_VALUE_MAX_LEN})"
-                    f" )[1:{_KEYS_SAMPLES_PER_KEY}] AS values"
-                    " FROM (SELECT metadata FROM kb_chunks WHERE kb_id = :kb"
-                    f"       LIMIT {_KEYS_SAMPLE_CHUNKS}) c,"
-                    " LATERAL jsonb_each(c.metadata) AS kv(key, value)"
-                    f" GROUP BY kv.key ORDER BY kv.key LIMIT {_KEYS_LIMIT}"
+                    "SELECT DISTINCT unnest(metadata_keys) AS name FROM kb_documents"
+                    f" WHERE kb_id = :kb ORDER BY name LIMIT {_KEYS_LIMIT}"
                 ),
                 {"kb": kb_id},
             )
         ).all()
     return MetadataKeysOut(
         keys=[
-            MetadataKeyOut(name=str(row.name), sample_values=[str(v) for v in (row.values or [])])
+            # Names only (ADR D1): a value is knowledge content and lives only in
+            # the customer's store, so there is nothing here to sample.
+            MetadataKeyOut(name=str(row.name), sample_values=[])
             for row in rows
         ]
     )
@@ -1787,8 +1773,49 @@ async def reingest_document(
             ),
             {"id": document_id, "kb": kb_id},
         )
+    if not await _refetchable(deps, ctx.workspace_id, row):
+        return await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, [str(row.id)], row)
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
+
+
+#: knowledge-plugins A4 (ADR D1): an upload's file is deleted once its ingest
+#: finishes, so re-indexing it needs the file again. Studio flags the row.
+NEEDS_REUPLOAD = "needs_reupload"
+
+
+async def _refetchable(deps: V1Deps, workspace_id: str, row: Any) -> bool:
+    """Whether a re-ingest of this document can get its content back.
+
+    The same `kind_is_re_syncable` the sync sweep uses: a URL, crawl or
+    connector re-reads its origin; an upload has no origin but the file, which
+    Tamtree no longer holds once the document was indexed.
+    """
+    return await kind_is_re_syncable(
+        deps.registry, workspace_id=workspace_id, kind=str(row.source_kind), engine=deps.db
+    )
+
+
+async def _mark_needs_reupload(
+    deps: V1Deps, workspace_id: str, kb_id: str, document_ids: list[str], row: Any = None
+) -> DocumentOut:
+    """Flag documents whose re-ingest needs the file again. Returns the first
+    one's updated row when `row` is given (the single-document endpoint)."""
+    async with _tx(deps, workspace_id) as conn:
+        await conn.execute(
+            text(
+                "UPDATE kb_documents SET status = :status, updated_at = now()"
+                " WHERE kb_id = :kb AND id = ANY(:ids)"
+            ),
+            {"status": NEEDS_REUPLOAD, "kb": kb_id, "ids": document_ids},
+        )
+        updated = (
+            await conn.execute(
+                text(f"{_DOC_SELECT} WHERE id = :id AND kb_id = :kb"),
+                {"id": document_ids[0], "kb": kb_id},
+            )
+        ).first()
+    return _document_out(updated if updated is not None else row)
 
 
 @knowledge_router.delete(
@@ -1850,9 +1877,31 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
                 text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"), {"kb": kb_id}
             )
         ).all()
+    # ADR D1: only what can be fetched again is re-ingested. A top-level upload
+    # needs its file again and is flagged; a fetched child is left alone,
+    # because its parent's re-ingest re-emits it with fresh bytes.
+    reupload: list[str] = []
     for row in rows:
-        await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+        if await _refetchable(deps, ctx.workspace_id, row):
+            await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
+        elif row.parent_document_id is None:
+            reupload.append(str(row.id))
+    if reupload:
+        await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, reupload)
+        rows = await _document_rows(deps, ctx.workspace_id, kb_id)
     return DocumentPage(items=[_document_out(row) for row in rows])
+
+
+async def _document_rows(deps: V1Deps, workspace_id: str, kb_id: str) -> list[Any]:
+    async with _tx(deps, workspace_id) as conn:
+        return list(
+            (
+                await conn.execute(
+                    text(f"{_DOC_SELECT} WHERE kb_id = :kb ORDER BY created_at DESC"),
+                    {"kb": kb_id},
+                )
+            ).all()
+        )
 
 
 @knowledge_router.post("/{kb_id}/sync")

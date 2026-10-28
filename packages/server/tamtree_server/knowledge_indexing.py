@@ -39,8 +39,10 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
 
-from tamtree_server.knowledge_graph import GraphChunk, GraphWriter
-from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
+from tamtree_server.knowledge_retrieval import (
+    KnowledgeBaseNotFoundError,
+    KnowledgeBaseUnboundError,
+)
 from tamtree_server.vector_store_connections import resolve_kb_adapter
 
 if TYPE_CHECKING:
@@ -51,7 +53,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "STAGE_EMBEDDING",
-    "STAGE_GRAPHING",
     "STAGE_INDEXING",
     "ChunkWriter",
     "EmbeddingDriftError",
@@ -68,10 +69,6 @@ __all__ = [
 #: which is the only thing that performs them.
 STAGE_EMBEDDING = "embedding"
 STAGE_INDEXING = "indexing"
-#: P10.1 (D-K13): entity extraction, after the chunks are stored. Last because
-#: it is the only stage whose failure leaves a perfectly usable document — which
-#: is also why it runs after the vectors have landed rather than before.
-STAGE_GRAPHING = "graphing"
 
 #: The source kind a workflow-written document carries. Not an enum value
 #: anywhere — `source_kind` became a free string in P7.2 so a declarative source
@@ -185,11 +182,7 @@ def resolve_redactor(
 class StoredChunks:
     chunk_count: int
     embed_dim: int
-    #: P10.1: what graph extraction had to say, or `''`. Returned rather than
-    #: logged because the ingest pipeline already has a channel for advisory
-    #: notes about a document (`kb_documents.warning`, P6.2) and that is where
-    #: someone wondering why their graph is thin will actually look.
-    graph_warning: str = ""
+    token_count: int = 0
 
 
 async def _upsert_with_heartbeat(
@@ -235,6 +228,11 @@ class ChunkWriter:
     recorded embedding model and the store are all the knowledge base's. Nothing
     here takes a model name or a store name as an argument, and that is the
     invariant rather than a convenience: it is what makes the drift guard total.
+
+    knowledge-plugins A4 (ADR D1): the store is the only place a chunk lands.
+    Tamtree keeps what it needs to *describe* the document — how many chunks,
+    roughly how many tokens, which metadata key names it carries — on the
+    `kb_documents` row, and never the text, the values or the vectors.
     """
 
     def __init__(
@@ -243,8 +241,6 @@ class ChunkWriter:
         self._engine = engine
         self._registry = registry
         self._models = models
-        # P10.1: the graph hangs off this tail, so both write paths build one.
-        self._graph = GraphWriter(engine=engine, models=models)
 
     async def write(
         self,
@@ -259,17 +255,13 @@ class ChunkWriter:
         embed_model: str,
         ledger_node_id: str,
         run_id: str | None = None,
-        graph_enabled: bool = False,
-        graph_profile: str = "",
         report_stage: Callable[[str], Awaitable[None]] | None = None,
         heartbeat: Callable[[], None] | None = None,
     ) -> StoredChunks:
-        """Resolve → guard → embed → replace → record → graph. In that order, and
-        the order is load-bearing: the guard runs before the embedding call so a
-        drifted KB never pays for vectors it is about to refuse to store, the
-        provenance is stamped only once the vectors have actually landed, and the
-        graph is built last because it is the one step whose failure must not
-        cost the user a document that is already searchable.
+        """Resolve → guard → embed → replace → record. In that order, and the
+        order is load-bearing: the guard runs before the embedding call so a
+        drifted KB never pays for vectors it is about to refuse to store, and the
+        provenance is stamped only once the vectors have actually landed.
 
         `heartbeat` is the ingest activity's, handed down the `Ingestor` seam
         (§6.5). It is separate from `report_stage` — which beats too, via the
@@ -339,30 +331,44 @@ class ChunkWriter:
         await self.ledger_embedding(
             workspace_id, batch, node_id=ledger_node_id, run_id=run_id or None
         )
+        token_count = await self._record_document(workspace_id, document_id, chunks)
+        return StoredChunks(chunk_count=len(chunks), embed_dim=batch.dim, token_count=token_count)
 
-        # P10.1 (D-K13). Cleared unconditionally, built only when asked: the ids
-        # above are new, so whatever this document contributed to the graph
-        # before now points at chunks that no longer exist — including on a KB
-        # whose owner has just turned the graph off, which is the case a
-        # conditional clear would leave silently wrong.
-        await self._graph.clear_document(workspace_id, kb_id, document_id)
-        graph_warning = ""
-        if graph_enabled:
-            if report_stage is not None:
-                await report_stage(STAGE_GRAPHING)
-            result = await self._graph.build_document(
-                workspace_id=workspace_id,
-                kb_id=kb_id,
-                document_id=document_id,
-                chunks=[GraphChunk(id=chunk.id, text=chunk.text) for chunk in chunks],
-                graph_profile=graph_profile,
-                run_id=run_id or None,
-                heartbeat=heartbeat,
+    async def _record_document(
+        self, workspace_id: str, document_id: str, chunks: list[Chunk]
+    ) -> int:
+        """What Studio shows about a document, written where Studio reads it.
+
+        Counts and metadata key *names* only (ADR D1). Studio used to count
+        `kb_chunks` rows and list their metadata keys for its filter picker;
+        with the chunks living only in the customer's store, this row is the one
+        place both can come from without asking the store on every page view.
+        The values stay in the store: a key name says what can be filtered on,
+        a value would be knowledge content.
+        """
+        from tamtree_nodes.chunking import count_tokens
+
+        tokens = sum(count_tokens(chunk.text) for chunk in chunks)
+        keys = sorted({key for chunk in chunks for key in chunk.metadata})
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
-            graph_warning = result.warning
-        return StoredChunks(
-            chunk_count=len(chunks), embed_dim=batch.dim, graph_warning=graph_warning
-        )
+            await conn.execute(
+                text(
+                    "UPDATE kb_documents SET chunk_count = :chunks, token_count = :tokens,"
+                    " metadata_keys = :keys, updated_at = now()"
+                    " WHERE id = :doc AND workspace_id = :ws"
+                ),
+                {
+                    "chunks": len(chunks),
+                    "tokens": tokens,
+                    "keys": keys,
+                    "doc": document_id,
+                    "ws": workspace_id,
+                },
+            )
+        return tokens
 
     async def _record_embedding(self, workspace_id: str, kb_id: str, batch: Any) -> None:
         """Stamp the KB with what its vectors were produced by (P3.4).
@@ -473,12 +479,8 @@ class _KbConfig:
     prep: dict[str, Any]
     vector_store: str
     connection_id: str | None
-    #: P10.1 (D-K13). Deliberately **not** part of `_config_fingerprint`:
-    #: enabling the graph must not silently re-embed a whole knowledge base on
-    #: its next sync, which is why the settings card says "re-index to build the
-    #: graph for existing documents" instead of doing it.
-    graph_enabled: bool = False
-    graph_profile: str = ""
+    #: ADR D1: `None` for an unbound KB, which refuses writes.
+    backing: str | None = "vector_store"
 
 
 class KnowledgeIndexService:
@@ -504,7 +506,6 @@ class KnowledgeIndexService:
         self._registry = registry
         self._models = models
         self._writer = ChunkWriter(engine=engine, registry=registry, models=models)
-        self._graph = GraphWriter(engine=engine, models=models)
 
     async def upsert(
         self,
@@ -618,10 +619,6 @@ class KnowledgeIndexService:
                 # real answer: the document exists and holds no chunks. Recorded
                 # rather than left half-written, so the next run skips it.
                 await adapter.delete(workspace_id, kb_id, document_id=document_id)
-                # …and a document with no chunks contributes nothing to the
-                # graph either. Same rule as the write path's unconditional
-                # clear, applied to the branch that never reaches it.
-                await self._graph.clear_document(workspace_id, kb_id, document_id)
                 chunk_count = 0
             else:
                 result = await self._writer.write(
@@ -635,8 +632,6 @@ class KnowledgeIndexService:
                     embed_model=config.embed_model,
                     ledger_node_id=f"kb-upsert:{document_id}",
                     run_id=run_id,
-                    graph_enabled=config.graph_enabled,
-                    graph_profile=config.graph_profile,
                 )
                 chunk_count = result.chunk_count
         except Exception as error:
@@ -714,8 +709,7 @@ class KnowledgeIndexService:
                     text(
                         "SELECT embed_profile, embed_model, chunk_strategy,"
                         " chunk_target_tokens, chunk_overlap_pct, prep,"
-                        " vector_store, vector_store_connection_id,"
-                        " graph_enabled, graph_profile"
+                        " vector_store, vector_store_connection_id, backing"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -732,14 +726,13 @@ class KnowledgeIndexService:
             chunk_target_tokens=int(row.chunk_target_tokens),
             chunk_overlap_pct=int(row.chunk_overlap_pct),
             prep=_as_dict(row.prep),
-            vector_store=str(row.vector_store),
+            vector_store=str(row.vector_store or ""),
             connection_id=(
                 str(row.vector_store_connection_id)
                 if row.vector_store_connection_id is not None
                 else None
             ),
-            graph_enabled=bool(row.graph_enabled),
-            graph_profile=str(row.graph_profile or ""),
+            backing=row.backing,
         )
 
     async def _adapter(
@@ -747,7 +740,20 @@ class KnowledgeIndexService:
     ) -> VectorStoreAdapter:
         """The KB's store, through P8.1's one resolver — connection, then the
         `vector_store` name, then built-in. Called rather than re-derived so a
-        BYOVS knowledge base is written to the same place the search reads."""
+        BYOVS knowledge base is written to the same place the search reads.
+
+        Refuses a KB that is unbound or provider-backed (ADR D1): an unbound KB
+        has nowhere to write, and a provider KB is written by its provider.
+        """
+        if config.backing is None:
+            raise KnowledgeBaseUnboundError(
+                "choose where this knowledge lives before writing to it"
+            )
+        if config.backing != "vector_store":
+            raise RuntimeError(
+                "this knowledge base is backed by a provider, which owns its own"
+                " ingestion; workflows cannot write chunks into it"
+            )
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}

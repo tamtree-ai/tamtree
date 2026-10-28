@@ -38,11 +38,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
-from tamtree_plugin_sdk.knowledge_provider import (
-    KnowledgeProvider,
-    ProviderConfigurable,
-    RetrievalRequest,
-)
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider, RetrievalRequest
 from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
 from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
 from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
@@ -51,8 +47,10 @@ from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC
 from tamtree_server.knowledge_providers import (
     MAX_NEIGHBOR_RADIUS,
     KbRetrievalConfig,
+    UnknownKnowledgeProviderError,
     VectorStoreProvider,
     as_radius,
+    resolve_provider,
 )
 
 __all__ = [
@@ -88,11 +86,6 @@ class KnowledgeBaseUnboundError(RuntimeError):
     """The KB has no backing yet (ADR D1): it arrived from a template, which
     never decides where a customer's data goes. Ingest and search refuse until
     someone chooses a store; the API answers `409 needs_storage`."""
-
-
-class UnknownKnowledgeProviderError(LookupError):
-    """The KB names a provider no installed plugin registers — typically a
-    plugin that was uninstalled, or one that failed to load."""
 
 
 @dataclass(frozen=True)
@@ -233,16 +226,7 @@ class KnowledgeRetrievalService:
             return VectorStoreProvider(
                 engine=self._engine, registry=self._registry, models=self._models, config=config
             )
-        name = config.provider or ""
-        provider = self._registry.knowledge_providers().get(name)
-        if provider is None:
-            raise UnknownKnowledgeProviderError(
-                f"knowledge provider {name!r} is not installed on this instance"
-            )
-        if isinstance(provider, ProviderConfigurable):
-            # Credential binding arrives with core's `http` provider (A5).
-            return provider.for_config(config=dict(config.provider_config), credential={})
-        return provider
+        return resolve_provider(self._registry, config.provider or "", config.provider_config)
 
     async def _load_config(self, workspace_id: str, kb_id: str) -> KbRetrievalConfig:
         async with self._engine.begin() as conn:

@@ -97,6 +97,7 @@ if TYPE_CHECKING:
 from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
+    ChunkIterable,
     NeighborSearchable,
     ScoredChunk,
     VectorStoreAdapter,
@@ -475,6 +476,19 @@ class VectorStoreAdapterContract:
         assert results and results[0].chunk.id == "c1"
         assert all(isinstance(r, ScoredChunk) for r in results)
 
+    async def test_search_returns_the_text_and_metadata_it_was_given(self) -> None:
+        """2.12.0 (ADR D1): the store is the only place a chunk's text lives.
+        Tamtree keeps no copy, so a store that held only vectors and ids would
+        answer every search with nothing to read."""
+        adapter = self.make_adapter()
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        chunk = self.make_chunk("c9", "the text must come back", [1.0, 0.0])
+        chunk = chunk.model_copy(update={"metadata": {"page": 3, "tag": "kept"}})
+        await adapter.upsert("ws_a", "kb1", [chunk])
+        (hit,) = [r for r in await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)]
+        assert hit.chunk.text == "the text must come back"
+        assert hit.chunk.metadata.get("page") == 3 and hit.chunk.metadata.get("tag") == "kept"
+
     async def test_keyword_search_finds_upserted_chunk(self) -> None:
         adapter = self.make_adapter()
         await self._seed(adapter)
@@ -486,6 +500,19 @@ class VectorStoreAdapterContract:
         await self._seed(adapter)
         results = await adapter.hybrid_search("ws_a", "kb1", "green tea", [1.0, 0.0], 5)
         assert results and results[0].chunk.id == "c1"
+
+    async def test_iter_chunks_reads_back_every_chunk_in_order(self) -> None:
+        """2.12.0 optional `ChunkIterable`: skipped for a store without it."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkIterable):
+            pytest.skip("adapter does not implement ChunkIterable")
+        await self._seed(adapter)
+        chunks = [chunk async for chunk in adapter.iter_chunks("ws_a", "kb1")]
+        assert {chunk.id for chunk in chunks} == {"c1", "c2"}
+        assert all(chunk.text for chunk in chunks)
+        only = [c async for c in adapter.iter_chunks("ws_a", "kb1", document_id="nope")]
+        assert only == []
+        assert [c async for c in adapter.iter_chunks("ws_b", "kb1")] == []
 
     async def test_tenant_isolation_is_unbypassable(self) -> None:
         adapter = self.make_adapter()

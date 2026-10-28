@@ -841,8 +841,6 @@ class GuardrailGateway(Protocol):
         """One workspace's drift pass; returns the alerts that rose."""
         ...
 
-    async def chunk_texts(self, workspace_id: str, chunk_ids: list[str]) -> list[str]: ...
-
     async def policy_docs(self, workspace_id: str) -> list[dict[str, Any]]:
         """Workspace policy documents as {"name", "content", "enforcement"}
         dicts (empty when the workspace has none — policy_compliance skips)."""

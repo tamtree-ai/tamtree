@@ -1567,13 +1567,6 @@ class IngestPlan(BaseModel):
     #: over this one at ingest. Defaulted, so a plan already in flight through
     #: Temporal when this shipped still deserializes and prepares nothing.
     prep: dict[str, Any] = Field(default_factory=dict)
-    #: P10.1 (D-K13): whether this KB builds a knowledge graph, and with which
-    #: chat profile (empty = the workspace default). Defaulted off for the same
-    #: reason `prep` is defaulted empty — a plan already in flight through
-    #: Temporal still deserializes — and because extraction costs a model call
-    #: per handful of chunks, so it may only ever happen on request.
-    graph_enabled: bool = False
-    graph_profile: str = ""
 
 
 class IngestResult(BaseModel):

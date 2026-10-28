@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PlanSource, PlanStep } from '../lib/flows';
-import { compileRows, planRows, planTotals, runButtonLabel } from './run-plan-rows';
+import { compileRows, outcomeSummary, planRows, planTotals, rowOutcome, runButtonLabel } from './run-plan-rows';
 
 const step = (
   node_id: string,
@@ -80,5 +80,27 @@ describe('run plan rows (resume-plan R7a)', () => {
     expect(runButtonLabel('run', undefined, 2)).toBe('Run draft · 2 send');
     expect(runButtonLabel('continue', 'Voice', 0)).toBe('Run from Voice');
     expect(runButtonLabel('resume', 'Render', 1)).toBe('Resume from Render · 1 send');
+  });
+});
+
+describe('rowOutcome / outcomeSummary (resume-plan R8)', () => {
+  it('names what happened to each row in its own terms', () => {
+    expect(rowOutcome('reuse', undefined, false)).toBe('reused');
+    expect(rowOutcome('run', undefined, false)).toBe('pending');
+    expect(rowOutcome('run', { status: 'running' }, false)).toBe('running');
+    expect(rowOutcome('send', { status: 'succeeded' }, true)).toBe('sent');
+    expect(rowOutcome('preview', { status: 'succeeded' }, true)).toBe('previewed');
+    expect(rowOutcome('run', { status: 'succeeded' }, true)).toBe('ran');
+    expect(rowOutcome('run', { status: 'failed' }, true)).toBe('failed');
+    expect(rowOutcome('stop', undefined, false)).toBe('pending');
+    expect(rowOutcome('stop', { status: 'skipped' }, true)).toBe('stopped');
+    expect(rowOutcome('run', undefined, true)).toBe('not_reached');
+  });
+
+  it('sums the result line, leaving out what did not happen', () => {
+    expect(outcomeSummary(['ran', 'ran', 'sent', 'reused', 'stopped', 'not_reached'])).toBe(
+      '2 ran · 1 sent · 1 reused · stopped before 1',
+    );
+    expect(outcomeSummary([])).toBe('');
   });
 });

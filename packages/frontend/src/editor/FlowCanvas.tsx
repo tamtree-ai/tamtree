@@ -541,6 +541,9 @@ export interface EditorSidePanelProps {
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   onContinueFrom?: (nodeId: string) => void;
+  /** resume-plan R8: a step that failed in the pinned run — the run panel
+   *  again, started on that step, with the run as its data. */
+  onResumeFrom?: (nodeId: string) => void;
   /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
   rail?: Rail;
   /** Step Workbench 4.4: put a whole config back, as one undo entry. */
@@ -1250,6 +1253,7 @@ export function EditorSidePanel({
   onInsertDockOpenChange,
   getDefinition,
   onContinueFrom,
+  onResumeFrom,
   rail,
   onRestoreConfig,
   changedSinceRun: selectedChanged,
@@ -1601,6 +1605,7 @@ export function EditorSidePanel({
                       ? () => onContinueFrom(selectedId)
                       : undefined
                   }
+                  onResume={onResumeFrom && !belongsToFlow ? () => onResumeFrom(selectedId) : undefined}
                   rail={rail}
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
@@ -1750,6 +1755,9 @@ export interface FlowCanvasProps {
   }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
   onContinueFrom?: (nodeId: string) => void;
+  /** resume-plan R8: a step that failed in the pinned run — the run panel
+   *  again, started on that step, with the run as its data. */
+  onResumeFrom?: (nodeId: string) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -1828,6 +1836,7 @@ function FlowCanvasInner({
   onRunFrom,
   getDefinition,
   onContinueFrom,
+  onResumeFrom,
   onRefreshInput,
   onMigratePins,
   onBuildProgress,
@@ -2648,12 +2657,28 @@ function FlowCanvasInner({
       ),
     [changedSinceRun, edges],
   );
+  /* resume-plan R8: the step whose panel row is under the pointer, ringed on
+     the canvas. Cleared when the panel closes, so no ring outlives it. */
+  const [planHoverId, setPlanHoverId] = useState<string | null>(null);
+  const planHoverShown = runPlan ? planHoverId : null;
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const planHover = node.id === planHoverShown ? true : undefined;
+        return node.data.planHover === planHover ? node : { ...node, data: { ...node.data, planHover } };
+      }),
+    );
+  }, [planHoverShown, setNodes]);
   /* resume-plan R7c (D10): a row selects and frames its step; clicking a step
      selects its row (the panel follows `selectedId`). Back closes the panel
      onto the step's own drawer. */
   const runPlanPanel = runPlan ? (
     <RunPlanPanel
       {...runPlan}
+      onHoverRow={(nodeId) => {
+        setPlanHoverId(nodeId);
+        runPlan.onHoverRow?.(nodeId);
+      }}
       selectedNodeId={selectedId}
       onSelectRow={(nodeId) => {
         selectNodeById(nodeId);
@@ -7619,6 +7644,7 @@ function FlowCanvasInner({
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}
+        onResumeFrom={selectedChild ? undefined : onResumeFrom}
         rail={selectedId && !selectedChild ? railFor(selectedId, edges) : undefined}
         onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
         changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}

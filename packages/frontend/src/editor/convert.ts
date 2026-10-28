@@ -94,6 +94,9 @@ export interface TamtreeNodeData {
    *  on the graph — the count says how many, this says which. Undefined (not
    *  `false`) when nothing is hovered, so the common case adds no node data. */
   outOfScope?: boolean;
+  /** resume-plan R8: the pointer is on this step's row in the run panel.
+   *  Undefined otherwise, like `outOfScope`. */
+  planHover?: boolean;
   /** Send plan S5: what this step will do to the outside world in the run a
    *  hovered button (or open Sends control) would start — a forecast, drawn
    *  dashed, never glowing. Undefined outside a preview and on steps that send

@@ -11,6 +11,7 @@
  */
 
 import type { PlanSource, PlanStep, TestRunOptions } from '../lib/flows';
+import type { NodeRunState } from './run';
 
 export type RowGroup = 'before' | 'start' | 'after';
 
@@ -121,3 +122,72 @@ export const SOURCE_LABEL: Record<PlanSource, string> = {
   preview: 'Preview only',
   stop: 'Stop before',
 };
+
+/* ---- R8: the same rows, once the run is going and once it has ended ---- */
+
+export type PlanPhase = 'plan' | 'progress' | 'result';
+
+/** What happened to a row's step in the run the panel started (design §1's
+ *  chips: Reused, Running…, Ran, Sent, Previewed, Stopped here). */
+export type RowOutcome =
+  | 'pending'
+  | 'running'
+  | 'reused'
+  | 'ran'
+  | 'sent'
+  | 'previewed'
+  | 'failed'
+  | 'stopped'
+  | 'not_reached';
+
+/** A row's outcome from the stream's view of its step. A reused step never
+ *  runs, so it reads Reused from the start; a step the stream never reached is
+ *  Pending while the run goes and Not reached once it has ended. */
+export function rowOutcome(
+  choice: PlanSource | null,
+  state: Pick<NodeRunState, 'status'> | undefined,
+  ended: boolean,
+): RowOutcome {
+  switch (state?.status) {
+    case 'running':
+      return 'running';
+    case 'failed':
+      return 'failed';
+    case 'succeeded':
+      if (choice === 'reuse' || choice === 'case') return 'reused';
+      if (choice === 'send') return 'sent';
+      if (choice === 'preview') return 'previewed';
+      return 'ran';
+    default:
+      if (choice === 'reuse' || choice === 'case') return 'reused';
+      if (choice === 'stop') return ended ? 'stopped' : 'pending';
+      return ended ? 'not_reached' : 'pending';
+  }
+}
+
+export const OUTCOME_LABEL: Record<RowOutcome, string> = {
+  pending: 'Pending',
+  running: 'Running…',
+  reused: 'Reused',
+  ran: 'Ran',
+  sent: 'Sent',
+  previewed: 'Previewed',
+  failed: 'Failed',
+  stopped: 'Stopped here',
+  not_reached: 'Not reached',
+};
+
+/** The result line: "3 ran · 1 sent · 2 reused · stopped before 1". */
+export function outcomeSummary(outcomes: readonly RowOutcome[]): string {
+  const count = (outcome: RowOutcome) => outcomes.filter((each) => each === outcome).length;
+  return [
+    count('ran') && `${count('ran')} ran`,
+    count('sent') && `${count('sent')} sent`,
+    count('previewed') && `${count('previewed')} previewed`,
+    count('reused') && `${count('reused')} reused`,
+    count('failed') && `${count('failed')} failed`,
+    count('stopped') && `stopped before ${count('stopped')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

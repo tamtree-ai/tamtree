@@ -50,6 +50,10 @@ export interface CanvasModeActions {
   onRestoreToDraft?: () => void;
   /** D2b: run the flow's own test cases on the viewed version. */
   onRunTestsOnVersion?: () => void;
+  /** resume-plan R8: the pinned run failed or was stopped — open the run
+   *  panel on the step it ended at (`resumeFrom`), with the run as its data. */
+  onResume?: () => void;
+  resumeFrom?: string;
 }
 
 /* Each mode wears its own band (tokens: index.css, Canvas modes). Viewing a
@@ -203,6 +207,19 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
             </>
           )}
         </div>
+      )}
+      {(mode.kind === 'run-view' || mode.kind === 'run-data') && actions.onResume && actions.resumeFrom && (
+        <button
+          type="button"
+          onClick={actions.onResume}
+          className={cn(
+            'touch-target h-6 shrink-0 rounded-sm px-1.5 text-xs font-[650] underline-offset-2 hover:underline',
+            tone.exit,
+          )}
+          data-testid="canvas-mode-resume"
+        >
+          Resume from {actions.resumeFrom}
+        </button>
       )}
       {mode.kind === 'version-view' && (actions.onRunTestsOnVersion || actions.onRestoreToDraft) && (
         <div className="flex shrink-0 items-center gap-1 text-xs font-[650]">

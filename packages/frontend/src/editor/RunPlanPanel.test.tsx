@@ -90,3 +90,51 @@ describe('RunPlanPanel (resume-plan R7b)', () => {
     expect(screen.getByTestId('run-plan-no-data')).toHaveTextContent('Steps before Voice will run');
   });
 });
+
+describe('RunPlanPanel phases (resume-plan R8)', () => {
+  it('shows each row’s live status and Stop run while the run goes', () => {
+    const onStop = vi.fn();
+    panel(
+      { voice: 'reuse' },
+      {
+        phase: 'progress',
+        outcomes: { settings: 'ran', voice: 'reused', render: 'running' },
+        runStatus: 'running',
+        onStop,
+      },
+    );
+    expect(screen.queryByTestId('run-plan-source')).not.toBeInTheDocument();
+    const outcomes = screen.getAllByTestId('run-plan-outcome').map((chip) => chip.textContent);
+    expect(outcomes).toEqual(['Ran', 'Reused', 'Running…']);
+    expect(screen.getByTestId('run-plan-progress')).toHaveTextContent('Running · Render · 2 of 3 steps');
+    fireEvent.click(screen.getByTestId('run-plan-stop'));
+    expect(onStop).toHaveBeenCalledOnce();
+  });
+
+  it('ends on the result: Back to plan, Run again, and Resume from a failed row', () => {
+    const onBackToPlan = vi.fn();
+    const onRunAgain = vi.fn();
+    const onResumeFrom = vi.fn();
+    panel(
+      { voice: 'reuse' },
+      {
+        phase: 'result',
+        outcomes: { settings: 'ran', voice: 'reused', render: 'failed' },
+        errors: { render: 'ffmpeg exited 1' },
+        runStatus: 'failed',
+        onBackToPlan,
+        onRunAgain,
+        onResumeFrom,
+      },
+    );
+    expect(screen.getByTestId('run-plan-result')).toHaveTextContent('Failed · 1 ran · 1 reused · 1 failed');
+    const failed = screen.getAllByTestId('run-plan-row')[2];
+    expect(failed).toHaveTextContent('ffmpeg exited 1');
+    fireEvent.click(within(failed).getByTestId('run-plan-resume-row'));
+    expect(onResumeFrom).toHaveBeenCalledWith('render');
+    fireEvent.click(screen.getByTestId('run-plan-replan'));
+    fireEvent.click(screen.getByTestId('run-plan-again'));
+    expect(onBackToPlan).toHaveBeenCalledOnce();
+    expect(onRunAgain).toHaveBeenCalledOnce();
+  });
+});

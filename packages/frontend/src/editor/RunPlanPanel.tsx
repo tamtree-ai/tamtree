@@ -9,6 +9,11 @@
  * naming the reason for the rest. A row still waiting for a choice holds the
  * run button (D1).
  *
+ * R8: the panel stays open once its run starts. The same rows turn into the
+ * run's live status (the footer has Stop run), then its result (Back to plan
+ * keeps the choices, Run again repeats them, a failed row offers Resume from
+ * here).
+ *
  * Presentational: the plan, the picks and the actions come from the editor,
  * which owns the run, re-plans as the picks change, and moves the canvas when a
  * row is selected.
@@ -17,9 +22,11 @@
 import {
   ChevronDown,
   CircleAlert,
+  ArrowLeft,
   History,
   Loader2,
   Play,
+  RotateCw,
   Send,
   Square,
   X,
@@ -27,14 +34,20 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
+import { RunStatusMark } from '../components/runs/run-status-mark';
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui';
 import type { PlanSource, PlanStep } from '../lib/flows';
 import { cn } from '../lib/utils';
+import type { RunProgress } from './run';
 import {
+  OUTCOME_LABEL,
   type PlanEntry,
+  type PlanPhase,
   type PlanRow,
   type RowGroup,
+  type RowOutcome,
   SOURCE_LABEL,
+  outcomeSummary,
   planTotals,
   runButtonLabel,
 } from './run-plan-rows';
@@ -47,6 +60,19 @@ const SOURCE_ICON: Record<PlanSource, LucideIcon> = {
   send: Send,
   preview: Play,
   stop: Square,
+};
+
+/* An outcome drawn in the run surfaces' own status vocabulary. */
+const OUTCOME_MARK: Record<RowOutcome, string> = {
+  pending: 'idle',
+  running: 'running',
+  reused: 'succeeded',
+  ran: 'succeeded',
+  sent: 'succeeded',
+  previewed: 'succeeded',
+  failed: 'failed',
+  stopped: 'skipped',
+  not_reached: 'skipped',
 };
 
 const GROUP_LABEL: Record<RowGroup, string> = {
@@ -80,6 +106,21 @@ export interface RunPlanPanelProps {
   /** Continue from here: back to the step panel it was opened from. */
   onBack?: () => void;
   backLabel?: string;
+  /** R8: plan until Run is pressed, then the run's progress and its result. */
+  phase?: PlanPhase;
+  /** Each row's outcome by step, outside the plan phase. */
+  outcomes?: Readonly<Record<string, RowOutcome>>;
+  /** Why a failed row failed, by step. */
+  errors?: Readonly<Record<string, string | null>>;
+  runStatus?: RunProgress['status'] | null;
+  onStop?: () => void;
+  stopping?: boolean;
+  /** Result: back to the same choices, ready to change. */
+  onBackToPlan?: () => void;
+  /** Result: the same run again. */
+  onRunAgain?: () => void;
+  /** Result: a failed row's way back in, the plan again started on it. */
+  onResumeFrom?: (nodeId: string) => void;
 }
 
 const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
@@ -100,7 +141,17 @@ export function RunPlanPanel({
   onClose,
   onBack,
   backLabel,
+  phase = 'plan',
+  outcomes = {},
+  errors = {},
+  runStatus = null,
+  onStop,
+  stopping = false,
+  onBackToPlan,
+  onRunAgain,
+  onResumeFrom,
 }: RunPlanPanelProps) {
+  const planning = phase === 'plan';
   const totals = rows ? planTotals(rows) : null;
   const label = runButtonLabel(entry, startName, totals?.sends ?? 0);
   const blocked = !rows || loading || running || (totals?.toChoose ?? 0) > 0;
@@ -149,7 +200,7 @@ export function RunPlanPanel({
             {dataFrom}
           </span>
         </p>
-        {noData && entry !== 'run' && startName && (
+        {planning && noData && entry !== 'run' && startName && (
           <p className="text-xs text-ink-3" data-testid="run-plan-no-data">
             Steps before {startName} will run; pick a run or test case in Data from to reuse their outputs.
           </p>
@@ -182,6 +233,10 @@ export function RunPlanPanel({
                       onSelect={onSelectRow}
                       onHover={onHoverRow}
                       onChoose={onChoose}
+                      phase={phase}
+                      outcome={outcomes[row.step.node_id]}
+                      error={errors[row.step.node_id] ?? null}
+                      onResumeFrom={onResumeFrom}
                     />
                   ))}
                 </ul>
@@ -192,30 +247,132 @@ export function RunPlanPanel({
       </div>
 
       <footer className="flex flex-col gap-2 border-t border-line px-4 py-3">
-        {totals && (
-          <p className="text-xs text-ink-3" data-testid="run-plan-totals">
-            {totals.toChoose > 0 ? (
-              <button
-                type="button"
-                onClick={jumpToChoice}
-                className="font-[650] text-warn-ink hover:underline"
-                data-testid="run-plan-to-choose"
-              >
-                {totals.toChoose} to choose ↓
-              </button>
-            ) : (
-              <span>{totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? '' : 's'} send for real` : 'Nothing sends for real'}</span>
+        {phase === 'progress' ? (
+          <ProgressFooter rows={rows} outcomes={outcomes} runStatus={runStatus} onStop={onStop} stopping={stopping} />
+        ) : phase === 'result' ? (
+          <ResultFooter
+            rows={rows}
+            outcomes={outcomes}
+            runStatus={runStatus}
+            onBackToPlan={onBackToPlan}
+            onRunAgain={onRunAgain}
+            running={running}
+          />
+        ) : (
+          <>
+            {totals && (
+              <p className="text-xs text-ink-3" data-testid="run-plan-totals">
+                {totals.toChoose > 0 ? (
+                  <button
+                    type="button"
+                    onClick={jumpToChoice}
+                    className="font-[650] text-warn-ink hover:underline"
+                    data-testid="run-plan-to-choose"
+                  >
+                    {totals.toChoose} to choose ↓
+                  </button>
+                ) : (
+                  <span>{totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? '' : 's'} send for real` : 'Nothing sends for real'}</span>
+                )}
+                {totals.savedMs > 0 && <span> · reuse saves {seconds(totals.savedMs)}</span>}
+                {totals.savedUsd > 0 && <span> and ${totals.savedUsd.toFixed(2)}</span>}
+              </p>
             )}
-            {totals.savedMs > 0 && <span> · reuse saves {seconds(totals.savedMs)}</span>}
-            {totals.savedUsd > 0 && <span> and ${totals.savedUsd.toFixed(2)}</span>}
-          </p>
+            <Button onClick={onRun} disabled={blocked} data-testid="run-plan-run" autoFocus>
+              {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
+              {label}
+            </Button>
+          </>
         )}
-        <Button onClick={onRun} disabled={blocked} data-testid="run-plan-run" autoFocus>
-          {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
-          {label}
-        </Button>
       </footer>
     </section>
+  );
+}
+
+function ProgressFooter({
+  rows,
+  outcomes,
+  runStatus,
+  onStop,
+  stopping,
+}: {
+  rows: PlanRow[] | undefined;
+  outcomes: Readonly<Record<string, RowOutcome>>;
+  runStatus: RunProgress['status'] | null;
+  onStop?: () => void;
+  stopping: boolean;
+}) {
+  const current = rows?.find((row) => outcomes[row.step.node_id] === 'running');
+  const done = rows?.filter(
+    (row) => !['pending', 'running'].includes(outcomes[row.step.node_id] ?? 'pending'),
+  ).length;
+  return (
+    <>
+      <p className="text-xs text-ink-3" data-testid="run-plan-progress" aria-live="polite">
+        {runStatus === 'awaiting_human' ? 'Paused, waiting for approval' : 'Running'}
+        {current && (
+          <>
+            {' · '}
+            <span className="font-[650] text-ink-2">{current.step.name}</span>
+          </>
+        )}
+        {rows && ` · ${done} of ${rows.length} steps`}
+      </p>
+      {onStop && (
+        <Button variant="secondary" onClick={onStop} disabled={stopping} data-testid="run-plan-stop">
+          {stopping ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Square className="size-4" aria-hidden />}
+          {stopping ? 'Stopping…' : 'Stop run'}
+        </Button>
+      )}
+    </>
+  );
+}
+
+const RESULT_HEADLINE: Partial<Record<RunProgress['status'], string>> = {
+  succeeded: 'Finished',
+  failed: 'Failed',
+  cancelled: 'Stopped by you',
+};
+
+function ResultFooter({
+  rows,
+  outcomes,
+  runStatus,
+  onBackToPlan,
+  onRunAgain,
+  running,
+}: {
+  rows: PlanRow[] | undefined;
+  outcomes: Readonly<Record<string, RowOutcome>>;
+  runStatus: RunProgress['status'] | null;
+  onBackToPlan?: () => void;
+  onRunAgain?: () => void;
+  running: boolean;
+}) {
+  const summary = outcomeSummary((rows ?? []).map((row) => outcomes[row.step.node_id] ?? 'not_reached'));
+  return (
+    <>
+      <p className="text-xs text-ink-3" data-testid="run-plan-result">
+        <span className={cn('font-[650]', runStatus === 'failed' ? 'text-danger-ink' : 'text-ink-2')}>
+          {(runStatus && RESULT_HEADLINE[runStatus]) ?? 'Ended'}
+        </span>
+        {summary && ` · ${summary}`}
+      </p>
+      <div className="flex gap-2">
+        {onBackToPlan && (
+          <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
+            <ArrowLeft className="size-4" aria-hidden />
+            Back to plan
+          </Button>
+        )}
+        {onRunAgain && (
+          <Button className="flex-1" onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
+            {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
+            Run again
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -225,15 +382,25 @@ function PlanRowItem({
   onSelect,
   onHover,
   onChoose,
+  phase,
+  outcome,
+  error,
+  onResumeFrom,
 }: {
   row: PlanRow;
   selected: boolean;
   onSelect?: (nodeId: string) => void;
   onHover?: (nodeId: string | null) => void;
   onChoose: (nodeId: string, source: PlanSource) => void;
+  phase: PlanPhase;
+  outcome?: RowOutcome;
+  error: string | null;
+  onResumeFrom?: (nodeId: string) => void;
 }) {
   const { step, choice } = row;
   const changed = step.changed ?? [];
+  const planning = phase === 'plan';
+  const failed = outcome === 'failed';
   return (
     <li
       data-row={step.node_id}
@@ -256,9 +423,28 @@ function PlanRowItem({
           {step.name}
           <span className="ml-1.5 font-normal text-ink-3">{step.node_id}</span>
         </button>
-        <SourcePicker step={step} choice={choice} onChoose={(source) => onChoose(step.node_id, source)} />
+        {planning ? (
+          <SourcePicker step={step} choice={choice} onChoose={(source) => onChoose(step.node_id, source)} />
+        ) : (
+          <OutcomeChip outcome={outcome ?? 'pending'} />
+        )}
       </div>
-      {(changed.length > 0 || (step.input_changed?.length ?? 0) > 0 || step.recorded_cost) && (
+      {!planning && failed && (error || (phase === 'result' && onResumeFrom)) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          {error && <span className="min-w-0 flex-1 text-danger-ink">{error}</span>}
+          {phase === 'result' && onResumeFrom && (
+            <button
+              type="button"
+              onClick={() => onResumeFrom(step.node_id)}
+              className="font-[650] text-brand-ink hover:underline"
+              data-testid="run-plan-resume-row"
+            >
+              Resume from here…
+            </button>
+          )}
+        </div>
+      )}
+      {planning && (changed.length > 0 || (step.input_changed?.length ?? 0) > 0 || step.recorded_cost) && (
         <p className="flex flex-wrap gap-x-2 text-xs text-ink-3">
           {changed.length > 0 && (
             <span className="text-warn-ink" data-testid="run-plan-changed">
@@ -280,6 +466,22 @@ function PlanRowItem({
         </p>
       )}
     </li>
+  );
+}
+
+function OutcomeChip({ outcome }: { outcome: RowOutcome }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650]',
+        outcome === 'failed' ? 'border-danger/50 text-danger-ink' : 'text-ink-2',
+      )}
+      data-testid="run-plan-outcome"
+      data-outcome={outcome}
+    >
+      <RunStatusMark status={OUTCOME_MARK[outcome]} size={12} />
+      {OUTCOME_LABEL[outcome]}
+    </span>
   );
 }
 

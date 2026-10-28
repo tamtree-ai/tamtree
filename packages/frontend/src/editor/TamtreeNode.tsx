@@ -601,6 +601,17 @@ export const TamtreeNode = memo(function TamtreeNode({
           />
         </div>
       )}
+      {/* resume-plan R8: the run panel's row under the pointer, ringed on the
+          canvas so a row and its step read as one thing. Outside the tile, like
+          the stack, so it never covers the run-status border. */}
+      {data.planHover && (
+        <span
+          aria-hidden
+          data-testid="plan-hover-ring"
+          className="pointer-events-none absolute z-[3] border-2 border-brand"
+          style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
+        />
+      )}
       <StepTile
         dataState={state}
         dataProposed={proposed}

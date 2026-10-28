@@ -158,6 +158,9 @@ export interface StepWorkbenchProps {
   getDefinition?: () => unknown;
   /** Continue from here: a real `scope=from` run, started by the editor. */
   onContinue?: () => void;
+  /** resume-plan R8: this step failed in the pinned run; the run panel, started
+   *  here on that run's data. */
+  onResume?: () => void;
   /** Send plan S4: what the header's Sends control needs from the graph. */
   sendPlanSteps?: SendPlanSteps;
   /** 4.3: the steps either side, and how to move to one. */
@@ -211,6 +214,7 @@ export function StepWorkbench({
   hasDownstream = false,
   getDefinition,
   onContinue,
+  onResume,
   sendPlanSteps,
   rail,
   onMoveTo,
@@ -679,6 +683,7 @@ export function StepWorkbench({
             <OutputPane
               nodeType={nodeType}
               stale={staleRun}
+              onResume={shown ? undefined : onResume}
               onRevert={
                 staleRun?.ranParams && onRestoreConfig
                   ? () => onRestoreConfig(staleRun.ranParams!)
@@ -1529,6 +1534,7 @@ function OutputPane({
   sourceLabel,
   stale,
   onRevert,
+  onResume,
   recording,
 }: {
   nodeType?: string;
@@ -1550,6 +1556,8 @@ function OutputPane({
   stale?: RunChange | null;
   /** Put the run's settings back on the step (only params changed). */
   onRevert?: () => void;
+  /** resume-plan R8: offered beside the pinned run's failure. */
+  onResume?: () => void;
   /** send-plan S13: the output an unpinned step's case recorded, for Compare. */
   recording?: Recording | null;
 }) {
@@ -1673,6 +1681,12 @@ function OutputPane({
       </div>
       {state.error && (
         <p className={`rounded-btn border ${noticeBox('error')} px-2 py-1.5 text-xs text-danger-ink`}>{state.error}</p>
+      )}
+      {state.status === 'failed' && onResume && (
+        <Button size="sm" variant="secondary" className="self-start" onClick={onResume} data-testid="output-resume">
+          <Play className="size-4" aria-hidden />
+          Resume from here…
+        </Button>
       )}
       {stale && <StaleRunNotice stale={stale} onTest={onTest} testing={testing} onRevert={onRevert} />}
       {changedSinceRun && (

@@ -120,4 +120,18 @@ describe('CanvasModeStrip', () => {
     expect(onRestoreToDraft).toHaveBeenCalledOnce();
     expect(onDraft).toHaveBeenCalledOnce();
   });
+
+  it('offers Resume from the step a failed run ended at (resume-plan R8)', () => {
+    const onResume = vi.fn();
+    render(
+      <CanvasModeStrip
+        mode={{ kind: 'run-data', runLabel: 'Run #e8f61d', version: 'draft' }}
+        resumeFrom="render"
+        onResume={onResume}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('canvas-mode-resume'));
+    expect(onResume).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('canvas-mode-resume')).toHaveTextContent('Resume from render');
+  });
 });

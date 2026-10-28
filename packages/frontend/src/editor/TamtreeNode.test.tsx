@@ -225,6 +225,16 @@ describe('badge corners', () => {
     expect(bubble.className).toContain('opacity-0');
   });
 
+  /* resume-plan R8: the run panel's hovered row rings its step. */
+  it('rings the step whose run-plan row is hovered', () => {
+    const ringed = renderNode({ planHover: true });
+    expect(screen.getByTestId('plan-hover-ring')).toBeInTheDocument();
+    ringed.unmount();
+
+    renderNode();
+    expect(screen.queryByTestId('plan-hover-ring')).toBeNull();
+  });
+
   /* W4: the note badge fills the bottom-left corner the header long reserved
      for it — only when `instance.note` is non-empty. */
   it('shows a note badge bottom-left when the step has a note', () => {

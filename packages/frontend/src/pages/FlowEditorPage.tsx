@@ -114,7 +114,15 @@ import {
 } from '../lib/evals';
 import { isDialogOpen } from '../lib/dialog-stack';
 import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
-import { compileRows, planRows, type PlanEntry, type RowChoices } from '../editor/run-plan-rows';
+import {
+  compileRows,
+  planRows,
+  rowOutcome,
+  type PlanEntry,
+  type PlanPhase,
+  type PlanRow,
+  type RowChoices,
+} from '../editor/run-plan-rows';
 import { CanvasModeFrame, CanvasModeStrip, type CanvasMode } from '../editor/CanvasModeStrip';
 import type {
   FlowDefinition,
@@ -145,6 +153,8 @@ import {
   restoreDraftStep,
   restoreFlowVersion,
   getRunPlan,
+  getRunSteps,
+  RUN_STEP_PATH_SEP,
   startTestRun,
   type TestRunOptions,
   updateFlow,
@@ -1299,9 +1309,19 @@ export function FlowEditorPage() {
   /* resume-plan R7c (D5, D11): Continue from here and Resume open the run
      panel; only its button runs. The picks are this run's, reset whenever the
      panel opens on another start. */
-  const [runPanel, setRunPanel] = useState<{ entry: PlanEntry; startNodeId?: string; backTo?: string } | null>(
-    null,
-  );
+  const [runPanel, setRunPanel] = useState<{
+    entry: PlanEntry;
+    startNodeId?: string;
+    backTo?: string;
+    /** R8: once its Run is pressed, the run, the rows it ran with and the
+     *  request, so the rows can show progress and Run again can repeat it. */
+    ran?: {
+      runId: string;
+      rows: PlanRow[];
+      dataFrom: string;
+      request: { startNodeId: string; options: TestRunOptions };
+    };
+  } | null>(null);
   const [planChoices, setPlanChoices] = useState<RowChoices>({});
   const openRunPanel = useCallback((entry: PlanEntry, startNodeId?: string, backTo?: string) => {
     setPlanChoices({});
@@ -1337,7 +1357,9 @@ export function FlowEditorPage() {
       };
       return (await getRunPlan(id, runPanel?.startNodeId, options)).plan;
     },
-    enabled: Boolean(runPanel),
+    /* Not while its run goes: starting it pins the run, which moves Data from
+       to it. Back to plan re-plans on that run, which is what Resume wants. */
+    enabled: Boolean(runPanel) && !runPanel?.ran,
     placeholderData: keepPreviousData,
   });
   const panelRows = panelPlan.data ? planRows(panelPlan.data, runPanel?.startNodeId, planChoices) : undefined;
@@ -1347,6 +1369,55 @@ export function FlowEditorPage() {
       : testWith.kind === 'case'
         ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
         : 'No data';
+  /* R8: the panel's own run, while the stream still describes it. */
+  const panelRun =
+    runPanel?.ran && progress?.runId === runPanel.ran.runId ? progress : null;
+  const panelPhase: PlanPhase = !runPanel?.ran
+    ? 'plan'
+    : panelRun && isRunInFlight(panelRun.status)
+      ? 'progress'
+      : 'result';
+  const panelOutcomes = runPanel?.ran
+    ? Object.fromEntries(
+        runPanel.ran.rows.map((row) => [
+          row.step.node_id,
+          rowOutcome(row.choice, panelRun?.nodes[row.step.node_id], panelPhase === 'result'),
+        ]),
+      )
+    : undefined;
+  const panelErrors = panelRun
+    ? Object.fromEntries(Object.entries(panelRun.nodes).map(([nodeId, state]) => [nodeId, state.error]))
+    : undefined;
+  const startPanelRun = (request: { startNodeId: string; options: TestRunOptions }, rows: PlanRow[]) => {
+    const dataFrom = runPanel?.ran?.dataFrom ?? panelDataFrom;
+    cancelTestRun.reset();
+    run.mutate(request, {
+      onSuccess: ({ started }) =>
+        setRunPanel((current) => current && { ...current, ran: { runId: started.id, rows, dataFrom, request } }),
+    });
+  };
+
+  /* R8: Resume from <step> — the pinned run failed or was stopped, and this is
+     the step it ended at. The live stream says first; a run pinned from
+     history says through its step rows (the run drawer's own cache entry). */
+  const pinnedStatus = editorRun.live?.status ?? pinnedRun.data?.status ?? null;
+  const pinnedEnded = pinnedStatus === 'failed' || pinnedStatus === 'cancelled';
+  const pinnedSteps = useQuery({
+    queryKey: ['run-steps', editorRun.runId],
+    queryFn: () => getRunSteps(editorRun.runId as string),
+    enabled: Boolean(editorRun.runId) && pinnedEnded && !editorRun.live,
+    staleTime: 5 * 60_000,
+  });
+  const resumeNodeId = useMemo(() => {
+    if (!pinnedEnded) return null;
+    const liveFailed = Object.entries(editorRun.live?.nodes ?? {}).find(([, state]) => state.status === 'failed');
+    const rows = pinnedSteps.data?.items ?? [];
+    const ended = rows.find((step) => step.status === 'failed') ?? rows.find((step) => step.status === 'cancelled');
+    const nodeId = liveFailed?.[0] ?? ended?.node_id?.split(RUN_STEP_PATH_SEP)[0] ?? null;
+    // A step deleted since the run has nothing to resume from.
+    const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
+    return nodeId && nodes.some((node) => node.id === nodeId) ? nodeId : null;
+  }, [pinnedEnded, editorRun.live, pinnedSteps.data, flowQuery.data]);
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -2005,6 +2076,17 @@ export function FlowEditorPage() {
             : undefined
         }
         onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
+        /* R8: the strip's way back into a run that failed or was stopped. A
+           viewed run switches to its data first; only the draft runs. */
+        resumeFrom={resumeNodeId ?? undefined}
+        onResume={
+          resumeNodeId && canWrite && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
+            ? () => {
+                if (viewing) editorRun.setMode('edit');
+                openRunPanel('resume', resumeNodeId);
+              }
+            : undefined
+        }
         onStartFromVersion={
           runVersion !== null && runStepsDiffer
             ? () => setRestoreAsk({ version: runVersion, kind: 'run' })
@@ -2158,6 +2240,13 @@ export function FlowEditorPage() {
             onContinueFrom={draftOnly(
               affordance.kind === 'test_run' ? (nodeId) => openRunPanel('continue', nodeId, nodeId) : undefined
             )}
+            /* R8: a step that failed in the pinned run resumes from its
+               Output pane: the panel again, started on it. */
+            onResumeFrom={draftOnly(
+              affordance.kind === 'test_run' && pinnedEnded
+                ? (nodeId: string) => openRunPanel('resume', nodeId)
+                : undefined
+            )}
             runPlan={
               runPanel && affordance.kind === 'test_run'
                 ? {
@@ -2173,17 +2262,40 @@ export function FlowEditorPage() {
                     onClose: () => setRunPanel(null),
                     onRun: () => {
                       if (!panelRows || !runPanel.startNodeId) return;
-                      run.mutate({
-                        startNodeId: runPanel.startNodeId,
-                        options: {
-                          scope: 'from',
-                          ...panelSource,
-                          ...compileRows(panelRows),
-                          planned: true,
+                      startPanelRun(
+                        {
+                          startNodeId: runPanel.startNodeId,
+                          options: {
+                            scope: 'from',
+                            ...panelSource,
+                            ...compileRows(panelRows),
+                            planned: true,
+                          },
                         },
-                      });
-                      setRunPanel(null);
+                        panelRows,
+                      );
                     },
+                    /* R8: the rows it ran with, now the run's progress and
+                       then its result. */
+                    ...(runPanel.ran
+                      ? {
+                          rows: runPanel.ran.rows,
+                          loading: false,
+                          error: null,
+                          dataFrom: runPanel.ran.dataFrom,
+                        }
+                      : {}),
+                    phase: panelPhase,
+                    outcomes: panelOutcomes,
+                    errors: panelErrors,
+                    runStatus: panelRun?.status ?? null,
+                    onStop: runPanel.ran ? () => cancelTestRun.mutate(runPanel.ran!.runId) : undefined,
+                    stopping: cancelTestRun.isPending || (cancelTestRun.isSuccess && panelPhase === 'progress'),
+                    onBackToPlan: () => setRunPanel((current) => current && { ...current, ran: undefined }),
+                    onRunAgain: runPanel.ran
+                      ? () => startPanelRun(runPanel.ran!.request, runPanel.ran!.rows)
+                      : undefined,
+                    onResumeFrom: (nodeId) => openRunPanel('resume', nodeId),
                   }
                 : null
             }

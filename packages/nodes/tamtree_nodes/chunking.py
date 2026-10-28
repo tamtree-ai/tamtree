@@ -18,10 +18,13 @@ Four strategies, chosen per knowledge base:
 - `auto` — `heading` for markdown and HTML, `fixed` for everything else. The
   default, and deliberately the only one most users will ever see.
 
-**Not an extension family, on purpose** (`00-OVERVIEW.md` §7). The format set is
-small and closed and mime handling is a platform concern; BC5 asks that vendors
-not be hardcoded into core, not that every seam become a plugin. A docx parser
-or an OCR step is a core task when someone wants one.
+**An extension family since knowledge-plugins ADR D2**, reversing D-K3 ("not an
+extension family, on purpose"). Layout-aware parsing and chunking strategies
+are per-KB vendor and cost choices, so parsing and chunking are now the
+`tamtree.document_parsers` and `tamtree.chunkers` families. The functions here
+stay as they were and are what the built-in members (`pipeline_builtins.py`:
+`markdown`, `html`, `pdf`, `text`; `auto`, `heading`, `fixed`, `whole`,
+`records`) call, so the default pipeline behaves exactly as before.
 
 `parse_document` and `chunk_text` in `knowledge.py` are untouched. They remain
 the degenerate path — `fixed` falls back to `chunk_text` for text with no
@@ -45,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tamtree_kernel.kb_config import CHUNK_STRATEGIES
+from tamtree_plugin_sdk.pipeline import Block as SdkBlock
 
 __all__ = [
     "MAX_RECORDS",
@@ -135,19 +139,13 @@ class RecordMappingError(ValueError):
     """
 
 
-@dataclass(frozen=True)
-class Block:
-    """One structural unit of a parsed document.
-
-    A block is what the *format* gives us — a markdown section, an HTML heading's
-    span, a PDF page — not what we will embed. Chunking decides that, from these.
-    `headings_path` is the enclosing heading stack outermost-first, so a piece
-    can say where in the document it came from without the reader guessing.
-    """
-
-    text: str
-    headings_path: list[str] = field(default_factory=list)
-    page: int | None = None
+# One structural unit of a parsed document: what the *format* gives us — a
+# markdown section, an HTML heading's span, a PDF page — not what we will embed.
+# Since knowledge-plugins C2 it is the plugin SDK's `Block` (ADR D2), so the
+# built-in parsers and any parser plugin hand the chunkers the same type. Same
+# `text` / `headings_path` / `page` as before; `kind`, `bbox` and `metadata` are
+# new and default, so every existing construction is unchanged.
+Block = SdkBlock
 
 
 @dataclass(frozen=True)

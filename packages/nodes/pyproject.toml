@@ -42,6 +42,14 @@ core = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
 [project.entry-points."tamtree.record_sources"]
 google_sheets = "tamtree_nodes.google_sheets:GoogleSheetsRecordSource"
 
+# knowledge-plugins C2 (ADR D2): the built-in parsers and chunkers, re-registered
+# as family members with no behaviour change.
+[project.entry-points."tamtree.document_parsers"]
+builtin = "tamtree_nodes.pipeline_builtins:DOCUMENT_PARSERS"
+
+[project.entry-points."tamtree.chunkers"]
+builtin = "tamtree_nodes.pipeline_builtins:CHUNKERS"
+
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }
 tamtree-exec = { workspace = true }

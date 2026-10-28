@@ -79,8 +79,6 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_OTEL_TRACES_EXPORTER` (also `OTEL_TRACES_EXPORTER`) | `str` | — | P9.5 observability (WS7). OTel traces are OFF by default (D7 — no phone-home): a run only leaves the box when the operator names an exporter. Standard OTEL_* env vars are honoured as aliases. |
 | `TAMTREE_PLUGINS_ALLOWED` | `str` | — | SEC-G1 comma-separated boot allowlist of plugin manifest names; empty = all installed plugins allowed. |
 | `TAMTREE_PUBLIC_URL` | `str` | `http://localhost:5173` |  |
-| `TAMTREE_QDRANT_API_KEY` | `str` | — |  |
-| `TAMTREE_QDRANT_URL` | `str` | — | Optional external Qdrant vector store (P6.3). Unset ⇒ the qdrant adapter stays unregistered and KBs use the built-in pgvector default. |
 | `TAMTREE_REDIS_URL` (also `REDIS_URL`) | `str` | `redis://localhost:6379/0` |  |
 | `TAMTREE_REGISTER_MAX_PER_IP_PER_HOUR` | `int` | `10` | M4: sign-ups per client IP per hour, counted in Redis across replicas (none without Redis — fail-open, like the `/v1` key limiter). 0 turns it off. Invite redemptions count too: each one is an Argon2id hash. |
 | `TAMTREE_REGISTRY_PUBLIC_KEY` | `str` | — | The pinned Tamtree release public key the catalog index is verified against (catalog spec §02 §4) — raw Ed25519, base64. **Empty by default, and an empty key is a hard verification failure, not a bypass**: an instance that cannot verify shows nothing from the index and says why, because falling back to unverified catalog content is the one thing §02 §4 forbids. Set it to point at a mirror signed by a different key. |
@@ -133,8 +131,6 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_MEDIA_TIMEOUT_S` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_OTEL_CONTENT` | `server/tamtree_server/telemetry.py` |
 | `TAMTREE_PKG_CACHE` | `server/tamtree_server/code_package_store.py` |
-| `TAMTREE_QDRANT_API_KEY` | `server/tamtree_server/host_services.py` |
-| `TAMTREE_QDRANT_URL` | `server/tamtree_server/host_services.py` |
 | `TAMTREE_S3_GET_MAX_BYTES` | `nodes/tamtree_nodes/connectors/launch.py` |
 | `TAMTREE_SANDBOX_GID` | `exec/tamtree_exec/sandbox.py` |
 | `TAMTREE_SANDBOX_PASSTHROUGH` | `exec/tamtree_exec/sandbox.py` |

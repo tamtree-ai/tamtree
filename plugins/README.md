@@ -19,8 +19,10 @@ import anything in `plugins/*`. If core code needs it, it is not a plugin.
 ## What does not
 
 - Anything the kernel needs to boot or run a flow — that is `packages/`.
-- pgvector. It owns the `kb_chunks` table and the migration-0017 partial HNSW
-  indexes, so it is core-hosted by nature rather than by accident.
+- pgvector. It backs agent long-term memory (the `agent_memories` table), a core
+  feature, so it is core-hosted by nature rather than by accident. It is **not**
+  a knowledge store: custom knowledge lives only in a store the customer brings
+  (ADR: knowledge lives only in the store the customer brings).
 - Third-party plugins. Those are never vendored into this repo; see below.
 
 ## The rules each plugin here follows
@@ -32,7 +34,7 @@ import anything in `plugins/*`. If core code needs it, it is not a plugin.
    `mypy --strict`, pytest and import-linter cover it like any package.
 3. **Not in the default install.** Published as an optional extra of
    `tamtree-server` (`pip install tamtree-server[qdrant]`). A default install
-   must still boot with pgvector only — that is what keeps the D10 microkernel
+   must still boot without any of them — that is what keeps the D10 microkernel
    claim literally true. The app image is the one exception: it installs the
    extras the root `pyproject.toml` requests (today `tamtree-server[social]`),
    and the Dockerfile copies those plugins' sources. Every other member is

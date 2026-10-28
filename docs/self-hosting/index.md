@@ -43,7 +43,7 @@ You can replace any bundled service with one you run or a managed one, by pointi
 | Redis | a container | `TAMTREE_REDIS_URL` (use `rediss://` and AUTH for TLS) |
 | Temporal | `auto-setup` (development) or the official Helm chart (production) | `TAMTREE_TEMPORAL_ADDRESS` |
 | Object store | a `file://` volume (one machine only) | `TAMTREE_OBJECT_STORE=s3://…` and `TAMTREE_S3_ENDPOINT_URL` |
-| Vector store | pgvector | `TAMTREE_QDRANT_URL` |
+| Knowledge store | none: each knowledge base names its own | a vector-store connection (Qdrant, OpenSearch, …) or a knowledge provider, added in Studio |
 | Embeddings | your model profiles | `pip install "tamtree-server[fastembed]"` for embeddings on the machine itself |
 
 ### Embeddings on the machine, with no API key (optional)
@@ -245,8 +245,8 @@ from tamtree_kernel import PluginRegistry
 r = PluginRegistry(); r.discover(); print(sorted(r.plugins()))"
 ```
 
-!!! warning "Upgrading with Qdrant"
-    The Qdrant adapter used to be part of `tamtree-server`, so a plain install picked it up from `TAMTREE_QDRANT_URL` alone. It is now an extra: after upgrading, run `pip install "tamtree-server[qdrant]"` and restart, or knowledge bases that use `qdrant` fail with a message naming the extra. The adapter's behaviour and your stored data are unchanged. pgvector, the default, is not affected.
+!!! warning "Knowledge bases need a store you connect"
+    Tamtree keeps no knowledge content: no chunks, no vectors, no original files after indexing. Every knowledge base names where its knowledge lives, either a vector-store connection (for example Qdrant, via `pip install "tamtree-server[qdrant]"`) or a knowledge provider such as the core `http` provider. `TAMTREE_QDRANT_URL` is gone; add a Qdrant connection in Studio instead. pgvector stays in Postgres for agent memory only.
 
 ## Updating plugins without downtime
 

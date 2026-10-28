@@ -228,7 +228,7 @@ Every backing service, database, model, and API is swappable between a bundled l
 | Postgres (app DB) | Compose/Helm bundled container (+pgvector) | any managed PG (RDS, Cloud SQL, Azure DB, Supabase, Neon) via `TAMTREE_DATABASE_URL` |
 | Redis | bundled container | ElastiCache / Memorystore / Azure Cache / Upstash via `TAMTREE_REDIS_URL` |
 | Temporal | bundled `temporalio/auto-setup` container (own DB on the shared PG) | any existing Temporal cluster (self-hosted or Temporal Cloud) via `TAMTREE_TEMPORAL_ADDRESS` |
-| Vector store | pgvector (default — zero extra services); Chroma / Qdrant / OpenSearch Compose profiles | remote Qdrant Cloud, managed OpenSearch, any §17.5 adapter endpoint + API key |
+| Knowledge store | **none by default** — every knowledge base names its own (knowledge-plugins ADR: knowledge lives only in the store the customer brings); Qdrant / OpenSearch Compose profiles | a vector-store connection (Qdrant Cloud, managed OpenSearch, any §17.5 adapter) or a `KnowledgeProvider` (core `http` / `mcp`, or a provider plugin) |
 | LLMs | Ollama / vLLM / LM Studio profile (OpenAI-compatible) | OpenAI, Anthropic, Google, Azure, Bedrock, any OpenAI-compatible URL — all via LiteLLM model profiles |
 | Embeddings | Ollama local models (e.g. `nomic-embed-text`, `bge-m3`) | any API embedding model via LiteLLM |
 | Object/binary storage | local filesystem volume (`TAMTREE_OBJECT_STORE=file://…`) | any S3-compatible endpoint (S3, GCS, R2, MinIO) |
@@ -248,10 +248,10 @@ Rule for all workstreams: services are consumed only through config-driven URLs/
 | Durable execution | **Temporal (Python SDK `temporalio`)**, self-hosted; namespaces `tamtree-runs` + `tamtree-system` | Activity retry, durable replay, **Signals** (HiL), **Schedules** (cron), Continue-As-New; zero hand-rolled checkpoint/queue/scheduler code |
 | Agent runtime | **LangGraph (Python)** inside Temporal activities; the crew loop runs on the **`deepagents` middleware stack** (adoption matrix §5.1, D9); `langgraph-checkpoint-postgres` (`PostgresSaver`); `interrupt()` for HiL/approval gates | Purpose-built agent graphs; harness plumbing (todos, filesystem offloading, subagents, summarization) adopted, not rebuilt; thread state survives workflow end |
 | LLM providers | **LiteLLM** (SDK + Router), surfaced to the harness via a thin `BaseChatModel` adapter (§5.1) | 100+ providers incl. local models; normalizes payloads/streaming/tool-calls. **Routing, failover and cost are Tamtree's, not LiteLLM's** — see the §5.1 D9 amendment |
-| App DB | Postgres 16 + **pgvector** + FTS | One store for config, runs, threads, RAG, memory; hybrid search = HNSW + tsvector fused via RRF |
+| App DB | Postgres 16 + **pgvector** + FTS | One store for config, runs, threads and agent memory. **No knowledge content** — chunks, vectors and originals live only in the KB's own store |
 | Temporal DB | Separate database (same PG instance in Compose; dedicated instance in prod Helm) | History is write-heavy; isolate from app OLTP at scale |
 | Events | **Redis Streams** for lifecycle events (`XADD`/`XREAD`, `Last-Event-ID` = stream ID) + pub/sub for token deltas (best-effort) → SSE (§6.10) | Any API replica serves any run's stream; durable replay for the events that matter, zero bespoke buffer code |
-| Vector stores | Pluggable `VectorStoreAdapter` (§17.5): pgvector (default), Chroma, Qdrant, OpenSearch; capability-aware hybrid fallback | Per-KB backend choice; conformance suite keeps behavior identical |
+| Vector stores | Pluggable `VectorStoreAdapter` (§17.5), configured per connection: Qdrant, OpenSearch, …; capability-aware hybrid fallback. Or a `KnowledgeProvider` that owns storage and retrieval | Per-KB backing (`vector_store` or `provider`); conformance suites keep behavior identical |
 | Frontend | React 18 + TypeScript + Vite, React Flow, TanStack Query, Zustand, shadcn/ui + Tailwind | React Flow is the standard for node editors |
 | Widgets | Preact + inline styles, single `<script>` tag, SSE, <50 kB gz (CI-enforced) | Framework-free embeds on any site |
 | Expressions | `{{ }}` sandboxed mini-language (AST-whitelist evaluator, spec §6.7) | Never eval user input unrestricted; exhaustive escape-attempt test suite |
@@ -663,7 +663,7 @@ A workflow can collect items from many runs and act on them once (one email per 
 | Request context | `WorkspaceResolver` middleware (§17.7) resolves `{workspace_id, principal, scopes}` from session JWT or API key on every request — never implicit/global. Workers receive `workspace_id` in every activity input and set it on their DB sessions | Same middleware, JWT carries tenant claims |
 | Secrets | **Envelope encryption**: instance root key (`TAMTREE_ROOT_KEY`) wraps per-workspace DEKs (`workspace_keys` table); credentials encrypted AES-256-GCM with the workspace DEK — the default `CredentialProvider` (§17.8) | Root key moves to KMS; Vault/External Secrets register via `tamtree.credential_providers`; per-tenant rotation already supported |
 | Compute isolation | Shared Temporal task queues with worker-side per-workspace concurrency caps (§6.5); **per-workspace concurrent-run quota** checked at run creation against **Postgres** — `SELECT count(*) FROM runs WHERE workspace_id=:ws AND status IN ('running','awaiting_human')` (already indexed by workspace). An optional Redis counter may cache the hot path, corrected by a scheduled reconciliation sweep (tamtree-system) — a crashed worker must never leak the quota permanently (TD2); Redis is never system-of-record (§19.4). Per-API-key rate limits | Dedicated task-queue/namespace per tenant as a paid isolation tier |
-| Vector/RAG isolation | `workspace_id` + RLS on `kb_chunks`, `agent_memories`; every `VectorStoreAdapter` method **requires** `workspace_id` + `kb_id` (§17.5); tenant-leakage tests in the conformance suite | External vector stores partitioned per workspace (collection/namespace per tenant) |
+| Vector/RAG isolation | `workspace_id` + RLS on `knowledge_bases`/`kb_documents`, `agent_memories`; every `VectorStoreAdapter` method and every `KnowledgeProvider` request **requires** `workspace_id` + `kb_id` (§17.5); tenant-leakage tests in both conformance suites | External vector stores partitioned per workspace (collection/namespace per tenant) |
 | Storage | Object keys prefixed `ws/{workspace_id}/…`; Redis keys prefixed `ws:{workspace_id}:` where workspace-scoped | Per-tenant buckets if required |
 | Cost & limits | `usage_ledger`, `budgets`, kill-switch keyed by workspace from day one | Metered billing reads the ledger directly |
 | Control-plane seam | `/api/workspaces` provisioning API + **`EntitlementGate`** interface (§17.7; OSS default: everything allowed) | `ee/` control plane (billing, plans, org hierarchy) implements the gate |
@@ -975,7 +975,7 @@ snake_case; plural table names; PK `id uuid` (UUIDv7); `created_at/updated_at ti
 |---|---|---|
 | engine | `flows`, `flow_versions`, `triggers`, `webhooks`, `runs`, `run_steps` | `tamtree_engine`; `runs`/`run_steps` also `tamtree_ai` (agent/crew activities persist steps — single logical writer path via the SDK `StepWriter`); **admission** also `tamtree_app` (see below) |
 | ai | `agents` + `agent_*` joins, `model_profiles`, `model_collections`, `model_collection_members`, `model_pricing`, `conversations`, `end_users`, `agent_memories`, `personas`, `policies`, `skills`, `skill_versions`, `tools`, `idempotency_keys` | `tamtree_ai`; `conversations` **admission** also `tamtree_app`; `idempotency_keys` also `tamtree_engine` (the harness runs *in* the worker — migration 0057); the two `model_collection*` tables are **full CRUD for `tamtree_app`** and `SELECT` for `tamtree_engine`/`tamtree_ai` — they are user-owned configuration edited entirely through the API, and only read on the run path (migration `1787097106`). `routing_rules`, which they replace, was never listed here; it is dropped in a later revision. |
-| knowledge (batch) | `knowledge_bases`, `kb_documents`, `kb_chunks`, `kb_ingestions` | `tamtree_batch` |
+| knowledge (batch) | `knowledge_bases`, `kb_documents`, `kb_ingestions` | `tamtree_batch` |
 | evals (batch) | `eval_suites`, `eval_cases`, `eval_runs`, `promotion_gates`, `feedback`, `online_eval_samples`, `quality_rollups`, `change_proposals` | `tamtree_batch`; `feedback` also `tamtree_app` (API writes user feedback) |
 | guardrails | `guardrail_events` | append-only: `INSERT` for `tamtree_ai` (inline tier) + `tamtree_batch` (async tier); no `UPDATE`/`DELETE` for anyone |
 | server | `users`, `workspaces`, `workspace_memberships`, `workspace_keys`, `api_keys`, `credentials`, `widgets`, `tags`/`folders`/`projects`, `templates`, `budgets`, `audit_log`, `workspace_runtimes`, `apps`, `app_versions` | `tamtree_app`; `audit_log` is `INSERT`+`SELECT` only (SEC-H1); `workspace_runtimes` (D16, migration `1787519060`) is full CRUD for `tamtree_app` — the admin surface owns *desired* state, including `release_channel` (migration `1787778260`) — plus a **column-scoped** `UPDATE` for `tamtree_engine` over the observed columns (`status`, `status_since`, `endpoint`, `contract_version`, `isolation`, health/use timestamps) and `DELETE` (migration `1787605460`), because the reconciler that writes what it saw runs as a workflow in the engine worker: it has no business rewriting a workspace's limits or moving it between release channels, and it is the only component that knows a released pod is actually gone. Every runtime role holds `SELECT`: the worker resolves an endpoint per dispatch, the API re-evaluates the SEC-D3 lift at every admission. `apps`/`app_versions` (D16 batch 6, migration `1788037460`) are the deployable unit and its immutable history: `tamtree_app` holds full CRUD on `apps`, and on `app_versions` **INSERT and DELETE only — no UPDATE of any kind**, which is how "a published version never changes" stops being a convention. `tamtree_engine` holds a column-scoped `UPDATE` over the build columns (`status`, `status_reason`, `image_digest`, `sbom_uri`, `scan_status`, `built_at`, `updated_at`) because Pipeline B runs as a workflow in the engine worker and writes down what it built; it cannot rewrite the manifest, the content hash or the entrypoints an author published. `tamtree_ai` reads both, because the crew `run_app` tool resolves an App the same way a node does |
@@ -1079,7 +1079,7 @@ run_steps(id, run_id, workspace_id, step_index int, node_id text NULL, iteration
   -- Same partitioning applies to: guardrail_events, usage_ledger, online_eval_samples.
 ```
 
-Remaining tables at the same conventions (columns per WS specs): `personas`, `policies`(versioned; **`enforcement policy_enforcement /*advisory|mandatory*/`**; detach/downgrade of a mandatory policy is admin-only and audit-logged), `skills`/`skill_versions`(`scan_status: pending|clean|quarantined`), `agents`(versioned) + `agent_{skills,tools,knowledge,guardrails}` joins, `tools`(`kind: native|mcp_external|community`, `side_effecting bool`, `egress_allowlist text[]`), `end_users`, `agent_memories`(pgvector), `knowledge_bases`/`kb_documents`/`kb_chunks`(pgvector + HNSW + tsvector)/`kb_ingestions`(`status: pending|running|succeeded|failed`), `guardrails`/`guardrail_events`, `eval_suites`/`eval_cases`/`eval_runs`/`promotion_gates`, `feedback`/`online_eval_samples`/`quality_rollups`, `usage_ledger`/`budgets`, `webhooks`(path UNIQUE → flow), `widgets`(config, origin allowlist), `tags`/`folders`/`projects`/`templates`(**`manifest jsonb`, `source template_source /*builtin|imported*/`, `source_url text NULL`** — WS7)/`change_proposals`, `audit_log`.
+Remaining tables at the same conventions (columns per WS specs): `personas`, `policies`(versioned; **`enforcement policy_enforcement /*advisory|mandatory*/`**; detach/downgrade of a mandatory policy is admin-only and audit-logged), `skills`/`skill_versions`(`scan_status: pending|clean|quarantined`), `agents`(versioned) + `agent_{skills,tools,knowledge,guardrails}` joins, `tools`(`kind: native|mcp_external|community`, `side_effecting bool`, `egress_allowlist text[]`), `end_users`, `agent_memories`(pgvector), `knowledge_bases`(`backing`, `provider`, `provider_config`)/`kb_documents`(counts and metadata key names only — no chunk table; knowledge-plugins A3)/`kb_ingestions`(`status: pending|running|succeeded|failed`), `guardrails`/`guardrail_events`, `eval_suites`/`eval_cases`/`eval_runs`/`promotion_gates`, `feedback`/`online_eval_samples`/`quality_rollups`, `usage_ledger`/`budgets`, `webhooks`(path UNIQUE → flow), `widgets`(config, origin allowlist), `tags`/`folders`/`projects`/`templates`(**`manifest jsonb`, `source template_source /*builtin|imported*/`, `source_url text NULL`** — WS7)/`change_proposals`, `audit_log`.
 
 ### 10.3 RLS template (applied to every tenant-scoped table)
 
@@ -1261,7 +1261,7 @@ The prior reviews' headline advice was "ship a small, sharp v0.1"; this cut line
 | Durable execution + editor + triggers (P1–P3) | Policy→guardrail/eval compilation (advisory/mandatory prompt modules stay v1.0, OC2) |
 | Crews, threads, HiL, cost ledger (P4) | Online evals + drift alerts (offline evals + promotion gates stay v1.0) |
 | MCP client/server + ~10 programmatic connectors (P5) | Chroma + OpenSearch adapters (pgvector + Qdrant stay; §17.5 Protocol unchanged) |
-| Knowledge/RAG on pgvector (P6) | ~~Declarative HTTP connector executor (OC3)~~ — **pulled into v1** (§17.3); only declarative-node *palette* wiring remains |
+| Knowledge/RAG (P6; since knowledge-plugins, on the customer's own store) | ~~Declarative HTTP connector executor (OC3)~~ — **pulled into v1** (§17.3); only declarative-node *palette* wiring remains |
 | Guardrails (two tiers) + offline evals + gates (P7) | Skill `git` source (inline stays; `SkillSource` seam holds) |
 | Chat widget (P8) | Form/button widgets |
 
@@ -1489,6 +1489,29 @@ RunEvent = TokenEvent | StepStartEvent | ... | RunFailedEvent | FlowEditEvent | 
 **Delivery split (§6.10):** `TokenEvent` rides the best-effort pub/sub channel and is excluded from replay guarantees; every other event rides the Redis Stream with `Last-Event-ID` replay. `seq` is monotonic per run across the lifecycle stream only.
 
 ### 17.5 Vector store adapter (tenant isolation is unbypassable by construction)
+
+**Knowledge lives only in the store the customer brings** (knowledge-plugins ADR).
+Every knowledge base names its *backing*: `vector_store` — Tamtree chunks and
+embeds, and a per-workspace vector-store connection holds text, metadata and
+vectors through the adapter below — or `provider` — a `KnowledgeProvider`
+(`tamtree.knowledge_providers`; core ships `http` and `mcp`) owns storage and
+retrieval. A KB imported from a template arrives unbound and answers
+`409 needs_storage` until bound. Tamtree's database holds no chunk text, no
+vectors and no derived graph, and the object store holds no original once a
+document's ingest is terminal. pgvector stays in Postgres for agent memory
+only. An unreachable store is a typed, retryable `StoreUnavailableError`,
+never an empty result. Optional adapter capabilities (`NeighborSearchable`,
+`ChunkFetchable`, `ChunkIterable`) are asked for with `isinstance`; a KB whose
+store lacks one shows that feature as unavailable.
+
+```python
+class KnowledgeProvider(Protocol):          # tamtree.knowledge_providers
+    name: ClassVar[str]
+    capabilities: ProviderCapabilities      # hybrid, rerank, filters, acl, ingest, sync, …
+    async def search(self, request: RetrievalRequest) -> RetrievalPayload: ...
+# Optional, asked for with isinstance: ProviderConfigurable, Ingestable,
+# Syncable, Deletable, HealthCheckable.
+```
 
 ```python
 class Chunk(BaseModel):

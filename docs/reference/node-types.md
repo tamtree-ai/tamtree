@@ -737,7 +737,6 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `min_score` | `number` | no | — | Drop matches scoring below this. Leave empty to use the knowledge base's own floor. |
 | `neighbor_radius` | `options` | no | `kb_default` | Adds the pieces next to each match, so an answer split across a boundary still reads whole. |
 | `rerank` | `options` | no | `kb_default` | Reads each result against the question and reorders them. More accurate, and one extra model call per search. |
-| `graph_expand` | `options` | no | `kb_default` | Also returns pieces about things the matches mention, using the knowledge base's graph. Does nothing if it has not built one. |
 | `filters` | `json` | no | — | Only match chunks with this metadata. Merged over the knowledge base's own filters. |
 | `output` | `options` | no | `items` | Per-match items fan out to the next step; a single item keeps the matches together for one prompt. |
 

@@ -51,6 +51,7 @@ runtime and works on Cloud.
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
 | `tamtree.function_providers` | `FunctionProvider` | `credential_types`, `describe`, `invoke`, `limits`, `list_functions`, `name`, `poll` | code only | `name` (a Protocol member) | `FunctionProviderContract` |
 | `tamtree.record_sources` | `RecordSource` | `append`, `credential_types`, `find`, `name`, `schema`, `update` | code only | `name` (a Protocol member) | `RecordSourceContract` |
+| `tamtree.knowledge_providers` | `KnowledgeProvider` | `capabilities`, `name`, `search` | code only | `name` (a Protocol member) | `KnowledgeProviderContract` |
 | `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none: data)* | none | declarative + code | `spec.type`, which must equal it | *(none)* |
 | `tamtree.credential_setup` | `CredentialSetupProvider` | `credential_types`, `name`, `render` | code only | `name` (a Protocol member) | `CredentialSetupProviderContract` |
@@ -190,6 +191,14 @@ async def append(
     self, ctx: ExecutionContext, location: Mapping[str, Any], fields: Mapping[str, Any],
     *, key_column: str | None = None,
 ) -> Record: ...
+
+# tamtree.knowledge_providers — KnowledgeProvider (a KB whose storage you own)
+name: ClassVar[str]                          # what a KB's `provider` names
+capabilities: ProviderCapabilities           # hybrid, rerank, filters, acl, ingest, sync, …
+async def search(self, request: RetrievalRequest) -> RetrievalPayload: ...
+#   unreachable store -> raise StoreUnavailableError, never return an empty result
+#   optional, asked for with isinstance: ProviderConfigurable.for_config, Ingestable.ingest,
+#   Syncable.sync/sync_status, Deletable.delete, HealthCheckable.health
 
 # tamtree.credential_types — a CredentialTypeSpec value, not a class
 CREDENTIAL_TYPE = CredentialTypeSpec(type=..., display_name=..., auth_kind=..., fields=[...])

@@ -400,8 +400,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # and it is the answer to "why is this document here", which the people
     # asking are as often readers as editors.
     ("GET", "/api/knowledge-bases/{kb_id}/indexing-runs"): _VIEWER,
-    ("GET", "/api/knowledge-bases/{kb_id}/graph"): _VIEWER,
-    ("GET", "/api/knowledge-bases/{kb_id}/graph/entities/{entity_id}"): _VIEWER,
     ("POST", "/api/knowledge-bases/{kb_id}/documents"): _EDITOR,
     ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
     ("PATCH", "/api/knowledge-bases/{kb_id}/documents/{document_id}"): _EDITOR,
@@ -598,7 +596,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("PATCH", "/api/tools/{tool_id}"): _ADMIN,
     ("POST", "/api/tools/{tool_id}/test"): _EDITOR,
     # -- vector stores (P6.3) ----------------------------------------------------
-    ("GET", "/api/vector-stores"): _VIEWER,
     # -- extensions (G9, §17.8) — listing matches /api/vector-stores. A probe
     # opens a connection using a workspace credential, so it is admin. ---------
     ("GET", "/api/extensions"): _VIEWER,

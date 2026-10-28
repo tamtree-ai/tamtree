@@ -45,7 +45,7 @@ export function planSummary(plan: readonly PlanStep[]): string[] {
 }
 
 /** Test step's plan as one line: where the steps before it come from
- *  ("↺ run #e8f61d for Topic → Lines", "Settings runs (changed)"). Empty when
+ *  ("↺ run #x for Topic → Lines", "Settings runs (changed)"). Empty when
  *  nothing comes before it. */
 export function testStepPlanLine(plan: readonly PlanStep[], nodeId: string): string[] {
   const before = plan.filter((step) => step.node_id !== nodeId && step.how !== 'skipped');

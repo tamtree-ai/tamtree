@@ -84,7 +84,7 @@ export function StepUsage({ node, className }: StepUsageProps) {
   );
 }
 
-/** "reused from run #e8f61d", "from the test case, not re-run", or a pin's line. */
+/** "reused from run #x", "from the test case, not re-run", or a pin's line. */
 export function reuseLabel(reuse: RunNode['reuse']): string {
   if (reuse?.source === 'recorded') {
     return reuse.fromRunId ? `reused from run #${reuse.fromRunId.slice(-6)}` : 'reused, not re-run';

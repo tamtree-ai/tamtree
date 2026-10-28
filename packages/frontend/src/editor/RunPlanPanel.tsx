@@ -94,7 +94,7 @@ export interface RunPlanPanelProps {
   rows: PlanRow[] | undefined;
   loading?: boolean;
   error?: string | null;
-  /** What Data from names ("Run #e8f61d", "Test case “Ada”", "No data"). */
+  /** What Data from names ("Run #x", "Test case “Ada”", "No data"). */
   dataFrom: string;
   startName?: string;
   selectedNodeId?: string | null;
@@ -122,7 +122,7 @@ export interface RunPlanPanelProps {
   onRunAgain?: () => void;
   /** Result: a failed row's way back in, the plan again started on it. */
   onResumeFrom?: (nodeId: string) => void;
-  /** R10: the run the reused outputs came from ("run #e8f61d"), for the result line. */
+  /** R10: the run the reused outputs came from ("run #x"), for the result line. */
   reusedFrom?: string;
   /** R10: Result: save the run as a test case, its reused outputs as the case's pins. */
   onSaveAsCase?: () => void;
@@ -503,7 +503,7 @@ function OutcomeChip({ outcome }: { outcome: RowOutcome }) {
     <span
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-2 py-0.5 text-xs font-[650]',
-        outcome === 'failed' ? 'border-danger/50 text-danger-ink' : 'text-ink-2',
+        outcome === 'failed' ? 'border-danger text-danger-ink' : 'text-ink-2',
       )}
       data-testid="run-plan-outcome"
       data-outcome={outcome}
@@ -536,7 +536,7 @@ function SourcePicker({
         <Button
           variant="ghost"
           size="sm"
-          className={cn('shrink-0 rounded-full border border-line-2', choice === null && 'border-warn/60 text-warn-ink')}
+          className={cn('shrink-0 rounded-full border border-line-2', choice === null && 'border-warn text-warn-ink')}
           data-testid="run-plan-source"
           aria-label={`${step.name}: ${choice ? labelOf(choice) : 'choose a source'}`}
         >

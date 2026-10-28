@@ -1473,7 +1473,17 @@ export function EditorSidePanel({
         </button>
       )}
       {runPlan && (
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-[45] flex min-h-0" data-testid="run-plan-dock">
+        /* Below the focus-mode pills, not over them: the panel floats at the
+           inspector's width (D12), and laid over the run pill it hid the
+           pressed Run draft… that closes it. The workbench drawer covers the
+           pills on purpose; this card is meant to leave the editor in view. */
+        <div
+          className={cn(
+            'pointer-events-none absolute right-0 z-[45] flex min-h-0',
+            flowBarHidden ? 'bottom-0 top-[60px]' : 'inset-y-0',
+          )}
+          data-testid="run-plan-dock"
+        >
           <div className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}>
             {runPlan}
           </div>

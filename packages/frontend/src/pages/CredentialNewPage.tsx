@@ -71,7 +71,8 @@ export function CredentialNewPage() {
   // asked for. An unknown type falls back once the list has loaded (below).
   const [searchParams] = useSearchParams();
   const [type, setType] = useState(searchParams.get('type') || DEFAULT_TYPE);
-  const [name, setName] = useState('');
+  // Tamtree MCP: an agent's setup link (`credentials_begin_setup`) can name it.
+  const [name, setName] = useState(searchParams.get('name') ?? '');
   const [data, setData] = useState<Record<string, string>>({});
 
   const spec: CredentialTypeSpec | undefined = useMemo(

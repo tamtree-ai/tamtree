@@ -151,10 +151,13 @@ def _validate_params(fields: list[ParamField], params: dict[str, Any]) -> dict[s
     resolved: dict[str, Any] = {}
     for name, field in declared.items():
         if name not in params or params[name] in (None, ""):
-            if field.required:
-                raise ApiError(422, "validation_error", f"{field.label} is required")
+            # A required field with a default is satisfied by it. The form shows
+            # the default as already chosen and posts only what the user
+            # touched, so refusing here failed a save the probe had just passed.
             if field.default is not None:
                 resolved[name] = field.default
+            elif field.required:
+                raise ApiError(422, "validation_error", f"{field.label} is required")
             continue
         resolved[name] = _coerce(field, params[name])
     return resolved

@@ -291,6 +291,24 @@ async def test_a_missing_required_param_is_refused_by_its_label(
     assert "Endpoint is required" in resp.text
 
 
+def test_a_required_param_left_at_its_default_is_satisfied_by_it() -> None:
+    """The form shows a default as already chosen and posts only the fields the
+    user touched. OpenSearch's required `auth_mode` defaults to `basic`: the
+    probe passed and the save then refused "Authentication is required"."""
+    from tamtree_server.vector_store_connections import _validate_params
+
+    fields = [
+        ParamField(name="url", label="Endpoint", type="string", required=True),
+        ParamField(
+            name="auth_mode", label="Authentication", type="string", required=True, default="basic"
+        ),
+    ]
+    assert _validate_params(fields, {"url": "https://x"}) == {
+        "url": "https://x",
+        "auth_mode": "basic",
+    }
+
+
 async def test_an_undeclared_param_is_refused_rather_than_dropped(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

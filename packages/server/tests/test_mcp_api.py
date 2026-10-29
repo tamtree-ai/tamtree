@@ -952,7 +952,11 @@ async def test_mcp_key_without_run_flow_sees_and_runs_nothing(
     before = await _ws_run_count(admin_engine, ws)
 
     listed = await _mcp_op(tools_app, reader, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    assert listed["tools"] == []
+    # Tamtree MCP M3.2: a reader sees the read tools its scope allows, and no
+    # tool that runs a flow.
+    names = {tool["name"] for tool in listed["tools"]}
+    assert not any(name.startswith("flow") for name in names), names
+    assert "runs_list" in names
     called = await _mcp_op(
         tools_app,
         reader,
@@ -968,12 +972,15 @@ async def test_mcp_key_without_run_flow_sees_and_runs_nothing(
 
 
 @pytest.mark.asyncio
-async def test_mcp_admin_key_sees_the_tools(tools_app: FastAPI, admin_engine: AsyncEngine) -> None:
+async def test_mcp_refuses_an_admin_key(tools_app: FastAPI, admin_engine: AsyncEngine) -> None:
+    """Tamtree MCP M1.5: `admin` passes every `/v1` scope check, so an MCP key
+    must name the scopes it needs instead — the mount refuses it, 403."""
     ws = await _seed_workspace(admin_engine)
     await _seed_published_pipeline(admin_engine, ws, "epsilon")
     admin = await _issue_api_key(admin_engine, ws, scopes=("admin",))
-    result = await _mcp_op(tools_app, admin, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    assert any("epsilon" in tool["name"] for tool in result["tools"]), result
+    response = await _post_mcp(tools_app, admin, _MCP_INIT)
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "forbidden"
 
 
 @pytest.mark.asyncio

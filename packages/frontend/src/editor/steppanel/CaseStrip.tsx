@@ -34,6 +34,7 @@ import {
   ChevronRight,
   CircleDashed,
   FlaskConical,
+  History,
   Plus,
   X,
 } from 'lucide-react';
@@ -148,16 +149,18 @@ export function TestsMenu({ flowId }: { flowId: string }) {
           data-testid="tests-menu"
           aria-label={`Tests: ${ownCases.length} case${ownCases.length === 1 ? '' : 's'}${
             state === 'failed' ? `, ${failed} failing` : state === 'passed' ? ', all passing' : ''
-          }${picked ? `, testing with ${picked}` : ''}`}
+          }${picked ? `, ${selection.kind === 'run' ? 'data from' : 'testing with'} ${picked}` : ''}`}
         >
           <FlaskConical className="h-4 w-4" aria-hidden />
           Tests
           {picked && (
             <span
-              className="max-w-[10rem] truncate rounded-full bg-surface-2 px-2 py-px text-xs font-[650] text-ink-2"
+              className="inline-flex min-w-0 max-w-[10rem] items-center gap-1 rounded-full bg-surface-2 px-2 py-px text-xs font-[650] text-ink-2"
               data-testid="tests-menu-picked"
             >
-              {picked}
+              {/* resume-plan D9: a run's data wears the run's icon, not a test's. */}
+              {selection.kind === 'run' && <History className="size-3 shrink-0" aria-hidden />}
+              <span className="truncate">{picked}</span>
             </span>
           )}
           {(pickedCase?.issues?.length ?? 0) > 0 && (
@@ -208,7 +211,7 @@ export function TestsMenu({ flowId }: { flowId: string }) {
                 </p>
               </div>
               <p className="px-4 pb-1.5 text-xs font-[650] uppercase tracking-wider text-ink-3">
-                Work on the draft with
+                Data from
               </p>
               <ul className="flex max-h-[320px] flex-col gap-0.5 overflow-y-auto px-2 pb-2">
                 <li className="mb-1 border-b border-dashed border-line pb-1">
@@ -224,7 +227,7 @@ export function TestsMenu({ flowId }: { flowId: string }) {
                   >
                     <Radio on={selection.kind === 'none'} />
                     <span className="min-w-0 flex-1">
-                      <span className="block font-[650] text-ink">No test data</span>
+                      <span className="block font-[650] text-ink">No data</span>
                       <span className="block text-xs text-ink-3">The draft runs with an empty trigger</span>
                     </span>
                   </button>

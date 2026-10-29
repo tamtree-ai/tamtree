@@ -6429,6 +6429,60 @@ export interface components {
             triggers?: string[];
         };
         /**
+         * PlanCostOut
+         * @description What the step cost in the source run: what reusing it saves.
+         */
+        PlanCostOut: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+        };
+        /**
+         * PlanFieldChangeOut
+         * @description A field of the step changed since the source run (`params.quality`).
+         */
+        PlanFieldChangeOut: {
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /** Path */
+            path: string;
+        };
+        /**
+         * PlanOptionOut
+         * @description One source a row could pick, and why not when it can't (D7: an absent
+         *     option is named with its reason, so the menu explains itself).
+         */
+        PlanOptionOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "reuse" | "case" | "run" | "send" | "preview" | "stop";
+        };
+        /**
          * PlanStepOut
          * @description One step of the run plan: how it gets its output in this run.
          *
@@ -6446,6 +6500,13 @@ export interface components {
          */
         PlanStepOut: {
             /**
+             * Changed
+             * @default []
+             */
+            changed: components["schemas"]["PlanFieldChangeOut"][];
+            /** Default */
+            default?: ("reuse" | "case" | "run" | "send" | "preview" | "stop") | null;
+            /**
              * Fed By Dry Run
              * @default []
              */
@@ -6456,15 +6517,33 @@ export interface components {
              * How
              * @enum {string}
              */
-            how: "run" | "pinned" | "mocked" | "recorded" | "skipped";
+            how: "run" | "pinned" | "mocked" | "recorded" | "skipped" | "stopped";
+            /**
+             * Input Changed
+             * @default []
+             */
+            input_changed: string[];
             /** Mode */
             mode?: ("live" | "dry_run" | "blocked") | null;
             /** Name */
             name: string;
+            /**
+             * Needs Choice
+             * @default false
+             */
+            needs_choice: boolean;
             /** Node Id */
             node_id: string;
             /** Node Type */
             node_type: string;
+            /**
+             * Options
+             * @default []
+             */
+            options: components["schemas"]["PlanOptionOut"][];
+            recorded_cost?: components["schemas"]["PlanCostOut"] | null;
+            /** Recorded Dry Run */
+            recorded_dry_run?: boolean | null;
             /**
              * Side Effecting
              * @default false
@@ -8571,6 +8650,15 @@ export interface components {
             } | null;
             /** Provider */
             provider: string | null;
+            /** Source */
+            source?: string | null;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
             /** Started At */
             started_at: string | null;
             /** Status */
@@ -8619,6 +8707,8 @@ export interface components {
             } | null;
             /** Live */
             live?: string[];
+            /** Rerun */
+            rerun?: string[];
             /** Scope */
             scope?: ("flow" | "step" | "from") | null;
             /**
@@ -8630,6 +8720,8 @@ export interface components {
             source_run_id?: string | null;
             /** Start Node Id */
             start_node_id?: string | null;
+            /** Stop Before */
+            stop_before?: string[];
         };
         /**
          * StudioTestRunOut

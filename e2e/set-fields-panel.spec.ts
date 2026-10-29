@@ -6,6 +6,7 @@
 import { expect, test } from '@playwright/test';
 
 import { saveFlow } from './editor-save';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -120,7 +121,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
 
   // Run once so the Code step has real observed output — an unrun step's
   // contract is legitimately empty, which is not the case worth looking at.
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await page.waitForTimeout(9000);
   await page.screenshot({ path: `${SHOT}/10b-after-run.png` });
 

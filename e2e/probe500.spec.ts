@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { runDraft } from './run-draft';
 
 const EMAIL = 'dev@tamtree.local';
 const PASSWORD = 'tamtree dev sandbox';
@@ -38,7 +39,7 @@ test('probe500: 500-row render only', async ({ page }) => {
   await page.reload();
   await expect(tile(page, 'gen')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   await tile(page, 'gen').click();

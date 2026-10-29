@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { changedSince, staleDownstream } from './staleness';
+import { changedFeeding, changedFields, changedSince, runChangeFor, staleDownstream } from './staleness';
 import type { FlowDefinition } from './types';
 
 const node = (id: string, params: Record<string, unknown> = {}, x = 0) => ({
@@ -41,5 +41,44 @@ describe('staleness (6.1)', () => {
       { from_node: 'x', to_node: 'd' },
     ];
     expect([...staleDownstream(new Set(['b']), edges)].sort()).toEqual(['c', 'd']);
+  });
+});
+
+/* resume-plan R3: the Output pane names what changed, here and upstream. */
+describe('what changed since the run (R3)', () => {
+  const ran = {
+    nodes: [node('settings', { quality: 'final', bucket: 'b' }), node('input'), node('render', { wait: 30 })],
+  } as unknown as FlowDefinition;
+  const draftNodes = [node('settings', { quality: 'draft', bucket: 'b' }), node('input'), node('render', { wait: 30 })];
+  const wires = [
+    { from_node: 'settings', to_node: 'input' },
+    { from_node: 'input', to_node: 'render' },
+  ];
+  const changed = changedSince(ran, { nodes: draftNodes } as unknown as FlowDefinition);
+
+  it('lists a step’s changed fields on the form changedSince compares', () => {
+    expect(changedFields(ran.nodes[0], draftNodes[0])).toEqual([
+      { path: 'params.quality', before: 'final', after: 'draft' },
+    ]);
+    // Key order and empties are not changes, as changedSince has it.
+    expect(
+      changedFields(node('x', { b: 1, a: { y: 2, x: 1 } }) as never, { ...node('x', { a: { x: 1, y: 2 }, b: 1 }), credentials: undefined } as never),
+    ).toEqual([]);
+  });
+
+  it('finds the changed steps feeding a step, stopping at the first changed one', () => {
+    expect(changedFeeding('render', changed, wires)).toEqual(['settings']);
+    expect(changedFeeding('settings', changed, wires)).toEqual([]);
+  });
+
+  it('offers the run’s params back only when only params changed', () => {
+    const own = runChangeFor('settings', 'run-1', ran, draftNodes, changed, wires);
+    expect(own?.ranParams).toEqual({ quality: 'final', bucket: 'b' });
+    const downstream = runChangeFor('render', 'run-1', ran, draftNodes, changed, wires);
+    expect(downstream).toEqual({ runId: 'run-1', fields: [], ranParams: undefined, feeding: [{ id: 'settings', fields: ['quality'] }] });
+    const settingsChanged = [{ ...draftNodes[0], settings: { ...draftNodes[0].settings, max_retries: 3 } }, ...draftNodes.slice(1)];
+    expect(
+      runChangeFor('settings', 'run-1', ran, settingsChanged, changed, wires)?.ranParams,
+    ).toBeUndefined();
   });
 });

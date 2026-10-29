@@ -22,6 +22,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -107,7 +108,7 @@ test('one Esc dismisses one layer, and Reset layout gives every dock back', asyn
   await expect(tile(page, 'tally')).toBeVisible();
 
   // A run, so the drawer exists as a layer to escape from.
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   const drawer = page.getByRole('region', { name: 'Run' });
   await expect(drawer).toBeVisible({ timeout: 60_000 });
 

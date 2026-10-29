@@ -34,7 +34,7 @@ import { cn } from '../../lib/utils';
 import type { RunNode } from './runtree/run-tree';
 
 export interface StepUsageProps {
-  node: Pick<RunNode, 'tokensIn' | 'tokensOut' | 'costUsd' | 'costSource' | 'model' | 'pinned'>;
+  node: Pick<RunNode, 'tokensIn' | 'tokensOut' | 'costUsd' | 'costSource' | 'model' | 'pinned' | 'reuse'>;
   className?: string;
 }
 
@@ -44,10 +44,21 @@ export function StepUsage({ node, className }: StepUsageProps) {
   const source = node.costSource ?? null;
   if (node.pinned) {
     /* A pinned step never ran. Its zero is "not re-run in this run", and the
-       cost of the data it replays was paid by the run it was pinned from. */
+       cost of the data it replays was paid by the run it was pinned from.
+       resume-plan R10: a resumed run says which stand-in it was, and owns up
+       to reusing an output its step or input no longer matches. */
     return (
-      <span data-testid="step-usage" className={cn('text-xs text-ink-3', className)}>
-        pinned, not re-run
+      <span
+        data-testid="step-usage"
+        className={cn('text-xs text-ink-3', className)}
+        title={
+          node.reuse?.stale
+            ? 'Reused although this step or its input had changed since that run.'
+            : undefined
+        }
+      >
+        {reuseLabel(node.reuse)}
+        {node.reuse?.stale && <span className="text-warn-ink"> (changed since)</span>}
       </span>
     );
   }
@@ -71,4 +82,13 @@ export function StepUsage({ node, className }: StepUsageProps) {
       )}
     </span>
   );
+}
+
+/** "reused from run #x", "from the test case, not re-run", or a pin's line. */
+export function reuseLabel(reuse: RunNode['reuse']): string {
+  if (reuse?.source === 'recorded') {
+    return reuse.fromRunId ? `reused from run #${reuse.fromRunId.slice(-6)}` : 'reused, not re-run';
+  }
+  if (reuse?.source === 'case') return 'from the test case, not re-run';
+  return 'pinned, not re-run';
 }

@@ -44,6 +44,8 @@ describe('CanvasModeStrip', () => {
     );
     expect(screen.getByText('Editing the draft · run used v2')).toBeInTheDocument();
     expect(screen.queryByText('Live edits')).toBeNull();
+    // resume-plan D9: a run's data is not a test.
+    expect(screen.getByText('Draft on Run #99c43e’s data')).toBeInTheDocument();
 
     rerender(<CanvasModeStrip mode={{ kind: 'run-data', runLabel: 'Run #99c43e', version: 'draft' }} />);
     expect(screen.getByText('Editing the draft · run used the draft')).toBeInTheDocument();
@@ -117,5 +119,19 @@ describe('CanvasModeStrip', () => {
     expect(onRunTestsOnVersion).toHaveBeenCalledOnce();
     expect(onRestoreToDraft).toHaveBeenCalledOnce();
     expect(onDraft).toHaveBeenCalledOnce();
+  });
+
+  it('offers Resume from the step a failed run ended at (resume-plan R8)', () => {
+    const onResume = vi.fn();
+    render(
+      <CanvasModeStrip
+        mode={{ kind: 'run-data', runLabel: 'Run #e8f61d', version: 'draft' }}
+        resumeFrom="render"
+        onResume={onResume}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('canvas-mode-resume'));
+    expect(onResume).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('canvas-mode-resume')).toHaveTextContent('Resume from render');
   });
 });

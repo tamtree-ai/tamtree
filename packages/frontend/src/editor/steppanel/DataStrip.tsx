@@ -55,6 +55,7 @@
 import {
   Check,
   ChevronDown,
+  History,
   Pencil,
   Pin,
   Radio,
@@ -112,9 +113,16 @@ export interface TestDataOrigin {
   editHref?: string;
 }
 
+/** resume-plan D9: a trigger card's title and icon say where its data came
+ *  from: a run's data is never called test data. */
+function dataCard(origin: TestDataOrigin | undefined): { title: string; icon: typeof Pin } {
+  if (origin?.kind === 'run') return { title: `From run #${(origin.runId ?? '').slice(-6)}`, icon: History };
+  return { title: 'Test data', icon: Pin };
+}
+
 /** The chip's words. */
 export function originLabel(origin: TestDataOrigin | undefined): string {
-  if (!origin || origin.kind === 'none') return 'No test case';
+  if (!origin || origin.kind === 'none') return 'No data';
   if (origin.kind === 'run') return `Run #${(origin.runId ?? '').slice(-6)}`;
   return `Test case “${origin.caseName ?? '…'}”`;
 }
@@ -418,11 +426,13 @@ export function DataStrip({
      is the workflow's, not test data, so it stays editable here. */
   if (!has && !onChange) {
     return (
-      <StepCard title="Test data" icon={Pin} accessory={accessory}>
+      <StepCard title={dataCard(origin).title} icon={dataCard(origin).icon} accessory={accessory}>
         <CompactEmpty icon={Pin}>
           {origin?.kind === 'case'
             ? `“${origin.caseName ?? 'This test case'}” starts with no data. `
-            : 'A run with no test case picked starts with no data. Pick one in Test with to run on its data. '}
+            : origin?.kind === 'run'
+              ? `Run #${(origin.runId ?? '').slice(-6)} recorded no data for this trigger. `
+              : 'With no data picked, a run starts with nothing here. Pick a run or test case in Tests to run on its data. '}
           {PIN_HINT}
         </CompactEmpty>
         <EvalsLink origin={origin} />
@@ -478,8 +488,8 @@ export function DataStrip({
 
   return (
     <StepCard
-      title={`Test data · ${count === 1 ? '1 field' : `${count} fields`}`}
-      icon={Pin}
+      title={`${dataCard(origin).title} · ${count === 1 ? '1 field' : `${count} fields`}`}
+      icon={dataCard(origin).icon}
       accessory={accessory}
       collapsible
       /* Collapsed by role: a trigger's payload is not written *against* by the

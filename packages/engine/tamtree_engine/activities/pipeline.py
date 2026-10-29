@@ -277,6 +277,13 @@ _POLL_CONFIG_KEYS = frozenset(
 # sheet-records SR4.1: the node a `records_trigger` row's poll asks.
 _RECORDS_TRIGGER = "tamtree.records_trigger"
 
+#: resume-plan R6: a precompleted step's planner source, as its row records it.
+_STAND_IN: dict[str, Literal["recorded", "case", "pinned"]] = {
+    "recorded": "recorded",
+    "mocked": "case",
+    "pinned": "pinned",
+}
+
 
 # A node step is scheduled with `heartbeat_timeout=30s` (`workflows.py`), which
 # exists so a crashed worker is noticed in 30 s rather than after the whole
@@ -1332,6 +1339,10 @@ class PipelineActivities:
         definition: FlowDefinition,
         node: NodeInstance,
         doc: dict[str, list[dict[str, object]]] | None = None,
+        *,
+        source: Literal["recorded", "case", "pinned"] = "pinned",
+        source_run_id: str | None = None,
+        stale: bool = False,
     ) -> StepResult:
         """Persist one node's known output as its output doc and hand back the
         pre-completed StepResult (P3.4): downstream input loading and `$node()`
@@ -1376,6 +1387,11 @@ class PipelineActivities:
                 # Its zero cost means "not re-run", not "free": whatever these
                 # items cost was paid by the run they were pinned from.
                 origin="pinned",
+                # resume-plan R6: which stand-in, from which run, and whether
+                # it was reused although the step or its input had changed.
+                source=source,
+                source_run_id=source_run_id if source == "recorded" else None,
+                stale=stale,
             )
         )
         await self._publish(
@@ -1435,10 +1451,16 @@ class PipelineActivities:
         # the planner can stop its upstream walk at a recorded step.
         recorded: dict[str, dict[str, list[dict[str, object]]]] = {}
         if options.source_run_id and scope != "flow":
+            # A step chosen to run again (resume-plan R4) needs no recording.
+            rerun = set(options.rerun)
             recorded = await self._recorded_outputs(
                 run,
                 options.source_run_id,
-                [node.id for node in definition.nodes if node.id != start_node_id],
+                [
+                    node.id
+                    for node in definition.nodes
+                    if node.id != start_node_id and node.id not in rerun
+                ],
             )
         mocks = {
             node_id: mock
@@ -1460,6 +1482,8 @@ class PipelineActivities:
             start_node_id=start_node_id,
             mocked=mocks,
             recorded=recorded,
+            rerun=options.rerun,
+            stop_before=options.stop_before,
         )
 
         def _known_doc(node_id: str) -> dict[str, list[dict[str, object]]] | None:
@@ -1477,7 +1501,15 @@ class PipelineActivities:
         # unknown and breaks prompts like `$node('proposal')`.
         precompleted_ids = set(scoped.precompleted())
         precompleted = [
-            await self._precomplete_pinned(run, definition, node, _known_doc(node.id))
+            await self._precomplete_pinned(
+                run,
+                definition,
+                node,
+                _known_doc(node.id),
+                source=_STAND_IN[scoped.sources[node.id]],
+                source_run_id=options.source_run_id,
+                stale=node.id in options.stale,
+            )
             for node in plan.nodes_in_order
             if node.id in precompleted_ids
         ]

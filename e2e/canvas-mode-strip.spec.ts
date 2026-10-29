@@ -6,6 +6,7 @@
  * and at least one test case of its own.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { runDraftButton } from './run-draft';
 
 const DEV = { email: 'dev@tamtree.local', password: 'tamtree dev sandbox' };
 const FLOW = process.env.FLOW_ID ?? '01a166ad-402b-758a-a928-5d485697cfe4';
@@ -39,7 +40,7 @@ test('the canvas names its mode and switches between them', async ({ page }) => 
   await expect(strip(page)).toContainText('Read-only');
   await expect(frame(page)).toBeVisible();
   // The bar keeps only what acts on the run; the draft's controls wait for Exit.
-  await expect(page.getByRole('button', { name: 'Run draft', exact: true })).toHaveCount(0);
+  await expect(runDraftButton(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish' })).toHaveCount(0);
   await shot(page, '2-run-view');
 

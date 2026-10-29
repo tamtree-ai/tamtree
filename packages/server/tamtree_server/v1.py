@@ -66,7 +66,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.app_runtime import APP_RUNTIME_FEATURE, LiftDecision, evaluate_lift
 from tamtree_server.apps import STATUS_FAILED as APP_VERSION_FAILED
-from tamtree_server.audit import record_audit
+from tamtree_server.audit import KEY_AUDIT_EXTRAS, current_surface, record_audit
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.concurrency import (
@@ -216,6 +216,15 @@ def _base_deps(request: Request) -> V1Deps:
 # governance moment (the `/api` matrix gates it at admin for the same reason), so
 # the `/v1` create route asks for `admin` and a publish key cannot widen its own
 # blast radius by inventing a second App to publish into.
+#
+# Tamtree MCP M1.3 adds the authoring split. `read:workspace` reads the catalog,
+# flows and configuration; `draft:flows` creates and edits drafts, validates and
+# restores draft history — it can never publish, delete or activate, which stay
+# `write:flows`. `write:skills`, `write:credentials` (metadata and setup links,
+# never secrets), `write:settings` (the budget/model/plugin allow-list) and
+# `manage:keys` (list and revoke, never mint) are each opt-in. Additive only:
+# `write:flows` implies `draft:flows` + `read:workspace` (`key_scopes.py`), so
+# every key minted before the split keeps every route it had.
 V1_SCOPES = (
     "run:flow",
     "read:runs",
@@ -224,6 +233,12 @@ V1_SCOPES = (
     "read:assets",
     "read:apps",
     "publish:app",
+    "read:workspace",
+    "draft:flows",
+    "write:skills",
+    "write:credentials",
+    "write:settings",
+    "manage:keys",
     "admin",
 )
 
@@ -284,6 +299,10 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
             raise ApiError(429, error.code, error.message, detail=detail) from error
         holds_permit = admission.permit
         request.state.rate_window = admission.window
+    # M2.8: audit attribution for this request. Set, not reset: the request
+    # runs in its own context copy, and a yield dependency's teardown may run
+    # in another one, where resetting a token raises.
+    KEY_AUDIT_EXTRAS.set({"surface": "v1", "created_by": auth.created_by})
     try:
         yield auth.context
     finally:
@@ -366,6 +385,10 @@ async def _tx(deps: V1Deps) -> AsyncIterator[AsyncConnection]:
 class FlowCreate(BaseModel):
     name: str
     definition: FlowDefinition
+    #: Tamtree MCP M2.2: `false` creates the flow as a draft only — the
+    #: `draft:flows` path. The default publishes version 1 as it always has,
+    #: which needs `write:flows`.
+    publish: bool = True
 
 
 class FlowUpdate(BaseModel):
@@ -413,6 +436,12 @@ class NodeTypeOut(BaseModel):
 
     type: str
     version: int
+    #: Tamtree MCP M2.1: what the node is, one line, so a catalog search reads
+    #: without a manifest fetch per hit. Absent only on a manifest with none.
+    display_name: str | None = None
+    summary: str | None = None
+    category: str | None = None
+    kind: str | None = None
 
 
 class NodeTypesOut(BaseModel):
@@ -1118,15 +1147,30 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
 # -- flows ------------------------------------------------------------------
 
 
-@router.post("/flows", status_code=201, dependencies=[scope("write:flows")])
-async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
+def require_scope(context: WorkspaceContext | None, required: str) -> None:
+    """An in-handler scope check, for a route whose declared scope covers its
+    common case and one option needs more (`POST /flows` with `publish`)."""
+    if context is None or required in context.scopes or "admin" in context.scopes:
+        return
+    raise ApiError(403, "forbidden", f"API key lacks the '{required}' scope")
+
+
+@router.post("/flows", status_code=201, dependencies=[scope("draft:flows")])
+async def create_flow(body: FlowCreate, deps: DepsDep, context: V1AuthDep) -> FlowOut:
     """Create a flow and publish version 1 through the promotion gate (P9.1
     §WS1 semantics via the shared `publishing.py` core). Ungated workspaces
     keep the historic behavior — create returns a runnable published flow;
     with gates the first version lands `pending_gate` and activates only when
-    the gate passes."""
+    the gate passes.
+
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass)."""
+    from tamtree_server.draft_history import record_draft_revision
     from tamtree_server.publishing import dispatch_promotion, stage_publish
 
+    if body.publish:
+        require_scope(context, "write:flows")
     await validate_definition_for_workspace(
         body.definition, deps.registry, engine=deps.db, workspace_id=deps.workspace_id
     )
@@ -1159,10 +1203,29 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
                 "conflict",
                 f"a workflow named {body.name!r} already exists in this workspace",
             ) from error
+        if not body.publish:
+            await _check_skill_attachments(conn, body.definition, deps.registry)
+            await record_draft_revision(
+                conn,
+                workspace_id=deps.workspace_id,
+                flow_id=flow_id,
+                definition=body.definition.model_dump(mode="json", by_alias=True),
+                source="api",
+            )
+            await record_audit(
+                conn,
+                _audit_ctx(deps, context),
+                action="flow.create",
+                target_type="flow",
+                target_id=flow_id,
+                metadata={"name": body.name, "published": False},
+            )
+            row = await _fetch_flow(conn, flow_id)
+            return _flow_out(row)
         # Validates + attach-checks the draft (skill scans, agent refs) too.
         staged = await stage_publish(
             conn,
-            ctx=_audit_ctx(deps, None),
+            ctx=_audit_ctx(deps, context),
             db=deps.db,
             registry=deps.registry,
             temporal=deps.temporal,
@@ -1174,7 +1237,7 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     return _flow_out(row)
 
 
-@router.get("/flows", dependencies=[scope("write:flows")])
+@router.get("/flows", dependencies=[scope("read:workspace")])
 async def list_flows(
     deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
 ) -> FlowPage:
@@ -1193,8 +1256,8 @@ async def list_flows(
     )
 
 
-@router.get("/node-types", dependencies=[scope("write:flows")])
-async def list_node_types(deps: DepsDep) -> NodeTypesOut:
+@router.get("/node-types", dependencies=[scope("read:workspace")])
+async def list_node_types(deps: DepsDep, q: str | None = None) -> NodeTypesOut:
     """The target's node registry for target-pinned validation (DP-B/B5): every
     registered node type and its current manifest `version`, minus any plugin
     this workspace has disabled (a pin on a disabled node would fail at run, so
@@ -1205,7 +1268,11 @@ async def list_node_types(deps: DepsDep) -> NodeTypesOut:
     Workspace-scoped since H6, because half the catalog now is: a declarative
     node is a row in the workspace's own `declarative_extensions`, and a flow
     validated against a target has to see it or every pin on one reads as "not
-    installed on the target". Another tenant's nodes are invisible here."""
+    installed on the target". Another tenant's nodes are invisible here.
+
+    Tamtree MCP M2.1: `?q=` keeps the types whose name, display name, category
+    or description contains every word of it (case-insensitive), and each item
+    carries a one-line summary — the catalog search an agent starts from."""
     from tamtree_server.declarative_extensions import resolve_node_manifests
     from tamtree_server.plugins_api import disabled_plugins
 
@@ -1214,23 +1281,43 @@ async def list_node_types(deps: DepsDep) -> NodeTypesOut:
         deps.registry, workspace_id=deps.workspace_id, engine=deps.db
     )
     node_plugins = deps.registry.node_plugins()
+    words = (q or "").lower().split()
     items = [
-        NodeTypeOut(type=name, version=manifest.version)
+        NodeTypeOut(
+            type=name,
+            version=manifest.version,
+            display_name=manifest.display_name,
+            summary=_first_line(manifest.description),
+            category=manifest.category,
+            kind=manifest.kind,
+        )
         for name, manifest in sorted(manifests.items())
         if node_plugins.get(name) not in disabled
+        and all(word in _node_haystack(name, manifest) for word in words)
     ]
     return NodeTypesOut(api_version=RESOURCE_API_VERSION, items=items)
 
 
-@router.get("/flows/{flow_id}", dependencies=[scope("write:flows")])
+def _first_line(text_: str) -> str | None:
+    line = text_.strip().split("\n", 1)[0].strip()
+    return line or None
+
+
+def _node_haystack(name: str, manifest: NodeManifest) -> str:
+    return " ".join((name, manifest.display_name, manifest.category, manifest.description)).lower()
+
+
+@router.get("/flows/{flow_id}", dependencies=[scope("read:workspace")])
 async def get_flow(flow_id: str, deps: DepsDep) -> FlowOut:
     async with _tx(deps) as conn:
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
 
 
-@router.put("/flows/{flow_id}", dependencies=[scope("write:flows")])
-async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
+@router.put("/flows/{flow_id}", dependencies=[scope("draft:flows")])
+async def update_flow(
+    flow_id: str, body: FlowUpdate, deps: DepsDep, context: V1AuthDep = None
+) -> FlowOut:
     """Save the flow's name and/or **draft** definition. P9.1 §WS1 semantics:
     a definition change no longer publishes — runs keep executing the active
     published version until `POST /flows/{id}/publish` promotes the draft
@@ -1281,6 +1368,18 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
                     "id": flow_id,
                 },
             )
+        # M2.8: a draft save over a key is audited, like every key mutation.
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="flow.draft_save",
+            target_type="flow",
+            target_id=flow_id,
+            metadata={
+                "renamed": body.name is not None,
+                "definition": body.definition is not None,
+            },
+        )
         row = await _fetch_flow(conn, flow_id)
     return _flow_out(row)
 
@@ -1321,7 +1420,7 @@ async def publish_flow_v1(
             metadata={
                 "version": staged.version,
                 "gated": staged.status == "pending_gate",
-                "surface": "v1",
+                "surface": current_surface(),
             },
         )
     await dispatch_promotion(deps.temporal_system, staged)
@@ -1329,14 +1428,21 @@ async def publish_flow_v1(
 
 
 @router.delete("/flows/{flow_id}", status_code=204, dependencies=[scope("write:flows")])
-async def delete_flow(flow_id: str, deps: DepsDep) -> Response:
+async def delete_flow(flow_id: str, deps: DepsDep, context: V1AuthDep = None) -> Response:
     async with _tx(deps) as conn:
         await conn.execute(
             text("UPDATE flows SET active_version_id = NULL WHERE id = :id"), {"id": flow_id}
         )
         result = await conn.execute(text("DELETE FROM flows WHERE id = :id"), {"id": flow_id})
-    if result.rowcount == 0:
-        raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        if result.rowcount == 0:
+            raise ApiError(404, "not_found", f"flow {flow_id} not found")
+        await record_audit(
+            conn,
+            _audit_ctx(deps, context),
+            action="flow.delete",
+            target_type="flow",
+            target_id=flow_id,
+        )
     return Response(status_code=204)
 
 
@@ -1412,6 +1518,11 @@ class RunFlowIn(BaseModel):
     #: (decision D4): an app that needs a person to confirm a side effect puts
     #: an Approval step in the flow.
     end_user_ref: str | None = Field(default=None, min_length=1, max_length=RUN_END_USER_REF_MAX)
+    #: Tamtree MCP M3.4: `false` returns the accepted run (202) at once instead
+    #: of waiting up to the flow's `sync_timeout_ms`. A run that renders for
+    #: half an hour and then waits days on an approval has nothing to wait for;
+    #: the caller polls `GET /runs/{id}`.
+    wait: bool = True
 
     @field_validator("metadata")
     @classmethod
@@ -1548,7 +1659,7 @@ async def run_flow(
                 action="run.trigger",
                 target_type="flow",
                 target_id=flow_id,
-                metadata={"run_id": run_id, "trigger": "api", "surface": "v1"},
+                metadata={"run_id": run_id, "trigger": "api", "surface": current_surface()},
             )
     except IntegrityError as error:  # lost the (workspace, key) race: replay
         if idempotency_key is None:
@@ -1579,7 +1690,8 @@ async def run_flow(
             task_queue=flow.task_queue,
         )
 
-    finished = await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
+    wait = body.wait if body is not None else True
+    finished = wait and await _wait_terminal(deps, run_id, int(flow.sync_timeout_ms))
     if not finished:
         response.status_code = 202
     return await _fetch_run_detail(deps, run_id)
@@ -2081,7 +2193,7 @@ async def replay_run(
             metadata={
                 "run_id": new_run_id,
                 "trigger": "api",
-                "surface": "v1",
+                "surface": current_surface(),
                 "replay_of": run_id,
                 "from_step": body.from_step,
             },

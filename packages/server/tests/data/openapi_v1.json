@@ -2172,6 +2172,80 @@
         "title": "AssetImpactOut",
         "type": "object"
       },
+      "AssetMetaOut": {
+        "description": "An asset's metadata \u2014 never its bytes (fetch those with\n`GET /v1/assets/{id}/content` where a run reaches it).",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Run Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime_type",
+          "size_bytes",
+          "metadata",
+          "created_by_run_id",
+          "created_at"
+        ],
+        "title": "AssetMetaOut",
+        "type": "object"
+      },
+      "AssetMetaPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetMetaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetMetaPage",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -2797,6 +2871,39 @@
           "budget"
         ],
         "title": "BudgetEnvelope",
+        "type": "object"
+      },
+      "BudgetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "monthly_limit_usd": {
+            "exclusiveMinimum": 0.0,
+            "title": "Monthly Limit Usd",
+            "type": "number"
+          },
+          "warn_threshold_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn Threshold Pct"
+          }
+        },
+        "required": [
+          "monthly_limit_usd"
+        ],
+        "title": "BudgetIn",
         "type": "object"
       },
       "BudgetOut": {
@@ -4974,6 +5081,95 @@
         "title": "CredentialFieldSpec",
         "type": "object"
       },
+      "CredentialMetaOut": {
+        "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "oauth_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Status"
+          },
+          "setup_pending": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Pending"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "has_secret",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CredentialMetaOut",
+        "type": "object"
+      },
+      "CredentialMetaPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialMetaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CredentialMetaPage",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "auth_kind": {
@@ -5080,6 +5276,58 @@
           "type"
         ],
         "title": "CredentialRequirement",
+        "type": "object"
+      },
+      "CredentialSetupIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "CredentialSetupIn",
+        "type": "object"
+      },
+      "CredentialSetupOut": {
+        "description": "Where a person finishes the credential. The secret is typed (or the\nOAuth consent given) in the studio, never through this API \u2014 open the link,\nthen poll `GET /v1/credentials` for the new one.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "setup_url": {
+            "title": "Setup Url",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "setup_url",
+          "message"
+        ],
+        "title": "CredentialSetupOut",
         "type": "object"
       },
       "CredentialSetupStep": {
@@ -5241,6 +5489,29 @@
         "title": "CredentialSlotOut",
         "type": "object"
       },
+      "CredentialTestOut": {
+        "properties": {
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "latency_ms"
+        ],
+        "title": "CredentialTestOut",
+        "type": "object"
+      },
       "CredentialTypePage": {
         "properties": {
           "items": {
@@ -5336,6 +5607,23 @@
         "title": "CredentialTypeSpec",
         "type": "object"
       },
+      "CredentialTypesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CredentialTypesOut",
+        "type": "object"
+      },
       "CredentialUpdate": {
         "properties": {
           "data": {
@@ -5407,6 +5695,20 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DefaultModelIn": {
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id"
+        ],
+        "title": "DefaultModelIn",
         "type": "object"
       },
       "DescribeIn": {
@@ -7851,6 +8153,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "publish": {
+            "default": true,
+            "title": "Publish",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7926,6 +8233,56 @@
           "nodes_in_order"
         ],
         "title": "FlowDefinition",
+        "type": "object"
+      },
+      "FlowDraftOut": {
+        "description": "A flow's draft as an editor sees it: the definition, the draft revision\nit is at (send it back as `base_revision_id`), and the live version.",
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "flow": {
+            "$ref": "#/components/schemas/FlowOut"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          }
+        },
+        "required": [
+          "flow",
+          "definition",
+          "revision_id",
+          "active_version"
+        ],
+        "title": "FlowDraftOut",
         "type": "object"
       },
       "FlowOrganizationPut": {
@@ -8348,6 +8705,41 @@
           }
         },
         "title": "FlowUpdate",
+        "type": "object"
+      },
+      "FlowValidateIn": {
+        "properties": {
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "FlowValidateIn",
+        "type": "object"
+      },
+      "FlowValidateOut": {
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueOut"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "issues"
+        ],
+        "title": "FlowValidateOut",
         "type": "object"
       },
       "FlowVersionDetailOut": {
@@ -11893,6 +12285,19 @@
             ],
             "title": "Daily Quota"
           },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
           "max_concurrency": {
             "anyOf": [
               {
@@ -11904,6 +12309,11 @@
               }
             ],
             "title": "Max Concurrency"
+          },
+          "mcp_flow_tools": {
+            "default": true,
+            "title": "Mcp Flow Tools",
+            "type": "boolean"
           },
           "name": {
             "maxLength": 200,
@@ -11944,6 +12354,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
           "daily_quota": {
             "anyOf": [
               {
@@ -11954,6 +12375,18 @@
               }
             ],
             "title": "Daily Quota"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "id": {
             "title": "Id",
@@ -11985,6 +12418,11 @@
               }
             ],
             "title": "Max Concurrency"
+          },
+          "mcp_flow_tools": {
+            "default": true,
+            "title": "Mcp Flow Tools",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -12061,6 +12499,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
           "daily_quota": {
             "anyOf": [
               {
@@ -12071,6 +12520,18 @@
               }
             ],
             "title": "Daily Quota"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "id": {
             "title": "Id",
@@ -12098,6 +12559,11 @@
               }
             ],
             "title": "Max Concurrency"
+          },
+          "mcp_flow_tools": {
+            "default": true,
+            "title": "Mcp Flow Tools",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -13252,6 +13718,23 @@
         "title": "ModelCredentialRef",
         "type": "object"
       },
+      "ModelPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ModelPageOut",
+        "type": "object"
+      },
       "ModelPricingCreate": {
         "description": "T14. `(provider, model)` is the book's key and cannot be edited after the\nfact \u2014 a row that names the wrong model is deleted and re-added, because\nrenaming one silently re-prices every future call for both names.",
         "properties": {
@@ -13720,6 +14203,34 @@
         "title": "ModelProfileUpdate",
         "type": "object"
       },
+      "ModelRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "model"
+        ],
+        "title": "ModelRefOut",
+        "type": "object"
+      },
       "ModelSlotOut": {
         "properties": {
           "capability": {
@@ -13853,6 +14364,108 @@
         "title": "NodeOutputOut",
         "type": "object"
       },
+      "NodePatchIn": {
+        "additionalProperties": false,
+        "description": "One node's change, merged into the **draft** (RFC 7386 merge patch: an\nobject merges key by key, anything else replaces, `null` removes). The\nnode's `type` cannot change \u2014 delete and add it in the full definition.",
+        "properties": {
+          "base_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft revision this edit started from (`GET \u2026/draft`). Required: a stale base is refused 409 `stale_draft` rather than overwriting a newer draft.",
+            "title": "Base Revision Id"
+          },
+          "credentials": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credentials"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "params_patch": {
+            "additionalProperties": true,
+            "title": "Params Patch",
+            "type": "object"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings"
+          }
+        },
+        "required": [
+          "base_revision_id"
+        ],
+        "title": "NodePatchIn",
+        "type": "object"
+      },
+      "NodePatchOut": {
+        "properties": {
+          "flow": {
+            "$ref": "#/components/schemas/FlowOut"
+          },
+          "node": {
+            "additionalProperties": true,
+            "title": "Node",
+            "type": "object"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          }
+        },
+        "required": [
+          "flow",
+          "node",
+          "revision_id"
+        ],
+        "title": "NodePatchOut",
+        "type": "object"
+      },
       "NodeSettings": {
         "additionalProperties": false,
         "properties": {
@@ -13893,9 +14506,93 @@
         "title": "NodeSettings",
         "type": "object"
       },
+      "NodeTypeDetailOut": {
+        "additionalProperties": true,
+        "description": "One node type's full manifest: params schema, ports, the credential it\ntakes, and whether it touches the outside world (`side_effecting`).",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "version",
+          "display_name",
+          "description",
+          "category",
+          "kind"
+        ],
+        "title": "NodeTypeDetailOut",
+        "type": "object"
+      },
       "NodeTypeOut": {
         "description": "One installed node type and the manifest `version` currently registered\non this instance \u2014 the pin target `tamtree validate --against` checks against.",
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -14626,6 +15323,20 @@
         "title": "PlanStepOut",
         "type": "object"
       },
+      "PluginEnabledIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "PluginEnabledIn",
+        "type": "object"
+      },
       "PluginOut": {
         "properties": {
           "enabled": {
@@ -14821,6 +15532,29 @@
           "created_at"
         ],
         "title": "PluginSetRevisionOut",
+        "type": "object"
+      },
+      "PluginStateOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_count": {
+            "title": "Node Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "node_count"
+        ],
+        "title": "PluginStateOut",
         "type": "object"
       },
       "PolicyCreate": {
@@ -16639,6 +17373,11 @@
               }
             ],
             "title": "Metadata"
+          },
+          "wait": {
+            "default": true,
+            "title": "Wait",
+            "type": "boolean"
           }
         },
         "title": "RunFlowIn",
@@ -17664,6 +18403,47 @@
         "title": "SessionOut",
         "type": "object"
       },
+      "SettingsOut": {
+        "description": "The settings an agent may read: the budget, the default chat model and\nwhich plugins are on. Members, roles, policies, guardrails and export\ntargets are not exposed here (or anywhere on `/v1`).",
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginStateOut"
+            },
+            "title": "Plugins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "budget",
+          "default_model",
+          "plugins"
+        ],
+        "title": "SettingsOut",
+        "type": "object"
+      },
       "SetupChoice": {
         "additionalProperties": false,
         "description": "A question a step asks before its guidance can be computed \u2014 an AWS role's\npurpose. The chosen value goes to the provider.\n\nWith `field`, the choice is also stored in that credential field, and the\nstep opens on what was last chosen. The field is one of the spec's own: not\nsecret, generated or required, and in no step's `fields` \u2014 the choice is\nhow it is collected. Without `field`, a choice lasts as long as the page.",
@@ -17894,130 +18674,27 @@
         "title": "SkillImportBody",
         "type": "object"
       },
-      "SkillImportOut": {
+      "SkillImportIn": {
+        "additionalProperties": false,
         "properties": {
-          "created": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Created",
-            "type": "array"
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SkillOut"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "updated": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Updated",
-            "type": "array"
-          }
-        },
-        "required": [
-          "created",
-          "updated",
-          "items"
-        ],
-        "title": "SkillImportOut",
-        "type": "object"
-      },
-      "SkillOut": {
-        "properties": {
-          "attached_agents": {
-            "default": 0,
-            "title": "Attached Agents",
-            "type": "integer"
-          },
-          "content_md": {
-            "title": "Content Md",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "scan_findings": {
-            "items": {
-              "$ref": "#/components/schemas/ScanFindingOut"
-            },
-            "title": "Scan Findings",
-            "type": "array"
-          },
-          "scan_status": {
-            "title": "Scan Status",
-            "type": "string"
-          },
-          "skill_version_id": {
-            "title": "Skill Version Id",
+          "credential_id": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Credential Id",
             "type": "string"
           },
           "source": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SkillSourceOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
+            "default": "git",
+            "title": "Source",
             "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "content_md",
-          "version",
-          "skill_version_id",
-          "scan_status",
-          "scan_findings",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "SkillOut",
-        "type": "object"
-      },
-      "SkillPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SkillOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "SkillPage",
+        "title": "SkillImportIn",
         "type": "object"
       },
       "SkillRefineIn": {
@@ -18265,6 +18942,44 @@
           "items"
         ],
         "title": "SkillVersionPage",
+        "type": "object"
+      },
+      "SkillWriteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "content_md": {
+            "minLength": 1,
+            "title": "Content Md",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_md"
+        ],
+        "title": "SkillWriteIn",
+        "type": "object"
+      },
+      "SlotNeedOut": {
+        "properties": {
+          "setup_url": {
+            "title": "Setup Url",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "type",
+          "setup_url"
+        ],
+        "title": "SlotNeedOut",
         "type": "object"
       },
       "SourceOut": {
@@ -20474,6 +21189,217 @@
         "title": "TemplateDetailOut",
         "type": "object"
       },
+      "TemplateEntryOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "title",
+          "summary",
+          "category",
+          "integrations",
+          "tags"
+        ],
+        "title": "TemplateEntryOut",
+        "type": "object"
+      },
+      "TemplateInstallIn": {
+        "additionalProperties": false,
+        "description": "Exactly one source (`gallery`, `url`, `data_base64`, `workspace` or\n`registry`). `bindings` maps each credential slot to a credential that\nalready exists here \u2014 no secret ever travels in this body.",
+        "properties": {
+          "acknowledged_grants": {
+            "default": false,
+            "title": "Acknowledged Grants",
+            "type": "boolean"
+          },
+          "bindings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Bindings",
+            "type": "object"
+          },
+          "data_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Base64"
+          },
+          "gallery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gallery"
+          },
+          "mode": {
+            "default": "install",
+            "enum": [
+              "install",
+              "promote"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "registry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
+          }
+        },
+        "title": "TemplateInstallIn",
+        "type": "object"
+      },
+      "TemplateInstallOut": {
+        "description": "`installed: false` means nothing was written: some credential slot has\nno credential here yet. Hand each `needs_credentials[].setup_url` to a\nperson, then call again with the new credentials in `bindings`.",
+        "properties": {
+          "bound": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Bound",
+            "type": "object"
+          },
+          "flows": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Flows",
+            "type": "object"
+          },
+          "install_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Id"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "needs_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/SlotNeedOut"
+            },
+            "title": "Needs Credentials",
+            "type": "array"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installed",
+          "bound",
+          "needs_credentials"
+        ],
+        "title": "TemplateInstallOut",
+        "type": "object"
+      },
+      "TemplatePageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TemplatePageOut",
+        "type": "object"
+      },
       "TestConnectorResult": {
         "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
         "properties": {
@@ -20562,6 +21488,98 @@
           "kind"
         ],
         "title": "TestDataSource",
+        "type": "object"
+      },
+      "TestRunIn": {
+        "additionalProperties": false,
+        "description": "A test run of the draft (overview \u00a75a). **Dry run by default**: every\nside-effecting step \u2014 an upload, a post, an HTTP write, a cloud render \u2014\nbuilds its request and skips the call unless it is named in\n`allow_side_effects`. So a test on production can never post publicly or\nspend on a render by accident.",
+        "properties": {
+          "allow_side_effects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allow Side Effects",
+            "type": "array"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id"
+          },
+          "stop_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop After"
+          }
+        },
+        "title": "TestRunIn",
+        "type": "object"
+      },
+      "TestRunOut": {
+        "properties": {
+          "plan": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "plan"
+        ],
+        "title": "TestRunOut",
         "type": "object"
       },
       "TestTraceResult": {
@@ -21443,7 +22461,7 @@
       "UpdateImportOut": {
         "properties": {
           "skill": {
-            "$ref": "#/components/schemas/SkillOut"
+            "$ref": "#/components/schemas/tamtree_server__skills_api__SkillOut"
           },
           "updated": {
             "title": "Updated",
@@ -21752,6 +22770,65 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "ValidationIssueOut": {
+        "description": "One defect, with the coordinates to fix it: the node and the JSON path\nof the field, where the validator knows them.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "ValidationIssueOut",
         "type": "object"
       },
       "ValueBlock": {
@@ -22708,6 +23785,244 @@
         ],
         "title": "TestConnectionResult",
         "type": "object"
+      },
+      "tamtree_server__skills_api__SkillImportOut": {
+        "properties": {
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__skills_api__SkillOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "items"
+        ],
+        "title": "SkillImportOut",
+        "type": "object"
+      },
+      "tamtree_server__skills_api__SkillOut": {
+        "properties": {
+          "attached_agents": {
+            "default": 0,
+            "title": "Attached Agents",
+            "type": "integer"
+          },
+          "content_md": {
+            "title": "Content Md",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scan_findings": {
+            "items": {
+              "$ref": "#/components/schemas/ScanFindingOut"
+            },
+            "title": "Scan Findings",
+            "type": "array"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "content_md",
+          "version",
+          "skill_version_id",
+          "scan_status",
+          "scan_findings",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SkillOut",
+        "type": "object"
+      },
+      "tamtree_server__skills_api__SkillPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__skills_api__SkillOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillPage",
+        "type": "object"
+      },
+      "tamtree_server__v1_authoring__SkillImportOut": {
+        "properties": {
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "items"
+        ],
+        "title": "SkillImportOut",
+        "type": "object"
+      },
+      "tamtree_server__v1_authoring__SkillOut": {
+        "properties": {
+          "content_md": {
+            "title": "Content Md",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scan_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Scan Findings",
+            "type": "array"
+          },
+          "scan_status": {
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "skill_version_id": {
+            "title": "Skill Version Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "content_md",
+          "version",
+          "skill_version_id",
+          "scan_status",
+          "scan_findings",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SkillOut",
+        "type": "object"
+      },
+      "tamtree_server__v1_authoring__SkillPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SkillPage",
+        "type": "object"
       }
     }
   },
@@ -22986,6 +24301,99 @@
         ]
       }
     },
+    "/v1/assets": {
+      "get": {
+        "operationId": "list_assets_v1_v1_assets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetMetaPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Assets V1"
+      }
+    },
     "/v1/assets/{asset_id}/content": {
       "get": {
         "description": "An asset's bytes, always as an attachment. Readable only when some run\nin this workspace saved it; an asset that exists but no run reaches (an\nuploaded brand asset, say) is a 404 exactly like one that does not exist,\nso the status never confirms an id is real.",
@@ -23017,6 +24425,47 @@
           }
         },
         "summary": "Download Run Asset"
+      }
+    },
+    "/v1/budgets": {
+      "put": {
+        "description": "Set the workspace's monthly spend cap. Runs are refused (402) once it\nis spent.",
+        "operationId": "put_budget_v1_v1_budgets_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BudgetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Budget V1 V1 Budgets Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Budget V1"
       }
     },
     "/v1/conversations": {
@@ -23145,6 +24594,154 @@
           }
         },
         "summary": "Post Conversation Message"
+      }
+    },
+    "/v1/credential-types": {
+      "get": {
+        "description": "Every credential type this instance knows, with its fields (names and\nwhich are secret \u2014 never values) and its setup steps.",
+        "operationId": "list_credential_types_v1_v1_credential_types_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialTypesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Credential Types V1"
+      }
+    },
+    "/v1/credentials": {
+      "get": {
+        "description": "Every credential's metadata: name, type, whether a secret is stored and\nwhether its setup is finished. No field value of any kind is returned.",
+        "operationId": "list_credentials_v1_v1_credentials_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialMetaPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Credentials V1"
+      }
+    },
+    "/v1/credentials/setup": {
+      "post": {
+        "operationId": "begin_credential_setup_v1_credentials_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialSetupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialSetupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Begin Credential Setup"
+      }
+    },
+    "/v1/credentials/{credential_id}": {
+      "delete": {
+        "description": "Delete a credential. Refused 409 while an MCP server or a skill depends\non it \u2014 there is no `force` here; that stays a studio decision.",
+        "operationId": "delete_credential_v1_v1_credentials__credential_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Credential V1"
+      }
+    },
+    "/v1/credentials/{credential_id}/test": {
+      "post": {
+        "operationId": "test_credential_v1_v1_credentials__credential_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Credential V1"
       }
     },
     "/v1/eval-suites": {
@@ -23360,7 +24957,7 @@
         "summary": "List Flows"
       },
       "post": {
-        "description": "Create a flow and publish version 1 through the promotion gate (P9.1\n\u00a7WS1 semantics via the shared `publishing.py` core). Ungated workspaces\nkeep the historic behavior \u2014 create returns a runnable published flow;\nwith gates the first version lands `pending_gate` and activates only when\nthe gate passes.",
+        "description": "Create a flow and publish version 1 through the promotion gate (P9.1\n\u00a7WS1 semantics via the shared `publishing.py` core). Ungated workspaces\nkeep the historic behavior \u2014 create returns a runnable published flow;\nwith gates the first version lands `pending_gate` and activates only when\nthe gate passes.\n\nTamtree MCP M2.2: with `publish: false` the flow is created as a draft and\nnothing goes live \u2014 all `draft:flows` may do. Publishing on create still\nneeds `write:flows` (which implies `draft:flows`, so existing keys pass).",
         "operationId": "create_flow_v1_flows_post",
         "requestBody": {
           "content": {
@@ -23395,6 +24992,45 @@
           }
         },
         "summary": "Create Flow"
+      }
+    },
+    "/v1/flows/validate": {
+      "post": {
+        "description": "Check a definition exactly as a save would \u2014 schema, graph, params,\nworkspace references \u2014 without writing anything. A 200 either way; the\nanswer is in `valid`.",
+        "operationId": "validate_flow_v1_v1_flows_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowValidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowValidateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Flow V1"
       }
     },
     "/v1/flows/{flow_id}": {
@@ -23671,6 +25307,219 @@
         "summary": "Rotate Callback Secret"
       }
     },
+    "/v1/flows/{flow_id}/draft": {
+      "get": {
+        "operationId": "get_flow_draft_v1_flows__flow_id__draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Flow Draft"
+      }
+    },
+    "/v1/flows/{flow_id}/drafts": {
+      "get": {
+        "description": "The draft's checkpoints, newest first (ADR 0016 Draft history).",
+        "operationId": "list_flow_drafts_v1_flows__flow_id__drafts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftRevisionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Flow Drafts"
+      }
+    },
+    "/v1/flows/{flow_id}/drafts/{revision_id}/restore": {
+      "post": {
+        "description": "Put a revision's whole draft back. The restore is itself a revision, so\nit can be undone; it never publishes.",
+        "operationId": "restore_flow_draft_v1_flows__flow_id__drafts__revision_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Flow Draft"
+      }
+    },
+    "/v1/flows/{flow_id}/nodes/{node_id}": {
+      "patch": {
+        "description": "Change one node of the draft without re-sending the rest of the flow \u2014\nthe safe edit for a large definition, where re-emitting every node risks\ncorrupting the ones the caller never meant to touch. The whole resulting\ndefinition is validated, the edit lands in Draft history (restorable), and\nnothing goes live until someone publishes.",
+        "operationId": "patch_flow_node_v1_flows__flow_id__nodes__node_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodePatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodePatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Flow Node"
+      }
+    },
     "/v1/flows/{flow_id}/publish": {
       "post": {
         "description": "Publish the draft as an immutable new version through the promotion\ngate (P9.1, shared core with the studio publish). `published` means the\nversion is live; `pending_gate` means its gate evals are running \u2014 poll\n`GET /flows/{id}` until `version` reflects the candidate (or it stays put\nbecause the gate blocked).",
@@ -23785,10 +25634,223 @@
         "summary": "Run Flow"
       }
     },
+    "/v1/flows/{flow_id}/test-run": {
+      "post": {
+        "description": "Run the **draft** \u2014 not the published version \u2014 behind the same budget\nand concurrency gates as any run. Returns at once with the run id and the\nplan (which steps run, which are pinned or recorded, which are dry); poll\n`GET /v1/runs/{id}` and `\u2026/steps` for the result.",
+        "operationId": "test_run_flow_v1_flows__flow_id__test_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TestRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Run Flow"
+      }
+    },
+    "/v1/keys": {
+      "get": {
+        "description": "This workspace's API keys \u2014 name, prefix, scopes, owner, expiry, last\nuse. Never a token or a hash. Keys are minted only in the studio.",
+        "operationId": "list_keys_v1_v1_keys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Keys V1"
+      }
+    },
+    "/v1/keys/{key_id}": {
+      "delete": {
+        "description": "Revoke a key. It stops verifying on its next request. Revoking the key\nmaking this call is allowed \u2014 it is the panic button.",
+        "operationId": "revoke_key_v1_v1_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Key V1"
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "description": "The workspace's model profiles (provider, model, default flag). A\nprofile's key is reported only as `has_credential`.",
+        "operationId": "list_models_v1_v1_models_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "modality",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Modality"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Models V1"
+      }
+    },
+    "/v1/models/default": {
+      "put": {
+        "description": "Make a chat profile the workspace default (what a step with no model\nnamed falls back to).",
+        "operationId": "set_default_model_v1_v1_models_default_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefaultModelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelRefOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Default Model V1"
+      }
+    },
     "/v1/node-types": {
       "get": {
-        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.\n\nWorkspace-scoped since H6, because half the catalog now is: a declarative\nnode is a row in the workspace's own `declarative_extensions`, and a flow\nvalidated against a target has to see it or every pin on one reads as \"not\ninstalled on the target\". Another tenant's nodes are invisible here.",
+        "description": "The target's node registry for target-pinned validation (DP-B/B5): every\nregistered node type and its current manifest `version`, minus any plugin\nthis workspace has disabled (a pin on a disabled node would fail at run, so\nvalidate must see it as absent). `tamtree validate --against <url>` reads\nthis to check a compiled flow's `type_version` pins + `apiVersion` before a\npush, without a studio round-trip.\n\nWorkspace-scoped since H6, because half the catalog now is: a declarative\nnode is a row in the workspace's own `declarative_extensions`, and a flow\nvalidated against a target has to see it or every pin on one reads as \"not\ninstalled on the target\". Another tenant's nodes are invisible here.\n\nTamtree MCP M2.1: `?q=` keeps the types whose name, display name, category\nor description contains every word of it (case-insensitive), and each item\ncarries a one-line summary \u2014 the catalog search an agent starts from.",
         "operationId": "list_node_types_v1_node_types_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -23799,9 +25861,107 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Node Types"
+      }
+    },
+    "/v1/node-types/{node_type}": {
+      "get": {
+        "operationId": "get_node_type_v1_node_types__node_type__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_type",
+            "required": true,
+            "schema": {
+              "title": "Node Type",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeTypeDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Node Type"
+      }
+    },
+    "/v1/plugins/{plugin_name}": {
+      "patch": {
+        "operationId": "set_plugin_enabled_v1_v1_plugins__plugin_name__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_name",
+            "required": true,
+            "schema": {
+              "title": "Plugin Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginEnabledIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Plugin Enabled V1"
       }
     },
     "/v1/runs": {
@@ -24460,6 +26620,205 @@
         "summary": "Stream Run"
       }
     },
+    "/v1/settings": {
+      "get": {
+        "operationId": "get_settings_v1_v1_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings V1"
+      }
+    },
+    "/v1/skills": {
+      "get": {
+        "operationId": "list_skills_v1_v1_skills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Skills V1"
+      },
+      "post": {
+        "description": "Create a skill from its markdown. It is scanned and quarantined exactly\nas a studio-made one is; an agent can attach it once the scan passes.",
+        "operationId": "create_skill_v1_v1_skills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Skill V1"
+      }
+    },
+    "/v1/skills/import-source": {
+      "post": {
+        "description": "Import skills from a source (v1: a git repository). Every document goes\nthrough the same scan and quarantine as a hand-made skill.",
+        "operationId": "import_skills_v1_v1_skills_import_source_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Skills V1"
+      }
+    },
+    "/v1/skills/{skill_id}": {
+      "get": {
+        "operationId": "get_skill_v1_v1_skills__skill_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Skill V1"
+      },
+      "patch": {
+        "description": "A new version of the skill (the old one stays in its history).",
+        "operationId": "update_skill_v1_v1_skills__skill_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tamtree_server__v1_authoring__SkillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Skill V1"
+      }
+    },
     "/v1/sync/export": {
       "get": {
         "description": "The whole workspace's config tier as a downloadable WS7-layout zip.",
@@ -24514,6 +26873,92 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/templates": {
+      "get": {
+        "description": "The template catalog (bundled gallery, this workspace's published\ntemplates, and the registry tiers the workspace turned on), filtered by\n`?q=` over name, title, summary and tags.",
+        "operationId": "list_templates_v1_v1_templates_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplatePageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Templates V1"
+      }
+    },
+    "/v1/templates/install": {
+      "post": {
+        "description": "Install (or, `mode: promote`, re-deploy) a template. Flows land as\ndrafts; nothing is published. Each binding's credential must exist here and\nbe of the slot's type; a slot with no binding (and none from an earlier\ninstall) stops the install and comes back with a setup link. A used model\nslot must be bound in `models` to a profile id (`GET /v1/models`).",
+        "operationId": "install_template_v1_v1_templates_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateInstallIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateInstallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install Template V1"
       }
     },
     "/v1/usage/summary": {

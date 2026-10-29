@@ -63,12 +63,20 @@ full key is shown exactly once. Every route declares the scope it needs, and a k
 |---|---|
 | `run:flow` | trigger runs, open conversations, call flows-as-MCP-tools |
 | `read:runs` | read runs, steps, conversation state |
-| `write:flows` | create / update / publish flows |
+| `write:flows` | create / update / publish / delete flows; includes `draft:flows` and `read:workspace` |
+| `read:workspace` | list and read flows and their drafts, the node and template catalog, skills, credential metadata and settings |
+| `draft:flows` | create and edit drafts, validate, restore draft history, install templates as drafts. Never publishes |
+| `write:skills` | create, update and import skills |
+| `write:credentials` | get setup links for new credentials, test and delete credentials. Never reads or writes a secret |
+| `write:settings` | set the monthly budget, the default model and which plugins are on |
+| `manage:keys` | list and revoke API keys. Keys are only made in the app |
 | `read:usage` | month-to-date spend and budget (a new key does not have it unless you add it) |
-| `read:assets` | download the files runs saved (a new key does not have it unless you add it) |
+| `read:assets` | list saved files and download the ones runs saved (a new key does not have it unless you add it) |
 | `read:apps` | list Apps and their published versions |
 | `publish:app` | publish a new version of an existing App |
 | `admin` | workspace + Git-sync administration, and registering a new App |
+
+A key never does more than the person who made it. Its scopes are cut back, on every request, to what that person's current role allows: reads need viewer, building and running need editor, and `write:settings`, `manage:keys` and `admin` need admin. If the person leaves the workspace, their keys stop working. A key can also be given an expiry (**Expires** in the form); after it, the key is refused with `401`. Keys made before this existed keep working as before and never expire.
 
 `publish:app` does not cover creating an App. A CI key publishes one App's code on every merge; creating a new App needs `admin`, so a person approves it. Give a publisher `publish:app` and nothing else. In particular, do not give it `write:flows`, which would let it rewrite the workflows that use the App it publishes. See [Apps](../add-capabilities/apps.md).
 
@@ -91,7 +99,7 @@ still carries its code (`rate_limited`, `quota_exhausted`,
 
 ## Create and run a workflow
 
-A run uses the workflow's published version and needs the `run:flow` scope. The request waits up to the workflow's `sync_timeout_ms` (60 seconds unless changed) for the run to finish. If it does, the answer is `200`; if not, `202`. Both return the same run record as `GET /v1/runs/{id}`, with its `id` and `status`. A run ends as `succeeded`, `failed` or `cancelled`; while it is going it is `queued`, `running` or `awaiting_human`. Crew workflows are started through conversations, not this endpoint, and return `409`.
+A run uses the workflow's published version and needs the `run:flow` scope. The request waits up to the workflow's `sync_timeout_ms` (60 seconds unless changed) for the run to finish; send `"wait": false` in the body to get the `202` straight away. If it does, the answer is `200`; if not, `202`. Both return the same run record as `GET /v1/runs/{id}`, with its `id` and `status`. A run ends as `succeeded`, `failed` or `cancelled`; while it is going it is `queued`, `running` or `awaiting_human`. Crew workflows are started through conversations, not this endpoint, and return `409`.
 
 ```sh
 # Create and publish a flow (with no evaluation suite attached, version 1 publishes at once):

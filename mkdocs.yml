@@ -235,7 +235,7 @@ nav:
           - developer-guide/add-capabilities/index.md
           - Custom tools: developer-guide/add-capabilities/custom-tools.md
           - Writing nodes and tools: developer-guide/add-capabilities/nodes-and-tools.md
-          - Your workflows as MCP tools: developer-guide/add-capabilities/mcp-server.md
+          - Tamtree as an MCP server: developer-guide/add-capabilities/mcp-server.md
           - Apps: developer-guide/add-capabilities/apps.md
       - Embed in your product:
           - developer-guide/embed/index.md

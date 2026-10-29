@@ -13,7 +13,7 @@ Build on Tamtree with code: call it from your own service, script it from a term
 | Script Tamtree from a terminal or CI | the `tamtree` command | [Using the CLI](connect/cli.md) |
 | Keep a workspace in Git and review changes as diffs | `pull`, `push` and `diff` | [Config as code](connect/config-as-code.md) |
 | Write workflows in Python instead of the editor | the authoring SDK | [Code-first flows and crews](build-in-code/code-first.md) |
-| Give Tamtree a capability it does not have | a step, a tool or an MCP server | [Writing nodes and tools](add-capabilities/nodes-and-tools.md), [Custom tools](add-capabilities/custom-tools.md), [Your workflows as MCP tools](add-capabilities/mcp-server.md) |
+| Give Tamtree a capability it does not have | a step, a tool or an MCP server | [Writing nodes and tools](add-capabilities/nodes-and-tools.md), [Custom tools](add-capabilities/custom-tools.md), [Tamtree as an MCP server](add-capabilities/mcp-server.md) |
 | Run code you already deploy in your own cloud account | the Cloud Function step | [Calling your own code](../user-guide/your-code/index.md) |
 | Put a Tamtree chat in your product | the widget | [Embedding the widget](embed/widget-embed.md) |
 | Ship something other people install | a template, a declarative extension or a plugin | [Package and share](package/index.md) |
@@ -42,7 +42,7 @@ flowchart LR
 | An HTTP request | [Triggers](../user-guide/starting/triggers.md), and [Replying to a webhook](../user-guide/starting/webhook-replies.md) if the caller wants a real answer |
 | A schedule, or a web address that has something new | [Triggers](../user-guide/starting/triggers.md), [Checking for new data](../user-guide/starting/polling.md) |
 | Your code, over the API | [API](connect/api.md) |
-| Another workflow, or an MCP client calling it as a tool | [Workflows that work together](../user-guide/workflows/workflows-together.md), [Your workflows as MCP tools](add-capabilities/mcp-server.md) |
+| Another workflow, or an MCP client calling it as a tool | [Workflows that work together](../user-guide/workflows/workflows-together.md), [Tamtree as an MCP server](add-capabilities/mcp-server.md) |
 
 A run can stop and wait for a person ([Stopping to ask a person](../user-guide/runs/approvals.md)), and everything it did can be read afterwards ([Watching your workflows run](../user-guide/runs/watching-runs.md)).
 

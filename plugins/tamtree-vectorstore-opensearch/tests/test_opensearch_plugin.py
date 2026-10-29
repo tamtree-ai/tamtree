@@ -156,8 +156,10 @@ def test_every_auth_mode_names_a_built_in_credential_type() -> None:
     Tamtree server installed, and importing one here would make that false.
     """
     declared = {requirement.type for requirement in OpenSearchAdapter.manifest.credentials}
-    assert declared == {plugin.CREDENTIAL_TYPE_BY_MODE[mode] for mode in AUTH_MODES}
+    assert declared == set(plugin.CREDENTIAL_TYPE_BY_MODE.values())
     assert declared == {"basic_auth", "api_key", "aws_sigv4"}
+    # Every mode but `none` reads a credential; `none` reads nothing.
+    assert set(plugin.CREDENTIAL_TYPE_BY_MODE) == set(AUTH_MODES) - {"none"}
 
 
 def test_no_credential_requirement_is_mandatory() -> None:
@@ -306,6 +308,41 @@ def test_a_credential_of_the_wrong_shape_is_refused_by_field(
         OpenSearchAdapter().for_connection(
             params={"url": "https://os.internal", "auth_mode": mode}, credential=credential
         )
+
+
+def test_no_auth_sends_no_credential_even_when_one_is_selected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cluster with the security plugin disabled has no credential to give —
+    before `none` existed, such a cluster could not be connected at all."""
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "opensearchpy.AsyncOpenSearch", lambda **kwargs: captured.update(kwargs) or object()
+    )
+    OpenSearchAdapter().for_connection(
+        params={"url": "http://localhost:9200", "auth_mode": "none"}, credential={}
+    )._build_client()
+    assert "http_auth" not in captured and "headers" not in captured
+    captured.clear()
+    OpenSearchAdapter().for_connection(
+        params={"url": "http://localhost:9200", "auth_mode": "none"}, credential=BASIC
+    )._build_client()
+    assert "http_auth" not in captured and "headers" not in captured
+
+
+async def test_a_probe_with_no_auth_needs_no_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Info:
+        async def info(self) -> dict[str, Any]:
+            return {"cluster_name": "local", "version": {"number": "2.15.0"}}
+
+    async def _client(self: OpenSearchAdapter) -> Any:
+        return _Info()
+
+    monkeypatch.setattr(OpenSearchAdapter, "_client", _client)
+    result = await OpenSearchAdapter().probe(
+        {"url": "http://localhost:9200", "auth_mode": "none"}, credential=None
+    )
+    assert result["ok"] is True and "local" in result["detail"]
 
 
 def test_an_unknown_auth_mode_is_refused() -> None:

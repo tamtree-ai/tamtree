@@ -13,6 +13,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { saveFlow } from './editor-save';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -134,7 +135,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
 
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // the toggle is what got saved

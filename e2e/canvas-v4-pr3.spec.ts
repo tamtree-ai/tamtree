@@ -13,6 +13,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -67,7 +68,7 @@ test.describe('canvas v4 live run layer', () => {
     // Before the run: no bar, and the chip says nothing.
     await expect(page.getByRole('progressbar')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+    await runDraft(page);
 
     // The chip states elapsed and steps — and never a percentage.
     const chip = page.getByRole('status').filter({ hasText: /steps|Run failed|Ran in/ }).first();

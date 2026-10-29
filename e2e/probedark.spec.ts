@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { runDraft } from './run-draft';
 
 const EMAIL = 'dev@tamtree.local';
 const PASSWORD = 'tamtree dev sandbox';
@@ -45,7 +46,7 @@ test('probe dark mode', async ({ page }) => {
   expect(put.ok()).toBeTruthy();
   await page.reload();
   await expect(tile(page, 'transform')).toBeVisible();
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // Switch to dark BEFORE opening anything — it's in the canvas toolbar's

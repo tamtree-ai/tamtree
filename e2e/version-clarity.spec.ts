@@ -20,6 +20,7 @@
  */
 
 import { expect, type APIRequestContext, type Page, test } from '@playwright/test';
+import { runDraft, runDraftButton } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -102,9 +103,8 @@ test('the editor names the draft, the live version, and what each run executed',
   await expect(
     page.getByRole('button', { name: /Workflow state: Draft · 1 change · v1 live/ }),
   ).toBeVisible();
-  const runDraft = page.getByRole('button', { name: 'Run draft', exact: true });
-  await expect(runDraft).toBeVisible();
-  await runDraft.click();
+  await expect(runDraftButton(page)).toBeVisible();
+  await runDraft(page);
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- A3: the drawer's list names what each run executed --------------------

@@ -2077,3 +2077,88 @@ async def test_a_query_pipeline_round_trips_and_names_unknown_transforms(
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["query_pipeline"] is None
+
+
+# -- knowledge-plugins H2: drafts ----------------------------------------------
+
+
+async def test_a_draft_saves_unbound_takes_no_documents_and_publishes_once_bound(
+    api: httpx.AsyncClient,
+) -> None:
+    """The wizard saves a draft from its first step, before anyone has chosen
+    where the knowledge lives. A draft keeps the wizard's state, takes no
+    documents, and finishing it needs a home."""
+    only_a_name = await api.post("/api/knowledge-bases", json={"name": "Not yet"}, headers=CSRF)
+    assert only_a_name.status_code == 422  # only a draft may be unbound
+
+    created = await api.post(
+        "/api/knowledge-bases",
+        json={"name": "Handbook", "status": "draft", "draft": {"step": 1}},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    kb = created.json()
+    assert kb["status"] == "draft" and kb["backing"] is None and kb["draft"] == {"step": 1}
+    listed = (await api.get("/api/knowledge-bases")).json()["items"]
+    assert [(item["name"], item["status"]) for item in listed] == [("Handbook", "draft")]
+
+    saved = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}",
+        json={"draft": {"step": 4, "asset_ids": ["a"]}},
+        headers=CSRF,
+    )
+    assert saved.json()["draft"] == {"step": 4, "asset_ids": ["a"]}
+
+    document = await api.post(
+        f"/api/knowledge-bases/{kb['id']}/documents",
+        json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+        headers=CSRF,
+    )
+    assert document.status_code == 409 and document.json()["error"]["code"] == "draft"
+
+    homeless = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert homeless.status_code == 409 and homeless.json()["error"]["code"] == "needs_storage"
+
+    await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json=await api_memory_backing(api), headers=CSRF
+    )
+    published = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    assert published.json()["status"] == "active" and published.json()["draft"] == {}
+    again = await api.post(f"/api/knowledge-bases/{kb['id']}/publish", headers=CSRF)
+    assert again.status_code == 200 and again.json()["status"] == "active"
+
+    late = await api.patch(
+        f"/api/knowledge-bases/{kb['id']}", json={"draft": {"step": 2}}, headers=CSRF
+    )
+    assert late.status_code == 409
+
+
+async def test_an_upload_document_reads_its_bytes_from_an_asset(api: httpx.AsyncClient) -> None:
+    """H1: the wizard's files go to Assets first; Finish names them by id."""
+    kb_id = await _create_kb(api)
+    asset = (
+        await api.post(
+            "/api/assets",
+            files={"file": ("policy.md", b"# Leave\nTwenty days.", "text/markdown")},
+            data={"folder": "knowledge"},
+            headers=CSRF,
+        )
+    ).json()
+
+    created = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "asset_id": asset["id"]},
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["uri"] == "policy.md"
+    assert created.json()["mime_type"] == "text/markdown"
+
+    await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)
+    gone = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents",
+        json={"source_kind": "upload", "asset_id": asset["id"]},
+        headers=CSRF,
+    )
+    assert gone.status_code == 409 and gone.json()["error"]["code"] == "asset_expired"

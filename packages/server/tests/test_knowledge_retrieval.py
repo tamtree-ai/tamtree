@@ -1279,3 +1279,21 @@ async def test_restricted_round_trips_and_the_playground_says_why_it_refused(
         headers=CSRF,
     )
     assert as_alice.status_code == 200, as_alice.text
+
+
+async def test_searching_a_draft_kb_is_refused(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """knowledge-plugins H2: nothing uses a draft. The search endpoint, the
+    agent tool and workflow nodes all load the KB through the same config,
+    which refuses a draft before anything is searched."""
+    kb_id, _ws = await _api_kb(api, admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'draft' WHERE id = :id"), {"id": kb_id}
+        )
+    resp = await api.post(
+        f"/api/knowledge-bases/{kb_id}/search", json={"query": "banana"}, headers=CSRF
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "draft"

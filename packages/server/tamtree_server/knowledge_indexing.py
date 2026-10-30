@@ -40,6 +40,7 @@ from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
 
 from tamtree_server.knowledge_retrieval import (
+    KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
     KnowledgeBaseUnboundError,
 )
@@ -730,7 +731,7 @@ class KnowledgeIndexService:
                     text(
                         "SELECT embed_profile, embed_model, chunk_strategy,"
                         " chunk_target_tokens, chunk_overlap_pct, prep,"
-                        " vector_store, vector_store_connection_id, backing"
+                        " vector_store, vector_store_connection_id, backing, status"
                         " FROM knowledge_bases WHERE id = :kb AND workspace_id = :ws"
                     ),
                     {"kb": kb_id, "ws": workspace_id},
@@ -740,6 +741,11 @@ class KnowledgeIndexService:
             # Same message for "gone" and "another workspace's" — telling them
             # apart would confirm the second one exists (BC3).
             raise KnowledgeBaseNotFoundError(f"knowledge base {kb_id!r} not found")
+        # H2: a workflow's index step is a use, and nothing uses a draft.
+        if row.status == "draft":
+            raise KnowledgeBaseDraftError(
+                "this knowledge base is a draft; finish setting it up before writing to it"
+            )
         return _KbConfig(
             embed_profile=str(row.embed_profile or ""),
             embed_model=str(row.embed_model or ""),

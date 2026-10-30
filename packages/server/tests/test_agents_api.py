@@ -766,3 +766,31 @@ async def test_description_defaults_null_and_can_be_cleared(
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["description"] is None
+
+
+async def test_a_draft_knowledge_base_cannot_be_attached(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """knowledge-plugins H2: nothing uses a draft — attaching one is refused,
+    and the same base attaches once it is published."""
+    client, workspace_id = api
+    kb = await _seed_knowledge_base(admin_engine, workspace_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'draft' WHERE id = :id"), {"id": kb}
+        )
+
+    refused = await client.post(
+        "/api/agents", json={"name": "Too soon", "knowledge_base_ids": [kb]}, headers=CSRF
+    )
+    assert refused.status_code == 409, refused.text
+    assert "draft" in refused.json()["error"]["message"]
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET status = 'active' WHERE id = :id"), {"id": kb}
+        )
+    attached = await client.post(
+        "/api/agents", json={"name": "In time", "knowledge_base_ids": [kb]}, headers=CSRF
+    )
+    assert attached.status_code == 201, attached.text

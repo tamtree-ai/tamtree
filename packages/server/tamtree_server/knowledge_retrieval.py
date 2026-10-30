@@ -75,6 +75,7 @@ __all__ = [
     "MAX_NEIGHBOR_RADIUS",
     "MIN_K",
     "EngineRetriever",
+    "KnowledgeBaseDraftError",
     "KnowledgeBaseNotFoundError",
     "KnowledgeBaseRestrictedError",
     "KnowledgeBaseUnboundError",
@@ -107,6 +108,12 @@ class KnowledgeBaseUnboundError(RuntimeError):
     """The KB has no backing yet (ADR D1): it arrived from a template, which
     never decides where a customer's data goes. Ingest and search refuse until
     someone chooses a store; the API answers `409 needs_storage`."""
+
+
+class KnowledgeBaseDraftError(RuntimeError):
+    """H2: the KB is still a draft — its setup wizard has not been finished.
+    Nothing may use a draft: search, the agent tool, workflow nodes and index
+    steps all refuse it, and the API answers `409 draft`."""
 
 
 @dataclass(frozen=True)
@@ -323,7 +330,7 @@ class KnowledgeRetrievalService:
                         " retriever_min_score, retriever_filters, retriever_hybrid_alpha,"
                         " distance_metric, vector_store, vector_store_connection_id,"
                         " retriever_neighbor_radius, rerank_profile, rerank_top_n,"
-                        " query_pipeline, restricted,"
+                        " query_pipeline, restricted, status,"
                         " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = knowledge_bases.id)"
                         " AS corpus_documents,"
                         " (SELECT coalesce(sum(d.token_count), 0) FROM kb_documents d"
@@ -335,6 +342,10 @@ class KnowledgeRetrievalService:
             ).first()
         if row is None:
             raise KnowledgeBaseNotFoundError(f"knowledge base {kb_id!r} not found")
+        if row.status == "draft":
+            raise KnowledgeBaseDraftError(
+                "this knowledge base is a draft; finish setting it up before it can be used"
+            )
         return KbRetrievalConfig(
             backing=row.backing,
             provider=str(row.provider) if row.provider is not None else None,

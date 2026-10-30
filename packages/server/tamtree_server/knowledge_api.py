@@ -10,6 +10,7 @@ import base64
 import binascii
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -51,6 +52,7 @@ from tamtree_server.knowledge_retrieval import (
     MAX_K,
     MAX_NEIGHBOR_RADIUS,
     MIN_K,
+    KnowledgeBaseDraftError,
     KnowledgeBaseNotFoundError,
     KnowledgeBaseRestrictedError,
     KnowledgeBaseUnboundError,
@@ -356,7 +358,9 @@ class KbCreate(BaseModel):
     #: ADR D1: where this KB's knowledge lives, and nothing defaults it. A
     #: `vector_store` KB names a connection (its provider becomes
     #: `vector_store`); a `provider` KB names a registered `KnowledgeProvider`.
-    backing: Literal["vector_store", "provider"]
+    #: H2: a draft may leave it out — the wizard saves the name first and
+    #: asks where the knowledge lives two steps later.
+    backing: Literal["vector_store", "provider"] | None = None
     vector_store_connection_id: str | None = None
     provider: str | None = None
     provider_config: dict[str, object] = Field(default_factory=dict)
@@ -375,6 +379,11 @@ class KbCreate(BaseModel):
     #: P7.3: what to do to a document before it is chunked. Absent means
     #: nothing, which is the pre-P7.3 pipeline exactly (BC1).
     prep: PrepIn | None = None
+    #: H2: `draft` saves a knowledge base the setup wizard has not finished.
+    #: Nothing can use a draft until `POST …/{id}/publish`.
+    status: Literal["draft", "active"] = "active"
+    #: H2: the wizard's own state, so a draft reopens where it was left.
+    draft: dict[str, object] = Field(default_factory=dict)
 
 
 class KbUpdate(BaseModel):
@@ -406,6 +415,8 @@ class KbUpdate(BaseModel):
     restricted: bool | None = None
     sync_frequency: str | None = Field(default=None, pattern=_SYNC_PATTERN)
     prep: PrepIn | None = None
+    #: H2: replaces a draft's saved wizard state. Refused on a published base.
+    draft: dict[str, object] | None = None
 
 
 class KbOut(BaseModel):
@@ -464,6 +475,10 @@ class KbOut(BaseModel):
     chunk_count: int
     created_at: datetime
     updated_at: datetime
+    #: H2: `draft` until its setup wizard is finished; nothing uses a draft.
+    status: Literal["draft", "active"] = "active"
+    #: H2: a draft's saved wizard state; `{}` once published.
+    draft: dict[str, object] = Field(default_factory=dict)
 
 
 class KbPage(BaseModel):
@@ -479,7 +494,7 @@ _SELECT = (
     " k.rerank_profile, k.rerank_top_n,"
     " k.distance_metric, k.vector_store, k.embed_model,"
     " k.backing, k.provider, k.provider_config, k.pipeline, k.query_pipeline, k.restricted,"
-    " k.sync_frequency, k.last_synced_at,"
+    " k.sync_frequency, k.last_synced_at, k.status, k.draft,"
     " k.created_at, k.updated_at,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id) AS document_count,"
     " (SELECT count(*) FROM kb_documents d WHERE d.kb_id = k.id"
@@ -545,6 +560,8 @@ def _kb_out(row: object) -> KbOut:
         chunk_count=int(r.chunk_count),  # type: ignore[attr-defined]
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
+        status="draft" if r.status == "draft" else "active",  # type: ignore[attr-defined]
+        draft=_as_dict(r.draft),  # type: ignore[attr-defined]
     )
 
 
@@ -564,12 +581,19 @@ async def list_kbs(ctx: WorkspaceDep, deps: DepsDep) -> KbPage:
 
 @knowledge_router.post("", status_code=201)
 async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
-    vector_store = await _validate_backing(
-        deps,
-        ctx.workspace_id,
-        backing=body.backing,
-        connection_id=body.vector_store_connection_id,
-        provider=body.provider,
+    # H2: only a draft may be saved before anyone has chosen where it lives.
+    if body.backing is None and body.status != "draft":
+        raise ApiError(422, "validation_error", "choose a backing: vector_store or provider")
+    vector_store = (
+        await _validate_backing(
+            deps,
+            ctx.workspace_id,
+            backing=body.backing,
+            connection_id=body.vector_store_connection_id,
+            provider=body.provider,
+        )
+        if body.backing is not None
+        else None
     )
     _validate_pipeline(deps, body.pipeline)
     _validate_query_pipeline(deps, body.query_pipeline)
@@ -586,7 +610,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " rerank_profile, rerank_top_n,"
                     " distance_metric, vector_store, vector_store_connection_id,"
                     " backing, provider, provider_config, pipeline, query_pipeline,"
-                    " restricted, sync_frequency)"
+                    " restricted, sync_frequency, status, draft)"
                     " VALUES (:id, :workspace_id, :name, :description, :embed_profile,"
                     " :chunk_target_tokens, :chunk_overlap_pct, :chunk_strategy,"
                     " CAST(:prep AS jsonb), :retriever_mode,"
@@ -597,7 +621,7 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     " :distance_metric, :vector_store, :vector_store_connection_id,"
                     " :backing, :provider, CAST(:provider_config AS jsonb),"
                     " CAST(:pipeline AS jsonb), CAST(:query_pipeline AS jsonb),"
-                    " :restricted, :sync_frequency)"
+                    " :restricted, :sync_frequency, :status, CAST(:draft AS jsonb))"
                 ),
                 {
                     "id": kb_id,
@@ -637,6 +661,8 @@ async def create_kb(body: KbCreate, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
                     ),
                     "restricted": body.restricted,
                     "sync_frequency": body.sync_frequency,
+                    "status": body.status,
+                    "draft": json.dumps(body.draft if body.status == "draft" else {}),
                 },
             )
         except IntegrityError as error:
@@ -675,7 +701,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
             await conn.execute(
                 text(
                     "SELECT embed_profile, vector_store, distance_metric, backing,"
-                    " vector_store_connection_id, provider,"
+                    " vector_store_connection_id, provider, status,"
                     " (SELECT coalesce(sum(d.chunk_count), 0) FROM kb_documents d"
                     "  WHERE d.kb_id = k.id) AS chunk_count"
                     " FROM knowledge_bases k WHERE id = :id"
@@ -685,6 +711,13 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
         ).first()
         if existing is None:
             raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        # H2: the wizard's state belongs to a draft; a published base has none.
+        if "draft" in fields:
+            if existing.status != "draft":
+                raise ApiError(
+                    409, "conflict", "this knowledge base is published; it has no draft to save"
+                )
+            fields["draft"] = json.dumps(fields["draft"])
         store_changed = False
         if rebinding:
             backing = body.backing or existing.backing
@@ -771,6 +804,7 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 "provider_config",
                 "pipeline",
                 "query_pipeline",
+                "draft",
             )
 
             def _assign(key: str) -> str:
@@ -791,6 +825,39 @@ async def update_kb(kb_id: str, body: KbUpdate, ctx: WorkspaceDep, deps: DepsDep
                 raise ApiError(
                     409, "conflict", f"a knowledge base named {body.name!r} already exists"
                 ) from error
+        return await _load(conn, kb_id)
+
+
+@knowledge_router.post("/{kb_id}/publish")
+async def publish_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> KbOut:
+    """H2: finish a draft. It becomes usable — agents can attach it, workflows
+    and searches can read it, documents can be added — and its saved wizard
+    state is dropped. Publishing a base that is already published returns it
+    unchanged, so a retried Finish is harmless.
+
+    Refused (`409 needs_storage`) while it has nowhere to live: a draft may be
+    saved unbound, a published base may not be created that way (ADR D1)."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT status, backing FROM knowledge_bases WHERE id = :id"),
+                {"id": kb_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        if row.status == "draft":
+            if row.backing is None:
+                raise ApiError(
+                    409, "needs_storage", "choose where this knowledge lives before finishing"
+                )
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_bases SET status = 'active', draft = '{}'::jsonb,"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {"id": kb_id},
+            )
         return await _load(conn, kb_id)
 
 
@@ -987,6 +1054,8 @@ async def search_kb(
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
     except KnowledgeBaseUnboundError as error:
         raise ApiError(409, "needs_storage", str(error)) from error
+    except KnowledgeBaseDraftError as error:
+        raise ApiError(409, "draft", str(error)) from error
     except KnowledgeBaseRestrictedError as error:
         raise ApiError(403, "restricted", str(error)) from error
     except (UnknownVectorStoreError, UnknownKnowledgeProviderError) as error:
@@ -1067,6 +1136,8 @@ async def draft_golden_set(
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found") from error
     except KnowledgeBaseUnboundError as error:
         raise ApiError(409, "needs_storage", str(error)) from error
+    except KnowledgeBaseDraftError as error:
+        raise ApiError(409, "draft", str(error)) from error
     if chunks is None:
         raise ApiError(
             422,
@@ -1281,6 +1352,10 @@ class DocumentCreate(BaseModel):
     url: str | None = None  # url and crawl kinds
     text: str | None = None  # upload kind — inline text
     content_base64: str | None = None  # upload kind — binary
+    #: H1: upload kind — a file already in Assets (the wizard's `knowledge`
+    #: folder). Its bytes, name and type are read from the asset; the asset
+    #: itself is left to its own expiry.
+    asset_id: str | None = None
     filename: str = ""
     mime_type: str = "text/plain"
     #: P3.3. Left blank, ingest extracts one from the content (first heading,
@@ -1627,18 +1702,24 @@ async def create_document(
         # would misdescribe every such document in the table.
         mime_type = _RECORDS_MIME
     else:  # upload — store the bytes now; ingestion reads them back by content_ref
-        data = _upload_bytes(body)
         if deps.object_store is None:
             raise ApiError(500, "internal", "object store unavailable")
+        if body.asset_id:
+            data, filename, upload_mime = await _asset_upload(deps, ctx.workspace_id, body)
+        else:
+            data, filename, upload_mime = _upload_bytes(body), body.filename, body.mime_type
+        # A copy, not a reference to the asset's bytes: ingest deletes what
+        # `content_ref` points at once indexed (A4), and the asset keeps its own
+        # clock in the library.
         content_ref = f"kb/{ctx.workspace_id}/{kb_id}/{uuid7()}"
         await deps.object_store.put_bytes(content_ref, data)
         source_config = {
             "content_ref": content_ref,
-            "mime_type": body.mime_type,
-            "filename": body.filename,
+            "mime_type": upload_mime,
+            "filename": filename,
         }
-        uri = body.filename or content_ref
-        mime_type = body.mime_type
+        uri = filename or content_ref
+        mime_type = upload_mime
 
     field_map = _validated_field_map(body)
     if field_map is not None:
@@ -2150,13 +2231,20 @@ async def _require_storage_for_documents(deps: V1Deps, workspace_id: str, kb_id:
         row = (
             await conn.execute(
                 text(
-                    "SELECT backing, provider, provider_config FROM knowledge_bases WHERE id = :id"
+                    "SELECT backing, provider, provider_config, status"
+                    " FROM knowledge_bases WHERE id = :id"
                 ),
                 {"id": kb_id},
             )
         ).first()
     if row is None:
         raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+    # H2: a draft's documents are queued when its wizard finishes, not before —
+    # the pipeline it will be indexed with is still being chosen.
+    if row.status == "draft":
+        raise ApiError(
+            409, "draft", "finish setting up this knowledge base before adding documents"
+        )
     if row.backing is None:
         raise ApiError(
             409, "needs_storage", "choose where this knowledge lives before adding documents"
@@ -2175,6 +2263,33 @@ async def _require_storage_for_documents(deps: V1Deps, workspace_id: str, kb_id:
                 f"knowledge provider {row.provider!r} fills itself from its own sources;"
                 " add documents there",
             )
+
+
+async def _asset_upload(
+    deps: V1Deps, workspace_id: str, body: DocumentCreate
+) -> tuple[bytes, str, str]:
+    """H1: an upload document's bytes, name and type, read from an asset. A
+    file that has expired or been deleted is a `409 asset_expired` the wizard
+    turns into "upload it again"."""
+    from tamtree_engine import WorkspaceObjectStore
+
+    from tamtree_server import assets_service
+
+    try:
+        asset_id = str(uuid.UUID(str(body.asset_id)))
+    except ValueError as error:
+        raise ApiError(422, "validation_error", "asset_id must be a UUID") from error
+    async with _tx(deps, workspace_id) as conn:
+        record = await assets_service.get_asset(conn, workspace_id, asset_id)
+    if record is None:
+        raise ApiError(409, "asset_expired", "that file is no longer in Assets; upload it again")
+    assert deps.object_store is not None  # checked by the caller
+    data = await WorkspaceObjectStore(deps.object_store, workspace_id).get_bytes(
+        record.content_storage_key
+    )
+    if data is None:
+        raise ApiError(409, "asset_expired", "that file is no longer in Assets; upload it again")
+    return data, body.filename or record.name, record.mime_type
 
 
 def _upload_bytes(body: DocumentCreate) -> bytes:

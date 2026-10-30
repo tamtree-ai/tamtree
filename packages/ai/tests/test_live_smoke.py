@@ -1,12 +1,12 @@
-"""P4.11 nightly live smoke: one real round-trip through the provider path
+"""P4.11 live smoke: one real round-trip through the provider path
 against an API model and local Ollama.
 
 Deterministic CI runs entirely on `FakeModel` (§13/D15), so this is the one
 module that touches the network. It is gated on `TAMTREE_LIVE_SMOKE=1` — unset
-in `make gates` and on every PR, set by the nightly CI job (`ci.yml`
-`live-smoke`) which supplies the provider env from secrets and starts Ollama.
+in `make gates` and on every PR, set by the manually started `live-smoke`
+workflow, which supplies the provider env from secrets and starts Ollama.
 Each test also self-skips when its own credentials/host are absent, so a
-partial nightly config still runs what it can.
+partial config still runs what it can.
 """
 
 import os
@@ -18,7 +18,7 @@ from tamtree_ai.providers import get_chat_model
 
 pytestmark = pytest.mark.skipif(
     os.getenv("TAMTREE_LIVE_SMOKE") != "1",
-    reason="live smoke is nightly-only; set TAMTREE_LIVE_SMOKE=1 with provider env",
+    reason="live smoke runs on demand; set TAMTREE_LIVE_SMOKE=1 with provider env",
 )
 
 _PING = "Reply with exactly the single word: pong"

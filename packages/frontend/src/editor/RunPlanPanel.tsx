@@ -768,9 +768,11 @@ function PlanRowItem({
       onMouseLeave={() => onHover?.(null)}
       className={cn(
         'grid cursor-pointer grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-2 border-l-[3px] border-t border-l-transparent border-t-line py-[9px] pl-[13px] pr-4 first:rounded-t-[calc(var(--radius-lg)-1px)] first:border-t-0 last:rounded-b-[calc(var(--radius-lg)-1px)]',
-        isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : 'hover:bg-surface-2',
-        /* The Start card's own outline already marks it. */
-        selected && !isStart && 'outline-solid outline-2 -outline-offset-2 outline-brand',
+        isStart ? 'bg-brand-soft' : isChanged ? 'border-l-warn bg-warn-soft' : selected ? 'bg-hover' : 'hover:bg-surface-2',
+        /* Selected: the row's own left stripe, never a box of its own. An
+           outline in the brand hue read as a second Start card, or as the
+           failed step's highlight. */
+        selected && 'border-l-brand',
         unreached && 'opacity-50',
       )}
     >

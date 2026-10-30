@@ -5,11 +5,52 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 7 * * *" # nightly ~07:00 UTC — the live-smoke job (P4.11)
+    - cron: "0 7 * * *" # nightly ~07:00 UTC — the live-smoke job (P4.11) and nothing else
+  workflow_dispatch: # "Run workflow" on main: every gate, then deploy — no empty commit needed
+
+# A newer push to a PR cancels its older run. Never on main: a cancelled run
+# there could cut a deploy off mid-migration.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Actions minutes are billed per job, so each gate runs only when something it
+  # checks changed. `code` is anything outside docs/, the root *.md files and
+  # mkdocs.yml; `infra` is what the Helm, restore and Tofu jobs exercise. The
+  # nightly schedule runs neither (only live-smoke); a manual run runs both.
+  changes:
+    name: what changed
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists a PR's files through the API
+    outputs:
+      code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code == 'true' }}
+      infra: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.infra == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          # A file counts only if it matches every pattern — how the `code`
+          # exclusions work; `infra` is one brace pattern for the same reason.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!*.md'
+              - '!mkdocs.yml'
+            infra:
+              - '{deploy/**,.github/workflows/**,scripts/restore_smoke.sh,scripts/check_tofu_chart_values.py,packages/server/tamtree_server/migrations/**}'
+
   repo-gates:
     name: ruff + mypy + import-linter
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +63,8 @@ jobs:
 
   migration-history:
     name: migrations on main are append-only (§10.1)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # test_migrations_linear.py catches a forked history. It cannot catch the
     # repair that re-parents a migration already on main to sort the chain by
@@ -38,6 +81,8 @@ jobs:
 
   python-tests:
     name: pytest ${{ matrix.package }} (cov >= ${{ matrix.cov }}%)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -64,6 +109,8 @@ jobs:
 
   js-gates:
     name: eslint + tsc + vitest + build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +128,8 @@ jobs:
 
   license-audit:
     name: license audit + ee/ boundary + n8n ban (§18.3, §8, §19.4)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +152,8 @@ jobs:
 
   kernel-smoke:
     name: tamtree-kernel-smoke (release-blocking, §20.1)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,6 +164,8 @@ jobs:
 
   public-wheels:
     name: the public wheels stand alone (D17, §20.5)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,6 +178,8 @@ jobs:
 
   clients:
     name: generated client SDKs are committed + current (DP-A/R9)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,6 +192,8 @@ jobs:
 
   schemas:
     name: resource JSON Schemas are committed + current (DP-B/B6)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -147,6 +204,7 @@ jobs:
 
   docs-build:
     name: mkdocs build --strict (P10.6)
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +216,8 @@ jobs:
 
   docs-reference:
     name: generated docs/reference/ is committed + current
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,6 +236,8 @@ jobs:
   # the Compose smoke, kind/Helm smoke, and trivy scan below.
   build-image:
     name: build production image
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +260,7 @@ jobs:
 
   compose-smoke:
     name: Compose smoke (up → health → scripted run)
-    needs: build-image
+    needs: [changes, build-image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -239,7 +301,7 @@ jobs:
 
   prod-compose-smoke:
     name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
-    needs: build-image
+    needs: [changes, build-image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -339,7 +401,8 @@ jobs:
 
   restore-smoke:
     name: Restore smoke (seed → back up → destroy → restore → assert)
-    needs: build-image
+    needs: [changes, build-image]
+    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -382,7 +445,8 @@ jobs:
 
   helm-smoke:
     name: kind Helm install + smoke
-    needs: build-image
+    needs: [changes, build-image]
+    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -433,6 +497,8 @@ jobs:
 
   tofu-validate:
     name: OpenTofu fmt + validate + tflint
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     # No cloud credentials, ever (P6 invariant). `plan` and `apply` are the
     # operator's, run against their own account — so this job proves the HCL is
@@ -476,6 +542,8 @@ jobs:
 
   tofu-chart-values:
     name: stack-generated chart values render (P7.1)
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     # `tofu validate` sees the generated values as an opaque YAML string and
     # `helm lint` never sees the stack, so a renamed chart key would break every
@@ -493,7 +561,7 @@ jobs:
 
   trivy-scan:
     name: trivy image scan (SEC-G2)
-    needs: build-image
+    needs: [changes, build-image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -555,10 +623,11 @@ jobs:
   # Rollback stays manual: `make deploy-rollback` (the database is never rolled back).
   deploy:
     name: deploy main to tamtree-app
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # Every gate except live-smoke, which only runs nightly and so would skip this.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    # The gates the one-server Compose deploy depends on. Helm, restore and Tofu
+    # run only on infra changes and do not gate it; when no code changed these
+    # are all skipped, and so is the deploy — there is nothing new to ship.
     needs:
-      - build-image
       - repo-gates
       - migration-history
       - python-tests
@@ -570,12 +639,9 @@ jobs:
       - schemas
       - docs-build
       - docs-reference
+      - build-image
       - compose-smoke
       - prod-compose-smoke
-      - restore-smoke
-      - helm-smoke
-      - tofu-validate
-      - tofu-chart-values
       - trivy-scan
     runs-on: ubuntu-latest
     environment:

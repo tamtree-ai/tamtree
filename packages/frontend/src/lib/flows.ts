@@ -1093,7 +1093,24 @@ export interface PlanStep {
   recorded_cost?: { duration_ms: number; tokens_in: number; tokens_out: number; cost_usd: number } | null;
   recorded_dry_run?: boolean | null;
   default?: PlanSource | null;
+  /** Always false since continue-gating D3: nothing before the start is a choice. */
   needs_choice?: boolean;
+}
+
+/** continue-gating D1/D7 (server `PlanGateOut`): a start that can't run
+ *  without running a step before it, and the step the reason names. */
+export interface PlanGate {
+  node_id: string;
+  reason: 'no_saved_output' | 'sent_nothing' | 'no_data';
+  step: string;
+}
+
+/** The run plan, and continue-gating's answer for it (D8): whether the asked-
+ *  for start is blocked, and every start Start at grays out. */
+export interface RunPlan {
+  plan: PlanStep[];
+  blocked?: PlanGate | null;
+  starts?: PlanGate[];
 }
 
 export const getRunPlan = (
@@ -1101,7 +1118,7 @@ export const getRunPlan = (
   startNodeId: string | undefined,
   options: TestRunOptions = {},
 ) =>
-  api<{ plan: PlanStep[] }>(`/api/flows/${flowId}/run-plan`, {
+  api<RunPlan>(`/api/flows/${flowId}/run-plan`, {
     method: 'POST',
     body: {
       ...(startNodeId ? { start_node_id: startNodeId } : {}),

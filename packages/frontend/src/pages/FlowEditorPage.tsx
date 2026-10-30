@@ -1269,9 +1269,9 @@ export function FlowEditorPage() {
      Run… then starts on the first step after the trigger, the trigger reused
      from the run, and Start at offers steps only. */
   const panelStart = (() => {
-    /* With no data there is nothing before a later step to stand in for it:
-       starting there could only fail, so every run is the whole draft. */
-    if (testWith.kind === 'none') return undefined;
+    /* continue-gating D2: a start the author asked for stays, whatever Data
+       from becomes. With no data, a later start is blocked and says so; it is
+       never quietly widened to the whole draft. */
     if (runPanel?.startNodeId || testWith.kind !== 'run') return runPanel?.startNodeId;
     const definition = draft.current ?? flowQuery.data?.definition;
     const steps = (definition?.nodes ?? []).filter((node) => manifests.get(node.type)?.kind !== 'trigger');
@@ -1317,14 +1317,18 @@ export function FlowEditorPage() {
           .map(([node]) => node),
         stopBefore: explicit.filter(([, source]) => source === 'stop').map(([node]) => node),
       };
-      return (await getRunPlan(id, panelStart, options)).plan;
+      return getRunPlan(id, panelStart, options);
     },
     /* Not while its run goes: starting it pins the run, which moves Data from
        to it. Back to plan re-plans on that run, which is what Resume wants. */
     enabled: Boolean(runPanel) && !runPanel?.ran,
     placeholderData: keepPreviousData,
   });
-  const panelRows = panelPlan.data ? planRows(panelPlan.data, panelStart, planChoices) : undefined;
+  const panelRows = panelPlan.data ? planRows(panelPlan.data.plan, panelStart, planChoices) : undefined;
+  /* continue-gating D9: this start's gate. A plan kept from the previous
+     start while the next one loads must not block it. */
+  const panelGate =
+    panelStart && panelPlan.data?.blocked?.node_id === panelStart ? panelPlan.data.blocked : null;
   const panelDataFrom =
     testWith.kind === 'run'
       ? `Run #${shortRunId(testWith.runId)}`
@@ -1332,9 +1336,10 @@ export function FlowEditorPage() {
         ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
         : 'No data';
   /* Start at: the plan's steps in run order, then any it left out; never
-     the trigger, which is the whole-draft choice. None with no data. */
+     the trigger, which is the whole-draft choice. A step the plan's gate
+     blocks is grayed out with why (continue-gating D2). */
   const panelStartOptions = (() => {
-    if (testWith.kind === 'none') return [];
+    const blocked = new Map((panelPlan.data?.starts ?? []).map((gate) => [gate.node_id, gate]));
     const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
     const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
     const planned = (panelRows ?? []).map((row) => row.step.node_id);
@@ -1342,7 +1347,7 @@ export function FlowEditorPage() {
       ...planned.filter((nodeId) => steps.some((node) => node.id === nodeId)),
       ...steps.map((node) => node.id).filter((nodeId) => !planned.includes(nodeId)),
     ];
-    return ordered.map((nodeId) => ({ id: nodeId, name: nodeId }));
+    return ordered.map((nodeId) => ({ id: nodeId, name: nodeId, blocked: blocked.get(nodeId) }));
   })();
   /* R8: the panel's own run, while the stream still describes it. */
   const panelRun =
@@ -2231,6 +2236,7 @@ export function FlowEditorPage() {
                       ),
                     flowName: flowQuery.data?.name,
                     failure: panelFailure,
+                    gate: panelGate,
                     backTo: runPanel.backTo,
                     openSignal: runPanel.openSignal,
                     running: run.isPending,

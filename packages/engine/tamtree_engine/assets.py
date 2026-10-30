@@ -43,7 +43,11 @@ __all__ = [
     "ASSET_KINDS",
     "ASSET_RETENTION_SETTING",
     "KEEP_TAG",
+    "KNOWLEDGE_FOLDER",
+    "KNOWLEDGE_TAG",
+    "KNOWLEDGE_UPLOAD_TTL",
     "RETENTION_CANDIDATES",
+    "ROOT_FOLDER",
     "AssetRecord",
     "AssetTxFactory",
     "DbAssetStore",
@@ -52,6 +56,7 @@ __all__ = [
     "content_key",
     "create_asset",
     "detect_kind",
+    "expire_assets",
     "finished_run_ids",
     "get_asset",
     "list_assets",
@@ -63,7 +68,7 @@ __all__ = [
 _COLUMNS = (
     "id, workspace_id, name, kind, mime_type, size_bytes, storage_key, "
     "metadata, collection_id, created_by_run_id, content_hash, created_at, updated_at, "
-    "deleted_at, last_used_at"
+    "deleted_at, last_used_at, folder, expires_at"
 )
 
 # AD3.2: the clause every read of the library carries. A trashed row is gone as
@@ -97,6 +102,8 @@ class AssetRecord:
     updated_at: datetime
     deleted_at: datetime | None = None  # set while the asset is in the trash (AD3)
     last_used_at: datetime | None = None  # last save or dedupe hit by a run (AD3.1)
+    folder: str | None = None  # H1: the folder it sits in; None is the top level
+    expires_at: datetime | None = None  # H1: when the expiry sweep trashes it
     # Transient per-call outcome (see `AssetInfo.deduped`): True only when
     # `create_asset` returned an existing row via content-hash dedupe.
     deduped: bool = False
@@ -163,6 +170,8 @@ def _row_to_record(row: Any) -> AssetRecord:
         updated_at=row.updated_at,
         deleted_at=getattr(row, "deleted_at", None),
         last_used_at=getattr(row, "last_used_at", None),
+        folder=getattr(row, "folder", None),
+        expires_at=getattr(row, "expires_at", None),
     )
 
 
@@ -178,6 +187,8 @@ async def create_asset(
     metadata: dict[str, Any] | None = None,
     created_by_run_id: str | None = None,
     dedupe: bool = True,
+    folder: str | None = None,
+    expires_at: datetime | None = None,
 ) -> AssetRecord:
     """Persist bytes + row, immutably. When `dedupe` (the default), a prior
     asset in this workspace with the same `content_hash` is returned as-is
@@ -200,17 +211,24 @@ async def create_asset(
     of storing a duplicate, and any new `metadata.tags` are set-unioned into
     that existing row (name/kind stay put — the bytes are immutable) so a
     re-save that adds a tag is still findable by that tag. The returned record
-    carries `deduped=True`."""
+    carries `deduped=True`.
+
+    H1: `folder` places the new row in a folder, and `expires_at` makes it
+    leave the library on its own. An expiring upload never dedupes — handing
+    back an existing row would put someone else's file on a clock, or return
+    one whose clock is someone else's — and no dedupe ever lands on an
+    expiring row, for the same reason."""
     if kind not in ASSET_KINDS:
         raise ValueError(f"unknown asset kind {kind!r}")
     content_hash = hashlib.sha256(data).hexdigest()
 
-    if dedupe:
+    if dedupe and expires_at is None:
         existing = (
             await conn.execute(
                 text(
                     f"SELECT {_COLUMNS} FROM assets "
                     f"WHERE workspace_id = :ws AND content_hash = :hash AND {LIVE} "
+                    "AND expires_at IS NULL "
                     "ORDER BY created_at ASC LIMIT 1"
                 ),
                 {"ws": workspace_id, "hash": content_hash},
@@ -242,9 +260,9 @@ async def create_asset(
             text(
                 "INSERT INTO assets "
                 "(id, workspace_id, name, kind, mime_type, size_bytes, storage_key, "
-                " metadata, created_by_run_id, content_hash) "
+                " metadata, created_by_run_id, content_hash, folder, expires_at) "
                 "VALUES (:id, :ws, :name, :kind, :mime, :size, :key, "
-                " CAST(:meta AS jsonb), :run, :hash) "
+                " CAST(:meta AS jsonb), :run, :hash, :folder, :expires_at) "
                 f"RETURNING {_COLUMNS}"
             ),
             {
@@ -258,6 +276,8 @@ async def create_asset(
                 "meta": json.dumps(metadata or {}),
                 "run": created_by_run_id,
                 "hash": content_hash,
+                "folder": folder,
+                "expires_at": expires_at,
             },
         )
     ).one()
@@ -321,6 +341,7 @@ def asset_filter_sql(
     created_before: datetime | None = None,
     run_id: str | None = None,
     trashed: bool = False,
+    folder: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The library filters as a `WHERE` clause (empty when unfiltered) plus its
     bind params — shared by the flat list here and the server's grouped list,
@@ -352,6 +373,13 @@ def asset_filter_sql(
     if run_id:
         clauses.append("created_by_run_id = CAST(:run_id AS uuid)")
         params["run_id"] = run_id
+    # H1: `ROOT_FOLDER` is the top level (no folder); any other value is a
+    # folder by name. None leaves folders unfiltered.
+    if folder == ROOT_FOLDER:
+        clauses.append("folder IS NULL")
+    elif folder:
+        clauses.append("folder = :folder")
+        params["folder"] = folder
     return f"WHERE {' AND '.join(clauses)}", params
 
 
@@ -375,6 +403,7 @@ async def list_assets(
     created_before: datetime | None = None,
     run_id: str | None = None,
     trashed: bool = False,
+    folder: str | None = None,
     order: str = "newest",
     limit: int = 100,
     offset: int = 0,
@@ -391,6 +420,7 @@ async def list_assets(
         created_before=created_before,
         run_id=run_id,
         trashed=trashed,
+        folder=folder,
     )
     order_by = _ORDER_BY["trash" if trashed and order == "newest" else order]
     rows = (
@@ -477,6 +507,18 @@ ASSET_RETENTION_SETTING = "asset_retention_days"
 # The tag that exempts an output from retention (AD4.1).
 KEEP_TAG = "keep"
 
+# H1: the `folder` filter value that means "the top level" — rows in no folder.
+# Not a valid folder name (the CHECK wants a leading letter or digit), so it
+# can never collide with a real one.
+ROOT_FOLDER = "/"
+
+# H1: where knowledge uploads wait to be indexed, carrying this tag too so the
+# tag filter finds them, and how long they stay before the expiry sweep trashes
+# them (ADR D1, as amended by H: the original is not kept once indexed).
+KNOWLEDGE_FOLDER = "knowledge"
+KNOWLEDGE_TAG = "knowledge"
+KNOWLEDGE_UPLOAD_TTL = timedelta(hours=24)
+
 # What retention moves to the trash (AD4.1, D8): live run outputs not used
 # since `:cutoff`, never uploads, never `keep`-tagged. Binds `:cutoff` and
 # `:keep`; shared by the sweep and the server's preview so the two agree. The
@@ -562,6 +604,40 @@ async def sweep_asset_trash(
             await store.delete_prefix(key + "/")
         purged += len(keys)
     return AssetTrashSweep(trashed=trashed, purged=purged)
+
+
+async def expire_assets(
+    connect: AssetTxFactory, *, now: datetime, max_per_workspace: int = 500
+) -> int:
+    """H1: the hourly expiry sweep — live assets whose `expires_at` has passed
+    move to the trash, which purges them after its usual window. Hourly rather
+    than on the daily trash tick, so a 24-hour upload is gone within the hour
+    after its time, not up to a day later.
+
+    Trashing, not deleting: an expired file is recoverable from the trash like
+    any other until the purge. Restoring one clears its expiry (the person who
+    restored it chose to keep it). Runs on the engine role, whose UPDATE on
+    `deleted_at` the trash sweep already uses."""
+    async with connect() as conn:
+        # `workspaces` is the tenant root: no RLS, a deliberate cross-workspace read.
+        targets = (await conn.execute(text("SELECT id::text AS id FROM workspaces"))).all()
+    expired = 0
+    for target in targets:
+        async with connect() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": target.id}
+            )
+            moved = await conn.execute(
+                text(
+                    "UPDATE assets SET deleted_at = :now WHERE id IN ("
+                    f" SELECT id FROM assets WHERE {LIVE}"
+                    " AND expires_at IS NOT NULL AND expires_at <= :now"
+                    " ORDER BY expires_at LIMIT :limit) RETURNING id"
+                ),
+                {"now": now, "limit": max_per_workspace},
+            )
+            expired += len(moved.all())
+    return expired
 
 
 def _positive_int(value: Any) -> int | None:

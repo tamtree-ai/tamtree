@@ -439,6 +439,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/assets"): _EDITOR,
     ("GET", "/api/assets/groups"): _VIEWER,
     ("GET", "/api/assets/facets"): _VIEWER,
+    ("GET", "/api/assets/folders"): _VIEWER,
     ("GET", "/api/assets/trash"): _VIEWER,
     ("GET", "/api/assets/retention"): _VIEWER,
     ("PUT", "/api/assets/retention"): _ADMIN,

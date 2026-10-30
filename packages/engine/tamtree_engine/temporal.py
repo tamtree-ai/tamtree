@@ -47,6 +47,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.workflows import (
         AppBuildSweepWorkflow,
         AppImageGcWorkflow,
+        AssetExpiryWorkflow,
         AssetTrashPurgeWorkflow,
         BinaryGcWorkflow,
         CallbackDeliveryWorkflow,
@@ -217,6 +218,7 @@ class TestConnectionWorkflow:
 WORKFLOWS: list[type] = [
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetExpiryWorkflow,
     AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
     CallbackDeliveryWorkflow,
@@ -300,6 +302,7 @@ def worker_activities(
         pipeline.load_execution_plan,
         pipeline.sweep_orphan_binaries,
         pipeline.purge_asset_trash,
+        pipeline.sweep_expired_assets,
         pipeline.purge_expired_traces,
         pipeline.sweep_resume_tokens,
         pipeline.ensure_partitions,

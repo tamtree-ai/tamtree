@@ -1959,6 +1959,17 @@ class AssetTrashPurgeResult(BaseModel):
     purged: int = 0  # trashed assets deleted with their bytes
 
 
+class AssetExpiryInput(BaseModel):
+    """`AssetExpiryWorkflow` argument: one hourly expiry sweep (H1).
+    `max_per_workspace` bounds it so a backlog drains over several ticks."""
+
+    max_per_workspace: int = 500
+
+
+class AssetExpiryResult(BaseModel):
+    expired: int = 0  # assets past `expires_at` moved to the trash
+
+
 # -- OB-T1 persisted-trace retention (tamtree-system) ----------------------------
 
 

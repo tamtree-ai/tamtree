@@ -4,7 +4,7 @@ content hash, delete (row + object), and RLS cross-tenant isolation."""
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import httpx
@@ -783,3 +783,99 @@ async def test_retention_is_off_by_default_and_previews_what_it_would_trash(
 
     off_again = await api.put("/api/assets/retention", json={"retention_days": None}, headers=CSRF)
     assert off_again.json()["retention_days"] is None
+
+
+# -- knowledge-plugins H1: folders, the knowledge folder's clock, deletes_at ------
+
+
+async def test_upload_into_a_folder_lists_it_and_filters_by_it(api: httpx.AsyncClient) -> None:
+    filed = (await _upload(api, content=b"a", data={"folder": "Brand kit"})).json()
+    loose = (await _upload(api, content=b"b", filename="b.png")).json()
+
+    assert filed["folder"] == "Brand kit" and loose["folder"] is None
+    assert filed["expires_at"] is None and filed["deletes_at"] is None
+    folders = (await api.get("/api/assets/folders")).json()["items"]
+    assert [(f["name"], f["files"], f["managed"]) for f in folders] == [("Brand kit", 1, False)]
+    inside = (await api.get("/api/assets", params={"folder": "Brand kit"})).json()["items"]
+    assert [a["id"] for a in inside] == [filed["id"]]
+    top = (await api.get("/api/assets", params={"folder": "/"})).json()["items"]
+    assert [a["id"] for a in top] == [loose["id"]]
+
+
+async def test_a_folder_name_is_checked(api: httpx.AsyncClient) -> None:
+    refused = await _upload(api, data={"folder": "../etc"})
+    assert refused.status_code == 422
+
+
+async def test_a_knowledge_upload_is_tagged_expires_in_24h_and_never_dedupes(
+    api: httpx.AsyncClient,
+) -> None:
+    existing = (await _upload(api, content=b"handbook")).json()
+
+    before = datetime.now(UTC)
+    knowledge = (await _upload(api, content=b"handbook", data={"folder": "knowledge"})).json()
+
+    assert knowledge["id"] != existing["id"]  # nobody else's file is put on a clock
+    assert knowledge["folder"] == "knowledge"
+    assert "knowledge" in knowledge["metadata"]["tags"]
+    expires = datetime.fromisoformat(knowledge["expires_at"])
+    assert 23.9 * 3600 < (expires - before).total_seconds() <= 24 * 3600 + 60
+    assert knowledge["deletes_at"] == knowledge["expires_at"]
+    # …and a later ordinary upload of the same bytes does not land on it.
+    again = (await _upload(api, content=b"handbook")).json()
+    assert again["id"] == existing["id"]
+    folders = (await api.get("/api/assets/folders")).json()["items"]
+    assert folders[0]["managed"] is True and folders[0]["next_expiry"] is not None
+
+
+async def test_moving_a_knowledge_upload_out_keeps_it_and_nothing_moves_in(
+    api: httpx.AsyncClient,
+) -> None:
+    knowledge = (await _upload(api, content=b"k", data={"folder": "knowledge"})).json()
+    other = (await _upload(api, content=b"o")).json()
+
+    moved = await api.patch(f"/api/assets/{knowledge['id']}", json={"folder": "Kept"}, headers=CSRF)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["folder"] == "Kept" and moved.json()["expires_at"] is None
+    to_top = await api.patch(f"/api/assets/{knowledge['id']}", json={"folder": None}, headers=CSRF)
+    assert to_top.json()["folder"] is None
+
+    refused = await api.patch(
+        f"/api/assets/{other['id']}", json={"folder": "knowledge"}, headers=CSRF
+    )
+    assert refused.status_code == 422
+
+
+async def test_restoring_an_expired_upload_clears_its_clock(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    knowledge = (await _upload(api, content=b"r", data={"folder": "knowledge"})).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE assets SET deleted_at = now() WHERE id = :id"), {"id": knowledge["id"]}
+        )
+
+    restored = (await api.post(f"/api/assets/{knowledge['id']}/restore", headers=CSRF)).json()
+
+    assert restored["expires_at"] is None and restored["deletes_at"] is None
+
+
+async def test_deletes_at_for_the_trash_and_for_retention(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    ws = await _workspace_of(api)
+    run = await _seed_flow_run(admin_engine, ws, "Daily reel")
+    output = await _generated(api, admin_engine, run, "clip.mp4", "video/mp4")
+    trashed = (await _upload(api, content=b"t")).json()
+    await api.delete(f"/api/assets/{trashed['id']}", headers=CSRF)
+
+    in_trash = (await api.get("/api/assets/trash")).json()["items"][0]
+    deleted = datetime.fromisoformat(in_trash["deleted_at"])
+    assert datetime.fromisoformat(in_trash["deletes_at"]) - deleted == timedelta(days=30)
+
+    no_retention = (await api.get(f"/api/assets/{output}")).json()
+    assert no_retention["deletes_at"] is None
+    await api.put("/api/assets/retention", json={"retention_days": 7}, headers=CSRF)
+    with_retention = (await api.get(f"/api/assets/{output}")).json()
+    last_used = datetime.fromisoformat(with_retention["last_used_at"])
+    assert datetime.fromisoformat(with_retention["deletes_at"]) - last_used == timedelta(days=7)

@@ -77,6 +77,7 @@ from tamtree_engine.activities.boundary import (
 from tamtree_engine.activities.guardrails import StepGuard, build_step_guard
 from tamtree_engine.assets import (
     DbAssetStore,
+    expire_assets,
     finished_run_ids,
     live_asset_keys,
     sweep_asset_trash,
@@ -97,6 +98,8 @@ from tamtree_engine.graph import (
 )
 from tamtree_engine.models import (
     ApprovalPark,
+    AssetExpiryInput,
+    AssetExpiryResult,
     AssetTrashPurgeInput,
     AssetTrashPurgeResult,
     BinaryGcInput,
@@ -979,6 +982,20 @@ class PipelineActivities:
             max_per_workspace=inp.max_per_workspace,
         )
         return AssetTrashPurgeResult(trashed=sweep.trashed, purged=sweep.purged)
+
+    @activity.defn
+    @run_error_boundary
+    async def sweep_expired_assets(self, inp: AssetExpiryInput) -> AssetExpiryResult:
+        """H1: move live assets past their `expires_at` to the trash. A worker
+        with no DB handle has no library and reports zero."""
+        if self._ctx.asset_db is None:
+            return AssetExpiryResult()
+        expired = await expire_assets(
+            self._ctx.asset_db,
+            now=datetime.now(UTC),
+            max_per_workspace=inp.max_per_workspace,
+        )
+        return AssetExpiryResult(expired=expired)
 
     @activity.defn
     @run_error_boundary

@@ -16,6 +16,7 @@ from tamtree_engine import (
     TQ_DEFAULT,
     AppBuildSweepInput,
     AppImageGcInput,
+    AssetExpiryInput,
     AssetTrashPurgeInput,
     BinaryGcInput,
     DigestSweepInput,
@@ -30,6 +31,7 @@ from tamtree_engine import (
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
     AppImageGcWorkflow,
+    AssetExpiryWorkflow,
     AssetTrashPurgeWorkflow,
     BinaryGcWorkflow,
     DigestSweepWorkflow,
@@ -56,6 +58,7 @@ __all__ = [
     "APP_BUILD_SCHEDULE_ID",
     "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
+    "ASSET_EXPIRY_SCHEDULE_ID",
     "ASSET_TRASH_PURGE_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
     "DIGEST_SWEEP_SCHEDULE_ID",
@@ -68,6 +71,7 @@ __all__ = [
     "ensure_app_build_schedule",
     "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
+    "ensure_asset_expiry_schedule",
     "ensure_asset_trash_purge_schedule",
     "ensure_binary_gc_schedule",
     "ensure_digest_sweep_schedule",
@@ -318,6 +322,30 @@ async def ensure_asset_trash_purge_schedule(client: Client) -> None:
                 spec=ScheduleSpec(
                     intervals=[ScheduleIntervalSpec(every=timedelta(hours=_GC_INTERVAL_HOURS))]
                 ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+ASSET_EXPIRY_SCHEDULE_ID = "tamtree-asset-expiry"
+
+
+async def ensure_asset_expiry_schedule(client: Client) -> None:
+    """Create the hourly asset expiry Schedule if it does not exist yet (H1).
+    Hourly, not on the daily trash tick: the clock it serves is 24 hours, and a
+    daily sweep would let a knowledge upload outlive it by up to a day. Overlap
+    SKIP, like the other sweeps."""
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            ASSET_EXPIRY_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AssetExpiryWorkflow.run,
+                    AssetExpiryInput(),
+                    id="asset-expiry",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=1))]),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),
         )

@@ -1610,9 +1610,10 @@ export function FlowEditorPage() {
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
   /* W1: a test case is saved from what a run produced, so from a finished
-     run only — and not for a crew, which has no whole-flow test cases. */
-  const canSaveViewedRunAsCase =
-    viewing &&
+     run only — and not for a crew, which has no whole-flow test cases. The
+     run chip's menu offers it whether the run is viewed or edited on. */
+  const canSaveRunAsCase =
+    Boolean(editorRun.runId) &&
     flow!.flow_type !== 'crew' &&
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
@@ -1733,6 +1734,7 @@ export function FlowEditorPage() {
           /* V3: the draft, on this run's data — `?run=` is the Test with
              selection, which the run mutation reads. It pins the new run in
              edit mode, since it is a run of the draft. */
+          onSaveAsCase={canSaveRunAsCase ? () => setSavingRunAsCase(true) : undefined}
           onRerun={
             viewing && affordance.kind === 'test_run' && !run.isPending && !running
               ? () => {
@@ -1782,7 +1784,7 @@ export function FlowEditorPage() {
       )}
         {/* W1: viewing a finished run, this slot keeps the one thing a run can
             be saved as. A run is immutable and has no draft to save. */}
-        {viewing && canSaveViewedRunAsCase && (
+        {viewing && canSaveRunAsCase && (
           <Button
             variant="ghost"
             size="sm"
@@ -2327,7 +2329,7 @@ export function FlowEditorPage() {
       {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a
           portal, and the header pill's backdrop blur makes it the containing
           block — inside it the dialog was clipped to the pill. */}
-      {canSaveViewedRunAsCase && (
+      {canSaveRunAsCase && (
         <SaveRunAsCaseDialog
           flowId={id}
           runId={editorRun.runId as string}

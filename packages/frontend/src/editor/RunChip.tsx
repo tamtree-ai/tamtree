@@ -21,7 +21,7 @@
  * nothing extra to hide.
  */
 
-import { ChevronDown, ExternalLink, Eye, Pencil, RotateCw, ShieldCheck, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Eye, FlaskConical, Pencil, RotateCw, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -76,6 +76,8 @@ export interface RunChipProps {
   /** V3: start a run of the *draft* on this run's data. There is no running a
    *  past definition again; the label says which one runs. */
   onRerun?: () => void;
+  /** W1: save this finished run as a test case. Omitted while it runs. */
+  onSaveAsCase?: () => void;
 }
 
 /**
@@ -120,6 +122,7 @@ export function RunChip({
   onEditWithData,
   onViewAsRan,
   onRerun,
+  onSaveAsCase,
 }: RunChipProps) {
   const navigate = useNavigate();
   const running = progress?.status === 'running';
@@ -214,7 +217,7 @@ export function RunChip({
   }
 
   const detailsTo = runId ? `/runs/${runId}` : null;
-  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun);
+  const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun || onSaveAsCase);
 
   return (
     <div className="flex shrink-0 items-center">
@@ -291,8 +294,8 @@ export function RunChip({
             )}
           </div>
           {/* V3/W2: moving between the run as it ran and the one draft. A run is
-              immutable, so each leaves it as it is. Save as test case is the
-              header's while viewing (W1) and the drawer's otherwise. */}
+              immutable, so each leaves it as it is. Save as test case is here
+              as well as the header's while viewing (W1). */}
           {hasActions && <MenuSeparator />}
           {onEditWithData && (
             <MenuItem icon={<Pencil className="h-4 w-4" aria-hidden />} onSelect={onEditWithData}>
@@ -307,6 +310,11 @@ export function RunChip({
           {onRerun && (
             <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
               Re-run on the draft
+            </MenuItem>
+          )}
+          {onSaveAsCase && (
+            <MenuItem icon={<FlaskConical className="h-4 w-4" aria-hidden />} onSelect={onSaveAsCase}>
+              Save as test case
             </MenuItem>
           )}
           {(detailsTo || onClear) && <MenuSeparator />}

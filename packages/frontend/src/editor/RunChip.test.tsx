@@ -320,6 +320,14 @@ describe('RunChip naming a pinned run', () => {
       expect(onRerun).toHaveBeenCalled();
     });
 
+    it('saves the run as a test case from its menu (W1)', () => {
+      const onSaveAsCase = vi.fn();
+      mountWithQueries(<RunChip run={record()} onSaveAsCase={onSaveAsCase} />);
+      openDetails();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Save as test case' }));
+      expect(onSaveAsCase).toHaveBeenCalled();
+    });
+
     it('offers the way back to the run as it ran, from the draft with its data (W2)', () => {
       const onViewAsRan = vi.fn();
       mountWithQueries(<RunChip run={record()} onViewAsRan={onViewAsRan} />);

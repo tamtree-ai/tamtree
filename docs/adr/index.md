@@ -40,3 +40,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0019](0019-case-pins.md) | A test case saved from a run pins every output and records the settings that made it | Accepted | 2026-10-26 |
 | [0020](0020-resume-plan.md) | Every run shows its plan first; each step has one source, sending among them; a changed step's past output is shown and explained | Accepted (amended by 0021) | 2026-10-30 |
 | [0021](0021-continue-requires-inputs.md) | Continue and Start at never run a step before their start | Accepted | 2026-10-30 |
+| [0022](0022-mcp-authoring-surface.md) | The MCP authoring surface is a facade over `/v1`: no authority of its own, a key never exceeds its owner, secrets never pass through the model | Accepted | 2026-10-30 |

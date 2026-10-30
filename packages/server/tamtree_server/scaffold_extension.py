@@ -1606,7 +1606,8 @@ contract suite and mypy. Do not delete it.
 - `__PKG__/tamtree-plugin.toml` — the manifest, **inside** the package.
 - `tests/` — the contract suite.
 
-See `docs/developer-guide/package/extension-contracts.md` in the Tamtree repo for the full interface reference.
+See `docs/developer-guide/package/extension-contracts.md` in the Tamtree repo for the full interface
+reference.
 """
 
 

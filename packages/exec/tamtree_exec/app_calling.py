@@ -3,8 +3,8 @@
 An App is a directory of the author's code that a workflow calls one function
 inside. *How* that call is made — which file, which arguments, what a return
 value means — is a contract with the person who wrote the App, and it is
-documented as one in `docs/developer-guide/add-capabilities/apps.md`. This module is that contract as
-code:
+documented as one in `docs/developer-guide/add-capabilities/apps.md`. This module is that contract
+as code:
 
 * the **App pod's agent** runs it in production (`tamtree_runtime_agent.app_exec`
   is a three-line adapter over what is here), and

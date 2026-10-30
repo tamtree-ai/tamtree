@@ -144,9 +144,7 @@ async def test_boto_node_dry_run_builds_no_client(
 
 @pytest.mark.parametrize("name", sorted(RECORD_FIXTURES))
 async def test_record_node_dry_run_writes_nothing(name: str) -> None:
-    source = InMemoryRecordSource(
-        {"videos": [{"Title": "Coffee", "Status": "TODO", "Order": 1}]}
-    )
+    source = InMemoryRecordSource({"videos": [{"Title": "Coffee", "Status": "TODO", "Order": 1}]})
     ctx = FakeExecutionContext(
         run_id="run_1",
         inputs={"main": [Item()]},

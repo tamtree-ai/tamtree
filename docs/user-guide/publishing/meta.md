@@ -9,8 +9,8 @@ Upload Reels to your Facebook Page and your Instagram account through one Meta a
 
 One **Meta** credential serves both platforms. It holds a *System User token*, made in your Meta Business settings, that never runs out, so there is no **Connect** button and nothing to renew.
 
-- *Facebook — Upload reel* uploads a Reel to your Page as a **draft** by default, and you publish it in Meta Business Suite.
-- Instagram's API has no drafts. *Instagram — Upload reel* uploads the video and waits until Instagram has processed it, with nothing visible yet. *Instagram — Publish reel* then makes it live. Put an [approval](../runs/approvals.md) between the two, so a person sees the video before it goes out.
+- *Facebook — Upload reel* uploads a Reel to your Page as a **draft** by default, and you publish it in Meta Business Suite. <!-- docs-lint: quote -->
+- Instagram's API has no drafts. *Instagram — Upload reel* uploads the video and waits until Instagram has processed it, with nothing visible yet. *Instagram — Publish reel* then makes it live. Put an [approval](../runs/approvals.md) between the two, so a person sees the video before it goes out. <!-- docs-lint: quote -->
 
 Because the app only ever posts to a Page and an account that your own business owns, it needs no App Review from Meta.
 
@@ -72,7 +72,7 @@ Each step trades the System User token for the Page's own token when it runs. Ta
 
 ## 5. Add the steps to a workflow
 
-**Facebook — Upload reel**
+**Facebook — Upload reel** <!-- docs-lint: quote -->
 
 | Field | What to put |
 |---|---|
@@ -84,7 +84,7 @@ Each step trades the System User token for the Page's own token when it runs. Ta
 
 The step waits while Meta processes the video, then finishes. The draft appears in **Meta Business Suite**; the step's `finish_url` takes you there.
 
-**Instagram — Upload reel**, an approval, then **Instagram — Publish reel**
+**Instagram — Upload reel**, an approval, then **Instagram — Publish reel** <!-- docs-lint: quote -->
 
 | Field | What to put |
 |---|---|
@@ -93,7 +93,7 @@ The step waits while Meta processes the video, then finishes. The draft appears 
 | *Cover frame (ms)* | Optional. How far into the video, in milliseconds, to take the cover picture from. |
 | *Video attachment* | Leave it empty to use the item's only video. |
 
-*Instagram — Publish reel* has one field, *Container*, already set to the upload step's result. Leave it as it is.
+*Instagram — Publish reel* has one field, *Container*, already set to the upload step's result. Leave it as it is. <!-- docs-lint: quote -->
 
 ## What to expect
 

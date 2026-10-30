@@ -210,7 +210,8 @@ def test_prometheus_rules_are_embedded_from_the_shared_file() -> None:
 _PRESETS = ("values-small.yaml", "values-medium.yaml", "values-large.yaml")
 
 #: Measured per-service idle RSS (MiB) from the six-container `scale` overlay.
-#: docs/self-hosting/size-and-cost/sizing.md carries the method; the presets must never request less.
+#: docs/self-hosting/size-and-cost/sizing.md carries the method; the presets must
+#: never request less.
 _MEASURED_IDLE_MIB = {"api": 264, "webhook": 263, "worker": 262}
 
 

@@ -22,10 +22,10 @@ Tamtree does not put your app through any platform's review. An app nobody has r
 
 | Platform | Step | Without a review, the video lands | You finish in |
 |---|---|---|---|
-| YouTube | *YouTube — Upload video* | private | YouTube Studio: set it to Public |
-| Facebook | *Facebook — Upload reel* | as a draft (you can choose Published) | Meta Business Suite: publish the draft |
-| Instagram | *Instagram — Upload reel*, then *Instagram — Publish reel* | live, once *Publish reel* runs | nowhere: put an [approval](../runs/approvals.md) between the two steps |
-| TikTok | *TikTok — Upload to inbox* | in the creator's TikTok inbox | the TikTok app: open the notification and post |
+| YouTube | *YouTube — Upload video* | private | YouTube Studio: set it to Public <!-- docs-lint: quote --> |
+| Facebook | *Facebook — Upload reel* | as a draft (you can choose Published) | Meta Business Suite: publish the draft <!-- docs-lint: quote --> |
+| Instagram | *Instagram — Upload reel*, then *Instagram — Publish reel* | live, once *Publish reel* runs | nowhere: put an [approval](../runs/approvals.md) between the two steps <!-- docs-lint: quote --> |
+| TikTok | *TikTok — Upload to inbox* | in the creator's TikTok inbox | the TikTok app: open the notification and post <!-- docs-lint: quote --> |
 
 Every step's output says where to finish: `finish_url` links to the place, and `finish_hint` says what to do there. You can pass both on, for example in a message to whoever posts the video.
 

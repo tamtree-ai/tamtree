@@ -16,8 +16,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
-from pydantic import Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
@@ -1350,7 +1351,7 @@ async def test_runtime_tool_advertises_the_catalog_schema_to_the_provider() -> N
     )
 
     assert tool.description == "Send an email through Resend."
-    sent = tool.tool_call_schema.model_json_schema()
+    sent = _sent_schema(tool)
     # `title` is pydantic's own, added for the envelope field; providers ignore
     # it and it says nothing about the tool.
     assert _untitled(sent["properties"]["input"]) == schema
@@ -1372,11 +1373,18 @@ async def test_runtime_tool_without_a_synced_schema_stays_open() -> None:
     )
 
     assert tool.description == "Execute the do.thing tool."
-    sent = tool.tool_call_schema.model_json_schema()
+    sent = _sent_schema(tool)
     assert _untitled(sent["properties"]["input"]) == {
         "type": "object",
         "additionalProperties": True,
     }
+
+
+def _sent_schema(tool: BaseTool) -> dict[str, Any]:
+    """The args schema a provider receives — a pydantic v2 model for these tools."""
+    schema = tool.tool_call_schema
+    assert isinstance(schema, type) and issubclass(schema, BaseModel)
+    return schema.model_json_schema()
 
 
 def _untitled(schema: dict[str, Any]) -> dict[str, Any]:

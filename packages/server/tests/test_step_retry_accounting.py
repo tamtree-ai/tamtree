@@ -22,6 +22,7 @@ never on a `running` write, and never twice for one attempt.
 
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -100,7 +101,7 @@ def _terminal(
     )
 
 
-async def _ledger(admin_engine: AsyncEngine, run_id: str) -> list[dict[str, object]]:
+async def _ledger(admin_engine: AsyncEngine, run_id: str) -> list[dict[str, Any]]:
     async with admin_engine.connect() as conn:
         rows = (
             await conn.execute(

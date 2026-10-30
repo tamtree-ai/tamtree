@@ -49,16 +49,22 @@ def _discovered(settings: Settings) -> PluginRegistry:
     return registry
 
 
+#: Installed in this venv as a dev dependency, and registered unconditionally by
+#: design — a template configured per connection, not per process (D-K12) — so
+#: it is present here whatever the settings say. A default install has none.
+_PER_CONNECTION = {"opensearch"}
+
+
 def test_a_default_install_registers_pgvector_and_nothing_else() -> None:
     """No `TAMTREE_QDRANT_URL` ⇒ no Qdrant, even though the package is present."""
     registry = _discovered(_settings(""))
-    assert set(registry.vector_stores()) == {"pgvector"}
+    assert set(registry.vector_stores()) - _PER_CONNECTION == {"pgvector"}
 
 
 def test_the_extra_is_discovered_when_configured() -> None:
     """Through the entry point only — `packages/server` never imports it."""
     registry = _discovered(_settings("http://qdrant.internal:6333"))
-    assert set(registry.vector_stores()) == {"pgvector", "qdrant"}
+    assert set(registry.vector_stores()) - _PER_CONNECTION == {"pgvector", "qdrant"}
 
 
 def test_the_discovered_adapter_carries_its_declared_manifest() -> None:

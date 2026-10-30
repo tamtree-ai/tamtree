@@ -151,15 +151,14 @@ async def _save(
 
 async def _revisions(admin_engine: AsyncEngine, flow_id: str) -> list[Any]:
     async with admin_engine.connect() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "SELECT id, source, definition, summary, author_id FROM flow_draft_revisions"
-                    " WHERE flow_id = :fid ORDER BY id"
-                ),
-                {"fid": flow_id},
-            )
-        ).all()
+        result = await conn.execute(
+            text(
+                "SELECT id, source, definition, summary, author_id FROM flow_draft_revisions"
+                " WHERE flow_id = :fid ORDER BY id"
+            ),
+            {"fid": flow_id},
+        )
+        return list(result.all())
 
 
 async def test_editor_saves_coalesce_into_one_checkpoint(

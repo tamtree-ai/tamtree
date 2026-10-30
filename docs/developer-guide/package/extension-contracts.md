@@ -204,7 +204,7 @@ async def render(
 ```
 
 An OAuth2 type whose vendor names the client id something other than
-`client_id` sets `client_id_param` (2.4.0) — TikTok's `client_key`, for one. The
+`client_id` sets `client_id_param` (2.4.0). TikTok's `client_key` is one. The
 stored field is still `client_id`; only the name sent in the authorize query and
 the token-endpoint form changes. A field with a `default` should be
 `required=False`: the server fills blanks with the default on create, and the

@@ -663,6 +663,7 @@ class S3PutObjectNode(ProgrammaticNode):
     def describe_target(cls, params: Mapping[str, Any]) -> str | None:
         """Send plan S3: the bucket a live run writes to."""
         return s3_target(params.get("bucket"))
+
     manifest: ClassVar = connector_manifest(
         name="tamtree.s3_put_object",
         outputs=[

@@ -157,7 +157,7 @@ export const MemberNode = memo(function MemberNode({
         data-selected={selected || undefined}
         title={description || label}
         className={cn(BOX_CLASS, STATE_CLASS[state])}
-        style={{ borderRadius: TILE_RADIUS, color: tile.ink, ...tileStyle(tile) }}
+        style={{ borderRadius: TILE_RADIUS, ...tileStyle(tile) }}
       >
         <MemberIcon size={ICON_SIZE} />
       </div>

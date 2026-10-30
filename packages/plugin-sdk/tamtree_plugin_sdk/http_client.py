@@ -393,7 +393,7 @@ class SafeHttpClient:
 
 
 async def get_bounded(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient | SafeHttpClient,
     url: str | httpx.URL,
     *,
     max_bytes: int,
@@ -433,7 +433,7 @@ async def get_bounded(
 
 
 async def request_bounded(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient | SafeHttpClient,
     method: str,
     url: str | httpx.URL,
     *,

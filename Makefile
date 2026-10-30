@@ -255,7 +255,7 @@ test: ## pytest + the JS test suites
 # now: `make ci` before pushing, `make ci-smoke` before a deploy that touches
 # the image or deploy/. Helm (kind), OpenTofu and the live smoke are left to the
 # manual GitHub workflows: Actions -> ci / live-smoke -> Run workflow.
-COV_GATES := engine:90 sdk:85 ai:85 guardrails:85 evals:85 server:80 nodes:80 runner:80
+COV_GATES := engine:90 kernel:85 ai:85 guardrails:85 evals:85 server:80 nodes:80 runner:80
 
 ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build, licenses, kernel/wheels, generated files, docs
 	$(MAKE) --no-print-directory lint
@@ -273,12 +273,14 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory docs-lint
 	$(MAKE) --no-print-directory monitoring-sync-check
 
-coverage: ## pytest per package with the §13 coverage floors
-	@set -e; for gate in $(COV_GATES); do \
+coverage: ## pytest per package with the §13 coverage floors (runs them all, then fails if any did)
+	@failed=""; for gate in $(COV_GATES); do \
 	  pkg=$${gate%%:*}; floor=$${gate##*:}; \
 	  echo "== pytest $$pkg (cov >= $$floor%)"; \
-	  uv run pytest packages/$$pkg --cov=tamtree_$$pkg --cov-report=term-missing:skip-covered --cov-fail-under=$$floor; \
-	done
+	  uv run pytest packages/$$pkg --cov=tamtree_$$pkg --cov-report=term-missing:skip-covered \
+	    --cov-fail-under=$$floor || failed="$$failed $$pkg"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "== coverage FAILED:$$failed"; exit 1; fi
 
 license-audit: ## licence allowlist + ee/ headers + n8n package ban (§18.3, §8, §19.4)
 	uv run pip-licenses --from=mixed --format=json --output-file=/tmp/tamtree-py-licenses.json

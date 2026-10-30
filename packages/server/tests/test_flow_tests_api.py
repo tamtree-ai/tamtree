@@ -569,7 +569,7 @@ def test_keep_in_evals_can_leave_nothing_under_test() -> None:
     registry.discover()
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
     definition = FlowDefinition.model_validate(DEFINITION)
-    recorded = {"params": {}}
+    recorded: dict[str, Any] = {"params": {}}
 
     def fixture(greet: dict[str, Any]) -> FlowFixture:
         return FlowFixture.model_validate(

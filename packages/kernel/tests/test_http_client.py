@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import socket
+from typing import Any
 
 import httpx
 import pytest
@@ -615,7 +616,7 @@ async def test_a_dry_run_lets_reads_and_marked_credential_calls_through(
         raise _Reached
 
     monkeypatch.setattr(client, "_pin_request", reached)
-    kwargs = {"extensions": extensions} if extensions else {}
+    kwargs: dict[str, Any] = {"extensions": extensions} if extensions else {}
     with pytest.raises(_Reached):
         await client.request(method, "https://oauth2.googleapis.com/token", **kwargs)
 

@@ -426,7 +426,7 @@ the `json` of one returned item. Both use `type`, `properties`, `items` and
 `required` only, with no `$ref`.
 
 In the step's **Shapes** card, **Ask the function** sends that call and fills
-in *Inputs it expects* and *Returned items — expected shape*. Running the step
+in *Inputs it expects* and *Returned items — expected shape*. Running the step <!-- docs-lint: quote -->
 from the editor asks too, but fills only a shape that's still empty, so a
 shape you typed is kept. Saving a flow never calls your function.
 

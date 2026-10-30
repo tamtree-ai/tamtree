@@ -46,7 +46,7 @@ jobs:
         # §13 coverage gates
         include:
           - { package: engine, cov: 90 }
-          - { package: sdk, cov: 85 }
+          - { package: kernel, cov: 85 }
           - { package: ai, cov: 85 }
           - { package: guardrails, cov: 85 }
           - { package: evals, cov: 85 }

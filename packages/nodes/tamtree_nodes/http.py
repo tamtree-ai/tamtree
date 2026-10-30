@@ -146,6 +146,7 @@ class HttpRequestNode:
         if "{{" in method:
             method = "Request"
         return f"{method} {target_host(params.get('url'))}".strip()
+
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.http_request",
         display_name="HTTP Request",

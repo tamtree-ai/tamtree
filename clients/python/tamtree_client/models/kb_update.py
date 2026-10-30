@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.kb_pipeline import KbPipeline
     from ..models.kb_query_pipeline import KbQueryPipeline
+    from ..models.kb_update_draft_type_0 import KbUpdateDraftType0
     from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
     from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
     from ..models.prep_in import PrepIn
@@ -28,6 +29,7 @@ class KbUpdate:
         chunk_target_tokens (Union[None, Unset, int]):
         description (Union[None, Unset, str]):
         distance_metric (Union[None, Unset, str]):
+        draft (Union['KbUpdateDraftType0', None, Unset]):
         embed_profile (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
         pipeline (Union['KbPipeline', None, Unset]):
@@ -54,6 +56,7 @@ class KbUpdate:
     chunk_target_tokens: Union[None, Unset, int] = UNSET
     description: Union[None, Unset, str] = UNSET
     distance_metric: Union[None, Unset, str] = UNSET
+    draft: Union["KbUpdateDraftType0", None, Unset] = UNSET
     embed_profile: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
     pipeline: Union["KbPipeline", None, Unset] = UNSET
@@ -77,6 +80,7 @@ class KbUpdate:
     def to_dict(self) -> dict[str, Any]:
         from ..models.kb_pipeline import KbPipeline
         from ..models.kb_query_pipeline import KbQueryPipeline
+        from ..models.kb_update_draft_type_0 import KbUpdateDraftType0
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -118,6 +122,14 @@ class KbUpdate:
             distance_metric = UNSET
         else:
             distance_metric = self.distance_metric
+
+        draft: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.draft, Unset):
+            draft = UNSET
+        elif isinstance(self.draft, KbUpdateDraftType0):
+            draft = self.draft.to_dict()
+        else:
+            draft = self.draft
 
         embed_profile: Union[None, Unset, str]
         if isinstance(self.embed_profile, Unset):
@@ -252,6 +264,8 @@ class KbUpdate:
             field_dict["description"] = description
         if distance_metric is not UNSET:
             field_dict["distance_metric"] = distance_metric
+        if draft is not UNSET:
+            field_dict["draft"] = draft
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
         if name is not UNSET:
@@ -295,6 +309,7 @@ class KbUpdate:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kb_pipeline import KbPipeline
         from ..models.kb_query_pipeline import KbQueryPipeline
+        from ..models.kb_update_draft_type_0 import KbUpdateDraftType0
         from ..models.kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
         from ..models.kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
         from ..models.prep_in import PrepIn
@@ -362,6 +377,23 @@ class KbUpdate:
             return cast(Union[None, Unset, str], data)
 
         distance_metric = _parse_distance_metric(d.pop("distance_metric", UNSET))
+
+        def _parse_draft(data: object) -> Union["KbUpdateDraftType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                draft_type_0 = KbUpdateDraftType0.from_dict(data)
+
+                return draft_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["KbUpdateDraftType0", None, Unset], data)
+
+        draft = _parse_draft(d.pop("draft", UNSET))
 
         def _parse_embed_profile(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -572,6 +604,7 @@ class KbUpdate:
             chunk_target_tokens=chunk_target_tokens,
             description=description,
             distance_metric=distance_metric,
+            draft=draft,
             embed_profile=embed_profile,
             name=name,
             pipeline=pipeline,

@@ -1,7 +1,7 @@
 from enum import Enum
 
 
-class KbCreateBacking(str, Enum):
+class KbCreateBackingType0(str, Enum):
     PROVIDER = "provider"
     VECTOR_STORE = "vector_store"
 

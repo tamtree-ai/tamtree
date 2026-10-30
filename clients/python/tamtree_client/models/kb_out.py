@@ -6,9 +6,11 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.kb_out_status import KbOutStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.kb_out_draft import KbOutDraft
     from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
     from ..models.kb_out_prep import KbOutPrep
     from ..models.kb_out_provider_config import KbOutProviderConfig
@@ -55,9 +57,11 @@ class KbOut:
         updated_at (datetime.datetime):
         vector_store (str):
         vector_store_connection_id (Union[None, str]):
+        draft (Union[Unset, KbOutDraft]):
         pipeline (Union['KbOutPipelineType0', None, Unset]):
         query_pipeline (Union['KbOutQueryPipelineType0', None, Unset]):
         restricted (Union[Unset, bool]):  Default: False.
+        status (Union[Unset, KbOutStatus]):  Default: KbOutStatus.ACTIVE.
     """
 
     active_document_count: int
@@ -92,9 +96,11 @@ class KbOut:
     updated_at: datetime.datetime
     vector_store: str
     vector_store_connection_id: Union[None, str]
+    draft: Union[Unset, "KbOutDraft"] = UNSET
     pipeline: Union["KbOutPipelineType0", None, Unset] = UNSET
     query_pipeline: Union["KbOutQueryPipelineType0", None, Unset] = UNSET
     restricted: Union[Unset, bool] = False
+    status: Union[Unset, KbOutStatus] = KbOutStatus.ACTIVE
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -175,6 +181,10 @@ class KbOut:
         vector_store_connection_id: Union[None, str]
         vector_store_connection_id = self.vector_store_connection_id
 
+        draft: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.draft, Unset):
+            draft = self.draft.to_dict()
+
         pipeline: Union[None, Unset, dict[str, Any]]
         if isinstance(self.pipeline, Unset):
             pipeline = UNSET
@@ -192,6 +202,10 @@ class KbOut:
             query_pipeline = self.query_pipeline
 
         restricted = self.restricted
+
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -231,17 +245,22 @@ class KbOut:
                 "vector_store_connection_id": vector_store_connection_id,
             }
         )
+        if draft is not UNSET:
+            field_dict["draft"] = draft
         if pipeline is not UNSET:
             field_dict["pipeline"] = pipeline
         if query_pipeline is not UNSET:
             field_dict["query_pipeline"] = query_pipeline
         if restricted is not UNSET:
             field_dict["restricted"] = restricted
+        if status is not UNSET:
+            field_dict["status"] = status
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_out_draft import KbOutDraft
         from ..models.kb_out_pipeline_type_0 import KbOutPipelineType0
         from ..models.kb_out_prep import KbOutPrep
         from ..models.kb_out_provider_config import KbOutProviderConfig
@@ -356,6 +375,13 @@ class KbOut:
 
         vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id"))
 
+        _draft = d.pop("draft", UNSET)
+        draft: Union[Unset, KbOutDraft]
+        if isinstance(_draft, Unset):
+            draft = UNSET
+        else:
+            draft = KbOutDraft.from_dict(_draft)
+
         def _parse_pipeline(data: object) -> Union["KbOutPipelineType0", None, Unset]:
             if data is None:
                 return data
@@ -392,6 +418,13 @@ class KbOut:
 
         restricted = d.pop("restricted", UNSET)
 
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, KbOutStatus]
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = KbOutStatus(_status)
+
         kb_out = cls(
             active_document_count=active_document_count,
             backing=backing,
@@ -425,9 +458,11 @@ class KbOut:
             updated_at=updated_at,
             vector_store=vector_store,
             vector_store_connection_id=vector_store_connection_id,
+            draft=draft,
             pipeline=pipeline,
             query_pipeline=query_pipeline,
             restricted=restricted,
+            status=status,
         )
 
         kb_out.additional_properties = d

@@ -37,6 +37,8 @@ from .approval_page import ApprovalPage
 from .asset_delete_impact_out import AssetDeleteImpactOut
 from .asset_facets_out import AssetFacetsOut
 from .asset_facets_out_sources import AssetFacetsOutSources
+from .asset_folder_out import AssetFolderOut
+from .asset_folder_page import AssetFolderPage
 from .asset_group_out import AssetGroupOut
 from .asset_group_page import AssetGroupPage
 from .asset_ids import AssetIds
@@ -338,15 +340,19 @@ from .item_binary_type_0 import ItemBinaryType0
 from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
 from .kb_create import KbCreate
-from .kb_create_backing import KbCreateBacking
+from .kb_create_backing_type_0 import KbCreateBackingType0
+from .kb_create_draft import KbCreateDraft
 from .kb_create_provider_config import KbCreateProviderConfig
 from .kb_create_retriever_filters import KbCreateRetrieverFilters
+from .kb_create_status import KbCreateStatus
 from .kb_out import KbOut
+from .kb_out_draft import KbOutDraft
 from .kb_out_pipeline_type_0 import KbOutPipelineType0
 from .kb_out_prep import KbOutPrep
 from .kb_out_provider_config import KbOutProviderConfig
 from .kb_out_query_pipeline_type_0 import KbOutQueryPipelineType0
 from .kb_out_retriever_filters import KbOutRetrieverFilters
+from .kb_out_status import KbOutStatus
 from .kb_page import KbPage
 from .kb_pipeline import KbPipeline
 from .kb_pipeline_on_error import KbPipelineOnError
@@ -357,6 +363,7 @@ from .kb_search_request_order import KbSearchRequestOrder
 from .kb_search_response import KbSearchResponse
 from .kb_update import KbUpdate
 from .kb_update_backing_type_0 import KbUpdateBackingType0
+from .kb_update_draft_type_0 import KbUpdateDraftType0
 from .kb_update_provider_config_type_0 import KbUpdateProviderConfigType0
 from .kb_update_retriever_filters_type_0 import KbUpdateRetrieverFiltersType0
 from .key_create import KeyCreate
@@ -805,6 +812,8 @@ __all__ = (
     "AssetDeleteImpactOut",
     "AssetFacetsOut",
     "AssetFacetsOutSources",
+    "AssetFolderOut",
+    "AssetFolderPage",
     "AssetGroupOut",
     "AssetGroupPage",
     "AssetIds",
@@ -1106,15 +1115,19 @@ __all__ = (
     "ItemJson",
     "JudgeProfileOut",
     "KbCreate",
-    "KbCreateBacking",
+    "KbCreateBackingType0",
+    "KbCreateDraft",
     "KbCreateProviderConfig",
     "KbCreateRetrieverFilters",
+    "KbCreateStatus",
     "KbOut",
+    "KbOutDraft",
     "KbOutPipelineType0",
     "KbOutPrep",
     "KbOutProviderConfig",
     "KbOutQueryPipelineType0",
     "KbOutRetrieverFilters",
+    "KbOutStatus",
     "KbPage",
     "KbPipeline",
     "KbPipelineOnError",
@@ -1125,6 +1138,7 @@ __all__ = (
     "KbSearchResponse",
     "KbUpdate",
     "KbUpdateBackingType0",
+    "KbUpdateDraftType0",
     "KbUpdateProviderConfigType0",
     "KbUpdateRetrieverFiltersType0",
     "KeyCreate",

@@ -4,10 +4,12 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.kb_create_backing import KbCreateBacking
+from ..models.kb_create_backing_type_0 import KbCreateBackingType0
+from ..models.kb_create_status import KbCreateStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.kb_create_draft import KbCreateDraft
     from ..models.kb_create_provider_config import KbCreateProviderConfig
     from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
     from ..models.kb_pipeline import KbPipeline
@@ -22,13 +24,14 @@ T = TypeVar("T", bound="KbCreate")
 class KbCreate:
     """
     Attributes:
-        backing (KbCreateBacking):
         name (str):
+        backing (Union[KbCreateBackingType0, None, Unset]):
         chunk_overlap_pct (Union[Unset, int]):  Default: 15.
         chunk_strategy (Union[Unset, str]):  Default: 'auto'.
         chunk_target_tokens (Union[Unset, int]):  Default: 800.
         description (Union[Unset, str]):  Default: ''.
         distance_metric (Union[Unset, str]):  Default: 'cosine'.
+        draft (Union[Unset, KbCreateDraft]):
         embed_profile (Union[Unset, str]):  Default: ''.
         pipeline (Union['KbPipeline', None, Unset]):
         prep (Union['PrepIn', None, Unset]):
@@ -44,17 +47,19 @@ class KbCreate:
         retriever_mode (Union[Unset, str]):  Default: 'hybrid'.
         retriever_neighbor_radius (Union[Unset, int]):  Default: 0.
         retriever_top_k (Union[Unset, int]):  Default: 5.
+        status (Union[Unset, KbCreateStatus]):  Default: KbCreateStatus.ACTIVE.
         sync_frequency (Union[Unset, str]):  Default: 'manual'.
         vector_store_connection_id (Union[None, Unset, str]):
     """
 
-    backing: KbCreateBacking
     name: str
+    backing: Union[KbCreateBackingType0, None, Unset] = UNSET
     chunk_overlap_pct: Union[Unset, int] = 15
     chunk_strategy: Union[Unset, str] = "auto"
     chunk_target_tokens: Union[Unset, int] = 800
     description: Union[Unset, str] = ""
     distance_metric: Union[Unset, str] = "cosine"
+    draft: Union[Unset, "KbCreateDraft"] = UNSET
     embed_profile: Union[Unset, str] = ""
     pipeline: Union["KbPipeline", None, Unset] = UNSET
     prep: Union["PrepIn", None, Unset] = UNSET
@@ -70,6 +75,7 @@ class KbCreate:
     retriever_mode: Union[Unset, str] = "hybrid"
     retriever_neighbor_radius: Union[Unset, int] = 0
     retriever_top_k: Union[Unset, int] = 5
+    status: Union[Unset, KbCreateStatus] = KbCreateStatus.ACTIVE
     sync_frequency: Union[Unset, str] = "manual"
     vector_store_connection_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -79,9 +85,15 @@ class KbCreate:
         from ..models.kb_query_pipeline import KbQueryPipeline
         from ..models.prep_in import PrepIn
 
-        backing = self.backing.value
-
         name = self.name
+
+        backing: Union[None, Unset, str]
+        if isinstance(self.backing, Unset):
+            backing = UNSET
+        elif isinstance(self.backing, KbCreateBackingType0):
+            backing = self.backing.value
+        else:
+            backing = self.backing
 
         chunk_overlap_pct = self.chunk_overlap_pct
 
@@ -92,6 +104,10 @@ class KbCreate:
         description = self.description
 
         distance_metric = self.distance_metric
+
+        draft: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.draft, Unset):
+            draft = self.draft.to_dict()
 
         embed_profile = self.embed_profile
 
@@ -161,6 +177,10 @@ class KbCreate:
 
         retriever_top_k = self.retriever_top_k
 
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
+
         sync_frequency = self.sync_frequency
 
         vector_store_connection_id: Union[None, Unset, str]
@@ -173,10 +193,11 @@ class KbCreate:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "backing": backing,
                 "name": name,
             }
         )
+        if backing is not UNSET:
+            field_dict["backing"] = backing
         if chunk_overlap_pct is not UNSET:
             field_dict["chunk_overlap_pct"] = chunk_overlap_pct
         if chunk_strategy is not UNSET:
@@ -187,6 +208,8 @@ class KbCreate:
             field_dict["description"] = description
         if distance_metric is not UNSET:
             field_dict["distance_metric"] = distance_metric
+        if draft is not UNSET:
+            field_dict["draft"] = draft
         if embed_profile is not UNSET:
             field_dict["embed_profile"] = embed_profile
         if pipeline is not UNSET:
@@ -217,6 +240,8 @@ class KbCreate:
             field_dict["retriever_neighbor_radius"] = retriever_neighbor_radius
         if retriever_top_k is not UNSET:
             field_dict["retriever_top_k"] = retriever_top_k
+        if status is not UNSET:
+            field_dict["status"] = status
         if sync_frequency is not UNSET:
             field_dict["sync_frequency"] = sync_frequency
         if vector_store_connection_id is not UNSET:
@@ -226,6 +251,7 @@ class KbCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.kb_create_draft import KbCreateDraft
         from ..models.kb_create_provider_config import KbCreateProviderConfig
         from ..models.kb_create_retriever_filters import KbCreateRetrieverFilters
         from ..models.kb_pipeline import KbPipeline
@@ -233,9 +259,24 @@ class KbCreate:
         from ..models.prep_in import PrepIn
 
         d = dict(src_dict)
-        backing = KbCreateBacking(d.pop("backing"))
-
         name = d.pop("name")
+
+        def _parse_backing(data: object) -> Union[KbCreateBackingType0, None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                backing_type_0 = KbCreateBackingType0(data)
+
+                return backing_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[KbCreateBackingType0, None, Unset], data)
+
+        backing = _parse_backing(d.pop("backing", UNSET))
 
         chunk_overlap_pct = d.pop("chunk_overlap_pct", UNSET)
 
@@ -246,6 +287,13 @@ class KbCreate:
         description = d.pop("description", UNSET)
 
         distance_metric = d.pop("distance_metric", UNSET)
+
+        _draft = d.pop("draft", UNSET)
+        draft: Union[Unset, KbCreateDraft]
+        if isinstance(_draft, Unset):
+            draft = UNSET
+        else:
+            draft = KbCreateDraft.from_dict(_draft)
 
         embed_profile = d.pop("embed_profile", UNSET)
 
@@ -360,6 +408,13 @@ class KbCreate:
 
         retriever_top_k = d.pop("retriever_top_k", UNSET)
 
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, KbCreateStatus]
+        if isinstance(_status, Unset):
+            status = UNSET
+        else:
+            status = KbCreateStatus(_status)
+
         sync_frequency = d.pop("sync_frequency", UNSET)
 
         def _parse_vector_store_connection_id(data: object) -> Union[None, Unset, str]:
@@ -372,13 +427,14 @@ class KbCreate:
         vector_store_connection_id = _parse_vector_store_connection_id(d.pop("vector_store_connection_id", UNSET))
 
         kb_create = cls(
-            backing=backing,
             name=name,
+            backing=backing,
             chunk_overlap_pct=chunk_overlap_pct,
             chunk_strategy=chunk_strategy,
             chunk_target_tokens=chunk_target_tokens,
             description=description,
             distance_metric=distance_metric,
+            draft=draft,
             embed_profile=embed_profile,
             pipeline=pipeline,
             prep=prep,
@@ -394,6 +450,7 @@ class KbCreate:
             retriever_mode=retriever_mode,
             retriever_neighbor_radius=retriever_neighbor_radius,
             retriever_top_k=retriever_top_k,
+            status=status,
             sync_frequency=sync_frequency,
             vector_store_connection_id=vector_store_connection_id,
         )

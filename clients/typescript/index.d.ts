@@ -1575,6 +1575,29 @@ export interface components {
             /** Tags */
             tags: components["schemas"]["FacetCount"][];
         };
+        /** AssetFolderOut */
+        AssetFolderOut: {
+            /** Files */
+            files: number;
+            /** Managed */
+            managed: boolean;
+            /** Name */
+            name: string;
+            /** Next Expiry */
+            next_expiry: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AssetFolderPage */
+        AssetFolderPage: {
+            /** Items */
+            items: components["schemas"]["AssetFolderOut"][];
+        };
         /**
          * AssetGroupOut
          * @description One output in the library — every asset a run saved, or one upload.
@@ -1654,6 +1677,12 @@ export interface components {
             created_by_run_id: string | null;
             /** Deleted At */
             deleted_at?: string | null;
+            /** Deletes At */
+            deletes_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Folder */
+            folder?: string | null;
             /** Id */
             id: string;
             /** Kind */
@@ -1688,6 +1717,8 @@ export interface components {
         };
         /** AssetPatch */
         AssetPatch: {
+            /** Folder */
+            folder?: string | null;
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -1847,6 +1878,8 @@ export interface components {
         Body_upload_asset_api_assets_post: {
             /** File */
             file: string;
+            /** Folder */
+            folder?: string | null;
             /** Kind */
             kind?: string | null;
             /** Metadata */
@@ -2963,6 +2996,8 @@ export interface components {
         };
         /** DocumentCreate */
         DocumentCreate: {
+            /** Asset Id */
+            asset_id?: string | null;
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -5109,11 +5144,8 @@ export interface components {
         };
         /** KbCreate */
         KbCreate: {
-            /**
-             * Backing
-             * @enum {string}
-             */
-            backing: "vector_store" | "provider";
+            /** Backing */
+            backing?: ("vector_store" | "provider") | null;
             /**
              * Chunk Overlap Pct
              * @default 15
@@ -5139,6 +5171,10 @@ export interface components {
              * @default cosine
              */
             distance_metric: string;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            };
             /**
              * Embed Profile
              * @default
@@ -5191,6 +5227,12 @@ export interface components {
              */
             retriever_top_k: number;
             /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "draft" | "active";
+            /**
              * Sync Frequency
              * @default manual
              */
@@ -5223,6 +5265,10 @@ export interface components {
             distance_metric: string;
             /** Document Count */
             document_count: number;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            };
             /** Embed Dim */
             embed_dim: number;
             /** Embed Model */
@@ -5278,6 +5324,12 @@ export interface components {
             retriever_neighbor_radius: number;
             /** Retriever Top K */
             retriever_top_k: number;
+            /**
+             * Status
+             * @default active
+             * @enum {string}
+             */
+            status: "draft" | "active";
             /** Sync Frequency */
             sync_frequency: string;
             /**
@@ -5397,6 +5449,10 @@ export interface components {
             description?: string | null;
             /** Distance Metric */
             distance_metric?: string | null;
+            /** Draft */
+            draft?: {
+                [key: string]: unknown;
+            } | null;
             /** Embed Profile */
             embed_profile?: string | null;
             /** Name */

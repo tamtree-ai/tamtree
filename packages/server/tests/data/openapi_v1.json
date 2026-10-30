@@ -1993,6 +1993,69 @@
         "title": "AssetFacetsOut",
         "type": "object"
       },
+      "AssetFolderOut": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_expiry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Expiry"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "files",
+          "size_bytes",
+          "updated_at",
+          "next_expiry",
+          "managed"
+        ],
+        "title": "AssetFolderOut",
+        "type": "object"
+      },
+      "AssetFolderPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssetFolderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssetFolderPage",
+        "type": "object"
+      },
       "AssetGroupOut": {
         "description": "One output in the library \u2014 every asset a run saved, or one upload.\n`key` is the run id, else the lone asset's id; `cover` is the asset that\npictures the output (an image, else a video), if any.",
         "properties": {
@@ -2213,6 +2276,41 @@
             ],
             "title": "Deleted At"
           },
+          "deletes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletes At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2298,6 +2396,18 @@
       },
       "AssetPatch": {
         "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -2728,6 +2838,17 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
           },
           "kind": {
             "anyOf": [
@@ -5639,6 +5760,17 @@
       },
       "DocumentCreate": {
         "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
           "config": {
             "additionalProperties": true,
             "title": "Config",
@@ -11055,12 +11187,19 @@
       "KbCreate": {
         "properties": {
           "backing": {
-            "enum": [
-              "vector_store",
-              "provider"
+            "anyOf": [
+              {
+                "enum": [
+                  "vector_store",
+                  "provider"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Backing",
-            "type": "string"
+            "title": "Backing"
           },
           "chunk_overlap_pct": {
             "default": 15,
@@ -11092,6 +11231,11 @@
             "pattern": "^(cosine|dot|l2)$",
             "title": "Distance Metric",
             "type": "string"
+          },
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
           },
           "embed_profile": {
             "default": "",
@@ -11235,6 +11379,15 @@
             "title": "Retriever Top K",
             "type": "integer"
           },
+          "status": {
+            "default": "active",
+            "enum": [
+              "draft",
+              "active"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
           "sync_frequency": {
             "default": "manual",
             "pattern": "^(manual|6h|daily|weekly)$",
@@ -11254,8 +11407,7 @@
           }
         },
         "required": [
-          "name",
-          "backing"
+          "name"
         ],
         "title": "KbCreate",
         "type": "object"
@@ -11309,6 +11461,11 @@
           "document_count": {
             "title": "Document Count",
             "type": "integer"
+          },
+          "draft": {
+            "additionalProperties": true,
+            "title": "Draft",
+            "type": "object"
           },
           "embed_dim": {
             "title": "Embed Dim",
@@ -11449,6 +11606,15 @@
           "retriever_top_k": {
             "title": "Retriever Top K",
             "type": "integer"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "draft",
+              "active"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "sync_frequency": {
             "title": "Sync Frequency",
@@ -11906,6 +12072,18 @@
               }
             ],
             "title": "Distance Metric"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
           },
           "embed_profile": {
             "anyOf": [

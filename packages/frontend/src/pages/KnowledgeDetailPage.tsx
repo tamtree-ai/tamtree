@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Upload, Scissors, Search, Trash2, Wand2, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
@@ -400,6 +400,12 @@ export function KnowledgeDetailPage() {
         <p className="text-sm text-ink-3">This knowledge base doesn’t exist, or it was removed.</p>
       </div>
     );
+  }
+
+  // H3: a draft has no page of its own yet — it is finished in its wizard,
+  // which flags it as a draft and picks up where it was left.
+  if (kb.status === 'draft') {
+    return <Navigate to={`/knowledge/new?draft=${kb.id}`} replace />;
   }
 
   return <KnowledgeBaseDetail kb={kb} />;

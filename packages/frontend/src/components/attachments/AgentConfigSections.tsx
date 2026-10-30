@@ -47,6 +47,7 @@ import { NONE, type AgentFormState } from './agent-form';
 import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
+import { isUsable } from '../../lib/knowledge';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Disclosure, IconChip, Input, Label, Notice, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../ui';
 import {
@@ -195,7 +196,8 @@ export function AgentConfigSections({
           : 'Quarantined — cannot be attached',
   }));
 
-  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).map((kb) => ({
+  // H3: a draft cannot be attached until its setup is finished.
+  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).filter(isUsable).map((kb) => ({
     id: kb.id,
     name: kb.name,
     detail: kb.description || `${kb.document_count} documents`,
@@ -384,7 +386,7 @@ export function AgentConfigSections({
         onRemove={toggle('knowledge_base_ids')}
         icon={knowledgeIcon}
         headingIcon={Database}
-        available={kbs.data?.items.length}
+        available={kbs.data?.items.filter(isUsable).length}
       />
 
       <Section

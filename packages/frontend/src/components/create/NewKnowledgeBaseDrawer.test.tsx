@@ -6,6 +6,8 @@ import type { KnowledgeBase } from '../../lib/knowledge';
 import { NewKnowledgeBaseDrawer } from './NewKnowledgeBaseDrawer';
 
 const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: 'new-kb',
   name: 'Handbook',
   description: '',

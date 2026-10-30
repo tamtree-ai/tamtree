@@ -45,6 +45,7 @@ import {
   setRetention,
   type Asset,
 } from '../lib/assets';
+import { DeletesIn } from '../components/assets/DeletesIn';
 import { formatTimestamp, relativeTime } from '../lib/format';
 import { clampPage, pageCountOf } from '../lib/pagination';
 import { useSession } from '../lib/session';
@@ -226,6 +227,7 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
               <Th>Kind</Th>
               <Th numeric>Size</Th>
               <Th>Deleted</Th>
+              <Th>Deleted for good</Th>
               {canWrite && <Th>
                 <span className="sr-only">Actions</span>
               </Th>}
@@ -246,6 +248,9 @@ export function AssetTrash({ canWrite }: { canWrite: boolean }) {
                   title={asset.deleted_at ? formatTimestamp(asset.deleted_at) : undefined}
                 >
                   {asset.deleted_at ? relativeTime(asset.deleted_at) : '—'}
+                </Td>
+                <Td>
+                  <DeletesIn at={asset.deletes_at} />
                 </Td>
                 {canWrite && (
                   <Td>

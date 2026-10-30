@@ -26,6 +26,7 @@ import { Fragment, useState } from 'react';
 
 import {
   distanceMetricLabel,
+  isUsable,
   listKnowledgeBases,
   searchKnowledgeBase,
   NEIGHBOR_RADII,
@@ -322,7 +323,7 @@ export function SearchPlayground({ kb }: { kb: KnowledgeBase }) {
   names.set(kb.id, kb.name);
   const nameOf = (kbId: string) => names.get(kbId) ?? 'Another knowledge base';
   const searchable = (others.data?.items ?? []).filter(
-    (base) => base.id !== kb.id && base.backing !== null,
+    (base) => base.id !== kb.id && base.backing !== null && isUsable(base),
   );
 
   const search = useMutation({

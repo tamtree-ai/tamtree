@@ -23,6 +23,8 @@ function openMenu(trigger: HTMLElement) {
 }
 
 const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: '01980000-0000-7000-8000-000000000001',
   name: 'Handbook',
   description: 'HR docs',
@@ -190,6 +192,17 @@ describe('KnowledgePage', () => {
     expect(link.closest('a')?.getAttribute('href')).toBe(
       '/knowledge/01980000-0000-7000-8000-000000000001',
     );
+  });
+
+  it('flags a draft and opens it back in its setup wizard', async () => {
+    stubApi([kb({ status: 'draft', draft: { step: 3 }, description: 'unused' })]);
+    mount();
+    const link = await screen.findByText('Handbook');
+    expect(link.closest('a')?.getAttribute('href')).toBe(
+      '/knowledge/new?draft=01980000-0000-7000-8000-000000000001',
+    );
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.getByText(/Setup 3 of 5 steps done/)).toBeInTheDocument();
   });
 
   // -- the stat strip ---------------------------------------------------------

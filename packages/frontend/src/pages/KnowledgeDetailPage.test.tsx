@@ -14,6 +14,8 @@ import { HeaderHarness } from '../test/header-harness';
 const KB_ID = '01980000-0000-7000-8000-000000000001';
 
 const kb = (overrides: Partial<KnowledgeBase>): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: KB_ID,
   name: 'Handbook',
   description: 'HR docs',

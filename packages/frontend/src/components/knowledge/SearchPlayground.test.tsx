@@ -28,6 +28,8 @@ const searchMock = vi.mocked(searchKnowledgeBase);
 const listMock = vi.mocked(listKnowledgeBases);
 
 const kb = (overrides: Partial<KnowledgeBase> = {}): KnowledgeBase => ({
+  status: 'active',
+  draft: {},
   id: KB_ID,
   name: 'Handbook',
   description: '',

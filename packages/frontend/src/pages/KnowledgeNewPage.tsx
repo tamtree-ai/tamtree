@@ -1,38 +1,52 @@
 /**
- * /knowledge/new — the create-knowledge-base form, on its own page.
+ * /knowledge/new — create a knowledge base, one numbered step at a time.
  *
- * It is `NewKnowledgeBaseWizard` (P11.1) moved out of the listing, which is
- * where it had been rendering: a bordered box that unfolded above the stat
- * strip, the toolbar, the tabs and the grid, so the source tiles you were
- * choosing between shared a scroll with the collection you were adding to, and
- * the primary that opened it read "Cancel" while it was open. Nothing about it
- * had a URL, so "start a knowledge base" was not a thing you could link to.
+ * knowledge-plugins H3. Five steps, all on the page from the start so the whole
+ * road is visible, each **locked until the one before it is finished**:
  *
- * **The wizard's own order is kept, because it was right.** Source first,
- * settings second and skippable: everyone arriving here has a *corpus* in mind
- * — a folder, a docs site, a spreadsheet — and none of them have an opinion
- * about a distance metric yet. What changes is the frame around it. The two
- * steps are `Section`s, "How should it work?" is the benchmark's collapsed
- * Advanced `Disclosure` rather than a hand-rolled toggle, and Create is pinned
- * in the sticky hero instead of trailing the form.
+ *   1. Name it            — a plain field the person fills in. Nothing guesses
+ *                            it from the source any more: a name is how the base
+ *                            is found later, so it is theirs to choose.
+ *   2. What it's for      — the use-case cards; a card is a preset over steps 3
+ *                            and 5, never a lock on them.
+ *   3. Where it lives     — a store or a provider (ADR D1: nothing defaults it).
+ *                            Before the content, because content needs a home,
+ *                            and a provider that fills itself makes step 4
+ *                            "not needed" rather than making it vanish.
+ *   4. What's going in    — uploads go to **Assets › knowledge** first and must
+ *                            be there before the step counts as done; they are
+ *                            deleted 24 hours after upload.
+ *   5. How to prepare it  — the pipeline, and the collapsed indexing settings.
  *
- * **The source tiles still render from the extension inventory**, and that is a
- * correctness property rather than a modularity one: every external-service
- * source is a separate connectors subproject, so a hardcoded list would
- * advertise capabilities a default install cannot serve. Uploading files and
- * pasting text are intrinsic — they post straight to the documents endpoint
- * with no source to resolve — so they are added beside the inventory rather
- * than faked into it.
+ * **It saves as you go.** Finishing step 1 creates the base as a *draft*
+ * (`status: draft`), and the URL becomes `?draft=<id>` so the page can be left
+ * and picked up again from the listing. A draft is listed and flagged, but
+ * nothing can use it — agents cannot attach it, searches and workflow nodes
+ * refuse it — until **Finish** publishes it and queues its documents. Indexing
+ * starts then, not before, so the step-5 choices apply to it.
  *
- * No `StickyActionBar`: nothing is saved to be dirty against.
+ * The source tiles still render from the extension inventory: every external
+ * source is a separate connectors subproject, and a hardcoded list would
+ * advertise what a default install cannot serve. Upload and paste are intrinsic.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Compass, FileUp, Link2, Settings2, Type, Workflow } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import {
+  BookOpen,
+  Compass,
+  FileUp,
+  Link2,
+  Settings2,
+  Tag,
+  Type,
+  Workflow,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import {
+  Badge,
   Button,
   DETAIL_COLUMN,
   DETAIL_GRID,
@@ -43,9 +57,9 @@ import {
   Field,
   Input,
   Notice,
+  PageHeader,
   Section,
   Textarea,
-  PageHeader,
   useToast,
 } from '../components/ui';
 import {
@@ -60,15 +74,13 @@ import {
   type ProviderChoice,
 } from '../components/knowledge/ProviderPicker';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
+import { WizardStep, type WizardStepState } from '../components/knowledge/WizardStep';
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { ApiError } from '../lib/api';
+import { formatBytes, getAsset, KNOWLEDGE_FOLDER, uploadAsset } from '../lib/assets';
 import { listExtensions, type ExtensionFamily } from '../lib/extensions';
-import {
-  USE_CASES,
-  missingFor,
-  presetFor,
-  type Installed,
-} from '../lib/knowledgeUseCases';
+import { USE_CASES, missingFor, presetFor, type Installed } from '../lib/knowledgeUseCases';
 import { cn } from '../lib/utils';
 import { builtinHead, listModelCollections } from '../lib/model-collections';
 import {
@@ -76,14 +88,19 @@ import {
   DOCUMENT_UPLOAD_ACCEPT_HINT,
   MAX_DOCUMENT_UPLOAD_BYTES,
   type DocumentCreate,
+  type KnowledgeBase,
+  type KnowledgeDraftState,
   createDocument,
   createKnowledgeBase,
   DEFAULT_PIPELINE,
   DEFAULT_QUERY_PIPELINE,
-  fileToDocument,
+  getKnowledgeBase,
+  pipelineOf,
+  publishKnowledgeBase,
+  queryPipelineOf,
   storedPipeline,
   storedQueryPipeline,
-  type KnowledgeBase,
+  updateKnowledgeBase,
 } from '../lib/knowledge';
 import { KnowledgeIndexedWithEmpty } from './KnowledgeRail';
 
@@ -114,49 +131,89 @@ const INTRINSIC_TILES: Tile[] = [
 
 const INTRINSIC_KINDS = new Set(INTRINSIC_TILES.map((tile) => tile.kind));
 
-/** A name suggested from what the user is indexing, so the field is rarely
- *  empty by the time they reach it. A URL's host is the best guess available;
- *  a file's name minus its extension is the next best. */
-export function suggestName(kind: string, url: string, files: StagedFile[]): string {
-  if (kind === 'url' || kind === 'crawl') {
-    try {
-      return new URL(url).hostname.replace(/^www\./, '');
-    } catch {
-      return '';
-    }
+/** Step 2's "none of these": done, with no preset applied. */
+export const NO_USE_CASE = 'custom';
+/** Step 4's "I'll add content later": done, with nothing to queue. */
+export const CONTENT_LATER = 'later';
+
+type DraftFile = NonNullable<KnowledgeDraftState['files']>[number];
+
+const STEP_TITLES = [
+  'Name it',
+  'What is this knowledge for?',
+  'Where should it live?',
+  'What’s going in?',
+  'How should we prepare it?',
+] as const;
+
+/** How long the page waits after the last change before saving the draft. */
+const AUTOSAVE_MS = 700;
+
+function isWebAddress(value: string): boolean {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
   }
-  if (kind === 'upload' && files.length > 0) {
-    return files[0].file.name.replace(/\.[^.]+$/, '');
-  }
-  return '';
+}
+
+/**
+ * Which steps are finished, from what is on the page — never a counter the
+ * page increments, so going back to change an earlier answer re-opens exactly
+ * what that answer invalidates and nothing else.
+ */
+export function stepsDone(input: {
+  saved: boolean;
+  useCase: string | null;
+  hasHome: boolean;
+  takesDocuments: boolean;
+  kind: string | null;
+  intrinsic: boolean;
+  files: number;
+  uploading: boolean;
+  text: string;
+  url: string;
+}): [boolean, boolean, boolean, boolean] {
+  const content =
+    !input.takesDocuments ||
+    input.kind === CONTENT_LATER ||
+    (input.kind === 'upload' && input.files > 0 && !input.uploading) ||
+    (input.kind === 'text' && input.text.trim() !== '') ||
+    ((input.kind === 'url' || input.kind === 'crawl') && isWebAddress(input.url)) ||
+    (input.kind !== null &&
+      !input.intrinsic &&
+      input.kind !== 'url' &&
+      input.kind !== 'crawl' &&
+      input.kind !== 'upload' &&
+      input.kind !== 'text');
+  return [input.saved, input.useCase !== null, input.hasHome, content];
 }
 
 export function KnowledgeNewPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const [params, setParams] = useSearchParams();
+  const draftParam = params.get('draft');
 
-  const [kind, setKind] = useState<string | null>(null);
+  const [kbId, setKbId] = useState<string | null>(draftParam);
+  const [hydrated, setHydrated] = useState(draftParam === null);
   const [name, setName] = useState('');
-  const [touchedName, setTouchedName] = useState(false);
+  const [savedName, setSavedName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [kind, setKind] = useState<string | null>(null);
   const [url, setUrl] = useState('');
   const [text, setText] = useState('');
-  const [files, setFiles] = useState<StagedFile[]>([]);
+  const [files, setFiles] = useState<DraftFile[]>([]);
+  const [staged, setStaged] = useState<StagedFile[]>([]);
   const [embedProfile, setEmbedProfile] = useState(WORKSPACE_DEFAULT);
   const [touchedEmbed, setTouchedEmbed] = useState(false);
-  // ADR D1: no default store — the person connects one before creating.
+  // ADR D1: no default store — the person connects one.
   const [storage, setStorage] = useState<StorageChoice>({
     vector_store: '',
     vector_store_connection_id: null,
   });
-
-  const sources = useQuery({
-    queryKey: ['extensions', 'knowledge_sources'],
-    queryFn: () => listExtensions('knowledge_sources'),
-  });
-
-  // F1: what the knowledge is for, where it lives, and how it is prepared.
-  // A card is a preset over the next two answers, never a lock on them.
   const [useCase, setUseCase] = useState<string | null>(null);
   const [backing, setBacking] = useState<'vector_store' | 'provider'>('vector_store');
   const [providerChoice, setProviderChoice] = useState<ProviderChoice>(NO_PROVIDER);
@@ -164,9 +221,15 @@ export function KnowledgeNewPage() {
     pipeline: DEFAULT_PIPELINE,
     query: DEFAULT_QUERY_PIPELINE,
   });
-  const family = (name: ExtensionFamily) => ({
-    queryKey: ['extensions', name],
-    queryFn: () => listExtensions(name),
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+
+  const sources = useQuery({
+    queryKey: ['extensions', 'knowledge_sources'],
+    queryFn: () => listExtensions('knowledge_sources'),
+  });
+  const family = (familyName: ExtensionFamily) => ({
+    queryKey: ['extensions', familyName],
+    queryFn: () => listExtensions(familyName),
   });
   const parsers = useQuery(family('document_parsers'));
   const enrichers = useQuery(family('chunk_enrichers'));
@@ -178,7 +241,253 @@ export function KnowledgeNewPage() {
     query_transforms: transforms.data?.items ?? [],
     knowledge_providers: providers.data?.items ?? [],
   };
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
+  /* The Embedding collection's head — what this base would embed with if the
+     field were left blank. Copied down at creation, not followed (D10): a
+     collection's head is designed to move, and a base's vectors must not. */
+  const embedHead = builtinHead(collections.data?.items, 'embedding');
+  useEffect(() => {
+    if (touchedEmbed || !embedHead || !hydrated) return;
+    setEmbedProfile((current) => (current === WORKSPACE_DEFAULT ? embedHead.name : current));
+  }, [touchedEmbed, embedHead, hydrated]);
+
+  /* ---- resume a draft ------------------------------------------------------ */
+
+  const existing = useQuery({
+    queryKey: ['knowledge-base', draftParam],
+    queryFn: () => getKnowledgeBase(draftParam as string),
+    enabled: draftParam !== null && !hydrated,
+  });
+  useEffect(() => {
+    const kb = existing.data;
+    if (!kb || hydrated) return;
+    if (kb.status !== 'draft') {
+      // Finished elsewhere (another tab, a teammate): it has a page of its own.
+      navigate(`/knowledge/${kb.id}`, { replace: true });
+      return;
+    }
+    const state = kb.draft ?? {};
+    setKbId(kb.id);
+    setName(kb.name);
+    setSavedName(kb.name);
+    setUseCase(state.use_case ?? null);
+    if (kb.backing === 'provider') {
+      setBacking('provider');
+      const { credential_id: credential, ...config } = kb.provider_config ?? {};
+      setProviderChoice({
+        provider: kb.provider,
+        config: {
+          config: config as ProviderChoice['config']['config'],
+          credentials: credential ? { credential: String(credential) } : {},
+        },
+      });
+    } else if (kb.backing === 'vector_store') {
+      setBacking('vector_store');
+      setStorage({
+        vector_store: kb.vector_store,
+        vector_store_connection_id: kb.vector_store_connection_id ?? null,
+      });
+    }
+    setKind(state.source_kind ?? null);
+    setUrl(state.url ?? '');
+    setText(state.text ?? '');
+    setFiles(state.files ?? []);
+    setPipelineDraft({ pipeline: pipelineOf(kb), query: queryPipelineOf(kb) });
+    if (kb.embed_profile) {
+      setEmbedProfile(kb.embed_profile);
+      setTouchedEmbed(true);
+    }
+    setHydrated(true);
+    setSaveState('saved');
+  }, [existing.data, hydrated, navigate]);
+
+  /* A draft can sit longer than its files' 24 hours. Check each once on
+     resume, and drop the ones Assets no longer has, so step 4 asks for them
+     again instead of Finish failing on them. */
+  const checkedFiles = useRef(false);
+  useEffect(() => {
+    if (!hydrated || checkedFiles.current || draftParam === null || files.length === 0) return;
+    checkedFiles.current = true;
+    void Promise.all(
+      files.map((file) =>
+        getAsset(file.asset_id).then(
+          (asset) => (asset.deleted_at ? null : file),
+          () => null,
+        ),
+      ),
+    ).then((kept) => {
+      const live = kept.filter((file): file is DraftFile => file !== null);
+      if (live.length < files.length) {
+        setFiles(live);
+        const gone = files.length - live.length;
+        toast(
+          `${gone} uploaded file${gone === 1 ? ' has' : 's have'} passed 24 hours and been deleted. Upload ${gone === 1 ? 'it' : 'them'} again.`,
+          'error',
+        );
+      }
+    });
+  }, [hydrated, draftParam, files, toast]);
+
+  /* ---- what the page knows ------------------------------------------------- */
+
+  const chosenProvider = (providers.data?.items ?? []).find(
+    (extension) => extension.name === providerChoice.provider,
+  );
+  // A provider that does not take documents from Tamtree fills itself (O5).
+  const takesDocuments =
+    backing === 'vector_store' || Boolean(chosenProvider?.capabilities?.ingest);
+  const hasHome =
+    backing === 'provider'
+      ? providerChoice.provider !== null
+      : storage.vector_store_connection_id !== null;
+
+  const tiles: Tile[] = useMemo(() => {
+    const fromInventory = (sources.data?.items ?? [])
+      .filter((extension) => extension.enabled)
+      /* The intrinsic tiles win over an inventory entry of the same kind:
+         `upload` is registered as a source too (ingest resolves a document's
+         `content_ref` through it), and showing both was two tiles for one
+         thing, of which only the intrinsic one opened the dropzone. */
+      .filter((extension) => !INTRINSIC_KINDS.has(extension.name))
+      .map((extension) => ({
+        kind: extension.name,
+        title: extension.manifest.display_name || extension.name,
+        description: extension.manifest.description,
+      }));
+    return [...INTRINSIC_TILES, ...fromInventory];
+  }, [sources.data]);
+  const selected = tiles.find((tile) => tile.kind === kind) ?? null;
+  const uploading = staged.some((entry) => entry.status === 'uploading');
+
+  const done = stepsDone({
+    saved: kbId !== null && savedName.trim() !== '',
+    useCase,
+    hasHome,
+    takesDocuments,
+    kind,
+    intrinsic: Boolean(selected?.intrinsic),
+    files: files.length,
+    uploading,
+    text,
+    url,
+  });
+  const doneCount = done.filter(Boolean).length;
+  /** Step `n` (1-based) is open once every step before it is done. */
+  const stateOf = (n: number): WizardStepState => {
+    if (n <= 4 && done[n - 1]) return 'done';
+    return done.slice(0, n - 1).every(Boolean) ? 'open' : 'locked';
+  };
+  /** The first unfinished step before `n` — what the locked line names. */
+  const blockerOf = (n: number) => done.slice(0, n - 1).findIndex((value) => !value) + 1;
+
+  /* ---- step 1: the draft comes into being ---------------------------------- */
+
+  const saveName = useMutation({
+    mutationFn: async (next: string) => {
+      if (kbId === null) {
+        return createKnowledgeBase({
+          name: next,
+          status: 'draft',
+          draft: { step: 1 },
+          embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
+        });
+      }
+      return updateKnowledgeBase(kbId, { name: next });
+    },
+    onSuccess: (kb) => {
+      setNameError(null);
+      setSavedName(kb.name);
+      setSaveState('saved');
+      if (kbId === null) {
+        setKbId(kb.id);
+        // The draft has an address now: Back and the listing can return here.
+        setParams({ draft: kb.id }, { replace: true });
+        void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
+      }
+    },
+    onError: (error) => {
+      setNameError(
+        error instanceof ApiError && error.status === 409
+          ? 'A knowledge base with this name already exists. Choose another.'
+          : 'Couldn’t save the name. Try again.',
+      );
+    },
+  });
+  const commitName = () => {
+    const next = name.trim();
+    if (next === '' || next === savedName || saveName.isPending) return;
+    saveName.mutate(next);
+  };
+
+  /* ---- autosave ------------------------------------------------------------ */
+
+  const draftState: KnowledgeDraftState = {
+    step: doneCount,
+    use_case: useCase,
+    source_kind: kind,
+    url,
+    text,
+    files,
+  };
+  const binding = !hasHome
+    ? null
+    : backing === 'provider'
+      ? {
+          backing: 'provider' as const,
+          provider: providerChoice.provider,
+          provider_config: providerConfigOf(providerChoice),
+        }
+      : {
+          backing: 'vector_store' as const,
+          vector_store_connection_id: storage.vector_store_connection_id,
+        };
+  const payload = {
+    draft: draftState,
+    embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
+    pipeline: backing === 'provider' ? null : storedPipeline(pipelineDraft.pipeline),
+    query_pipeline: storedQueryPipeline(pipelineDraft.query),
+  };
+  const payloadKey = JSON.stringify(payload);
+  const bindingKey = JSON.stringify(binding);
+  const lastSaved = useRef<{ payload: string; binding: string } | null>(null);
+
+  const save = useCallback(async () => {
+    if (kbId === null || !hydrated) return;
+    const previous = lastSaved.current;
+    if (previous && previous.payload === payloadKey && previous.binding === bindingKey) return;
+    // A binding is sent only when it changed: rebinding re-validates the
+    // connection and, for a populated base, would purge the old store.
+    const body = {
+      ...(JSON.parse(payloadKey) as typeof payload),
+      ...(binding && previous?.binding !== bindingKey ? binding : {}),
+    };
+    setSaveState('saving');
+    try {
+      await updateKnowledgeBase(kbId, body);
+      lastSaved.current = { payload: payloadKey, binding: bindingKey };
+      setSaveState('saved');
+    } catch {
+      setSaveState('error');
+    }
+    // `binding` is derived from `bindingKey`; the key is the dependency.
+  }, [kbId, hydrated, payloadKey, bindingKey]);
+
+  useEffect(() => {
+    if (kbId === null || !hydrated) return;
+    const timer = window.setTimeout(() => void save(), AUTOSAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [kbId, hydrated, payloadKey, bindingKey, save]);
+
+  /* ---- step 2 -------------------------------------------------------------- */
+
   const chooseUseCase = (id: string) => {
+    if (id === NO_USE_CASE) {
+      setUseCase(NO_USE_CASE);
+      return;
+    }
     const card = USE_CASES.find((entry) => entry.id === id);
     if (!card) return;
     const preset = presetFor(card, installed);
@@ -189,85 +498,58 @@ export function KnowledgeNewPage() {
       setProviderChoice({ ...NO_PROVIDER, provider: preset.provider });
     }
   };
-  const chosenProvider = (providers.data?.items ?? []).find(
-    (extension) => extension.name === providerChoice.provider,
-  );
-  // A provider that does not take documents from Tamtree fills itself: the
-  // "What's going in?" step does not apply (O5).
-  const takesDocuments =
-    backing === 'vector_store' || Boolean(chosenProvider?.capabilities?.ingest);
-  const collections = useQuery({
-    queryKey: ['model-collections'],
-    queryFn: listModelCollections,
-  });
 
-  /* The Embedding collection's head — the model this base *would* embed with if
-     the field were left blank, because that is what `resolve_builtin` returns
-     on the server. */
-  const embedHead = builtinHead(collections.data?.items, 'embedding');
+  /* ---- step 4: uploads go to Assets › knowledge first ---------------------- */
 
-  /**
-   * Pre-fill from the Embedding collection, and write it out as a concrete
-   * profile name (D10).
-   *
-   * A knowledge base is pinned from birth. Leaving the field blank would make
-   * it re-resolve the collection on every ingest and every query, and a
-   * collection's head is designed to move (D2) — so a reorder made months later
-   * for the composer's sake would silently re-point this base's queries at a
-   * model whose vectors live in an unrelated space. Index-side that is caught
-   * loudly; query-side `knowledge_retrieval` has no drift guard and returns
-   * plausible nonsense (D7). Copying the answer down at creation removes the
-   * coupling rather than mitigating it.
-   *
-   * It only ever fires while the field is untouched, and only over the initial
-   * blank: someone who deliberately chooses "Workspace default" keeps it, and a
-   * collection that is empty or missing leaves the blank alone — the server's
-   * own fallback still resolves it, so a blank field is a working field.
-   */
-  useEffect(() => {
-    if (touchedEmbed || !embedHead) return;
-    setEmbedProfile((current) => (current === WORKSPACE_DEFAULT ? embedHead.name : current));
-  }, [touchedEmbed, embedHead]);
-
-  const tiles: Tile[] = useMemo(() => {
-    const installed = (sources.data?.items ?? [])
-      .filter((extension) => extension.enabled)
-      /* The intrinsic tiles win over an inventory entry of the same kind. The
-         `upload` source is registered as a knowledge source too (it is what the
-         ingest resolves a document's `content_ref` through), and it manifests
-         as "File upload" — so the picker showed that beside the intrinsic
-         "Upload files", two tiles for one thing sharing a React key, of which
-         only the intrinsic one opens the dropzone. The other sent you to the
-         base's own page to configure a source that takes no configuration. */
-      .filter((extension) => !INTRINSIC_KINDS.has(extension.name))
-      .map((extension) => ({
-        kind: extension.name,
-        title: extension.manifest.display_name || extension.name,
-        description: extension.manifest.description,
-      }));
-    return [...INTRINSIC_TILES, ...installed];
-  }, [sources.data]);
-
-  const selected = tiles.find((tile) => tile.kind === kind) ?? null;
-  const suggested = suggestName(kind ?? '', url, files);
-  const effectiveName = touchedName || name ? name : suggested;
-
-  const pick = (next: string) => {
-    setKind(next);
-    // Only while the field is untouched: a name someone typed must never be
-    // replaced by a guess drawn from what they picked afterwards.
-    if (!touchedName) setName('');
+  const addFiles = (next: StagedFile[]) => {
+    const ready = next.filter((entry) => entry.status === 'pending');
+    setStaged((prev) => [
+      ...prev.filter((entry) => entry.status !== 'error'),
+      ...next.map((entry) =>
+        entry.status === 'pending' ? { ...entry, status: 'uploading' as const } : entry,
+      ),
+    ]);
+    for (const entry of ready) {
+      uploadAsset(entry.file, { folder: KNOWLEDGE_FOLDER })
+        .then((asset) => {
+          setStaged((prev) => prev.filter((item) => item.file !== entry.file));
+          setFiles((prev) => [
+            ...prev,
+            {
+              asset_id: asset.id,
+              name: asset.name,
+              size_bytes: asset.size_bytes,
+              mime_type: asset.mime_type,
+            },
+          ]);
+        })
+        .catch((error: unknown) => {
+          setStaged((prev) =>
+            prev.map((item) =>
+              item.file === entry.file
+                ? {
+                    ...item,
+                    status: 'error' as const,
+                    error: error instanceof Error ? error.message : 'Upload failed',
+                  }
+                : item,
+            ),
+          );
+        });
+    }
   };
 
-  /** What this page will enqueue once the base exists. Empty is allowed — a
-   *  base with no documents yet is a perfectly ordinary thing to create. */
-  const documents = async (): Promise<DocumentCreate[]> => {
+  /* ---- finish -------------------------------------------------------------- */
+
+  const documents = (): DocumentCreate[] => {
+    if (!takesDocuments) return [];
     if (kind === 'upload') {
-      return Promise.all(
-        files
-          .filter((entry) => entry.status === 'pending')
-          .map((entry) => fileToDocument(entry.file)),
-      );
+      return files.map((file) => ({
+        source_kind: 'upload',
+        asset_id: file.asset_id,
+        filename: file.name,
+        mime_type: file.mime_type,
+      }));
     }
     if (kind === 'text') {
       return text.trim()
@@ -277,48 +559,38 @@ export function KnowledgeNewPage() {
     if (kind === 'url' || kind === 'crawl') {
       return url.trim() ? [{ source_kind: kind, url: url.trim() }] : [];
     }
-    // Every other source is configured on the detail page, where its manifest
-    // can render its own params. This page's job was to create the base and
-    // say what kind of thing goes in it.
+    // Every other source is configured on the base's own page, where its
+    // manifest can render its own params.
     return [];
   };
 
-  const create = useMutation({
+  const finish = useMutation({
     mutationFn: async () => {
-      const kb = await createKnowledgeBase({
-        name: effectiveName.trim(),
-        embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
-        ...(backing === 'provider'
-          ? {
-              backing: 'provider' as const,
-              provider: providerChoice.provider,
-              provider_config: providerConfigOf(providerChoice),
-            }
-          : {
-              backing: 'vector_store' as const,
-              vector_store_connection_id: storage.vector_store_connection_id,
-            }),
-        pipeline: backing === 'provider' ? null : storedPipeline(pipelineDraft.pipeline),
-        query_pipeline: storedQueryPipeline(pipelineDraft.query),
-      });
-      // Documents after the base, in order, and failures are reported without
-      // undoing the base: a knowledge base that exists with three of four
-      // documents is recoverable from its own page, and one that silently
-      // vanished because the fourth upload failed is not.
-      const queued = takesDocuments ? await documents() : [];
+      if (kbId === null) throw new Error('nothing to finish');
+      // Whatever the debounce has not sent yet, then the base goes live.
+      await save();
+      const kb: KnowledgeBase = await publishKnowledgeBase(kbId);
+      const queued = documents();
       let failed = 0;
+      let expired = 0;
       for (const document of queued) {
         try {
           await createDocument(kb.id, document);
-        } catch {
-          failed += 1;
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'asset_expired') expired += 1;
+          else failed += 1;
         }
       }
-      return { kb, queued: queued.length - failed, failed };
+      return { kb, queued: queued.length - failed - expired, failed, expired };
     },
-    onSuccess: ({ kb, queued, failed }) => {
+    onSuccess: ({ kb, queued, failed, expired }) => {
       void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
-      if (failed > 0) {
+      if (expired > 0) {
+        toast(
+          `Created “${kb.name}”, but ${expired} file${expired === 1 ? ' had' : 's had'} passed 24 hours. Upload ${expired === 1 ? 'it' : 'them'} again from its page.`,
+          'error',
+        );
+      } else if (failed > 0) {
         toast(`Created “${kb.name}”, but ${failed} document(s) couldn’t be added.`, 'error');
       } else {
         toast(
@@ -329,29 +601,24 @@ export function KnowledgeNewPage() {
         );
       }
       // `replace`, so Back from the detail page returns to the listing rather
-      // than to a create form for a base that now exists. Into the detail page,
-      // where P6.3's live progress is already running.
+      // than to the wizard of a base that is no longer a draft.
       navigate(`/knowledge/${kb.id}`, { replace: true });
     },
-    onError: () => toast('Couldn’t create the knowledge base.', 'error'),
+    onError: (error) =>
+      toast(
+        error instanceof ApiError && error.code === 'needs_storage'
+          ? 'Choose where this knowledge lives before finishing.'
+          : 'Couldn’t finish the knowledge base.',
+        'error',
+      ),
   });
+  const canFinish = done.every(Boolean) && !finish.isPending && !uploading;
 
-  // ADR D1: a knowledge base needs somewhere to live before it can exist.
-  const hasHome =
-    backing === 'provider'
-      ? providerChoice.provider !== null
-      : storage.vector_store_connection_id !== null;
-  const canCreate =
-    effectiveName.trim() !== '' &&
-    (kind !== null || !takesDocuments) &&
-    hasHome &&
-    !create.isPending;
+  /* ---- leaving ------------------------------------------------------------- */
 
-  /* Picking a source is a decision; staged files and typed text are work. Both
-     count as something to lose. */
-  const dirty =
-    !create.isSuccess &&
-    (kind !== null || effectiveName.trim() !== '' || text.trim() !== '' || files.length > 0);
+  /* Once the draft exists everything is saved as it changes, so leaving loses
+     nothing. Before that, a typed name is the only thing to lose. */
+  const dirty = kbId === null && name.trim() !== '';
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -367,29 +634,125 @@ export function KnowledgeNewPage() {
     : null;
   useLeaveGuard(guardLeave);
 
+  if (draftParam !== null && !hydrated) {
+    return (
+      <div className={DETAIL_PAGE_FRAME}>
+        <div className={DETAIL_PAGE_WRAPPER}>
+          <PageHeader
+            sticky
+            back={{ to: '/knowledge', label: 'Knowledge' }}
+            title="New knowledge base"
+          />
+          {existing.isError ? (
+            <Notice tone="error" title="Couldn’t open this draft">
+              It may have been deleted. <Link to="/knowledge">Back to Knowledge</Link>
+            </Notice>
+          ) : (
+            <p className="text-sm text-ink-3">Opening your draft…</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const saveLabel =
+    saveState === 'saving'
+      ? 'Saving…'
+      : saveState === 'error'
+        ? 'Couldn’t save'
+        : saveState === 'saved'
+          ? 'Draft saved'
+          : null;
+
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
         <PageHeader
           sticky
           back={{ to: '/knowledge', label: 'Knowledge', onClick: guardLeave ?? undefined }}
-          title="New knowledge base"
-          lede="A collection your agents can search to answer from your own documents."
+          title={savedName || 'New knowledge base'}
+          lede="A collection your agents can search to answer from your own documents. Each step opens when the one before it is done; it saves as you go."
           docs="user-guide/agents-and-ai/knowledge-bases"
           actions={
-            <Button disabled={!canCreate} onClick={() => create.mutate()}>
-              {create.isPending ? 'Creating…' : 'Create knowledge base'}
-            </Button>
+            <div className="flex items-center gap-3">
+              {kbId !== null && <Badge tone="warn">Draft</Badge>}
+              {saveLabel && (
+                <span
+                  role="status"
+                  className={cn('text-xs', saveState === 'error' ? 'text-danger-ink' : 'text-ink-3')}
+                >
+                  {saveLabel}
+                </span>
+              )}
+              <Button disabled={!canFinish} onClick={() => finish.mutate()}>
+                {finish.isPending ? 'Finishing…' : 'Finish'}
+              </Button>
+            </div>
           }
         />
 
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>
-            <Section
-              density="page"
+            {/* 1 — the name is the person's, never a guess. */}
+            <WizardStep
+              number={1}
+              icon={Tag}
+              title={STEP_TITLES[0]}
+              description="What your team will call it. You can change it later."
+              state={stateOf(1)}
+            >
+              <form
+                className="flex flex-col gap-3 p-5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  commitName();
+                }}
+              >
+                <Field
+                  htmlFor="kb-name"
+                  label="Name"
+                  error={nameError ?? undefined}
+                  hint={
+                    kbId === null
+                      ? 'Saving the name starts a draft. Nothing can use it until you finish.'
+                      : undefined
+                  }
+                >
+                  {(field) => (
+                    <Input
+                      {...field}
+                      value={name}
+                      placeholder="Product handbook"
+                      maxLength={200}
+                      onChange={(event) => {
+                        setName(event.target.value);
+                        setNameError(null);
+                      }}
+                      onBlur={() => kbId !== null && commitName()}
+                    />
+                  )}
+                </Field>
+                {kbId === null && (
+                  <div>
+                    <Button type="submit" disabled={name.trim() === '' || saveName.isPending}>
+                      {saveName.isPending ? 'Saving…' : 'Save and continue'}
+                    </Button>
+                  </div>
+                )}
+                <p className="text-xs text-ink-3">
+                  Only agents you attach it to can see this content.
+                </p>
+              </form>
+            </WizardStep>
+
+            {/* 2 */}
+            <WizardStep
+              number={2}
               icon={Compass}
-              title="What is this knowledge for?"
+              title={STEP_TITLES[1]}
               description="Pick the closest fit and we’ll set it up for that. You can change everything it picks."
+              state={stateOf(2)}
+              lockedBy={blockerOf(2)}
             >
               <div className="grid gap-2 p-5 sm:grid-cols-2" data-testid="use-cases">
                 {USE_CASES.map((card) => {
@@ -400,9 +763,7 @@ export function KnowledgeNewPage() {
                       key={card.id}
                       className={cn(
                         'flex flex-col gap-1 rounded border p-3',
-                        useCase === card.id
-                          ? 'border-brand bg-surface'
-                          : 'border-line-2 bg-nested',
+                        useCase === card.id ? 'border-brand bg-surface' : 'border-line-2 bg-nested',
                         !offered && 'opacity-80',
                       )}
                     >
@@ -427,142 +788,31 @@ export function KnowledgeNewPage() {
                     </div>
                   );
                 })}
+                <button
+                  type="button"
+                  aria-pressed={useCase === NO_USE_CASE}
+                  onClick={() => chooseUseCase(NO_USE_CASE)}
+                  className={cn(
+                    'flex flex-col items-start gap-0.5 rounded border p-3 text-left',
+                    useCase === NO_USE_CASE ? 'border-brand bg-surface' : 'border-line-2 bg-nested',
+                  )}
+                >
+                  <span className="text-sm font-medium text-ink">None of these</span>
+                  <span className="text-xs text-ink-3">
+                    Start from the defaults and choose each setting yourself.
+                  </span>
+                </button>
               </div>
-            </Section>
+            </WizardStep>
 
-            {takesDocuments && (
-              <>
-            <Section
-              density="page"
-              icon={FileUp}
-              title="What’s going in?"
-              description="Pick where the content comes from. You can add more later, and from other sources."
-              actions={
-                selected && (
-                  <Button variant="ghost" size="sm" onClick={() => setKind(null)}>
-                    Choose something else
-                  </Button>
-                )
-              }
-            >
-              <div className="p-5">
-                {sources.isError && (
-                  <Notice
-                    tone="warn"
-                    title="Couldn’t load the installed sources"
-                    className="mb-4"
-                  >
-                    Upload and paste still work.
-                  </Notice>
-                )}
-
-                {!selected ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {tiles.map((tile) => (
-                      <button
-                        key={tile.kind}
-                        type="button"
-                        onClick={() => pick(tile.kind)}
-                        className="flex flex-col items-start gap-1 rounded-md border border-line-2 bg-nested p-4 text-left hover:border-brand hover:bg-hover"
-                      >
-                        <span className="flex items-center gap-2 text-sm font-medium text-ink">
-                          <TileIcon kind={tile.kind} />
-                          {tile.title}
-                        </span>
-                        <span className="line-clamp-2 text-xs text-ink-3">{tile.description}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-4">
-                    <p className="flex items-center gap-2 text-sm font-medium text-ink">
-                      <TileIcon kind={selected.kind} />
-                      {selected.title}
-                    </p>
-
-                    {selected.intrinsic === 'upload' && (
-                      <Dropzone
-                        staged={files}
-                        onAdd={(next) => setFiles((prev) => [...prev, ...next])}
-                        accept={DOCUMENT_UPLOAD_ACCEPT}
-                        maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
-                        hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
-                        label="Choose documents"
-                      />
-                    )}
-
-                    {selected.intrinsic === 'text' && (
-                      <Field htmlFor="kb-text" label="Content">
-                        {(field) => (
-                          <Textarea
-                            {...field}
-                            rows={8}
-                            value={text}
-                            onChange={(event) => setText(event.target.value)}
-                            placeholder="Paste the text your agents should be able to answer from."
-                          />
-                        )}
-                      </Field>
-                    )}
-
-                    {(selected.kind === 'url' || selected.kind === 'crawl') && (
-                      <Field htmlFor="kb-url" label="Address">
-                        {(field) => (
-                          <Input
-                            {...field}
-                            placeholder="https://docs.example.com/"
-                            value={url}
-                            onChange={(event) => setUrl(event.target.value)}
-                          />
-                        )}
-                      </Field>
-                    )}
-
-                    {!selected.intrinsic &&
-                      selected.kind !== 'url' &&
-                      selected.kind !== 'crawl' && (
-                        <p className="text-sm text-ink-2">
-                          You’ll set this source up on the knowledge base’s own page, where it can
-                          ask for exactly what it needs.
-                        </p>
-                      )}
-
-                    <Field
-                      htmlFor="kb-name"
-                      label="Name"
-                      hint="Suggested from what you’re indexing until you type your own."
-                    >
-                      {(field) => (
-                        <Input
-                          {...field}
-                          value={effectiveName}
-                          placeholder="Product handbook"
-                          onChange={(event) => {
-                            setTouchedName(true);
-                            setName(event.target.value);
-                          }}
-                        />
-                      )}
-                    </Field>
-
-                    <p className="text-xs text-ink-3">
-                      Only agents you attach it to can see this content.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </Section>
-              </>
-            )}
-
-            {/* ADR D1: where the knowledge lives is a decision, not plumbing —
-                there is no built-in store, so it sits in the open, and Create
-                waits for it. */}
-            <Section
-              density="page"
+            {/* 3 — ADR D1: where it lives is a decision, not plumbing. */}
+            <WizardStep
+              number={3}
               icon={Settings2}
-              title="Where should it live?"
+              title={STEP_TITLES[2]}
               description="Your knowledge is kept only in a store you connect, or by a provider that keeps it for you. Tamtree keeps no copy."
+              state={stateOf(3)}
+              lockedBy={blockerOf(3)}
             >
               <div className="flex flex-col gap-3 p-5">
                 <div className="flex gap-2" role="radiogroup" aria-label="Where it lives">
@@ -571,7 +821,7 @@ export function KnowledgeNewPage() {
                       ['vector_store', 'A vector store you connect'],
                       ['provider', 'A knowledge provider'],
                     ] as const
-                  ).map(([value, text]) => (
+                  ).map(([value, label]) => (
                     <button
                       key={value}
                       type="button"
@@ -585,7 +835,7 @@ export function KnowledgeNewPage() {
                           : 'border-line-2 text-ink-2 hover:border-line-strong',
                       )}
                     >
-                      {text}
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -594,37 +844,197 @@ export function KnowledgeNewPage() {
                 ) : (
                   <ProviderPicker value={providerChoice} onChange={setProviderChoice} />
                 )}
-                {/* The name normally sits with what is going in; a provider
-                    that fills itself skips that step, so it is asked here. */}
-                {!takesDocuments && (
-                  <Field htmlFor="kb-name" label="Name">
-                    {(field) => (
-                      <Input
-                        {...field}
-                        value={effectiveName}
-                        placeholder="Product handbook"
-                        onChange={(event) => {
-                          setTouchedName(true);
-                          setName(event.target.value);
-                        }}
-                      />
-                    )}
-                  </Field>
-                )}
               </div>
-            </Section>
+            </WizardStep>
 
-            <Section
-              density="page"
-              icon={Workflow}
-              title="How should we prepare it?"
-              description="The stages each document goes through, and what happens to a question before it is searched. A card above fills these in; change anything."
+            {/* 4 */}
+            <WizardStep
+              number={4}
+              icon={FileUp}
+              title={STEP_TITLES[3]}
+              description="Pick where the content comes from. You can add more later, and from other sources."
+              state={stateOf(4)}
+              lockedBy={blockerOf(4)}
+              actions={
+                takesDocuments &&
+                selected && (
+                  <Button variant="ghost" size="sm" onClick={() => setKind(null)}>
+                    Choose something else
+                  </Button>
+                )
+              }
             >
               <div className="p-5">
+                {!takesDocuments ? (
+                  <p className="text-sm text-ink-2">
+                    Not needed — {chosenProvider?.manifest.display_name ?? 'this provider'} fills
+                    itself from its own sources.
+                  </p>
+                ) : (
+                  <>
+                    {sources.isError && (
+                      <Notice
+                        tone="warn"
+                        title="Couldn’t load the installed sources"
+                        className="mb-4"
+                      >
+                        Upload and paste still work.
+                      </Notice>
+                    )}
+
+                    {!selected ? (
+                      <div className="flex flex-col gap-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {tiles.map((tile) => (
+                            <button
+                              key={tile.kind}
+                              type="button"
+                              onClick={() => setKind(tile.kind)}
+                              className="flex flex-col items-start gap-1 rounded-md border border-line-2 bg-nested p-4 text-left hover:border-brand hover:bg-hover"
+                            >
+                              <span className="flex items-center gap-2 text-sm font-medium text-ink">
+                                <TileIcon kind={tile.kind} />
+                                {tile.title}
+                              </span>
+                              <span className="line-clamp-2 text-xs text-ink-3">
+                                {tile.description}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        <div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-pressed={kind === CONTENT_LATER}
+                            onClick={() => setKind(CONTENT_LATER)}
+                          >
+                            {kind === CONTENT_LATER
+                              ? 'Adding content later'
+                              : 'I’ll add content later'}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-4">
+                        <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                          <TileIcon kind={selected.kind} />
+                          {selected.title}
+                        </p>
+
+                        {selected.intrinsic === 'upload' && (
+                          <>
+                            <Notice tone="info" title="Uploads are kept for 24 hours">
+                              Files you upload here go to{' '}
+                              <Link to="/assets?folder=knowledge" className="underline">
+                                Assets › knowledge
+                              </Link>
+                              , where they wait to be indexed when you finish. They are deleted
+                              24 hours after upload — finish within a day, or upload them again.
+                            </Notice>
+                            <Dropzone
+                              staged={staged}
+                              onAdd={addFiles}
+                              accept={DOCUMENT_UPLOAD_ACCEPT}
+                              maxBytes={MAX_DOCUMENT_UPLOAD_BYTES}
+                              hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
+                              label="Choose documents"
+                            />
+                            {files.length > 0 && (
+                              <ul
+                                className="flex flex-col divide-y divide-line rounded border border-line"
+                                aria-label="Uploaded to Assets"
+                              >
+                                {files.map((file) => (
+                                  <li
+                                    key={file.asset_id}
+                                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                                  >
+                                    <span className="min-w-0 truncate text-ink">{file.name}</span>
+                                    <span className="flex shrink-0 items-center gap-3 text-xs text-ink-3">
+                                      <span className="text-good-ink">In Assets</span>
+                                      {formatBytes(file.size_bytes)}
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${file.name}`}
+                                        onClick={() =>
+                                          setFiles((prev) =>
+                                            prev.filter((item) => item.asset_id !== file.asset_id),
+                                          )
+                                        }
+                                        className="rounded p-0.5 hover:bg-hover"
+                                      >
+                                        <X className="h-3.5 w-3.5" aria-hidden />
+                                      </button>
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {files.length === 0 && !uploading && (
+                              <p className="text-xs text-ink-3">
+                                Upload at least one file to continue.
+                              </p>
+                            )}
+                          </>
+                        )}
+
+                        {selected.intrinsic === 'text' && (
+                          <Field htmlFor="kb-text" label="Content">
+                            {(field) => (
+                              <Textarea
+                                {...field}
+                                rows={8}
+                                value={text}
+                                onChange={(event) => setText(event.target.value)}
+                                placeholder="Paste the text your agents should be able to answer from."
+                              />
+                            )}
+                          </Field>
+                        )}
+
+                        {(selected.kind === 'url' || selected.kind === 'crawl') && (
+                          <Field htmlFor="kb-url" label="Address">
+                            {(field) => (
+                              <Input
+                                {...field}
+                                placeholder="https://docs.example.com/"
+                                value={url}
+                                onChange={(event) => setUrl(event.target.value)}
+                              />
+                            )}
+                          </Field>
+                        )}
+
+                        {!selected.intrinsic &&
+                          selected.kind !== 'url' &&
+                          selected.kind !== 'crawl' && (
+                            <p className="text-sm text-ink-2">
+                              You’ll set this source up on the knowledge base’s own page, where it
+                              can ask for exactly what it needs.
+                            </p>
+                          )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </WizardStep>
+
+            {/* 5 */}
+            <WizardStep
+              number={5}
+              icon={Workflow}
+              title={STEP_TITLES[4]}
+              description="The stages each document goes through, and what happens to a question before it is searched. A card in step 2 fills these in; change anything."
+              state={stateOf(5)}
+              lockedBy={blockerOf(5)}
+            >
+              <div className="flex flex-col gap-4 p-5">
                 <PipelineSettings
                   kb={
                     {
-                      id: 'new',
+                      id: kbId ?? 'new',
                       backing,
                       vector_store: storage.vector_store,
                       provider: providerChoice.provider,
@@ -635,45 +1045,53 @@ export function KnowledgeNewPage() {
                   value={pipelineDraft}
                   onChange={setPipelineDraft}
                 />
-              </div>
-            </Section>
 
-            {/* Advanced last and collapsed, the way the benchmark asks: plumbing
-                must not compete with the decision above it, and must not be
-                hidden on another page either. */}
-            <Disclosure
-              icon={Settings2}
-              title="How should it work?"
-              description="You usually don’t need to touch these."
-            >
-              <Section
-                density="compact"
-                icon={Settings2}
-                title="Indexing"
-                description="How your documents are turned into something searchable, and where the result is kept. Everything else — how documents are split, how often they’re re-read, retrieval tuning — is on the knowledge base’s own page."
-              >
-                <div className="flex flex-col gap-4 p-5">
-                  <Field
-                    htmlFor="kb-embed"
-                    label="Embedding model"
-                    hint={
-                      embedHead && embedProfile === embedHead.name && !touchedEmbed
-                        ? 'From the Embedding collection. It is copied here, not followed — reordering that collection later won’t move this base.'
-                        : 'Fixed once documents are indexed — changing it later means re-indexing.'
-                    }
+                {/* Advanced last and collapsed: plumbing must not compete with
+                    the decision above it, nor hide on another page. */}
+                <Disclosure
+                  icon={Settings2}
+                  title="How should it work?"
+                  description="You usually don’t need to touch these."
+                >
+                  <Section
+                    density="compact"
+                    icon={Settings2}
+                    title="Indexing"
+                    description="How your documents are turned into something searchable. Everything else — how documents are split, how often they’re re-read, retrieval tuning — is on the knowledge base’s own page."
                   >
-                    <EmbeddingProfileSelect
-                      id="kb-embed"
-                      value={embedProfile}
-                      onChange={(next) => {
-                        setTouchedEmbed(true);
-                        setEmbedProfile(next);
-                      }}
-                    />
-                  </Field>
+                    <div className="flex flex-col gap-4 p-5">
+                      <Field
+                        htmlFor="kb-embed"
+                        label="Embedding model"
+                        hint={
+                          embedHead && embedProfile === embedHead.name && !touchedEmbed
+                            ? 'From the Embedding collection. It is copied here, not followed — reordering that collection later won’t move this base.'
+                            : 'Fixed once documents are indexed — changing it later means re-indexing.'
+                        }
+                      >
+                        <EmbeddingProfileSelect
+                          id="kb-embed"
+                          value={embedProfile}
+                          onChange={(next) => {
+                            setTouchedEmbed(true);
+                            setEmbedProfile(next);
+                          }}
+                        />
+                      </Field>
+                    </div>
+                  </Section>
+                </Disclosure>
+
+                <div className="flex items-center gap-3">
+                  <Button disabled={!canFinish} onClick={() => finish.mutate()}>
+                    {finish.isPending ? 'Finishing…' : 'Finish'}
+                  </Button>
+                  <span className="text-xs text-ink-3">
+                    Finishing makes it usable by agents and workflows, and starts indexing.
+                  </span>
                 </div>
-              </Section>
-            </Disclosure>
+              </div>
+            </WizardStep>
           </div>
 
           <div className={DETAIL_RAIL_SCROLLING}>

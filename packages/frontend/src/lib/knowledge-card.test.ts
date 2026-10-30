@@ -5,7 +5,9 @@ import {
   kbActivity,
   kbAttentionTone,
   kbCountChips,
+  kbDraftSummary,
   kbEmbeddingLabel,
+  kbHref,
   kbIsStale,
   kbMatchesSearch,
   kbSyncAgeMs,
@@ -137,5 +139,18 @@ describe('kbMatchesSearch', () => {
 
   it('survives a base with no description', () => {
     expect(kbMatchesSearch(kb({ description: '' }), 'hand')).toBe(true);
+  });
+});
+
+describe('drafts (knowledge-plugins H3)', () => {
+  it('opens a draft in its wizard and anything else on its page', () => {
+    expect(kbHref({ id: 'k1', status: 'draft' })).toBe('/knowledge/new?draft=k1');
+    expect(kbHref({ id: 'k1', status: 'active' })).toBe('/knowledge/k1');
+  });
+
+  it('says how far a draft got, within the five steps', () => {
+    expect(kbDraftSummary({ draft: { step: 2 } })).toMatch(/^Setup 2 of 5 steps done/);
+    expect(kbDraftSummary({ draft: {} })).toMatch(/^Setup 1 of 5/);
+    expect(kbDraftSummary({ draft: { step: 9 } })).toMatch(/^Setup 5 of 5/);
   });
 });

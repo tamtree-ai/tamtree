@@ -125,3 +125,16 @@ export function kbMatchesSearch(
     (kb.description ?? '').toLowerCase().includes(trimmed)
   );
 }
+
+/** H3: where a knowledge base opens — a draft back into its setup wizard, where
+ *  it was left; anything else to its own page. */
+export function kbHref(kb: Pick<KnowledgeBase, 'id' | 'status'>): string {
+  return kb.status === 'draft' ? `/knowledge/new?draft=${kb.id}` : `/knowledge/${kb.id}`;
+}
+
+/** H3: a draft's card line in place of its description: how far it got, and
+ *  that nothing can use it yet. Steps are the wizard's five. */
+export function kbDraftSummary(kb: Pick<KnowledgeBase, 'draft'>): string {
+  const step = Math.min(Math.max(kb.draft?.step ?? 1, 1), 5);
+  return `Setup ${step} of 5 steps done. Agents and workflows can’t use it until it’s finished.`;
+}

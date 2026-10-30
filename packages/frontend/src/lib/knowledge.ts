@@ -198,7 +198,33 @@ export interface KnowledgeBase {
   chunk_count: number;
   created_at: string;
   updated_at: string;
+  /** H2: `draft` until its setup wizard is finished. Nothing can use a draft —
+   *  agents cannot attach it, and searches and workflow nodes refuse it. */
+  status: KnowledgeBaseStatus;
+  /** H2: a draft's saved wizard state (`{}` once published). */
+  draft: KnowledgeDraftState;
 }
+
+export type KnowledgeBaseStatus = 'draft' | 'active';
+
+/** H2: what the create wizard saves so a draft reopens where it was left.
+ *  The page owns its shape; the server stores it as given. */
+export interface KnowledgeDraftState {
+  /** The furthest step completed, 0 when only the name is saved. */
+  step?: number;
+  use_case?: string | null;
+  source_kind?: string | null;
+  url?: string;
+  text?: string;
+  /** Files already uploaded to Assets › knowledge, waiting for Finish. */
+  files?: { asset_id: string; name: string; size_bytes: number; mime_type: string }[];
+}
+
+/** Drafts are left out of everything that would use a knowledge base. */
+export function isUsable(kb: Pick<KnowledgeBase, 'status'>): boolean {
+  return kb.status !== 'draft';
+}
+
 
 export interface KnowledgePipelineStage {
   name: string;
@@ -274,12 +300,16 @@ export interface KnowledgeBaseCreate {
   retriever_mode?: string;
   retriever_hybrid_alpha?: number | null;
   distance_metric?: string;
-  /** `vector_store` names a connection; `provider` names a registered provider. */
-  backing: KnowledgeBacking;
+  /** `vector_store` names a connection; `provider` names a registered provider.
+   *  H2: a draft may leave it out until its "Where should it live?" step. */
+  backing?: KnowledgeBacking;
   vector_store_connection_id?: string | null;
   provider?: string | null;
   provider_config?: Record<string, unknown>;
   sync_frequency?: string;
+  /** H2: `draft` saves a base the wizard has not finished. */
+  status?: KnowledgeBaseStatus;
+  draft?: KnowledgeDraftState;
 }
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
@@ -319,6 +349,9 @@ export interface KnowledgeBaseUpdate {
   distance_metric?: string;
   /** Sync settings. Takes effect from the next sweep tick, not immediately. */
   sync_frequency?: string;
+  name?: string;
+  /** H2: replaces a draft's saved wizard state; refused once published. */
+  draft?: KnowledgeDraftState;
 }
 
 export interface KbDocument {
@@ -391,6 +424,10 @@ export interface DocumentCreate {
    *  P6.1 — only the client had never sent it, because until the wizard there
    *  was no upload affordance on any knowledge screen. */
   content_base64?: string;
+  /** H1: an upload already in Assets (the wizard's `knowledge` folder). The
+   *  server reads its bytes, name and type; a file that has expired answers
+   *  `409 asset_expired`. */
+  asset_id?: string;
   filename?: string;
   mime_type?: string;
   title?: string;
@@ -557,6 +594,13 @@ export const createKnowledgeBase = (body: KnowledgeBaseCreate) =>
 
 export const updateKnowledgeBase = (id: string, body: KnowledgeBaseUpdate) =>
   api<KnowledgeBase>(`/api/knowledge-bases/${id}`, { method: 'PATCH', body });
+
+/** H2: finish a draft — it becomes usable, and its wizard state is dropped. */
+export const publishKnowledgeBase = (id: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${id}/publish`, { method: 'POST' });
+
+export const getKnowledgeBase = (id: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${id}`);
 
 export const deleteKnowledgeBase = (id: string) =>
   api<void>(`/api/knowledge-bases/${id}`, { method: 'DELETE' });

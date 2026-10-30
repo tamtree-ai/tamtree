@@ -540,3 +540,86 @@ jobs:
           TAMTREE_LIVE_API_MODEL: ${{ vars.LIVE_API_MODEL }}
           TAMTREE_LIVE_OLLAMA_MODEL: ${{ vars.LIVE_OLLAMA_MODEL }}
         run: uv run pytest packages/ai/tests/test_live_smoke.py -m live_smoke -v
+
+  # ---- continuous deployment -------------------------------------------------
+  # Every push to main that passes every gate above ships to the one-server host
+  # (app.tamtree.io) with the same script `make deploy` runs, reusing the image
+  # build-image made — so what shipped is the image the smokes and trivy tested.
+  # The runner reaches the box over Tailscale; port 22 is never opened to it.
+  #
+  # Repository setup, all on the `production` environment:
+  #   secrets  TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET  Tailscale OAuth client, scope auth_keys, tag:ci
+  #            DEPLOY_SSH_KEY                       private key whose public half is in ubuntu's authorized_keys
+  #            DEPLOY_KNOWN_HOSTS                   `ssh-keyscan <DEPLOY_SSH_HOST>` output
+  #   vars     DEPLOY_SSH_HOST                      the box's tailnet name or 100.x address
+  # Rollback stays manual: `make deploy-rollback` (the database is never rolled back).
+  deploy:
+    name: deploy main to tamtree-app
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Every gate except live-smoke, which only runs nightly and so would skip this.
+    needs:
+      - build-image
+      - repo-gates
+      - migration-history
+      - python-tests
+      - js-gates
+      - license-audit
+      - kernel-smoke
+      - public-wheels
+      - clients
+      - schemas
+      - docs-build
+      - docs-reference
+      - compose-smoke
+      - prod-compose-smoke
+      - restore-smoke
+      - helm-smoke
+      - tofu-validate
+      - tofu-chart-values
+      - trivy-scan
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://app.tamtree.io
+    # One deploy at a time; a newer push waits rather than racing a migration.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the script lists the commits since the deployed one
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      # The script skips its own build when tamtree:<sha8> is already here.
+      - name: Load the tested image under the tag the script deploys
+        run: |
+          docker load --input /tmp/tamtree-image.tar
+          docker tag tamtree:ci "tamtree:$(git rev-parse --short=8 HEAD)"
+      - uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+      - name: SSH config for tamtree-app
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONFIG
+          Host tamtree-app
+            HostName ${DEPLOY_SSH_HOST}
+            User ubuntu
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          CONFIG
+      - name: Deploy
+        run: scripts/deploy_remote.sh --yes

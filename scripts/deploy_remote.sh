@@ -9,8 +9,12 @@
 #   scripts/deploy_remote.sh --docs       # publish the built site/ (make deploy-docs
 #                                         # builds it first); the app is untouched
 #
+# CI runs the plain deploy (with --yes) after every green push to main: the
+# `deploy` job in .github/workflows/ci.yml. Run it by hand for rollback, docs,
+# or a deploy CI did not make.
+#
 # Options:
-#   --yes          do not ask for confirmation
+#   --yes          do not ask for confirmation (required under CI)
 #   --force        redeploy even when the host already runs this commit (e.g. to
 #                  push a compose or Caddyfile change)
 #   --allow-dirty  deploy uncommitted changes (tagged <sha>-dirty-<time>)
@@ -83,6 +87,7 @@ fail() { printf '\n[deploy FAILED] %s\n' "$*" >&2; exit 1; }
 
 confirm() {
   [ "$YES" = 1 ] && return 0
+  [ "${CI:-}" = true ] && fail "no terminal to confirm on in CI — pass --yes"
   local answer
   read -r -p "$1 [y/N] " answer </dev/tty
   [[ "$answer" == [yY]* ]] || { echo "aborted"; exit 1; }
@@ -289,6 +294,11 @@ check_health() {
 # ---- this side -------------------------------------------------------------
 SHA="$(git rev-parse --short=8 HEAD)"
 BRANCH="$(git branch --show-current)"
+# Actions checks out a detached HEAD; trust its branch name only for the commit
+# it says it checked out.
+if [ -z "$BRANCH" ] && [ "${GITHUB_REF_TYPE:-}" = branch ] && [ "${GITHUB_SHA:-}" = "$(git rev-parse HEAD)" ]; then
+  BRANCH="$GITHUB_REF_NAME"
+fi
 if git diff --quiet HEAD --; then
   DIRTY=0 TAG="$SHA"
 else

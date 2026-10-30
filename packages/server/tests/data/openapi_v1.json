@@ -14586,6 +14586,35 @@
         "title": "PlanFieldChangeOut",
         "type": "object"
       },
+      "PlanGateOut": {
+        "description": "continue-gating D1: a start the run panel can't run from, and why.\n`step` is the step the reason names; starting there instead is the fix.",
+        "properties": {
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_saved_output",
+              "sent_nothing",
+              "no_data"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "reason",
+          "step"
+        ],
+        "title": "PlanGateOut",
+        "type": "object"
+      },
       "PlanOptionOut": {
         "description": "One source a row could pick, and why not when it can't (D7: an absent\noption is named with its reason, so the menu explains itself).",
         "properties": {
@@ -19597,11 +19626,28 @@
       },
       "StudioRunPlanOut": {
         "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanGateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "plan": {
             "items": {
               "$ref": "#/components/schemas/PlanStepOut"
             },
             "title": "Plan",
+            "type": "array"
+          },
+          "starts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanGateOut"
+            },
+            "title": "Starts",
             "type": "array"
           }
         },

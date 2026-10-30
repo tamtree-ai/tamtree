@@ -453,6 +453,8 @@ from .pins_to_default_pins_additional_property_item import PinsToDefaultPinsAddi
 from .pins_to_default_ports import PinsToDefaultPorts
 from .plan_cost_out import PlanCostOut
 from .plan_field_change_out import PlanFieldChangeOut
+from .plan_gate_out import PlanGateOut
+from .plan_gate_out_reason import PlanGateOutReason
 from .plan_option_out import PlanOptionOut
 from .plan_option_out_source import PlanOptionOutSource
 from .plan_step_out import PlanStepOut
@@ -1202,6 +1204,8 @@ __all__ = (
     "PinsToDefaultPorts",
     "PlanCostOut",
     "PlanFieldChangeOut",
+    "PlanGateOut",
+    "PlanGateOutReason",
     "PlanOptionOut",
     "PlanOptionOutSource",
     "PlanStepOut",

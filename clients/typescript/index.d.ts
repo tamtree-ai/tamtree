@@ -6467,6 +6467,22 @@ export interface components {
             path: string;
         };
         /**
+         * PlanGateOut
+         * @description continue-gating D1: a start the run panel can't run from, and why.
+         *     `step` is the step the reason names; starting there instead is the fix.
+         */
+        PlanGateOut: {
+            /** Node Id */
+            node_id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_saved_output" | "sent_nothing" | "no_data";
+            /** Step */
+            step: string;
+        };
+        /**
          * PlanOptionOut
          * @description One source a row could pick, and why not when it can't (D7: an absent
          *     option is named with its reason, so the menu explains itself).
@@ -8568,8 +8584,11 @@ export interface components {
         };
         /** StudioRunPlanOut */
         StudioRunPlanOut: {
+            blocked?: components["schemas"]["PlanGateOut"] | null;
             /** Plan */
             plan: components["schemas"]["PlanStepOut"][];
+            /** Starts */
+            starts?: components["schemas"]["PlanGateOut"][];
         };
         /**
          * StudioStepOut

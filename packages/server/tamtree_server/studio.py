@@ -77,6 +77,7 @@ from tamtree_engine.activities.pipeline import (
     SUBWORKFLOW_TRIGGER_TYPES,
 )
 from tamtree_engine.digest import digest_settings_from_config, release_due_at
+from tamtree_engine.step_overrides import apply_step_overrides
 from tamtree_kernel import FlowDefinition, WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
@@ -142,6 +143,7 @@ from tamtree_server.publishing import dispatch_promotion, stage_publish
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
 from tamtree_server.run_plan import (
+    PlanGateOut,
     PlanStepOut,
     RecordedStep,
     RunPlanError,
@@ -149,6 +151,8 @@ from tamtree_server.run_plan import (
     plan_steps,
     recorded_facts,
     resolve_run_options,
+    start_gate,
+    start_gates,
 )
 from tamtree_server.schema_gen import (
     SchemaGenIn,
@@ -760,6 +764,11 @@ class StudioTestRunOut(StudioRunOut):
 
 class StudioRunPlanOut(BaseModel):
     plan: list[PlanStepOut]
+    # continue-gating D1/D8: why the asked-for start can't run without running
+    # a step before it (null when it can, or when the run has no start), and
+    # every step Start at would gray out with its reason.
+    blocked: PlanGateOut | None = None
+    starts: list[PlanGateOut] = Field(default_factory=list)
 
 
 class StudioRunPage(BaseModel):
@@ -2891,9 +2900,13 @@ async def _plan_test_run(
     flow_id: str,
     definition: FlowDefinition,
     body: StudioTestRunIn | None,
-) -> tuple[RunOptions, ScopedPlan, list[PlanStepOut]]:
+    *,
+    gate: bool = False,
+) -> tuple[RunOptions, ScopedPlan, list[PlanStepOut], tuple[PlanGateOut | None, list[PlanGateOut]]]:
     """Resolve an editor run request into the engine's `RunOptions` and the
-    plan it will run (Step Workbench 1.2/1.3)."""
+    plan it will run (Step Workbench 1.2/1.3). With `gate`, also the run
+    panel's gate (continue-gating D1/D8): whether the start is blocked, and
+    which starts are."""
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     start_node_id = body.start_node_id if body is not None else None
     fixture = (
@@ -2903,6 +2916,7 @@ async def _plan_test_run(
     )
     if body is not None and body.scope in ("step", "from") and start_node_id is None:
         raise ApiError(422, "validation_error", f"scope {body.scope!r} needs a start_node_id")
+    recorded_ports: dict[str, dict[str, int]] = {}
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
             options, plan = await resolve_run_options(
@@ -2928,6 +2942,7 @@ async def _plan_test_run(
                 dry_run=body.dry_run if body is not None else False,
                 rerun=body.rerun if body is not None else (),
                 stop_before=body.stop_before if body is not None else (),
+                recorded_out=recorded_ports,
             )
         except RunPlanError as error:
             raise ApiError(error.status, error.code, str(error)) from error
@@ -2962,7 +2977,34 @@ async def _plan_test_run(
         for step in steps
         if step.how == "recorded" and (step.changed or step.input_changed)
     )
-    return options, plan, steps
+    blocked: PlanGateOut | None = None
+    starts: list[PlanGateOut] = []
+    if gate:
+        planned = apply_step_overrides(definition, options.overrides)
+        has_source = fixture is not None or options.source_run_id is not None
+        if options.start_node_id is not None and options.resolved_scope == "from":
+            blocked = start_gate(
+                planned,
+                manifests,
+                plan,
+                options.start_node_id,
+                mocks=options.mocks,
+                recorded=recorded_ports,
+                has_source=has_source,
+                rerun=options.rerun,
+            )
+        # A whole-draft run on a past run loads nothing it recorded, so its
+        # starts can't be judged; the panel never asks for one (it starts
+        # after the trigger instead).
+        if not (options.source_run_id and options.resolved_scope == "flow"):
+            starts = start_gates(
+                planned,
+                manifests,
+                mocks=_fixture_mocks(fixture, None) if fixture is not None else {},
+                recorded=recorded_ports,
+                has_source=has_source,
+            )
+    return options, plan, steps, (blocked, starts)
 
 
 @studio_flows_router.post("/flows/{flow_id}/run-plan")
@@ -2979,8 +3021,10 @@ async def run_plan(
         definition = _case_owns_trigger(
             definition, {name: impl.manifest for name, impl in deps.registry.nodes().items()}
         )
-    _, _, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
-    return StudioRunPlanOut(plan=steps)
+    _, _, steps, (blocked, starts) = await _plan_test_run(
+        deps, ctx, flow_id, definition, body, gate=True
+    )
+    return StudioRunPlanOut(plan=steps, blocked=blocked, starts=starts)
 
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
@@ -3012,7 +3056,7 @@ async def test_run(
     # SEC-D3: a draft test-run reaches SubprocessToolRuntime without publishing —
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
-    options, plan, steps = await _plan_test_run(deps, ctx, flow_id, definition, body)
+    options, plan, steps, _ = await _plan_test_run(deps, ctx, flow_id, definition, body)
     start_node_id = options.start_node_id
     async with _tx(deps, ctx.workspace_id) as conn:
         await _refuse_unpublished_children(

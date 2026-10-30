@@ -1145,6 +1145,17 @@ button[role='combobox']:focus-visible,
   outline: none;
 }
 
+/* Menu rows, for the same reason. Radix moves focus to the highlighted row,
+   and the row already shows it with `data-[highlighted]:bg-hover`
+   (components/ui/menu.tsx). On top of that, the ring drew ember lines above
+   and below the row, clipped to the menu's width, which read as a red border
+   on hover. The highlight band is the mark, by keyboard as well as pointer. */
+[role='menuitem']:focus-visible,
+[role='menuitemcheckbox']:focus-visible,
+[role='menuitemradio']:focus-visible {
+  outline: none;
+}
+
 /* Animations — the overlay layer consumes these. */
 @keyframes fadeIn {
   from {

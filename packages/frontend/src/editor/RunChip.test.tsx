@@ -61,11 +61,11 @@ describe('RunChip', () => {
     );
     expect(screen.getByRole('status')).toHaveTextContent('Run finished');
     expect(screen.queryByText('8s · 2 of 2 steps')).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Open run page' })).not.toBeInTheDocument();
 
     openDetails();
     expect(screen.getByText('8s · 2 of 2 steps')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Open run page' })).toBeInTheDocument();
   });
 
   it('keeps a failure message out of the rail and in the dropdown', () => {
@@ -96,7 +96,7 @@ describe('RunChip', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Run failed');
     openDetails();
     expect(screen.getByText('Monthly budget reached')).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Open run page' })).not.toBeInTheDocument();
   });
 
   /* A7. The bug: a run whose stream died at step 3 of 5 kept spinning its icon
@@ -267,7 +267,24 @@ describe('RunChip naming a pinned run', () => {
   it('keeps the bar to glyph and id, the rest in the menu header (toolbar diet)', () => {
     mount(<RunChip run={record()} isLatest />);
     openDetails();
-    expect(screen.getByText('Manual test · 3h ago · Latest')).toBeInTheDocument();
+    expect(screen.getByText('Manual test · 3h ago · Latest · 2 steps')).toBeInTheDocument();
+  });
+
+  it('heads the menu with the run, its measures off the record, and why it failed', () => {
+    const started = Date.now() - 3 * 60 * 60_000;
+    mount(
+      <RunChip
+        run={record({
+          started_at: new Date(started).toISOString(),
+          completed_at: new Date(started + 14_000).toISOString(),
+          error: { message: 'TimeoutError: upstream did not respond in 10s' },
+        })}
+      />,
+    );
+    openDetails();
+    expect(screen.getByText('#41c9d3 · Failed')).toBeInTheDocument();
+    expect(screen.getByText('Manual test · 3h ago · 14s · 2 steps')).toBeInTheDocument();
+    expect(screen.getByText('TimeoutError: upstream did not respond in 10s')).toBeInTheDocument();
   });
 
   it('speaks the whole \u00a76.2 vocabulary, not just the stream\u2019s four', () => {
@@ -280,8 +297,8 @@ describe('RunChip naming a pinned run', () => {
     const onClear = vi.fn();
     mount(<RunChip run={record()} onClear={onClear} />);
     openDetails();
-    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Stop showing this run' }));
+    expect(screen.getByRole('menuitem', { name: 'Open run page' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear run' }));
     expect(onClear).toHaveBeenCalled();
   });
 
@@ -289,7 +306,7 @@ describe('RunChip naming a pinned run', () => {
     mount(<RunChip triggerError="Monthly budget reached" />);
     openDetails();
     expect(
-      screen.queryByRole('menuitem', { name: 'Stop showing this run' }),
+      screen.queryByRole('menuitem', { name: 'Clear run' }),
     ).not.toBeInTheDocument();
   });
 
@@ -322,7 +339,7 @@ describe('RunChip naming a pinned run', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Edit the draft with this data' }));
       expect(onEditWithData).toHaveBeenCalled();
       openDetails();
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Re-run on the draft' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rerun' }));
       expect(onRerun).toHaveBeenCalled();
     });
 

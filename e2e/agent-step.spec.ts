@@ -156,7 +156,7 @@ test('runs a reusable agent as a pipeline step, streaming tokens', async ({ page
 
   // 2. the step output is on the run detail, in the Phase 2 shape
   await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'View details' }).click();
+  await page.getByRole('menuitem', { name: 'Open run page' }).click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('3 · Agent step', { exact: true })).toBeVisible();
   await expect(page.getByText('"text"').first()).toBeVisible();

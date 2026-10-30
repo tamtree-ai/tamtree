@@ -1727,16 +1727,15 @@ export function FlowEditorPage() {
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
-          onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
-          /* W2: the draft with this run's data names the run once — in Test
-             with, as its data — and the way back to the run lives here. */
-          onViewAsRan={editorRun.mode === 'edit' ? () => editorRun.setMode('view') : undefined}
+          /* No Edit with this data / View as it ran here: a pinned run always
+             has the canvas mode strip, whose switch does both in one click. */
+          onSaveAsCase={canSaveRunAsCase ? () => setSavingRunAsCase(true) : undefined}
           /* V3: the draft, on this run's data — `?run=` is the Test with
              selection, which the run mutation reads. It pins the new run in
-             edit mode, since it is a run of the draft. */
-          onSaveAsCase={canSaveRunAsCase ? () => setSavingRunAsCase(true) : undefined}
+             edit mode, since it is a run of the draft. Offered on the draft
+             with the run's data as well as while viewing. */
           onRerun={
-            viewing && affordance.kind === 'test_run' && !run.isPending && !running
+            editorRun.runId && affordance.kind === 'test_run' && !lockedOut && !run.isPending && !running
               ? () => {
                   // R9: the draft runs, on this run's data, through the panel.
                   editorRun.setMode('edit');

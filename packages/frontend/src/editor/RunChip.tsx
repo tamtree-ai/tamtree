@@ -34,7 +34,7 @@ import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Toolti
 import type { StudioRun } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
-import { runSummary } from './run-progress';
+import { formatElapsed, runSummary } from './run-progress';
 import type { RunProgress } from './run';
 import { runChipTag } from './run-mode';
 import { shortRunId } from './use-editor-run';
@@ -155,7 +155,9 @@ export function RunChip({
   // the drawer agrees), so this is not a run that failed — it never started.
   const headline =
     summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : "Couldn't start");
-  const error = progress?.error ?? triggerError ?? null;
+  /* A pinned past run has no stream, so its reason comes off the record. */
+  const recordError = typeof run?.error?.message === 'string' ? run.error.message : null;
+  const error = progress?.error ?? triggerError ?? recordError;
   const Icon = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.idle;
   const tone = runStatusTone(status).soft;
   const runId = progress?.runId ?? run?.id ?? null;
@@ -228,6 +230,19 @@ export function RunChip({
      and its text to a screen reader. With no id (a run that never started)
      the headline stays visible: it is then the only thing to say. */
   const facts = [attribution, isLatest ? 'Latest' : null].filter(Boolean).join(' · ');
+  /* The menu's second line adds the run's own measures — the stream's when
+     there is one (`14s · 3 of 5 steps`), else what the record holds: how long
+     it took and how many steps ran. */
+  const recordMeasures =
+    !summary && run
+      ? [
+          run.started_at && run.completed_at
+            ? formatElapsed(Date.parse(run.completed_at) - Date.parse(run.started_at))
+            : null,
+          run.step_count > 0 ? `${run.step_count} ${run.step_count === 1 ? 'step' : 'steps'}` : null,
+        ]
+      : [];
+  const menuFacts = [facts, summary?.detail, ...recordMeasures].filter(Boolean).join(' · ');
   const sentence = [headline, facts].filter(Boolean).join(' · ');
 
   return (
@@ -272,33 +287,39 @@ export function RunChip({
           </MenuTrigger>
         </Tooltip>
         <MenuContent className="min-w-[240px]" align="end">
-          <div className="px-4 py-2">
-            <div className={cn('text-sm font-semibold', runStatusTone(status).ink)}>{headline}</div>
+          {/* The header is the chip's whole sentence, in three lines: which run
+              and how it ended; who, when, how long and how far; and why, in
+              the danger ink — the one line that should catch the eye. The
+              status word carries the outcome, so the title is plain ink. */}
+          <div className="max-w-[320px] px-4 py-2.5">
+            <div className="text-sm font-semibold text-ink">
+              {label ? `${label} · ${headline}` : headline}
+            </div>
             {/* A4: who started it, when, and whether it is the newest — the
-                question a reader of an older run is about to ask. */}
-            {facts && <p className="mt-0.5 text-xs text-ink-3">{facts}</p>}
-            {summary && (
-              <>
-                <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>
-                {/* E5: the same fraction as a length. `2 of 5` has to be read
-                    and divided; a bar that stops two-fifths along has already
-                    been. It is deliberately under the *facts* line rather than
-                    the headline — it measures the count printed directly above
-                    it. */}
-                <ChipProgress
-                  fraction={summary.fraction}
-                  className={cn('relative mt-2 block h-1 rounded-full', runStatusTone(status).ink)}
-                />
-              </>
+                question a reader of an older run is about to ask — then the
+                run's own measures. */}
+            {menuFacts && (
+              <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{menuFacts}</p>
             )}
             {error && (
-              <p className="mt-1.5 text-sm leading-snug text-danger-ink">{error}</p>
+              <p className="mt-1 text-xs leading-snug text-danger-ink">{error}</p>
             )}
           </div>
-          {/* V3/W2: moving between the run as it ran and the one draft. A run is
-              immutable, so each leaves it as it is. Save as test case is here
-              as well as the header's while viewing (W1). */}
-          {hasActions && <MenuSeparator />}
+          {/* Doing something with the run, then reading it elsewhere; stopping
+              is set apart below. Moving between the run as it ran and the
+              draft on its data is the canvas mode strip's switch, which sits in
+              view whenever a run is pinned (V3/W2). */}
+          {(hasActions || detailsTo) && <MenuSeparator />}
+          {onRerun && (
+            <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
+              Rerun
+            </MenuItem>
+          )}
+          {onSaveAsCase && (
+            <MenuItem icon={<FlaskConical className="h-4 w-4" aria-hidden />} onSelect={onSaveAsCase}>
+              Save as test case
+            </MenuItem>
+          )}
           {onEditWithData && (
             <MenuItem icon={<Pencil className="h-4 w-4" aria-hidden />} onSelect={onEditWithData}>
               Edit the draft with this data
@@ -309,32 +330,23 @@ export function RunChip({
               View this run as it ran
             </MenuItem>
           )}
-          {onRerun && (
-            <MenuItem icon={<RotateCw className="h-4 w-4" aria-hidden />} onSelect={onRerun}>
-              Re-run on the draft
-            </MenuItem>
-          )}
-          {onSaveAsCase && (
-            <MenuItem icon={<FlaskConical className="h-4 w-4" aria-hidden />} onSelect={onSaveAsCase}>
-              Save as test case
-            </MenuItem>
-          )}
-          {(detailsTo || onClear) && <MenuSeparator />}
           {detailsTo && (
             <MenuItem
               icon={<ExternalLink className="h-4 w-4" aria-hidden />}
               onSelect={() => navigate(detailsTo)}
             >
-              View details
+              Open run page
             </MenuItem>
           )}
-          {/* A4: the way back to build mode. It belongs beside "View details"
-              because the two are the only things you can do *about* a run you
-              are looking at — keep reading it elsewhere, or stop. */}
+          {/* A4: the way back to build mode — set apart and quieter, since it
+              ends the looking rather than continuing it. */}
           {onClear && (
-            <MenuItem icon={<X className="h-4 w-4" />} onSelect={onClear}>
-              Stop showing this run
-            </MenuItem>
+            <>
+              <MenuSeparator />
+              <MenuItem icon={<X className="h-4 w-4" />} onSelect={onClear} className="text-ink-3">
+                Clear run
+              </MenuItem>
+            </>
           )}
         </MenuContent>
       </Menu>

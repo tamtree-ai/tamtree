@@ -858,13 +858,6 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
 
   const search = () => screen.getByTestId('search').textContent;
 
-  function openRunMenu() {
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Run details' }), {
-      button: 0,
-      pointerType: 'mouse',
-    });
-  }
-
   it('views a linked run read-only: no Save, no Data from', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1');
@@ -880,16 +873,14 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     renderAt('/flows/flow-1/edit?run=run-1');
     await screen.findByText('Read-only');
 
-    openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit with this data' }));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
     expect(await screen.findByTestId('save-status')).toBeInTheDocument();
     expect(screen.queryByText('Read-only')).toBeNull();
     // W2: the run is named once, as the data — no separate "using data from" label.
     expect(screen.queryByText(/using data from run/)).toBeNull();
 
-    openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'View this run as it ran' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'As it ran' }));
     await waitFor(() => expect(search()).toBe('?run=run-1'));
     expect(await screen.findByText('Read-only')).toBeInTheDocument();
   });
@@ -925,13 +916,11 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
     expect(await screen.findByTestId('run-plan-panel')).toBeInTheDocument();
 
-    openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'View this run as it ran' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'As it ran' }));
     await waitFor(() => expect(search()).toBe('?run=run-1'));
     await waitFor(() => expect(screen.queryByTestId('run-plan-panel')).toBeNull());
 
-    openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit the draft with this data' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit with this data' }));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
     expect(screen.queryByTestId('run-plan-panel')).toBeNull();
   });

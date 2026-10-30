@@ -108,6 +108,18 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Preview only');
   await shot(page, 'resume-1-plan');
 
+  // run-presets: Send all sends every step that can; Safe defaults takes it back.
+  const runButton = page.getByTestId('run-plan-run');
+  await expect(page.getByTestId('run-plan-safe-defaults')).toBeDisabled();
+  await page.getByTestId('run-plan-send-all').click();
+  await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Send');
+  await expect(runButton).toHaveText(/^Run draft · [1-9]\d* send$/);
+  await expect(runButton).toHaveClass(/bg-danger/);
+  await page.getByTestId('run-plan-safe-defaults').click();
+  await expect(row(page, 'upload').getByTestId('run-plan-source')).toContainText('Preview only');
+  await expect(runButton).toHaveText('Run draft');
+  await expect(page.getByTestId('run-plan-safe-defaults')).toBeDisabled();
+
   // R8: progress, then the result; the failed row offers Resume from here.
   await page.getByTestId('run-plan-run').click();
   const result = page.getByTestId('run-plan-result');

@@ -227,7 +227,7 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
   await tile(page, 'beta').click();
 
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   /* The run's items are the drawer's, not the panel's: the panel used to draw
      its own copy of them from the same query, and one answer printed twice on

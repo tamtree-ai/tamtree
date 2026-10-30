@@ -209,12 +209,11 @@ test('B7: failing run, fix, test step, run again, save the run as a case, run al
     .toBe('failed');
 
   /* Run view modes: a linked run opens read-only, on the definition that ran.
-     Fixing it is editing the draft with its data — the chip's ▾ says so. */
+     Fixing it is editing the draft with its data — the strip's switch says so. */
   await page.goto(`/flows/${flowId}/edit?run=${runId}`);
   await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
   await expect(page.getByTestId('save-status')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'Edit the draft with this data' }).click();
+  await page.getByRole('button', { name: 'Edit with this data' }).click();
   await expect(page).toHaveURL(/[?&]mode=edit/);
   await expect(page.getByTestId('save-status')).toBeVisible();
   await openStep(page, 'label');

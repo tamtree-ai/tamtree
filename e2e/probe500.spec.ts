@@ -40,7 +40,7 @@ test('probe500: 500-row render only', async ({ page }) => {
   await expect(tile(page, 'gen')).toBeVisible();
 
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   await tile(page, 'gen').click();
   await page.waitForTimeout(500);

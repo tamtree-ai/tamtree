@@ -136,7 +136,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // the toggle is what got saved
   const flow = await page.request.get(`/api/flows/${flowId}`).then((r) => r.json());
@@ -149,7 +149,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
 
   // 2. the step's output is the input it was handed, flagged as a preview
   await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'View details' }).click();
+  await page.getByRole('menuitem', { name: 'Open run page' }).click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('3 · Agent step', { exact: true })).toBeVisible();
   await expect(page.getByText('"dry_run"').first()).toBeVisible();

@@ -144,7 +144,7 @@ test('runs a reusable agent as a pipeline step, streaming tokens', async ({ page
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/agent-step-run.png`, fullPage: true });
 
@@ -156,7 +156,7 @@ test('runs a reusable agent as a pipeline step, streaming tokens', async ({ page
 
   // 2. the step output is on the run detail, in the Phase 2 shape
   await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'View details' }).click();
+  await page.getByRole('menuitem', { name: 'Open run page' }).click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('3 · Agent step', { exact: true })).toBeVisible();
   await expect(page.getByText('"text"').first()).toBeVisible();

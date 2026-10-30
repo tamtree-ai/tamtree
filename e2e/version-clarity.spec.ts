@@ -105,7 +105,7 @@ test('the editor names the draft, the live version, and what each run executed',
   ).toBeVisible();
   await expect(runDraftButton(page)).toBeVisible();
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- A3: the drawer's list names what each run executed --------------------
   await page.goto(`/flows/${flowId}/edit`);

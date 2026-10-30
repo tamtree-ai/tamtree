@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest';
 import type { PlanSource, PlanStep } from '../lib/flows';
 import {
   beforeSummary,
+  canSendAll,
   compileRows,
   gateHint,
   gateMessage,
+  hasPicks,
   outcomeSummary,
   planRows,
   planTotals,
   rowOutcome,
   runButtonLabel,
+  safeDefaults,
+  sendAll,
 } from './run-plan-rows';
 
 const step = (
@@ -86,6 +90,61 @@ describe('run plan rows (resume-plan R7a)', () => {
     expect(runButtonLabel('run', undefined, 2)).toBe('Run draft · 2 send');
     expect(runButtonLabel('continue', 'Voice', 0)).toBe('Run from Voice');
     expect(runButtonLabel('resume', 'Render', 1)).toBe('Resume from Render · 1 send');
+  });
+});
+
+/* StickStage as a whole-draft run: the trigger runs, Voice previews, Render
+   runs, Upload can't preview so stops before it. */
+const DRAFT: PlanStep[] = [
+  step('start', 'run', ['run'], { default: 'run' }),
+  step('voice', 'run', ['send', 'preview'], { default: 'preview' }),
+  step('render', 'run', ['run'], { default: 'run' }),
+  step('upload', 'run', ['send', 'stop'], { default: 'stop' }),
+];
+
+describe('Send all / Safe defaults (run-presets RP1)', () => {
+  it('sends every step from the start on that can, and safe defaults undoes it', () => {
+    const rows = planRows(DRAFT, undefined, {});
+    expect(canSendAll(rows)).toBe(true);
+    expect(hasPicks(rows)).toBe(false);
+    const sent = sendAll(rows, {});
+    expect(sent).toEqual({ voice: 'send', upload: 'send' });
+    const sentRows = planRows(DRAFT, undefined, sent);
+    expect(sentRows.map((row) => row.choice)).toEqual(['run', 'send', 'run', 'send']);
+    expect(planTotals(sentRows).sends).toBe(2);
+    expect(hasPicks(sentRows)).toBe(true);
+    const safe = safeDefaults(sentRows, sent);
+    expect(safe).toEqual({});
+    expect(planRows(DRAFT, undefined, safe).map((row) => row.choice)).toEqual(['run', 'preview', 'run', 'stop']);
+  });
+
+  it('overrides a hand pick from the start on, and clears every one', () => {
+    const picks = { voice: 'preview', render: 'run' } as const;
+    const rows = planRows(DRAFT, undefined, picks);
+    expect(sendAll(rows, picks)).toEqual({ voice: 'send', render: 'run', upload: 'send' });
+    expect(safeDefaults(rows, picks)).toEqual({});
+  });
+
+  it('leaves the rows before the start alone (Data from a run, D16)', () => {
+    const picks = { voice: 'send', upload: 'stop' } as const;
+    const rows = planRows(PLAN, 'render', picks);
+    expect(sendAll(rows, picks)).toEqual({ voice: 'send', upload: 'send' });
+    expect(safeDefaults(rows, picks)).toEqual({ voice: 'send' });
+    expect(hasPicks(rows)).toBe(true);
+    expect(hasPicks(planRows(PLAN, 'render', { voice: 'send' }))).toBe(false);
+  });
+
+  it('needs no pick for a start step that sends and cannot preview', () => {
+    const plan = [step('post', 'run', ['send'], { default: 'send' }), step('notify', 'run', ['send', 'preview'], { default: 'preview' })];
+    const rows = planRows(plan, 'post', {});
+    expect(sendAll(rows, { post: 'send' })).toEqual({ notify: 'send' });
+    expect(planTotals(planRows(plan, 'post', safeDefaults(rows, {}))).sends).toBe(1);
+  });
+
+  it('has nothing to send when no step from the start on can', () => {
+    const rows = planRows(PLAN.slice(0, 4), 'render', {});
+    expect(canSendAll(rows)).toBe(false);
+    expect(sendAll(rows, {})).toEqual({});
   });
 });
 

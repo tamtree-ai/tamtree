@@ -1610,9 +1610,10 @@ export function FlowEditorPage() {
      thing naming the run — which is why the chip now shows whenever a run is
      pinned, not only when this session started one. */
   /* W1: a test case is saved from what a run produced, so from a finished
-     run only — and not for a crew, which has no whole-flow test cases. */
-  const canSaveViewedRunAsCase =
-    viewing &&
+     run only — and not for a crew, which has no whole-flow test cases. The
+     run chip's menu offers it whether the run is viewed or edited on. */
+  const canSaveRunAsCase =
+    Boolean(editorRun.runId) &&
     flow!.flow_type !== 'crew' &&
     Boolean(pinnedRun.data) &&
     !isRunInFlight(pinnedRun.data?.status);
@@ -1708,8 +1709,10 @@ export function FlowEditorPage() {
       {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
       {/* Not while viewing a run: there is nothing to test on a run that already
           happened, and "Test with Run #x" beside it is what made a past run
-          read as editable (V2). */}
-      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
+          read as editable (V2). Nor while editing on a run's data: that view
+          is for running the draft on a past execution, and the strip already
+          names the run and the way back to the draft. */}
+      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && editorRun.mode !== 'edit' && (
         <>
           {/* One flask: the flow's tests — pick the case to test with, the last
               results, Manage tests… (workbench redesign L1; it also took over the
@@ -1724,15 +1727,15 @@ export function FlowEditorPage() {
           run={pinnedRun.data ?? null}
           isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
           onClear={editorRun.runId ? () => editorRun.clear() : undefined}
-          onEditWithData={viewing ? () => editorRun.setMode('edit') : undefined}
-          /* W2: the draft with this run's data names the run once — in Test
-             with, as its data — and the way back to the run lives here. */
-          onViewAsRan={editorRun.mode === 'edit' ? () => editorRun.setMode('view') : undefined}
+          /* No Edit with this data / View as it ran here: a pinned run always
+             has the canvas mode strip, whose switch does both in one click. */
+          onSaveAsCase={canSaveRunAsCase ? () => setSavingRunAsCase(true) : undefined}
           /* V3: the draft, on this run's data — `?run=` is the Test with
              selection, which the run mutation reads. It pins the new run in
-             edit mode, since it is a run of the draft. */
+             edit mode, since it is a run of the draft. Offered on the draft
+             with the run's data as well as while viewing. */
           onRerun={
-            viewing && affordance.kind === 'test_run' && !run.isPending && !running
+            editorRun.runId && affordance.kind === 'test_run' && !lockedOut && !run.isPending && !running
               ? () => {
                   // R9: the draft runs, on this run's data, through the panel.
                   editorRun.setMode('edit');
@@ -1780,7 +1783,7 @@ export function FlowEditorPage() {
       )}
         {/* W1: viewing a finished run, this slot keeps the one thing a run can
             be saved as. A run is immutable and has no draft to save. */}
-        {viewing && canSaveViewedRunAsCase && (
+        {viewing && canSaveRunAsCase && (
           <Button
             variant="ghost"
             size="sm"
@@ -2241,6 +2244,7 @@ export function FlowEditorPage() {
                     openSignal: runPanel.openSignal,
                     running: run.isPending,
                     onChoose: (nodeId, source) => setPlanChoices((current) => ({ ...current, [nodeId]: source })),
+                    onChooseAll: setPlanChoices,
                     onClose: () => setRunPanel(null),
                     onRun: () => {
                       if (!panelRows) return;
@@ -2324,7 +2328,7 @@ export function FlowEditorPage() {
       {/* W1's dialog, at the page root: `Modal` is `position: fixed` without a
           portal, and the header pill's backdrop blur makes it the containing
           block — inside it the dialog was clipped to the pill. */}
-      {canSaveViewedRunAsCase && (
+      {canSaveRunAsCase && (
         <SaveRunAsCaseDialog
           flowId={id}
           runId={editorRun.runId as string}

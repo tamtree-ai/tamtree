@@ -580,13 +580,19 @@ export function StepWorkbench({
                   menu comes here, and names the case itself (the scope band
                   says when the case keeps its own settings for this step).
                   Otherwise H3's chip names the case, and says in its menu when
-                  the case keeps its own settings (read-only: edited in Evals). */}
-              {showTestsMenu ? (
-                <TestsMenu flowId={flowId} />
-              ) : (
-                <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
+                  the case keeps its own settings (read-only: edited in Evals).
+                  None on a run's data (`?run=<id>&mode=edit`): that view runs
+                  the draft on a past execution, not on the flow's tests. */}
+              {selection.kind !== 'run' && (
+                <>
+                  {showTestsMenu ? (
+                    <TestsMenu flowId={flowId} />
+                  ) : (
+                    <TestWithMenu flowId={flowId} variant="chip" scope={caseScope} />
+                  )}
+                  <span className="h-5 w-px bg-line-2" aria-hidden />
+                </>
               )}
-              <span className="h-5 w-px bg-line-2" aria-hidden />
               <WorkbenchHeader
                 flowId={flowId}
                 nodeId={nodeId}

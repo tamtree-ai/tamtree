@@ -58,8 +58,10 @@ describe('PublishControls', () => {
     const trigger = screen.getByRole('button', {
       name: /Workflow state: Draft · 3 changes · v2 live/,
     });
-    // The count is its own segment, so a narrow toolbar can drop it first.
-    expect(within(trigger).getByText('· 3 changes')).toHaveClass('max-lg:hidden');
+    // Toolbar diet: the bar shows the count as a badge; the live version is
+    // in the accessible name and the tooltip, not on the bar.
+    expect(within(trigger).getByTestId('publish-change-count')).toHaveTextContent('3');
+    expect(trigger).not.toHaveTextContent('v2 live');
   });
 
   it('publishes on click', () => {

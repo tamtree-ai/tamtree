@@ -66,11 +66,11 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   // -- run: save the draft, test-run it, watch the SSE-driven chip ------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- inspect: the run detail tells the story step by step -------------------
   await page.getByRole('button', { name: 'Run details' }).click();
-  await page.getByRole('menuitem', { name: 'View details' }).click();
+  await page.getByRole('menuitem', { name: 'Open run page' }).click();
   await page.waitForURL('**/runs/*');
   await expect(page.getByText('Step by step')).toBeVisible();
   await expect(page.getByText('1 · Manual Trigger', { exact: true })).toBeVisible();

@@ -61,6 +61,40 @@ export function planRows(
   });
 }
 
+/* ---- run-presets: the footer's two bulk edits of the picks ---- */
+
+/** Send all: Send on every row from the start on that can send. A row whose
+ *  default already is Send (a start step that can't preview) needs no pick,
+ *  so Safe defaults has nothing to undo there. Rows before the start are the
+ *  server's (D16) and keep whatever they had. */
+export function sendAll(rows: readonly PlanRow[], picks: RowChoices): RowChoices {
+  const next: Record<string, PlanSource> = { ...picks };
+  for (const { step, group } of rows) {
+    if (group === 'before' || !possible(step, 'send')) continue;
+    if (step.default === 'send') delete next[step.node_id];
+    else next[step.node_id] = 'send';
+  }
+  return next;
+}
+
+/** Safe defaults: no picks from the start on, so every row there takes the
+ *  server's default again. Not a mode (ADR 0020 D7): it only edits the rows. */
+export function safeDefaults(rows: readonly PlanRow[], picks: RowChoices): RowChoices {
+  const next: Record<string, PlanSource> = { ...picks };
+  for (const { step, group } of rows) if (group !== 'before') delete next[step.node_id];
+  return next;
+}
+
+/** Whether Send all has a row to act on. */
+export function canSendAll(rows: readonly PlanRow[]): boolean {
+  return rows.some(({ step, group }) => group !== 'before' && possible(step, 'send'));
+}
+
+/** Whether Safe defaults has a pick to clear. */
+export function hasPicks(rows: readonly PlanRow[]): boolean {
+  return rows.some((row) => row.group !== 'before' && row.picked);
+}
+
 /** The rows as the request the run panel sends (and re-plans with). */
 export function compileRows(
   rows: readonly PlanRow[],

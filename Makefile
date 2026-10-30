@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -250,6 +250,54 @@ migrations-check: ## fail if this branch edits a migration already on origin/mai
 test: ## pytest + the JS test suites
 	uv run pytest
 	pnpm test
+
+# GitHub Actions runs nothing on push (to save minutes), so these are the gates
+# now: `make ci` before pushing, `make ci-smoke` before a deploy that touches
+# the image or deploy/. Helm (kind), OpenTofu and the live smoke are left to the
+# manual GitHub workflows: Actions -> ci / live-smoke -> Run workflow.
+COV_GATES := engine:90 sdk:85 ai:85 guardrails:85 evals:85 server:80 nodes:80 runner:80
+
+ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build, licenses, kernel/wheels, generated files, docs
+	$(MAKE) --no-print-directory lint
+	$(MAKE) --no-print-directory coverage
+	pnpm test
+	pnpm build
+	pnpm --filter @tamtree/widget size
+	$(MAKE) --no-print-directory license-audit
+	$(MAKE) --no-print-directory kernel-smoke
+	$(MAKE) --no-print-directory public-wheels-check
+	$(MAKE) --no-print-directory clients-check
+	$(MAKE) --no-print-directory schemas-check
+	$(MAKE) --no-print-directory docs-check
+	$(MAKE) --no-print-directory docs-build
+	$(MAKE) --no-print-directory docs-lint
+	$(MAKE) --no-print-directory monitoring-sync-check
+
+coverage: ## pytest per package with the §13 coverage floors
+	@set -e; for gate in $(COV_GATES); do \
+	  pkg=$${gate%%:*}; floor=$${gate##*:}; \
+	  echo "== pytest $$pkg (cov >= $$floor%)"; \
+	  uv run pytest packages/$$pkg --cov=tamtree_$$pkg --cov-report=term-missing:skip-covered --cov-fail-under=$$floor; \
+	done
+
+license-audit: ## licence allowlist + ee/ headers + n8n package ban (§18.3, §8, §19.4)
+	uv run pip-licenses --from=mixed --format=json --output-file=/tmp/tamtree-py-licenses.json
+	pnpm licenses list --json > /tmp/tamtree-js-licenses.json
+	uv run python scripts/audit_licenses.py /tmp/tamtree-py-licenses.json /tmp/tamtree-js-licenses.json
+	uv run python scripts/check_ee_headers.py
+	! grep -riE '"n8n|n8n-nodes|@n8n/' pyproject.toml uv.lock pnpm-lock.yaml package.json packages/*/pyproject.toml packages/*/package.json
+
+ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, trivy if installed (run `make infra-down` first)
+	docker build -f deploy/docker/Dockerfile -t tamtree:ci .
+	TAMTREE_IMAGE=tamtree:ci scripts/compose_smoke.sh base
+	TAMTREE_IMAGE=tamtree:ci scripts/compose_smoke.sh prod
+	TAMTREE_IMAGE=tamtree:ci scripts/restore_smoke.sh
+	cd deploy/docker && COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml DOMAIN=localhost \
+	  TAMTREE_PUBLIC_URL=https://localhost RESTIC_REPOSITORY=/var/backups/repo \
+	  docker compose --profile backup down -v >/dev/null 2>&1 || true
+	@if command -v trivy >/dev/null; then \
+	  trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --pkg-types os,library tamtree:ci; \
+	else echo "== trivy not installed (brew install trivy); image scan skipped"; fi
 
 clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v

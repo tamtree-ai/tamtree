@@ -1,53 +1,16 @@
 name: ci
 
+# Manual only (Actions -> ci -> Run workflow): GitHub runs nothing on push or
+# PR, to save Actions minutes. The same gates run locally with `make ci` (no
+# Docker) and `make ci-smoke` (the Compose and restore smokes, trivy). This
+# workflow is for what is awkward on a laptop: kind/Helm, OpenTofu, and a
+# clean-runner pass before a release. Deploying is deploy.yml.
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch: # "Run workflow" on main: every gate, then deploy (the only way CI deploys)
-
-# A newer push to a PR cancels its older run. Never on main: a cancelled run
-# there could cut a deploy off mid-migration.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_dispatch:
 
 jobs:
-  # Actions minutes are billed per job, so each gate runs only when something it
-  # checks changed. `code` is anything outside docs/, the root *.md files and
-  # mkdocs.yml; `infra` is what the Helm, restore and Tofu jobs exercise. A
-  # manual run runs both.
-  changes:
-    name: what changed
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read # paths-filter lists a PR's files through the API
-    outputs:
-      code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code == 'true' }}
-      infra: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.infra == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: filter
-        if: github.event_name != 'workflow_dispatch'
-        with:
-          # A file counts only if it matches every pattern — how the `code`
-          # exclusions work; `infra` is one brace pattern for the same reason.
-          predicate-quantifier: every
-          filters: |
-            code:
-              - '**'
-              - '!docs/**'
-              - '!*.md'
-              - '!mkdocs.yml'
-            infra:
-              - '{deploy/**,.github/workflows/**,scripts/restore_smoke.sh,scripts/check_tofu_chart_values.py,packages/server/tamtree_server/migrations/**}'
-
   repo-gates:
     name: ruff + mypy + import-linter
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,8 +23,6 @@ jobs:
 
   migration-history:
     name: migrations on main are append-only (§10.1)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # test_migrations_linear.py catches a forked history. It cannot catch the
     # repair that re-parents a migration already on main to sort the chain by
@@ -78,8 +39,6 @@ jobs:
 
   python-tests:
     name: pytest ${{ matrix.package }} (cov >= ${{ matrix.cov }}%)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -106,8 +65,6 @@ jobs:
 
   js-gates:
     name: eslint + tsc + vitest + build
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,8 +82,6 @@ jobs:
 
   license-audit:
     name: license audit + ee/ boundary + n8n ban (§18.3, §8, §19.4)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -149,8 +104,6 @@ jobs:
 
   kernel-smoke:
     name: tamtree-kernel-smoke (release-blocking, §20.1)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -161,8 +114,6 @@ jobs:
 
   public-wheels:
     name: the public wheels stand alone (D17, §20.5)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -175,8 +126,6 @@ jobs:
 
   clients:
     name: generated client SDKs are committed + current (DP-A/R9)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,8 +138,6 @@ jobs:
 
   schemas:
     name: resource JSON Schemas are committed + current (DP-B/B6)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -201,7 +148,6 @@ jobs:
 
   docs-build:
     name: mkdocs build --strict (P10.6)
-    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -213,8 +159,6 @@ jobs:
 
   docs-reference:
     name: generated docs/reference/ is committed + current
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -233,8 +177,6 @@ jobs:
   # the Compose smoke, kind/Helm smoke, and trivy scan below.
   build-image:
     name: build production image
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -257,7 +199,7 @@ jobs:
 
   compose-smoke:
     name: Compose smoke (up → health → scripted run)
-    needs: [changes, build-image]
+    needs: build-image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -298,7 +240,7 @@ jobs:
 
   prod-compose-smoke:
     name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
-    needs: [changes, build-image]
+    needs: build-image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -398,8 +340,7 @@ jobs:
 
   restore-smoke:
     name: Restore smoke (seed → back up → destroy → restore → assert)
-    needs: [changes, build-image]
-    if: needs.changes.outputs.infra == 'true'
+    needs: build-image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -442,8 +383,7 @@ jobs:
 
   helm-smoke:
     name: kind Helm install + smoke
-    needs: [changes, build-image]
-    if: needs.changes.outputs.infra == 'true'
+    needs: build-image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -494,8 +434,6 @@ jobs:
 
   tofu-validate:
     name: OpenTofu fmt + validate + tflint
-    needs: changes
-    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     # No cloud credentials, ever (P6 invariant). `plan` and `apply` are the
     # operator's, run against their own account — so this job proves the HCL is
@@ -539,8 +477,6 @@ jobs:
 
   tofu-chart-values:
     name: stack-generated chart values render (P7.1)
-    needs: changes
-    if: needs.changes.outputs.infra == 'true'
     runs-on: ubuntu-latest
     # `tofu validate` sees the generated values as an opaque YAML string and
     # `helm lint` never sees the stack, so a renamed chart key would break every
@@ -558,7 +494,7 @@ jobs:
 
   trivy-scan:
     name: trivy image scan (SEC-G2)
-    needs: [changes, build-image]
+    needs: build-image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -575,84 +511,3 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           vuln-type: os,library
-
-  # ---- deployment (manual) ----------------------------------------------------
-  # Pushes never deploy. "Run workflow" on main runs every gate above and then
-  # ships to the one-server host (app.tamtree.io) with the same script
-  # `make deploy` runs, reusing the image build-image made — so what ships is
-  # the image the smokes and trivy tested.
-  # The runner reaches the box over Tailscale; port 22 is never opened to it.
-  #
-  # Repository setup, all on the `production` environment:
-  #   secrets  TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET  Tailscale OAuth client, scope auth_keys, tag:ci
-  #            DEPLOY_SSH_KEY                       private key whose public half is in ubuntu's authorized_keys
-  #            DEPLOY_KNOWN_HOSTS                   `ssh-keyscan <DEPLOY_SSH_HOST>` output
-  #   vars     DEPLOY_SSH_HOST                      the box's tailnet name or 100.x address
-  # Rollback stays manual: `make deploy-rollback` (the database is never rolled back).
-  deploy:
-    name: deploy main to tamtree-app
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    # The gates the one-server Compose deploy depends on. Helm, restore and Tofu
-    # do not test it, so they do not gate it.
-    needs:
-      - repo-gates
-      - migration-history
-      - python-tests
-      - js-gates
-      - license-audit
-      - kernel-smoke
-      - public-wheels
-      - clients
-      - schemas
-      - docs-build
-      - docs-reference
-      - build-image
-      - compose-smoke
-      - prod-compose-smoke
-      - trivy-scan
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: https://app.tamtree.io
-    # One deploy at a time; a newer push waits rather than racing a migration.
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # the script lists the commits since the deployed one
-      - uses: actions/download-artifact@v4
-        with:
-          name: tamtree-image
-          path: /tmp
-      # The script skips its own build when tamtree:<sha8> is already here.
-      - name: Load the tested image under the tag the script deploys
-        run: |
-          docker load --input /tmp/tamtree-image.tar
-          docker tag tamtree:ci "tamtree:$(git rev-parse --short=8 HEAD)"
-      - uses: tailscale/github-action@v3
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-      - name: SSH config for tamtree-app
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<CONFIG
-          Host tamtree-app
-            HostName ${DEPLOY_SSH_HOST}
-            User ubuntu
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-          CONFIG
-      - name: Deploy
-        run: scripts/deploy_remote.sh --yes

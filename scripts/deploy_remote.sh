@@ -9,9 +9,8 @@
 #   scripts/deploy_remote.sh --docs       # publish the built site/ (make deploy-docs
 #                                         # builds it first); the app is untouched
 #
-# CI can run the plain deploy (with --yes) too: "Run workflow" on the ci
-# workflow, whose `deploy` job ships main after every gate passes. Pushes
-# never deploy.
+# GitHub can run the plain deploy (with --yes) too: Actions -> deploy -> Run
+# workflow (.github/workflows/deploy.yml). It runs no gates; `make ci` does.
 #
 # Options:
 #   --yes          do not ask for confirmation (required under CI)

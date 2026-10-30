@@ -6,7 +6,7 @@ on:
   pull_request:
   schedule:
     - cron: "0 7 * * *" # nightly ~07:00 UTC — the live-smoke job (P4.11) and nothing else
-  workflow_dispatch: # "Run workflow" on main: every gate, then deploy — no empty commit needed
+  workflow_dispatch: # "Run workflow" on main: every gate, then deploy (the only way CI deploys)
 
 # A newer push to a PR cancels its older run. Never on main: a cancelled run
 # there could cut a deploy off mid-migration.
@@ -609,10 +609,11 @@ jobs:
           TAMTREE_LIVE_OLLAMA_MODEL: ${{ vars.LIVE_OLLAMA_MODEL }}
         run: uv run pytest packages/ai/tests/test_live_smoke.py -m live_smoke -v
 
-  # ---- continuous deployment -------------------------------------------------
-  # Every push to main that passes every gate above ships to the one-server host
-  # (app.tamtree.io) with the same script `make deploy` runs, reusing the image
-  # build-image made — so what shipped is the image the smokes and trivy tested.
+  # ---- deployment (manual) ----------------------------------------------------
+  # Pushes never deploy. "Run workflow" on main runs every gate above and then
+  # ships to the one-server host (app.tamtree.io) with the same script
+  # `make deploy` runs, reusing the image build-image made — so what ships is
+  # the image the smokes and trivy tested.
   # The runner reaches the box over Tailscale; port 22 is never opened to it.
   #
   # Repository setup, all on the `production` environment:
@@ -623,10 +624,9 @@ jobs:
   # Rollback stays manual: `make deploy-rollback` (the database is never rolled back).
   deploy:
     name: deploy main to tamtree-app
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     # The gates the one-server Compose deploy depends on. Helm, restore and Tofu
-    # run only on infra changes and do not gate it; when no code changed these
-    # are all skipped, and so is the deploy — there is nothing new to ship.
+    # do not test it, so they do not gate it.
     needs:
       - repo-gates
       - migration-history

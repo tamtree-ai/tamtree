@@ -9,9 +9,9 @@
 #   scripts/deploy_remote.sh --docs       # publish the built site/ (make deploy-docs
 #                                         # builds it first); the app is untouched
 #
-# CI runs the plain deploy (with --yes) after every green push to main: the
-# `deploy` job in .github/workflows/ci.yml. Run it by hand for rollback, docs,
-# or a deploy CI did not make.
+# CI can run the plain deploy (with --yes) too: "Run workflow" on the ci
+# workflow, whose `deploy` job ships main after every gate passes. Pushes
+# never deploy.
 #
 # Options:
 #   --yes          do not ask for confirmation (required under CI)

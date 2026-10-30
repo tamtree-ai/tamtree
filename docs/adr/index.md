@@ -38,4 +38,5 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0017](0017-version-clarity.md) | The screen names the definition; restore never publishes; one editor at a time; versions can be deleted with their runs | Accepted | 2026-10-25 |
 | [0018](0018-send-plan.md) | Every editor run shows and confirms what it will send; one send setting shared by all run buttons | Accepted (partly superseded by 0020) | 2026-10-26 |
 | [0019](0019-case-pins.md) | A test case saved from a run pins every output and records the settings that made it | Accepted | 2026-10-26 |
-| [0020](0020-resume-plan.md) | Every run shows its plan first; each step has one source, sending among them; a changed step's past output is shown and explained | Accepted | 2026-10-30 |
+| [0020](0020-resume-plan.md) | Every run shows its plan first; each step has one source, sending among them; a changed step's past output is shown and explained | Accepted (amended by 0021) | 2026-10-30 |
+| [0021](0021-continue-requires-inputs.md) | Continue and Start at never run a step before their start | Accepted | 2026-10-30 |

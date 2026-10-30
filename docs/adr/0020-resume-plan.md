@@ -1,6 +1,6 @@
 # ADR 0020 — Every run shows its plan first; each step has one source, sending among them; a changed step's past output is shown and explained
 
-**Status** Accepted · **Decided** 2026-10-28 · **Accepted** 2026-10-30 (merged to `main` as `22d05ef8`) · **Partly supersedes** [ADR 0014](0014-past-output-next-to-its-config.md) (a changed step's output is withheld) and [ADR 0018](0018-send-plan.md) (the send setting is a mode with its own control and confirm)
+**Status** Accepted · **Decided** 2026-10-28 · **Accepted** 2026-10-30 (merged to `main` as `22d05ef8`) · **Partly supersedes** [ADR 0014](0014-past-output-next-to-its-config.md) (a changed step's output is withheld) and [ADR 0018](0018-send-plan.md) (the send setting is a mode with its own control and confirm) · **Amended by** [ADR 0021](0021-continue-requires-inputs.md) (steps before the start point)
 
 *Planned in the `2026-10-28-resume-plan` planning subproject (design v5 there). Citations in Context are pinned to
 `2b143d09`, the `main` the branch started from; citations of the new code are pinned to `425d9db9`, the branch

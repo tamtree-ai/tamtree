@@ -217,8 +217,11 @@ const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${
 const dollars = (usd: number) => `$${usd.toFixed(3)}`;
 
 /* The header's compact selects, after the mock's `.p-head select`. */
-/* A header label with its control, kept on one line. */
-const HEAD_PAIR = 'inline-flex items-center gap-2';
+/* A header field: its label over its control, in one cell of the row. */
+const HEAD_PAIR = 'flex min-w-0 flex-col gap-1';
+
+/* A header value that can't change here, at a select's height. */
+const HEAD_STATIC = 'h-7 min-w-0 max-w-full';
 
 const HEAD_SELECT =
   'h-7 w-auto max-w-[11rem] gap-1.5 rounded-btn px-2 py-0 text-xs font-semibold [&>span]:truncate';
@@ -328,8 +331,9 @@ export function RunPlanPanel({
             </span>
           </p>
         )}
-        {/* Each label wraps with its control, never apart from it. */}
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-2">
+        {/* One row at any width: each label sits over its control, and a long
+            step name truncates rather than wrapping the row. */}
+        <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 text-xs text-ink-2">
           <span className={HEAD_PAIR}>
             Start at
             {startOptions && startOptions.length > 0 && onStartChange ? (
@@ -338,7 +342,7 @@ export function RunPlanPanel({
                 onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
                 disabled={!planning}
               >
-                <SelectTrigger className={HEAD_SELECT} aria-label="Start at" data-testid="run-plan-start">
+                <SelectTrigger className={cn(HEAD_SELECT, 'w-full max-w-none')} aria-label="Start at" data-testid="run-plan-start">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="w-auto min-w-[12rem]">
@@ -357,15 +361,15 @@ export function RunPlanPanel({
                 </SelectContent>
               </Select>
             ) : (
-              <span className={STATIC_SELECT} data-testid="run-plan-start">
-                {start ?? 'The trigger'}
+              <span className={cn(STATIC_SELECT, HEAD_STATIC)} data-testid="run-plan-start">
+                <span className="truncate">{start ?? 'The trigger'}</span>
               </span>
             )}
           </span>
           <span className={HEAD_PAIR}>
             Data from
-            <span className={STATIC_SELECT} data-testid="run-plan-data-from">
-              {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
+            <span className={cn(STATIC_SELECT, HEAD_STATIC)} data-testid="run-plan-data-from">
+              <span className="truncate">{dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}</span>
             </span>
           </span>
           {/* run-presets: one pick rewrites every row from the start on.

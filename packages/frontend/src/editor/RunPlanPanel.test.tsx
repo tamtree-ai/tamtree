@@ -129,12 +129,14 @@ describe('RunPlanPanel blocks a start that needs an earlier step (continue-gatin
     );
     expect(screen.getByTestId('run-plan-run')).toBeDisabled();
     expect(screen.getByTestId('run-plan-blocked')).toHaveTextContent(
-      'Can’t run from Render yet: voice has no saved output in Run #e8f61d.',
+      'Can’t run from Render yet. voice has no saved output in Run #e8f61d.',
     );
     // The blocking step's row is shown, fixed: nothing before the start is a choice.
     const voice = screen.getAllByTestId('run-plan-source')[1];
     expect(voice).toBeDisabled();
     expect(voice).toHaveTextContent(/^No saved outputbefore$/);
+    expect(screen.getByTestId('run-plan-no-output')).toHaveTextContent('Start at it to run it');
+    expect(screen.queryByText(/Choose one/)).toBeNull();
     fireEvent.click(screen.getByTestId('run-plan-start-instead'));
     expect(onStartChange).toHaveBeenCalledWith('voice');
   });

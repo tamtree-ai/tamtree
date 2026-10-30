@@ -359,7 +359,7 @@ export function RunPlanPanel({
           >
             <CircleAlert className="size-3.5 shrink-0" aria-hidden />
             <span>
-              Can’t run from {start} yet: {gateMessage(gate, dataFrom)}
+              Can’t run from {start} yet. {gateMessage(gate, dataFrom)}
             </span>
             {gate.reason !== 'no_data' && onStartChange && (
               <button
@@ -831,14 +831,12 @@ function PlanRowItem({
                 </span>
               </Note>
             )}
+            {/* continue-gating D3: only a step before the start is left with no
+                source, and it is what blocks the run. Nothing here to choose. */}
             {choice === null && (
               <Note>
-                <span>
-                  ⚠ <b>Choose one.</b>{' '}
-                  {cost && cost.duration_ms > 0
-                    ? `Running costs ~${seconds(cost.duration_ms)}${cost.cost_usd > 0 ? ` and ${dollars(cost.cost_usd)}` : ''}`
-                    : 'Nothing to reuse'}
-                  {step.from_run_id && `; reusing keeps its output from run #${shortRunId(step.from_run_id)}`}.
+                <span data-testid="run-plan-no-output">
+                  ⚠ Nothing stands in for this step, so the run can’t start after it. Start at it to run it.
                 </span>
               </Note>
             )}

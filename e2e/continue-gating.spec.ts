@@ -9,6 +9,10 @@
  * Upload. Starting at Render runs from Render: Settings is reused, nothing
  * before Render executes.
  *
+ * Two more: on a run where an If went the other way, Continue on the untaken
+ * branch says the If sent nothing to it; and with no data, Continue keeps its
+ * start and is blocked, while Test step is not gated.
+ *
  * Nothing sends: Render is a GET to a host that never resolves, and Upload
  * previews. Drives a running dev stack (`make infra`, API + Vite,
  * `tamtree worker` on this branch).
@@ -48,6 +52,27 @@ const definition = {
     { from_node: 'script', to_node: 'upload' },
   ],
   nodes_in_order: ['start', 'settings', 'render', 'script', 'upload'],
+};
+
+const branching = {
+  api_version: 'tamtree.dev/v1',
+  flow_type: 'pipeline',
+  nodes: [
+    { id: 'start', type: 'tamtree.manual_trigger', position: [0, 0] },
+    { id: 'contact', type: 'tamtree.set', position: [240, 0], params: { fields: { email: '' } } },
+    { id: 'has_email', type: 'tamtree.if', position: [480, 0], params: { condition: "{{ $json['email'] != '' }}" } },
+    { id: 'draft_mail', type: 'tamtree.set', position: [720, -100], params: { fields: { to: 'x' } } },
+    { id: 'log_mail', type: 'tamtree.set', position: [960, -100], params: { fields: { done: true } } },
+    { id: 'skip', type: 'tamtree.set', position: [720, 100], params: { fields: { skipped: true } } },
+  ],
+  connections: [
+    { from_node: 'start', to_node: 'contact' },
+    { from_node: 'contact', to_node: 'has_email' },
+    { from_node: 'has_email', from_port: 'true', to_node: 'draft_mail' },
+    { from_node: 'draft_mail', to_node: 'log_mail' },
+    { from_node: 'has_email', from_port: 'false', to_node: 'skip' },
+  ],
+  nodes_in_order: ['start', 'contact', 'has_email', 'draft_mail', 'log_mail', 'skip'],
 };
 
 async function login(page: Page) {
@@ -131,4 +156,62 @@ test('continue gating: a start that needs an unrecorded step is blocked, and sta
   }>;
   const executed = steps.filter((step) => step.origin === 'executed').map((step) => step.node_id);
   expect(executed).toEqual(['render']);
+});
+
+async function createFlow(page: Page, name: string, definition: unknown): Promise<string> {
+  const created = await page.request.post('/api/flows', { headers: STUDIO, data: { name: `${name} ${Date.now()}`, definition } });
+  expect(created.status(), await created.text()).toBe(201);
+  return (await created.json()).id as string;
+}
+
+async function runWholeDraft(page: Page, flowId: string, expectText: string): Promise<string> {
+  await page.goto(`/flows/${flowId}/edit`);
+  await page.getByRole('button', { name: 'Run draft…', exact: true }).click();
+  await expect(page.getByTestId('run-plan-panel')).toBeVisible();
+  await page.getByTestId('run-plan-run').click();
+  await expect(page.getByTestId('run-plan-result')).toContainText(expectText, { timeout: 90_000 });
+  return latestRun(page, flowId);
+}
+
+async function continueFrom(page: Page, step: string) {
+  await page.locator('.react-flow__node', { hasText: step }).first().click();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('continue-from-here').click();
+  await expect(page.getByTestId('run-plan-panel')).toBeVisible();
+}
+
+test('continue gating: Continue on the If’s untaken branch says it sent nothing', async ({ page }) => {
+  test.setTimeout(240_000);
+  await login(page);
+  const flowId = await createFlow(page, 'branch', branching);
+  const run = await runWholeDraft(page, flowId, 'Finished');
+  await page.goto(`/flows/${flowId}/edit?run=${run}&mode=edit`);
+  await continueFrom(page, 'draft_mail');
+  await expect(page.getByTestId('run-plan-blocked')).toContainText(`has_email sent nothing to this step`);
+  await expect(page.getByTestId('run-plan-run')).toBeDisabled();
+  await shot(page, 'v6-sent-nothing');
+});
+
+test('continue gating: with no data the start stays and is blocked; Test step is not gated', async ({ page }) => {
+  test.setTimeout(240_000);
+  await login(page);
+  const flowId = await createFlow(page, 'no data', definition);
+  await page.goto(`/flows/${flowId}/edit`);
+  // (9) Test step on script with no data: enabled, says earlier steps run.
+  await page.locator('.react-flow__node', { hasText: 'script' }).first().click();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('step-workbench')).toBeVisible();
+  await expect(page.getByTestId('test-step')).toBeEnabled();
+  await expect(page.getByTestId('test-step-plan')).toBeVisible();
+  console.log('test step plan:', await page.getByTestId('test-step-plan').innerText());
+  await shot(page, 'v7-test-step');
+  // (5) Continue from script with no data: the start stays, blocked "no data".
+  await page.getByTestId('continue-from-here').click();
+  await expect(page.getByTestId('run-plan-panel')).toBeVisible();
+  await expect(page.getByTestId('run-plan-data-from')).toContainText('No data');
+  await expect(page.getByTestId('run-plan-start')).toContainText('script');
+  await expect(page.getByTestId('run-plan-blocked')).toContainText('Pick a run or test case in Data from');
+  await expect(page.getByTestId('run-plan-start-instead')).toHaveCount(0);
+  await expect(page.getByTestId('run-plan-run')).toBeDisabled();
+  await shot(page, 'v8-no-data');
 });

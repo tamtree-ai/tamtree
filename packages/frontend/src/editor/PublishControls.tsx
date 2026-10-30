@@ -8,9 +8,10 @@
  *
  * - **Publish** stays the primary half — it is the verb, and burying a verb in
  *   a menu is how a toolbar diet turns into a usability regression.
- * - The **▾ half is labelled with the state** ("Draft · 2 changes · v3 live",
- *   "Draft · not published", "Gate running…")
- *   rather than a bare chevron. The plan's cluster put the version inside the
+ * - The **▾ half is labelled with the state** ("Draft" with a change count,
+ *   "v3 live · no changes", "Gate running…") rather than a bare chevron; the
+ *   rest of the sentence ("· v3 live", "· not published") is its tooltip,
+ *   accessible name and menu header (toolbar diet). The plan's cluster put the version inside the
  *   menu; that trades a glanceable answer to "is this live?" for one click, and
  *   the chip is the single most-read thing in this bar. Labelling the trigger
  *   keeps the answer on screen *and* still costs one slot instead of three.
@@ -69,8 +70,8 @@ export interface PublishStateChip {
   text: string;
   className: string;
   title: string;
-  /** The `N changes` segment on its own, so the trigger can drop it first when
-   *  the toolbar is narrow; `null` when there is nothing to count. */
+  /** The `N changes` segment on its own; `null` when there is nothing to
+   *  count. The trigger draws the number as a badge instead. */
   count: string | null;
   /** What follows the count (`· v3 live`), or `null` for a single-word state. */
   tail: string | null;
@@ -195,12 +196,21 @@ export function PublishControls({
               {chip.tail === null ? (
                 <span className={chip.className}>{chip.text}</span>
               ) : (
-                /* The count is the first thing a narrow toolbar drops: "is
-                   this the draft, and what is live" still fits. */
-                <span className={cn('whitespace-nowrap', chip.className)}>
+                /* Toolbar diet: the bar says "Draft" and how many changes wait
+                   to go live, as a count; what is live ("· v3 live", "· not
+                   published") is the tooltip's, the accessible name's and the
+                   menu header's — one hover or click away, never guessed. */
+                <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap', chip.className)}>
                   Draft
-                  {chip.count && <span className="max-lg:hidden"> · {chip.count}</span>}{' '}
-                  <span className="font-medium text-ink-3">{chip.tail}</span>
+                  {changeCount !== null && changeCount > 0 && (
+                    <span
+                      aria-hidden
+                      data-testid="publish-change-count"
+                      className="rounded-full bg-surface-2 px-1.5 text-xs font-semibold tabular-nums text-ink-2"
+                    >
+                      {changeCount}
+                    </span>
+                  )}
                 </span>
               )}
               {/* Live is state, not decoration: a workflow that is on says so

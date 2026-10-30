@@ -47,7 +47,7 @@ test('probe dark mode', async ({ page }) => {
   await page.reload();
   await expect(tile(page, 'transform')).toBeVisible();
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // Switch to dark BEFORE opening anything — it's in the canvas toolbar's
   // "More actions" (⋯) overflow menu, not a topbar toggle on this page.

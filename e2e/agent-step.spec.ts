@@ -144,7 +144,7 @@ test('runs a reusable agent as a pipeline step, streaming tokens', async ({ page
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/agent-step-run.png`, fullPage: true });
 

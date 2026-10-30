@@ -136,7 +136,7 @@ test('the dry-run toggle emits the input and calls no model', async ({ page }) =
   // -- run --------------------------------------------------------------------
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // the toggle is what got saved
   const flow = await page.request.get(`/api/flows/${flowId}`).then((r) => r.json());

@@ -31,10 +31,10 @@
  * is one click from them.
  */
 
-import { CircleCheck, CircleX, Loader2, RotateCcw, Save } from 'lucide-react';
+import { CircleCheck, CircleX, CloudCheck, Loader2, RotateCcw, Save } from 'lucide-react';
 import { createContext, useContext, useEffect, useState } from 'react';
 
-import { Button } from '../components/ui';
+import { Button, Tooltip } from '../components/ui';
 
 /** The editor saves on its own now, on a debounce after each edit
  *  (`FlowEditorPage`'s `onDefinitionChange`). Save stays on screen as an
@@ -156,6 +156,11 @@ export function SaveStatus({
         <StatusLabel
           state={state}
           label={label}
+          /* Toolbar diet: the routine receipts — "Saving…", "Saved · 12s
+             ago" — are an icon, their words in its tooltip and to a screen
+             reader. What asks for attention (a failure, sub-workflows still
+             to save) stays in words. */
+          iconOnly={pendingChildren === 0 && state !== 'error'}
           onClick={state === 'error' ? undefined : onOpenHistory}
         />
       )}
@@ -167,28 +172,47 @@ export function SaveStatus({
 function StatusLabel({
   state,
   label,
+  iconOnly,
   onClick,
 }: {
   state: SaveState;
   label: string;
+  iconOnly: boolean;
   onClick?: () => void;
 }) {
+  const content = iconOnly ? (
+    <>
+      {state === 'saving' ? (
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+      ) : (
+        <CloudCheck className="size-4 text-good-ink" aria-hidden />
+      )}
+      <span className="sr-only">{label}</span>
+    </>
+  ) : (
+    label
+  );
   if (onClick) {
     return (
-      <button
-        type="button"
-        data-testid="save-status"
-        data-state={state}
-        aria-live="polite"
-        onClick={onClick}
-        title="Draft history — every saved draft, ready to restore"
-        className="shrink-0 rounded-sm text-sm text-ink-3 hover:text-ink hover:underline"
-      >
-        {label}
-      </button>
+      <Tooltip content={iconOnly ? `${label} — open draft history` : 'Draft history — every saved draft, ready to restore'}>
+        <button
+          type="button"
+          data-testid="save-status"
+          data-state={state}
+          aria-live="polite"
+          onClick={onClick}
+          className={
+            iconOnly
+              ? 'touch-target inline-flex size-7 shrink-0 items-center justify-center rounded-btn text-ink-3 hover:bg-hover hover:text-ink'
+              : 'shrink-0 rounded-sm text-sm text-ink-3 hover:text-ink hover:underline'
+          }
+        >
+          {content}
+        </button>
+      </Tooltip>
     );
   }
-  return (
+  const status = (
     <span
       data-testid="save-status"
       data-state={state}
@@ -198,12 +222,15 @@ function StatusLabel({
       className={
         state === 'error'
           ? 'shrink-0 text-sm font-medium text-danger-ink'
-          : 'shrink-0 text-sm text-ink-3'
+          : iconOnly
+            ? 'inline-flex size-7 shrink-0 items-center justify-center text-ink-3'
+            : 'shrink-0 text-sm text-ink-3'
       }
     >
-      {label}
+      {content}
     </span>
   );
+  return iconOnly ? <Tooltip content={label}>{status}</Tooltip> : status;
 }
 
 /** Workbench redesign S7: the draft's save state, for the step drawer's

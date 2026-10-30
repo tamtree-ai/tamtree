@@ -107,7 +107,7 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
 
   // -- 3. run it ------------------------------------------------------------
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   /* The measured branch. `dropped` has no `run_steps` row at all — the engine
      pruned it — so the *only* thing that can call it skipped rather than

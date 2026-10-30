@@ -60,7 +60,7 @@ test('the run drawer docks under the canvas, expands on F, and restores on Esc',
 
   await saveFlow(page);
   await runDraft(page);
-  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Run finished' }).first()).toBeVisible({ timeout: 60_000 });
 
   // -- 1. docked: a row under the canvas, not a sheet over it ----------------
   const drawer = page.getByRole('region', { name: 'Run', exact: true });

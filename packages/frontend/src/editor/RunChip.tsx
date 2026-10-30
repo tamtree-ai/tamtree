@@ -14,7 +14,10 @@
  *
  * The rail keeps carrying only bounded facts: elapsed time, step count, the
  * error message and the actions live in the menu, so a long failure message
- * cannot shove Save / Publish off the bar.
+ * cannot shove Save / Publish off the bar. Since the toolbar diet the rest of
+ * that sentence is off the bar too: at rest the chip is the status glyph and
+ * `#<short id>`, and the words are its tooltip, menu header and accessible
+ * text.
  *
  * While a run is in flight the chip stays a live ticker (`#<short id> · 12s ·
  * 3 of 5 steps`) — that number is the one thing worth watching, and there is
@@ -219,43 +222,42 @@ export function RunChip({
   const detailsTo = runId ? `/runs/${runId}` : null;
   const hasActions = Boolean(onEditWithData || onViewAsRan || onRerun || onSaveAsCase);
 
+  /* Toolbar diet (option B): at rest the bar shows the status glyph and the
+     id — the tone already says how it went — and the sentence (`Failed ·
+     Manual test · 3h ago · Latest`) is the chip's tooltip, its menu header,
+     and its text to a screen reader. With no id (a run that never started)
+     the headline stays visible: it is then the only thing to say. */
+  const facts = [attribution, isLatest ? 'Latest' : null].filter(Boolean).join(' · ');
+  const sentence = [headline, facts].filter(Boolean).join(' · ');
+
   return (
     <div className="flex shrink-0 items-center">
-      <span
-        role="status"
-        className={cn(
-          'inline-flex h-7 max-w-[46ch] items-center gap-1 overflow-hidden rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
-          tone,
-        )}
-      >
-        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {label && <span className="shrink-0">{`${label} · `}</span>}
-        {readOnlyVersion && <span className="shrink-0">{`${readOnlyVersion} · `}</span>}
-        {/* Up front, beside what ran, so a narrow bar truncates the
-            attribution rather than the one word that says it can't be edited. */}
-        {readOnlyVersion !== undefined && (
-          <span className="mr-1 shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
-            Read-only
-          </span>
-        )}
-        {/* Truncated rather than allowed to grow: `runSummary` names the step a
-            run failed at, and a step can be named anything at all. */}
-        <span className="min-w-[4ch] truncate">{headline}</span>
-        {/* Viewing, the bar carries the version and Read-only instead, and
-            this moves into the menu — the bar has no room for all three. */}
-        {attribution && readOnlyVersion === undefined && (
-          <span className="min-w-0 shrink-[8] truncate font-normal opacity-80">{` · ${attribution}`}</span>
-        )}
-        {/* A4: the tag answers the question a reader of an older run is about
-            to ask. Its absence is information too, which is why the run list
-            (Phase B) is the thing it points at. */}
-        {isLatest && (
-          <span className="shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
-            Latest
-          </span>
-        )}
-        {dryRunTag}
-      </span>
+      <Tooltip content={label ? `${label} · ${sentence}` : sentence}>
+        <span
+          role="status"
+          className={cn(
+            'inline-flex h-7 max-w-[32ch] items-center gap-1 overflow-hidden rounded-btn rounded-r-none border border-line-2 px-2 text-sm font-semibold',
+            tone,
+          )}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {label && <span className="shrink-0 tabular-nums">{label}</span>}
+          {readOnlyVersion && <span className="shrink-0">{` · ${readOnlyVersion} ·`}</span>}
+          {readOnlyVersion !== undefined && (
+            <span className="ml-0.5 shrink-0 rounded-full bg-surface px-1.5 text-xs font-semibold text-ink-3">
+              Read-only
+            </span>
+          )}
+          {label ? (
+            <span className="sr-only">{` · ${sentence}`}</span>
+          ) : (
+            /* Truncated rather than allowed to grow: a trigger error can say
+               anything at all. */
+            <span className="min-w-[4ch] truncate">{headline}</span>
+          )}
+          {dryRunTag}
+        </span>
+      </Tooltip>
       <Menu>
         <Tooltip content={'Run details'}>
           <MenuTrigger asChild>
@@ -272,9 +274,9 @@ export function RunChip({
         <MenuContent className="min-w-[240px]" align="end">
           <div className="px-4 py-2">
             <div className={cn('text-sm font-semibold', runStatusTone(status).ink)}>{headline}</div>
-            {attribution && readOnlyVersion !== undefined && (
-              <p className="mt-0.5 text-xs text-ink-3">{attribution}</p>
-            )}
+            {/* A4: who started it, when, and whether it is the newest — the
+                question a reader of an older run is about to ask. */}
+            {facts && <p className="mt-0.5 text-xs text-ink-3">{facts}</p>}
             {summary && (
               <>
                 <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>

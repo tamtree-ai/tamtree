@@ -264,6 +264,12 @@ describe('RunChip naming a pinned run', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Latest');
   });
 
+  it('keeps the bar to glyph and id, the rest in the menu header (toolbar diet)', () => {
+    mount(<RunChip run={record()} isLatest />);
+    openDetails();
+    expect(screen.getByText('Manual test · 3h ago · Latest')).toBeInTheDocument();
+  });
+
   it('speaks the whole \u00a76.2 vocabulary, not just the stream\u2019s four', () => {
     mount(<RunChip run={record({ status: 'awaiting_human' })} />);
     // Plain language, and `RunStatusBadge`'s words — never the enum.

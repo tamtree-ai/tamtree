@@ -163,7 +163,7 @@ test('the editor shows the run you asked for, and every run of this flow is one 
 
   // -- 2. press Run: the drawer lands on that run, and the URL names it -----
   await runDraft(page);
-  await expect(page.getByText(/^Failed at "boom"$/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('status').filter({ hasText: 'Failed at "boom"' }).first()).toBeVisible({ timeout: 60_000 });
 
   const runA = pinnedRun(page);
   expect(runA, 'pressing Run writes the run into ?run=').toBeTruthy();

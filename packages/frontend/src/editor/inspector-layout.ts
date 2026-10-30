@@ -107,6 +107,14 @@ export const INSPECTOR_VW = 30;
  *  `inspector-layout.test.ts` holds the CSS declaration to these constants. */
 export const INSPECTOR_WIDTH_CLASS = 'w-[var(--inspector-w)]';
 
+/** The run plan dock's own width. It floats over the canvas like the
+ *  inspector but no longer shares its width: a step opens in the full-width
+ *  workbench now, so the inspector's (dragged, remembered) width says nothing
+ *  about the plan, and its 384px floor squeezed the plan's three header
+ *  fields and its rows. Nothing measures the dock, so a literal clamp will do.
+ *  Spelled out: Tailwind only compiles class names it can read whole. */
+export const RUN_PLAN_WIDTH_CLASS = 'w-[clamp(440px,34vw,600px)]';
+
 /** The drawer opening from nothing. A transition cannot animate an element that
  *  mounts already open, so arrival is a keyframe and every later open/close is
  *  the `transition-[width]` beside it — two mechanisms, one motion.

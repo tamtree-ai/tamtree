@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
 import { EditorChatDock, EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
-import { INSPECTOR_DRAWER_CLASS, INSPECTOR_WIDTH_CLASS } from './inspector-layout';
+import { INSPECTOR_DRAWER_CLASS, INSPECTOR_WIDTH_CLASS, RUN_PLAN_WIDTH_CLASS } from './inspector-layout';
 import { applyRunEvent, newRunProgress, type RunProgress } from './run';
 import type { FlowDefinition } from './types';
 import { DEFAULT_NODE_SETTINGS, type NodeInstance, type NodeManifest } from './types';
@@ -476,7 +476,7 @@ describe('EditorSidePanel', () => {
     });
     const dock = screen.getByTestId('run-plan-dock');
     expect(within(dock).getByTestId('the-plan')).toBeInTheDocument();
-    expect(dock.innerHTML).toContain(INSPECTOR_WIDTH_CLASS);
+    expect(dock.innerHTML).toContain(RUN_PLAN_WIDTH_CLASS);
     expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
     // No "Configure step" pill under the plan.
     expect(screen.queryByRole('button', { name: /Configure step/ })).toBeNull();

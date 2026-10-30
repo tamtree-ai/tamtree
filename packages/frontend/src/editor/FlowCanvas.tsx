@@ -233,6 +233,7 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
+  RUN_PLAN_WIDTH_CLASS,
   clampInspectorWidth,
   editorGridColumns,
   editorLeftTrackPx,
@@ -1485,8 +1486,8 @@ export function EditorSidePanel({
         </button>
       )}
       {runPlan && (
-        /* Below the focus-mode pills, not over them: the panel floats at the
-           inspector's width (D12), and laid over the run pill it hid the
+        /* Below the focus-mode pills, not over them: the panel floats at its own
+           width (RUN_PLAN_WIDTH_CLASS), and laid over the run pill it hid the
            pressed Run draft… that closes it. The workbench drawer covers the
            pills on purpose; this card is meant to leave the editor in view. */
         <div
@@ -1496,7 +1497,7 @@ export function EditorSidePanel({
           )}
           data-testid="run-plan-dock"
         >
-          <div className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}>
+          <div className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, RUN_PLAN_WIDTH_CLASS)}>
             {runPlan}
           </div>
         </div>

@@ -23,7 +23,7 @@
  * Evals.
  */
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, FlaskConical, ListChecks } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FlaskConical, History, ListChecks } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -104,7 +104,10 @@ export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMen
         ? `Run #${shortRunId(selection.runId)}`
         : empty
           ? 'No test cases yet'
-          : 'No test case';
+          : 'No data';
+  /* resume-plan D9: a run is never called a test. "Test", the flask and "test
+     case" belong to test cases; a run's data says run, with its History icon. */
+  const SourceIcon = selection.kind === 'run' ? History : FlaskConical;
 
   return (
     <>
@@ -114,15 +117,21 @@ export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMen
             variant="ghost"
             size="sm"
             data-testid="test-with-trigger"
-            title={variant === 'chip' ? 'The test case this step is tested with' : undefined}
+            title={
+              variant !== 'chip'
+                ? undefined
+                : selection.kind === 'run'
+                  ? 'The run this step’s data comes from'
+                  : 'The test case this step is tested with'
+            }
             className={cn(
               variant === 'chip' && 'rounded-full border border-line-2',
               variant === 'chip' && scope?.kept && 'border-brand/50 bg-brand-soft text-brand-ink hover:bg-brand-soft',
             )}
           >
-            <FlaskConical className="h-4 w-4" aria-hidden />
-            {variant === 'toolbar' && <span className="text-ink-3">Test with</span>}
-            {variant === 'chip' && <span className="sr-only">Test case:</span>}
+            <SourceIcon className="h-4 w-4" aria-hidden />
+            {variant === 'toolbar' && <span className="text-ink-3">Data from</span>}
+            {variant === 'chip' && <span className="sr-only">Data from:</span>}
             {selectedCase && <CaseDot testCase={selectedCase} />}
             <span className="max-w-[12rem] truncate font-[650]">{label}</span>
             {(selectedCase?.issues?.length ?? 0) > 0 && (
@@ -182,7 +191,9 @@ export function TestWithMenu({ flowId, variant = 'toolbar', scope }: TestWithMen
           {selection.kind !== 'none' && (
             <>
               <MenuSeparator />
-              <MenuItem onSelect={clear}>Stop testing with this</MenuItem>
+              <MenuItem onSelect={clear}>
+                {selection.kind === 'run' ? 'Stop using this run’s data' : 'Stop testing with this'}
+              </MenuItem>
             </>
           )}
           {ownSuiteId && (

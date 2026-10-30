@@ -28,6 +28,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { runDraftButton } from './run-draft';
 
 const STAMP = Date.now();
 const USER = {
@@ -95,7 +96,7 @@ test('Support escalation crew: install, the crew canvas, and a streamed reply', 
   await expect(page.getByText('Build your crew')).toBeVisible();
   // crew badge + no always-failing "Test run" affordance (CV3/DoD-2)
   await expect(page.getByText('AI crew')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Run draft', exact: true })).toHaveCount(0);
+  await expect(runDraftButton(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Test chat' })).toBeVisible();
 
   // lead + both member nodes + two "delegates to" edges (DoD-3)

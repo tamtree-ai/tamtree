@@ -297,16 +297,27 @@ async def fixture_from_run(
     # Only a step that succeeded left an output to mock. One that failed (a
     # failed run is a fair case to save), was skipped, or was still running
     # has none, and the case runs it as it is.
+    #
+    # resume-plan R10: a step a resumed run reused (`source = 'recorded'`) did
+    # not make its output in this run. Its pin is recorded as made by the run
+    # that did, with that run's settings, so a reuse of a step that had changed
+    # since doesn't read as fresh in the case.
     recorded = {
-        str(row.node_id)
+        str(row.node_id): str(row.source_run_id)
+        if row.source == "recorded" and row.source_run_id
+        else None
         for row in (
             await conn.execute(
-                text("SELECT node_id FROM run_steps WHERE run_id = :id AND status = 'succeeded'"),
+                text(
+                    "SELECT node_id, source, source_run_id FROM run_steps"
+                    " WHERE run_id = :id AND status = 'succeeded'"
+                ),
                 {"id": run_id},
             )
         ).all()
     }
     ran_hash = definition_hash(definition)
+    made_by: dict[str, FlowDefinition | None] = {}
     for node_id in wanted:
         if node_id not in recorded:
             continue  # the step didn't succeed in this run (a branch not taken, a failure)
@@ -315,13 +326,32 @@ async def fixture_from_run(
             missing.append(node_id)
             continue
         port, items = emitted_port(doc)
+        made_in, made_with, made_hash = run_id, nodes[node_id], ran_hash
+        source_run = recorded[node_id]
+        if source_run is not None:
+            if source_run not in made_by:
+                try:
+                    _, made_by[source_run] = await load_run_definition(
+                        conn, store, workspace_id, source_run
+                    )
+                except SeedError:
+                    made_by[source_run] = None  # its definition is gone: keep this run's
+            source_definition = made_by[source_run]
+            made_in = source_run
+            if source_definition is not None:
+                source_node = next(
+                    (each for each in source_definition.nodes if each.id == node_id), None
+                )
+                if source_node is not None:
+                    made_with = source_node
+                    made_hash = definition_hash(source_definition)
         mocks[node_id] = FixtureMock(
             port=port,
             items=items,
             recorded=FixtureRecord(
-                params=_effective_params(nodes[node_id], manifests.get(nodes[node_id].type)),
-                at_run=run_id,
-                definition_hash=ran_hash,
+                params=_effective_params(made_with, manifests.get(made_with.type)),
+                at_run=made_in,
+                definition_hash=made_hash,
             ),
         )
     if missing:

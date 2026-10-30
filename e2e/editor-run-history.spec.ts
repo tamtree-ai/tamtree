@@ -21,6 +21,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -161,7 +162,7 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   await expect(listRegion.getByText('Press Run draft — every execution of this workflow lands here.')).toBeVisible();
 
   // -- 2. press Run: the drawer lands on that run, and the URL names it -----
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await expect(page.getByText(/^Failed at "boom"$/)).toBeVisible({ timeout: 60_000 });
 
   const runA = pinnedRun(page);

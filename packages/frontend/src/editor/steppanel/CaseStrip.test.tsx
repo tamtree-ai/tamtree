@@ -91,7 +91,15 @@ describe('TestsMenu (5.3, redesign L1)', () => {
       expect(screen.getByTestId('tests-menu')).toHaveAccessibleName(/testing with happy path/);
     });
 
-    it('offers "No test data" and picks a case from the list', async () => {
+    /* resume-plan D9: a run is never called a test. */
+    it('names a picked run as a run, not a test', async () => {
+      mount('/flows/f1?run=run-e8f61d');
+      await waitFor(() => expect(screen.getByTestId('tests-menu-picked')).toHaveTextContent('Run #e8f61d'));
+      expect(screen.getByTestId('tests-menu')).toHaveAccessibleName(/data from Run #e8f61d/);
+      expect(screen.getByTestId('tests-menu')).not.toHaveAccessibleName(/testing with/);
+    });
+
+    it('offers "No data" and picks a case from the list', async () => {
       mount('/flows/f1?case=c1');
       fireEvent.click(await screen.findByTestId('tests-menu'));
       expect(await screen.findByTestId('no-test-case')).toHaveAttribute('aria-pressed', 'false');

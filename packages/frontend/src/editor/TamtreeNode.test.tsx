@@ -225,6 +225,16 @@ describe('badge corners', () => {
     expect(bubble.className).toContain('opacity-0');
   });
 
+  /* resume-plan R8: the run panel's hovered row rings its step. */
+  it('rings the step whose run-plan row is hovered', () => {
+    const ringed = renderNode({ planHover: true });
+    expect(screen.getByTestId('plan-hover-ring')).toBeInTheDocument();
+    ringed.unmount();
+
+    renderNode();
+    expect(screen.queryByTestId('plan-hover-ring')).toBeNull();
+  });
+
   /* W4: the note badge fills the bottom-left corner the header long reserved
      for it — only when `instance.note` is non-empty. */
   it('shows a note badge bottom-left when the step has a note', () => {
@@ -384,40 +394,6 @@ describe('state precedence', () => {
     expect(chip).toHaveAccessibleName('Ran as a dry run: nothing was sent');
     expect(chip).toHaveTextContent('Dry run');
     expect(chip.querySelector('svg')!.getAttribute('class')).toContain('tamtree-dry-run-glow');
-  });
-
-  it('forecasts what a hovered run will do: dashed, never glowing (send plan S5)', () => {
-    const send = renderNode({ sendForecast: 'send' });
-    expect(screen.getByTestId('tile-forecast')).toHaveAccessibleName('Will send for real');
-    expect(screen.getByTestId('tile-forecast')).toHaveTextContent('Will send');
-    send.unmount();
-
-    const dry = renderNode({ sendForecast: 'dry', placeholderFrom: undefined });
-    const chip = screen.getByTestId('tile-forecast');
-    expect(chip).toHaveTextContent('Dry run');
-    expect(chip.className).toContain('border-dashed');
-    expect(chip.querySelector('svg')!.getAttribute('class')).not.toContain('tamtree-dry-run-glow');
-    dry.unmount();
-
-    const blocked = renderNode({ sendForecast: 'blocked' });
-    expect(screen.getByTestId('tile-forecast')).toHaveAccessibleName("Can't dry-run: the run stops here");
-    blocked.unmount();
-
-    renderNode({ placeholderFrom: ['voice'] });
-    expect(screen.getByTestId('tile-placeholder')).toHaveTextContent('Gets placeholder from voice');
-  });
-
-  it('says a step sent for real, quietly, and then shows no forecast (send plan S7)', () => {
-    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runSent: true, sendForecast: 'send' });
-    expect(screen.getByTestId('tile-sent')).toHaveAccessibleName('Sent for real');
-    expect(screen.getByTestId('tile-sent').querySelector('svg')!.getAttribute('class')).not.toContain('glow');
-    expect(screen.queryByTestId('tile-forecast')).toBeNull();
-  });
-
-  it('shows what did happen over what will, never both', () => {
-    renderNode({ runState: 'succeeded', runStatus: 'succeeded', runDryRun: true, sendForecast: 'dry' });
-    expect(screen.getByTestId('tile-dry-run')).toBeInTheDocument();
-    expect(screen.queryByTestId('tile-forecast')).toBeNull();
   });
 
   it('keeps the category border when linted, and still paints run outcomes', () => {

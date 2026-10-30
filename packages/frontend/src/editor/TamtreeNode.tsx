@@ -72,7 +72,7 @@
 
 import { useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Lock, Pencil, Pin, Send, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
+import { Layers, Pencil, Pin, Send, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -601,6 +601,17 @@ export const TamtreeNode = memo(function TamtreeNode({
           />
         </div>
       )}
+      {/* resume-plan R8: the run panel's row under the pointer, ringed on the
+          canvas so a row and its step read as one thing. Outside the tile, like
+          the stack, so it never covers the run-status border. */}
+      {data.planHover && (
+        <span
+          aria-hidden
+          data-testid="plan-hover-ring"
+          className="pointer-events-none absolute z-[3] border-2 border-brand"
+          style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
+        />
+      )}
       <StepTile
         dataState={state}
         dataProposed={proposed}
@@ -807,45 +818,6 @@ export const TamtreeNode = memo(function TamtreeNode({
           >
             <Send className="h-3 w-3 shrink-0 text-danger" aria-hidden />
             {!collapsed && 'Sent'}
-          </span>
-        )}
-
-        {/* Send plan S5: a hovered run button's forecast for this step. Dashed
-            or outlined and never glowing — it is what *will* happen; the
-            filled, glowing chip above is what *did*. A finished dry run's
-            chip wins, so the two never stack. */}
-        {!data.runDryRun && !data.runSent && data.sendForecast && (
-          <span
-            role="img"
-            data-testid="tile-forecast"
-            aria-label={
-              data.sendForecast === 'send'
-                ? 'Will send for real'
-                : data.sendForecast === 'dry'
-                  ? 'Will run as a dry run'
-                  : "Can't dry-run: the run stops here"
-            }
-            className={cn(
-              'inline-flex max-w-[150px] items-center gap-1 rounded-full px-[7px] py-[1px] text-xs font-semibold',
-              data.sendForecast === 'send' && 'border border-danger-ring bg-danger-soft text-danger-ink',
-              data.sendForecast === 'dry' && 'border border-dashed border-dry-run bg-surface text-dry-run-ink',
-              data.sendForecast === 'blocked' && 'border border-warn bg-warn-soft text-warn-ink',
-            )}
-          >
-            {data.sendForecast === 'send' ? (
-              <Send className="h-3 w-3 shrink-0" aria-hidden />
-            ) : data.sendForecast === 'dry' ? (
-              <ShieldCheck className="h-3 w-3 shrink-0 text-dry-run" aria-hidden />
-            ) : (
-              <Lock className="h-3 w-3 shrink-0" aria-hidden />
-            )}
-            {!collapsed &&
-              (data.sendForecast === 'send' ? 'Will send' : data.sendForecast === 'dry' ? 'Dry run' : "Can't dry-run")}
-          </span>
-        )}
-        {data.placeholderFrom && data.placeholderFrom.length > 0 && !collapsed && (
-          <span data-testid="tile-placeholder" className="max-w-[150px] text-xs italic leading-tight text-ink-3">
-            Gets placeholder from {data.placeholderFrom.join(', ')}
           </span>
         )}
 

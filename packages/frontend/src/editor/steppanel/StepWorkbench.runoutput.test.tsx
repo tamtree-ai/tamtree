@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,7 +35,7 @@ const step = (status: string, finishedAt: string | null = null) => ({
   ],
 });
 
-function renderBench(client: QueryClient, url = '/flows/f1') {
+function renderBench(client: QueryClient, url = '/flows/f1', extra: { onResume?: () => void } = {}) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -50,6 +50,7 @@ function renderBench(client: QueryClient, url = '/flows/f1') {
           runId="run-1"
           getDefinition={() => ({ nodes: [] })}
           onContinue={vi.fn()}
+          {...extra}
         >
           <div>settings</div>
         </StepWorkbench>
@@ -138,5 +139,23 @@ describe('StepWorkbench output of a run still going', () => {
     renderBench(new QueryClient({ defaultOptions: { queries: { retry: false } } }), '/flows/f1?case=c1');
     expect(await screen.findByText('20223')).toBeInTheDocument();
     expect(screen.queryByText('202000491')).toBeNull();
+  });
+});
+
+describe('StepWorkbench output of a failed run (resume-plan R8)', () => {
+  beforeEach(() => {
+    clearAttempts();
+    sessionStorage.clear();
+    getFlowSuites.mockReset().mockResolvedValue({ own: null, gates: [] });
+    getNodeOutput.mockReset().mockResolvedValue({ ports: {}, sent: null });
+    getRunSteps.mockReset().mockResolvedValue(step('failed'));
+  });
+
+  it('offers Resume from here beside the failure', async () => {
+    const onResume = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderBench(client, '/flows/f1', { onResume });
+    fireEvent.click(await screen.findByTestId('output-resume'));
+    expect(onResume).toHaveBeenCalledOnce();
   });
 });

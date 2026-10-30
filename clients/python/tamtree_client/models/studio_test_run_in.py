@@ -33,20 +33,24 @@ class StudioTestRunIn:
             dry_run (Union[Unset, bool]):  Default: False.
             input_ (Union['StudioTestRunInInputType0', None, Unset]):
             live (Union[Unset, list[str]]):
+            rerun (Union[Unset, list[str]]):
             scope (Union[None, StudioTestRunInScopeType0, Unset]):
             simulate (Union[Unset, bool]):  Default: False.
             source_run_id (Union[None, Unset, str]):
             start_node_id (Union[None, Unset, str]):
+            stop_before (Union[Unset, list[str]]):
     """
 
     case_id: Union[None, Unset, str] = UNSET
     dry_run: Union[Unset, bool] = False
     input_: Union["StudioTestRunInInputType0", None, Unset] = UNSET
     live: Union[Unset, list[str]] = UNSET
+    rerun: Union[Unset, list[str]] = UNSET
     scope: Union[None, StudioTestRunInScopeType0, Unset] = UNSET
     simulate: Union[Unset, bool] = False
     source_run_id: Union[None, Unset, str] = UNSET
     start_node_id: Union[None, Unset, str] = UNSET
+    stop_before: Union[Unset, list[str]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,10 @@ class StudioTestRunIn:
         if not isinstance(self.live, Unset):
             live = self.live
 
+        rerun: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.rerun, Unset):
+            rerun = self.rerun
+
         scope: Union[None, Unset, str]
         if isinstance(self.scope, Unset):
             scope = UNSET
@@ -94,6 +102,10 @@ class StudioTestRunIn:
         else:
             start_node_id = self.start_node_id
 
+        stop_before: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.stop_before, Unset):
+            stop_before = self.stop_before
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -105,6 +117,8 @@ class StudioTestRunIn:
             field_dict["input"] = input_
         if live is not UNSET:
             field_dict["live"] = live
+        if rerun is not UNSET:
+            field_dict["rerun"] = rerun
         if scope is not UNSET:
             field_dict["scope"] = scope
         if simulate is not UNSET:
@@ -113,6 +127,8 @@ class StudioTestRunIn:
             field_dict["source_run_id"] = source_run_id
         if start_node_id is not UNSET:
             field_dict["start_node_id"] = start_node_id
+        if stop_before is not UNSET:
+            field_dict["stop_before"] = stop_before
 
         return field_dict
 
@@ -152,6 +168,8 @@ class StudioTestRunIn:
 
         live = cast(list[str], d.pop("live", UNSET))
 
+        rerun = cast(list[str], d.pop("rerun", UNSET))
+
         def _parse_scope(data: object) -> Union[None, StudioTestRunInScopeType0, Unset]:
             if data is None:
                 return data
@@ -189,15 +207,19 @@ class StudioTestRunIn:
 
         start_node_id = _parse_start_node_id(d.pop("start_node_id", UNSET))
 
+        stop_before = cast(list[str], d.pop("stop_before", UNSET))
+
         studio_test_run_in = cls(
             case_id=case_id,
             dry_run=dry_run,
             input_=input_,
             live=live,
+            rerun=rerun,
             scope=scope,
             simulate=simulate,
             source_run_id=source_run_id,
             start_node_id=start_node_id,
+            stop_before=stop_before,
         )
 
         studio_test_run_in.additional_properties = d

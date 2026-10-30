@@ -137,6 +137,11 @@ export interface StepOut {
    * "not re-run", not "free". Absent on a server that predates the field.
    */
   origin?: 'executed' | 'pinned';
+  /** resume-plan R6: a reused row's stand-in, the run it came from, and
+   *  whether it was reused although it or its input had changed. */
+  source?: 'recorded' | 'case' | 'pinned' | null;
+  source_run_id?: string | null;
+  stale?: boolean;
   /** From `usage_ledger` — null for steps that never called a model. */
   model: string | null;
   provider: string | null;
@@ -845,6 +850,8 @@ export const startTestRun = (
     ...(options.caseId ? { case_id: options.caseId } : {}),
     ...(options.dryRun ? { dry_run: true } : {}),
     ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
+    ...(options.rerun && options.rerun.length > 0 ? { rerun: options.rerun } : {}),
+    ...(options.stopBefore && options.stopBefore.length > 0 ? { stop_before: options.stopBefore } : {}),
   };
   return api<StudioRun>(`/api/flows/${flowId}/test-run`, {
     method: 'POST',
@@ -1057,14 +1064,21 @@ export interface TestRunOptions {
   caseId?: string;
   dryRun?: boolean;
   live?: string[];
+  /** resume-plan R5: steps to run although the source run recorded them. */
+  rerun?: string[];
+  /** resume-plan R5: the run ends cleanly before these steps. */
+  stopBefore?: string[];
 }
+
+/** resume-plan R5 (D7): the one source a run-plan row picks. */
+export type PlanSource = 'reuse' | 'case' | 'run' | 'send' | 'preview' | 'stop';
 
 /** One step of a run plan (server `PlanStepOut`). */
 export interface PlanStep {
   node_id: string;
   node_type: string;
   name: string;
-  how: 'run' | 'pinned' | 'mocked' | 'recorded' | 'skipped';
+  how: 'run' | 'pinned' | 'mocked' | 'recorded' | 'skipped' | 'stopped';
   from_run_id: string | null;
   side_effecting: boolean;
   mode: 'live' | 'dry_run' | 'blocked' | null;
@@ -1072,6 +1086,31 @@ export interface PlanStep {
   target?: string | null;
   /** Send plan S3: the running dry-run steps feeding this one — its input is their placeholder. */
   fed_by_dry_run?: string[];
+  /** resume-plan R5: what the run panel's row can pick, and why not. */
+  options?: Array<{ source: PlanSource; available: boolean; reason: string | null }>;
+  changed?: Array<{ path: string; before: unknown; after: unknown }>;
+  input_changed?: string[];
+  recorded_cost?: { duration_ms: number; tokens_in: number; tokens_out: number; cost_usd: number } | null;
+  recorded_dry_run?: boolean | null;
+  default?: PlanSource | null;
+  /** Always false since continue-gating D3: nothing before the start is a choice. */
+  needs_choice?: boolean;
+}
+
+/** continue-gating D1/D7 (server `PlanGateOut`): a start that can't run
+ *  without running a step before it, and the step the reason names. */
+export interface PlanGate {
+  node_id: string;
+  reason: 'no_saved_output' | 'sent_nothing' | 'no_data';
+  step: string;
+}
+
+/** The run plan, and continue-gating's answer for it (D8): whether the asked-
+ *  for start is blocked, and every start Start at grays out. */
+export interface RunPlan {
+  plan: PlanStep[];
+  blocked?: PlanGate | null;
+  starts?: PlanGate[];
 }
 
 export const getRunPlan = (
@@ -1079,7 +1118,7 @@ export const getRunPlan = (
   startNodeId: string | undefined,
   options: TestRunOptions = {},
 ) =>
-  api<{ plan: PlanStep[] }>(`/api/flows/${flowId}/run-plan`, {
+  api<RunPlan>(`/api/flows/${flowId}/run-plan`, {
     method: 'POST',
     body: {
       ...(startNodeId ? { start_node_id: startNodeId } : {}),
@@ -1088,6 +1127,8 @@ export const getRunPlan = (
       ...(options.caseId ? { case_id: options.caseId } : {}),
       ...(options.dryRun ? { dry_run: true } : {}),
       ...(options.live && options.live.length > 0 ? { live: options.live } : {}),
+      ...(options.rerun && options.rerun.length > 0 ? { rerun: options.rerun } : {}),
+      ...(options.stopBefore && options.stopBefore.length > 0 ? { stop_before: options.stopBefore } : {}),
     },
   });
 

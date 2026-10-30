@@ -41,7 +41,7 @@
  * test case cannot quietly empty the trigger's field list.
  */
 
-import { FlaskConical, Maximize2, Minimize2, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { FlaskConical, History, Maximize2, Minimize2, MoreHorizontal, Trash2, X } from 'lucide-react';
 import { useState, type FocusEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -232,7 +232,9 @@ export function TriggerDataTable({
             origin.kind === 'none' ? 'bg-surface-2 text-ink-2' : 'bg-brand-soft text-brand-ink',
           )}
         >
-          {origin.kind !== 'none' && <FlaskConical className="size-3" aria-hidden />}
+          {/* resume-plan D9: the flask is for test cases; a run wears History. */}
+          {origin.kind === 'case' && <FlaskConical className="size-3" aria-hidden />}
+          {origin.kind === 'run' && <History className="size-3" aria-hidden />}
           {originChip(origin)}
         </span>
       }

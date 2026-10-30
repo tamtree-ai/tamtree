@@ -5,7 +5,7 @@
  * SSE drive the node status rings and the per-node output drawer.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   CircleHelp,
@@ -20,7 +20,6 @@ import {
   Moon,
   MoreHorizontal,
   Play,
-  Send,
   Settings,
   Share2,
   Sun,
@@ -60,20 +59,9 @@ import {
 } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
-import { SendGateContext, type GateRequest, useSendGateState } from '../editor/SendConfirmDialog';
-import { SendPlanFor } from '../editor/SendPlanControl';
-import { plannedMode, type RunSendMode } from '../editor/run-mode';
 import {
   cannotDryRun,
-  PlanPreviewContext,
-  planSentence,
-  readSendPlan,
   sendingSteps,
-  sendSummary,
-  useCaseSendPlan,
-  usePlanFor,
-  useSendPlan,
-  withSendPlan,
 } from '../editor/send-plan';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
@@ -105,7 +93,7 @@ import { runAffordance } from '../editor/run-affordance';
 import { testRunInput, triggerFixture } from '../editor/test-data';
 import { TestsMenu } from '../editor/steppanel/CaseStrip';
 import { forgetStepData } from '../editor/steppanel/flow-data';
-import { selectionFrom, useTestWith } from '../editor/use-test-with';
+import { useTestWith } from '../editor/use-test-with';
 import {
   flowSuitesKey,
   getFlowSuites,
@@ -114,6 +102,15 @@ import {
 } from '../lib/evals';
 import { isDialogOpen } from '../lib/dialog-stack';
 import { isRunInFlight, shortRunId, useEditorRun } from '../editor/use-editor-run';
+import {
+  compileRows,
+  planRows,
+  rowOutcome,
+  type PlanEntry,
+  type PlanPhase,
+  type PlanRow,
+  type RowChoices,
+} from '../editor/run-plan-rows';
 import { CanvasModeFrame, CanvasModeStrip, type CanvasMode } from '../editor/CanvasModeStrip';
 import type {
   FlowDefinition,
@@ -143,11 +140,13 @@ import {
   restoreDraftRevision,
   restoreDraftStep,
   restoreFlowVersion,
+  getRunPlan,
+  getRunSteps,
+  RUN_STEP_PATH_SEP,
   startTestRun,
   type TestRunOptions,
   updateFlow,
   waitingDigestItems,
-  type PlanStep,
   type StudioFlow,
 } from '../lib/flows';
 import { getJudgeProfile, judgeUnusable } from '../lib/guardrails';
@@ -656,6 +655,8 @@ export function FlowEditorPage() {
     drawerMode.current = mode;
   }, []);
   const [savingRunAsCase, setSavingRunAsCase] = useState(false);
+  /* resume-plan R10: the run panel's own run, being saved as a test case. */
+  const [savingPanelRun, setSavingPanelRun] = useState<string | null>(null);
   const viewedDefinition = useQuery({
     queryKey: ['run-definition', editorRun.runId],
     queryFn: () => getRunDefinition(editorRun.runId as string),
@@ -1072,7 +1073,7 @@ export function FlowEditorPage() {
   });
 
   const run = useMutation({
-    mutationFn: async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
+    mutationFn: async (target?: string | { startNodeId?: string; options: TestRunOptions }) => {
       const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
       let runOptions = typeof target === 'object' ? target.options : undefined;
       // The run starts from the Test with selection: a picked case (test case
@@ -1085,11 +1086,9 @@ export function FlowEditorPage() {
         runOptions = { ...(runOptions ?? {}), caseId: selection.caseId };
       }
       const explicitCase = Boolean(runOptions?.caseId);
-      /* Send plan S2: every editor run is guarded and carries the flow's one
-         send setting, whichever button started it — the steps in it send for
-         real, every other side-effecting step dry-runs. A picked case owns the
-         setting instead (D2): its own live list is added by the server. */
-      runOptions = withSendPlan(runOptions ?? {}, explicitCase ? [] : readSendPlan(id));
+      /* resume-plan R9 (D7): what sends is in the request, from the run
+         panel's rows; every other side-effecting step dry-runs. */
+      runOptions = { dryRun: true, ...(runOptions ?? {}) };
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
       const definitionAtRun = draft.current;
@@ -1150,36 +1149,6 @@ export function FlowEditorPage() {
       editorRun.pin(started.id, { replace: true, mode: 'edit' });
     },
   });
-
-  /* Send plan S6: every run button asks the gate first. It plans the run the
-     button would start and opens the one dialog when something will send for
-     real (once per live set, D3) or cannot dry-run (always, D7). */
-  const { gate, dialog: sendConfirm, lastPlan } = useSendGateState(id);
-  /* S7a: each run this session started, by id, with the mode its plan said
-     it would run in — so the canvas banner is right from the first event. */
-  const [runModes, setRunModes] = useState<Record<string, RunSendMode>>({});
-  const gatedRun = useCallback(
-    async (target?: string | { startNodeId: string; options: TestRunOptions }) => {
-      const selection = testWithRef.current;
-      const options = typeof target === 'object' ? target.options : undefined;
-      const caseId = options?.caseId ?? (selection.kind === 'case' ? selection.caseId : undefined);
-      const startNodeId = typeof target === 'string' ? target : target?.startNodeId;
-      const request: GateRequest = {
-        scope: options?.scope ?? (startNodeId ? 'from' : 'flow'),
-        ...(startNodeId ? { startNodeId } : {}),
-        ...(caseId ? { caseId } : {}),
-        ...(options?.sourceRunId ? { sourceRunId: options.sourceRunId } : {}),
-      };
-      if (!(await gate(request))) return;
-      const planned = plannedMode(lastPlan.current);
-      run.mutate(target, {
-        onSuccess: ({ started }) => {
-          if (planned) setRunModes((current) => ({ ...current, [started.id]: planned }));
-        },
-      });
-    },
-    [gate, run, lastPlan],
-  );
 
   /* P0: the canvas's own Stop, for the test run it just started — same endpoint
      the run detail page uses. The stream carries the eventual `cancelled`
@@ -1243,32 +1212,6 @@ export function FlowEditorPage() {
     const nodes = editorDefinition?.nodes ?? [];
     return { sending: sendingSteps(nodes, manifests), blocked: cannotDryRun(nodes, manifests) };
   }, [editorDefinition, manifests]);
-  const caseSendPlan = useCaseSendPlan(id);
-  const toolbarSendPlan = useSendPlan(id, caseSendPlan.picked);
-  const toolbarLive = sendSummary(toolbarSendPlan.live, sendSteps.sending).live;
-  /* S5: the run plan a hovered run button (or an open Sends control) would
-     execute, painted on the canvas. The toolbar's Run fetches its own on hover
-     or focus; controls deeper in the editor hand theirs up the context. */
-  const [planPreview, setPlanPreview] = useState<PlanStep[] | null>(null);
-  const [runHover, setRunHover] = useState(false);
-  const toolbarPlan = usePlanFor(
-    {
-      flowId: id,
-      scope: 'flow',
-      ...(testWith.kind === 'case' ? { caseId: testWith.caseId } : {}),
-      ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
-      live: toolbarSendPlan.live,
-      revision: flowQuery.dataUpdatedAt,
-    },
-    runHover && sendSteps.sending.length > 0,
-  );
-  useEffect(() => {
-    if (runHover) setPlanPreview(toolbarPlan.data ?? null);
-  }, [runHover, toolbarPlan.data]);
-  const endRunHover = useCallback(() => {
-    setRunHover(false);
-    setPlanPreview(null);
-  }, []);
   /* The canvas mode strip names a chosen case. The same query Test with makes,
      so it is one request between them. */
   const flowSuites = useQuery({
@@ -1291,6 +1234,181 @@ export function FlowEditorPage() {
   });
   const testWithRef = useRef(testWith);
   testWithRef.current = testWith;
+
+  /* resume-plan R7c (D5, D11): Continue from here and Resume open the run
+     panel; only its button runs. The picks are this run's, reset whenever the
+     panel opens on another start. */
+  const [runPanel, setRunPanel] = useState<{
+    entry: PlanEntry;
+    startNodeId?: string;
+    backTo?: string;
+    /** Bumped on every open, so the canvas shuts a step drawer opened over it. */
+    openSignal: number;
+    /** R8: once its Run is pressed, the run, the rows it ran with and the
+     *  request, so the rows can show progress and Run again can repeat it. */
+    ran?: {
+      runId: string;
+      rows: PlanRow[];
+      dataFrom: string;
+      request: { startNodeId?: string; options: TestRunOptions };
+    };
+  } | null>(null);
+  const [planChoices, setPlanChoices] = useState<RowChoices>({});
+  /* The panel plans and runs the draft: switching to a viewed run ("As it
+     ran", a version) or losing the edit lock shuts it, as the drawer's other
+     draft-only controls go away. It does not come back on the way out. */
+  useEffect(() => {
+    if (readOnlyView || lockedOut) setRunPanel(null);
+  }, [readOnlyView, lockedOut]);
+  const openRunPanel = useCallback((entry: PlanEntry, startNodeId?: string, backTo?: string) => {
+    setPlanChoices({});
+    setRunPanel((current) => ({ entry, startNodeId, backTo, openSignal: (current?.openSignal ?? 0) + 1 }));
+  }, []);
+  /* With a past run as Data from there is no whole-draft run: running it all
+     again from the trigger would only repeat that run (Prasad, 2026-10-28).
+     Run… then starts on the first step after the trigger, the trigger reused
+     from the run, and Start at offers steps only. */
+  const panelStart = (() => {
+    /* continue-gating D2: a start the author asked for stays, whatever Data
+       from becomes. With no data, a later start is blocked and says so; it is
+       never quietly widened to the whole draft. */
+    if (runPanel?.startNodeId || testWith.kind !== 'run') return runPanel?.startNodeId;
+    const definition = draft.current ?? flowQuery.data?.definition;
+    const steps = (definition?.nodes ?? []).filter((node) => manifests.get(node.type)?.kind !== 'trigger');
+    const triggers = new Set((definition?.nodes ?? []).map((node) => node.id).filter((nodeId) => !steps.some((node) => node.id === nodeId)));
+    const fed = definition?.connections.find((connection) => triggers.has(connection.from_node))?.to_node;
+    return fed ?? steps[0]?.id;
+  })();
+  /* Shown as Continue from that step, though the toolbar's Run… opened it. */
+  const panelEntry: PlanEntry | undefined = runPanel
+    ? runPanel.entry === 'run' && panelStart
+      ? 'continue'
+      : !panelStart && testWith.kind === 'none'
+        ? 'run'
+        : runPanel.entry
+    : undefined;
+  /* Continue and Resume reuse the run's outputs before the start; with no
+     start (a test case or no data) a whole-draft run reuses nothing. */
+  const panelSource = {
+    ...(testWith.kind === 'case' ? { caseId: testWith.caseId } : {}),
+    ...(testWith.kind === 'run' && panelStart ? { sourceRunId: testWith.runId } : {}),
+  };
+  /* Re-planned with the author's picks only: the defaults are the server's
+     answer to those, so planning with them as well would chase its own tail. */
+  const panelPlan = useQuery({
+    queryKey: [
+      'run-panel-plan',
+      id,
+      panelStart ?? null,
+      panelSource.caseId ?? null,
+      panelSource.sourceRunId ?? null,
+      planChoices,
+      flowQuery.dataUpdatedAt,
+    ],
+    queryFn: async () => {
+      const explicit = Object.entries(planChoices);
+      const options: TestRunOptions = {
+        scope: panelStart ? ('from' as const) : ('flow' as const),
+        ...panelSource,
+        dryRun: true,
+        live: explicit.filter(([, source]) => source === 'send').map(([node]) => node),
+        rerun: explicit
+          .filter(([, source]) => source === 'run' || source === 'send' || source === 'preview')
+          .map(([node]) => node),
+        stopBefore: explicit.filter(([, source]) => source === 'stop').map(([node]) => node),
+      };
+      return getRunPlan(id, panelStart, options);
+    },
+    /* Not while its run goes: starting it pins the run, which moves Data from
+       to it. Back to plan re-plans on that run, which is what Resume wants. */
+    enabled: Boolean(runPanel) && !runPanel?.ran,
+    placeholderData: keepPreviousData,
+  });
+  const panelRows = panelPlan.data ? planRows(panelPlan.data.plan, panelStart, planChoices) : undefined;
+  /* continue-gating D9: this start's gate. A plan kept from the previous
+     start while the next one loads must not block it. */
+  const panelGate =
+    panelStart && panelPlan.data?.blocked?.node_id === panelStart ? panelPlan.data.blocked : null;
+  const panelDataFrom =
+    testWith.kind === 'run'
+      ? `Run #${shortRunId(testWith.runId)}`
+      : testWith.kind === 'case'
+        ? `Test case “${flowSuites.data?.own?.cases.find((testCase) => testCase.id === testWith.caseId)?.name || '…'}”`
+        : 'No data';
+  /* Start at: the plan's steps in run order, then any it left out; never
+     the trigger, which is the whole-draft choice. A step the plan's gate
+     blocks is grayed out with why (continue-gating D2). */
+  const panelStartOptions = (() => {
+    const blocked = new Map((panelPlan.data?.starts ?? []).map((gate) => [gate.node_id, gate]));
+    const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
+    const steps = nodes.filter((node) => manifests.get(node.type)?.kind !== 'trigger');
+    const planned = (panelRows ?? []).map((row) => row.step.node_id);
+    const ordered = [
+      ...planned.filter((nodeId) => steps.some((node) => node.id === nodeId)),
+      ...steps.map((node) => node.id).filter((nodeId) => !planned.includes(nodeId)),
+    ];
+    return ordered.map((nodeId) => ({ id: nodeId, name: nodeId, blocked: blocked.get(nodeId) }));
+  })();
+  /* R8: the panel's own run, while the stream still describes it. */
+  const panelRun =
+    runPanel?.ran && progress?.runId === runPanel.ran.runId ? progress : null;
+  const panelPhase: PlanPhase = !runPanel?.ran
+    ? 'plan'
+    : panelRun && isRunInFlight(panelRun.status)
+      ? 'progress'
+      : 'result';
+  const panelOutcomes = runPanel?.ran
+    ? Object.fromEntries(
+        runPanel.ran.rows.map((row) => [
+          row.step.node_id,
+          rowOutcome(row.choice, panelRun?.nodes[row.step.node_id], panelPhase === 'result'),
+        ]),
+      )
+    : undefined;
+  const panelErrors = panelRun
+    ? Object.fromEntries(Object.entries(panelRun.nodes).map(([nodeId, state]) => [nodeId, state.error]))
+    : undefined;
+  const startPanelRun = (request: { startNodeId?: string; options: TestRunOptions }, rows: PlanRow[]) => {
+    const dataFrom = runPanel?.ran?.dataFrom ?? panelDataFrom;
+    cancelTestRun.reset();
+    run.mutate(request, {
+      onSuccess: ({ started }) =>
+        setRunPanel((current) => current && { ...current, ran: { runId: started.id, rows, dataFrom, request } }),
+    });
+  };
+
+  /* R8: Resume from <step> — the pinned run failed or was stopped, and this is
+     the step it ended at. The live stream says first; a run pinned from
+     history says through its step rows (the run drawer's own cache entry). */
+  const pinnedStatus = editorRun.live?.status ?? pinnedRun.data?.status ?? null;
+  const pinnedEnded = pinnedStatus === 'failed' || pinnedStatus === 'cancelled';
+  const pinnedSteps = useQuery({
+    queryKey: ['run-steps', editorRun.runId],
+    queryFn: () => getRunSteps(editorRun.runId as string),
+    enabled: Boolean(editorRun.runId) && pinnedEnded && !editorRun.live,
+    staleTime: 5 * 60_000,
+  });
+  const resumeNodeId = useMemo(() => {
+    if (!pinnedEnded) return null;
+    const liveFailed = Object.entries(editorRun.live?.nodes ?? {}).find(([, state]) => state.status === 'failed');
+    const rows = pinnedSteps.data?.items ?? [];
+    const ended = rows.find((step) => step.status === 'failed') ?? rows.find((step) => step.status === 'cancelled');
+    const nodeId = liveFailed?.[0] ?? ended?.node_id?.split(RUN_STEP_PATH_SEP)[0] ?? null;
+    // A step deleted since the run has nothing to resume from.
+    const nodes = (draft.current ?? flowQuery.data?.definition)?.nodes ?? [];
+    return nodeId && nodes.some((node) => node.id === nodeId) ? nodeId : null;
+  }, [pinnedEnded, editorRun.live, pinnedSteps.data, flowQuery.data]);
+  /* The panel's Resume names why its start failed in the run. */
+  const panelFailure = (() => {
+    if (runPanel?.entry !== 'resume' || !runPanel.startNodeId) return null;
+    const nodeId = runPanel.startNodeId;
+    const live = editorRun.live?.nodes[nodeId]?.error;
+    const recorded = pinnedSteps.data?.items.find(
+      (step) => step.node_id?.split(RUN_STEP_PATH_SEP)[0] === nodeId && step.status === 'failed',
+    )?.error;
+    const error = live ?? (typeof recorded?.message === 'string' ? recorded.message : null);
+    return error ? { step: nodeId, error } : null;
+  })();
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -1615,7 +1733,11 @@ export function FlowEditorPage() {
              edit mode, since it is a run of the draft. */
           onRerun={
             viewing && affordance.kind === 'test_run' && !run.isPending && !running
-              ? () => void gatedRun(undefined)
+              ? () => {
+                  // R9: the draft runs, on this run's data, through the panel.
+                  editorRun.setMode('edit');
+                  openRunPanel('run');
+                }
               : undefined
           }
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
@@ -1696,67 +1818,40 @@ export function FlowEditorPage() {
             button and no menu. */}
         {!readOnlyView && (
         <div className="flex shrink-0 items-center gap-1">
-          {affordance.kind === 'test_run' && (
-            <SendPlanFor
-              request={{
-                flowId: id,
-                scope: 'flow',
-                ...(testWith.kind === 'run' ? { sourceRunId: testWith.runId } : {}),
-                revision: flowQuery.dataUpdatedAt,
-              }}
-              sending={sendSteps.sending}
-              blocked={sendSteps.blocked}
-              scopeLabel={affordance.label}
-            />
-          )}
           <Tooltip
             content={
               affordance.kind !== 'test_run'
                 ? affordance.label
-                : runHover && toolbarPlan.data
-                  ? planSentence(toolbarPlan.data)
-                  : flow!.published_version > 0
-                    ? `Runs the draft, not the live v${flow!.published_version}`
-                    : 'Runs the draft'
+                : flow!.published_version > 0
+                  ? `Plan a run of the draft, not the live v${flow!.published_version}`
+                  : 'Plan a run of the draft'
             }
           >
+          {/* R9 (D5): Run… opens the run panel, and closes it while it is
+              open; the panel's own button is the one that runs. D15: while
+              the panel is open it steps back to an outline, so the panel's
+              run button is the only filled one on screen. */}
           <Button
             size="sm"
+            variant={affordance.kind === 'test_run' && runPanel ? 'run' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
                 ? setChatFocusSignal((signal) => signal + 1)
-                : void gatedRun(undefined)
+                : runPanel?.entry === 'run'
+                  ? setRunPanel(null)
+                  : openRunPanel('run')
             }
             disabled={!affordance.enabled || lockedOut}
-            onMouseEnter={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
-            onMouseLeave={affordance.kind === 'test_run' ? endRunHover : undefined}
-            onFocus={affordance.kind === 'test_run' ? () => setRunHover(true) : undefined}
-            onBlur={affordance.kind === 'test_run' ? endRunHover : undefined}
-            // Send plan S4: a run that will send for real looks it (D1).
-            className={cn(
-              affordance.kind === 'test_run' &&
-                toolbarLive > 0 &&
-                'bg-danger text-ink-inv hover:bg-danger active:bg-danger',
-            )}
+            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : undefined}
             icon={
               affordance.kind === 'test_run' ? (
-                toolbarLive > 0 ? (
-                  <Send className="h-4 w-4" aria-hidden />
-                ) : (
-                  <Play className="h-4 w-4 fill-current" aria-hidden />
-                )
+                <Play className="h-4 w-4 fill-current" aria-hidden />
               ) : (
                 <MessageSquare className="h-4 w-4" aria-hidden />
               )
             }
           >
-            {affordance.label}
-            {affordance.kind === 'test_run' && sendSteps.sending.length > 0 && (
-              // The Sends control beside it names the mode for assistive tech.
-              <span className="font-medium opacity-85" aria-hidden>
-                · {toolbarLive > 0 ? `${toolbarLive} send` : 'dry'}
-              </span>
-            )}
+            {affordance.kind === 'test_run' ? `${affordance.label}…` : affordance.label}
           </Button>
           </Tooltip>
         </div>
@@ -1920,8 +2015,6 @@ export function FlowEditorPage() {
   );
 
   return (
-    <PlanPreviewContext.Provider value={setPlanPreview}>
-    <SendGateContext.Provider value={gate}>
     <div className="flex h-full flex-col">
       {!focusMode && (
         <div className="flex items-center gap-2.5 border-b border-line bg-surface px-3 py-2">
@@ -1949,6 +2042,17 @@ export function FlowEditorPage() {
             : undefined
         }
         onShowDifferences={runStepsDiffer ? () => setRunDiffOpen(true) : undefined}
+        /* R8: the strip's way back into a run that failed or was stopped. A
+           viewed run switches to its data first; only the draft runs. */
+        resumeFrom={resumeNodeId ?? undefined}
+        onResume={
+          resumeNodeId && canWrite && !lockedOut && !viewingVersion && affordance.kind === 'test_run'
+            ? () => {
+                if (viewing) editorRun.setMode('edit');
+                openRunPanel('resume', resumeNodeId);
+              }
+            : undefined
+        }
         onStartFromVersion={
           runVersion !== null && runStepsDiffer
             ? () => setRestoreAsk({ version: runVersion, kind: 'run' })
@@ -2005,8 +2109,6 @@ export function FlowEditorPage() {
             }}
           >
           <FlowCanvas
-            planPreview={planPreview}
-            runSendMode={editorRun.runId ? (runModes[editorRun.runId] ?? null) : null}
             /* Keyed on the flow, not just its type. The canvas seeds its node
                state from `definition` once, at mount, and nothing syncs it
                afterwards — so navigating editor→editor (which does NOT remount
@@ -2063,12 +2165,12 @@ export function FlowEditorPage() {
             // behind the same helper as the header button means a crew editor has
             // no route to `startTestRun` at all (Task 1.1 step 4, DoD-2).
             onRunFrom={draftOnly(
-              affordance.kind === 'test_run' ? (nodeId) => void gatedRun(nodeId) : undefined
+              affordance.kind === 'test_run' ? (nodeId) => openRunPanel('continue', nodeId, nodeId) : undefined
             )}
             // The whole-draft run, for ⌘K. Behind the same affordance helper, so
             // a crew editor still has no route to `startTestRun` at all — not
             // from a control and not from a keystroke.
-            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => void gatedRun(undefined) : undefined)}
+            onTestRun={draftOnly(affordance.kind === 'test_run' ? () => openRunPanel('run') : undefined)}
             /* Step Workbench 4.2: Test step sends the draft as edited; Continue
                from here is a real run of the step and everything after it, on
                the Test with source, dry-run unless sent for real (D8, D11). */
@@ -2091,27 +2193,102 @@ export function FlowEditorPage() {
             onRefreshInput={draftOnly(
               affordance.kind === 'test_run'
                 ? (sourceId, sourceRunId) =>
-                    void gatedRun({
+                    run.mutate({
                       startNodeId: sourceId,
-                      options: { scope: 'step', sourceRunId },
+                      // A refresh re-runs one step on the run's data; it sends nothing.
+                      options: { scope: 'step', sourceRunId, dryRun: true },
                     })
                 : undefined
             )}
+            /* resume-plan R7c (D5, D11): Continue from here opens the run
+               panel on this step; the panel's own button runs. */
             onContinueFrom={draftOnly(
-              affordance.kind === 'test_run'
-                ? (nodeId) => {
-                    const selection = selectionFrom(new URLSearchParams(window.location.search));
-                    void gatedRun({
-                      startNodeId: nodeId,
-                      options: {
-                        scope: 'from',
-                        ...(selection.kind === 'case' ? { caseId: selection.caseId } : {}),
-                        ...(selection.kind === 'run' ? { sourceRunId: selection.runId } : {}),
-                      },
-                    });
-                  }
+              affordance.kind === 'test_run' ? (nodeId) => openRunPanel('continue', nodeId, nodeId) : undefined
+            )}
+            /* R8: a step that failed in the pinned run resumes from its
+               Output pane: the panel again, started on it. */
+            onResumeFrom={draftOnly(
+              affordance.kind === 'test_run' && pinnedEnded
+                ? (nodeId: string) => openRunPanel('resume', nodeId)
                 : undefined
             )}
+            runPlan={
+              runPanel && affordance.kind === 'test_run' && !readOnlyView && !lockedOut
+                ? {
+                    entry: panelEntry ?? runPanel.entry,
+                    rows: panelRows,
+                    loading: panelPlan.isFetching,
+                    error: panelPlan.error ? 'Couldn’t plan this run — try again.' : null,
+                    dataFrom: panelDataFrom,
+                    startNodeId: panelStart,
+                    wholeDraft: testWith.kind !== 'run',
+                    startOptions: panelStartOptions,
+                    /* Start at moves the start; a whole-draft run is Run…, a
+                       start on a step is Continue (Resume stays Resume). */
+                    onStartChange: (startNodeId) =>
+                      setRunPanel(
+                        (current) =>
+                          current && {
+                            ...current,
+                            startNodeId,
+                            entry: !startNodeId ? 'run' : current.entry === 'run' ? 'continue' : current.entry,
+                          },
+                      ),
+                    flowName: flowQuery.data?.name,
+                    failure: panelFailure,
+                    gate: panelGate,
+                    backTo: runPanel.backTo,
+                    openSignal: runPanel.openSignal,
+                    running: run.isPending,
+                    onChoose: (nodeId, source) => setPlanChoices((current) => ({ ...current, [nodeId]: source })),
+                    onClose: () => setRunPanel(null),
+                    onRun: () => {
+                      if (!panelRows) return;
+                      startPanelRun(
+                        {
+                          startNodeId: panelStart,
+                          options: {
+                            ...(panelStart ? { scope: 'from' as const } : {}),
+                            ...panelSource,
+                            ...compileRows(panelRows),
+                          },
+                        },
+                        panelRows,
+                      );
+                    },
+                    /* R8: the rows it ran with, now the run's progress and
+                       then its result. */
+                    ...(runPanel.ran
+                      ? {
+                          rows: runPanel.ran.rows,
+                          loading: false,
+                          error: null,
+                          dataFrom: runPanel.ran.dataFrom,
+                        }
+                      : {}),
+                    phase: panelPhase,
+                    outcomes: panelOutcomes,
+                    errors: panelErrors,
+                    runStatus: panelRun?.status ?? null,
+                    onStop: runPanel.ran ? () => cancelTestRun.mutate(runPanel.ran!.runId) : undefined,
+                    stopping: cancelTestRun.isPending || (cancelTestRun.isSuccess && panelPhase === 'progress'),
+                    onBackToPlan: () => setRunPanel((current) => current && { ...current, ran: undefined }),
+                    onRunAgain: runPanel.ran
+                      ? () => startPanelRun(runPanel.ran!.request, runPanel.ran!.rows)
+                      : undefined,
+                    onResumeFrom: (nodeId) => openRunPanel('resume', nodeId),
+                    /* R10: the result line says which run the reused rows came
+                       from, and the ended run can be saved as a test case. */
+                    reusedFrom: runPanel.ran?.request.options.sourceRunId
+                      ? `run #${shortRunId(runPanel.ran.request.options.sourceRunId)}`
+                      : undefined,
+                    onSaveAsCase:
+                      runPanel.ran && panelPhase === 'result'
+                        ? () => setSavingPanelRun(runPanel.ran!.runId)
+                        : undefined,
+                  }
+                : null
+            }
             /* C8: the way out of the inspector's "another run is in progress"
                banner. Cancel first and start only once the run is actually
                terminal — firing both together would race the worker, and the
@@ -2122,7 +2299,7 @@ export function FlowEditorPage() {
               affordance.kind === 'test_run'
                 ? (nodeId) =>
                     cancelTestRun.mutateAsync(progress!.runId).then(
-                      () => void gatedRun(nodeId),
+                      () => openRunPanel('continue', nodeId, nodeId),
                       // A refused cancel already surfaced through `setRefusal`;
                       // starting a second run on top of one we failed to stop
                       // would be the worse of the two outcomes.
@@ -2153,6 +2330,14 @@ export function FlowEditorPage() {
           runId={editorRun.runId as string}
           open={savingRunAsCase}
           onClose={() => setSavingRunAsCase(false)}
+        />
+      )}
+      {savingPanelRun && (
+        <SaveRunAsCaseDialog
+          flowId={id}
+          runId={savingPanelRun}
+          open
+          onClose={() => setSavingPanelRun(null)}
         />
       )}
       {historyOpen && (
@@ -2415,9 +2600,6 @@ export function FlowEditorPage() {
           if (stoppableRunId) cancelTestRun.mutate(stoppableRunId);
         }}
       />
-      {sendConfirm}
     </div>
-    </SendGateContext.Provider>
-    </PlanPreviewContext.Provider>
   );
 }

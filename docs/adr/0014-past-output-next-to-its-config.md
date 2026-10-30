@@ -1,6 +1,6 @@
 # ADR 0014 — A past output is only ever shown next to the configuration that produced it
 
-**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `b16f3800`)
+**Status** Accepted · **Decided** 2026-10-23 · **Accepted** 2026-10-23 (merged to `main` as `b16f3800`) · **Partly superseded by** [ADR 0020](0020-resume-plan.md): a changed step's past output is shown and explained, not withheld
 
 *Planned in the `2026-10-23-run-view-modes` planning subproject. Citations in Context describe the code this
 changed and are pinned to `cb9697d4`. The code that implements the decision is pinned to `336f593c`; the drawer

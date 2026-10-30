@@ -7,6 +7,7 @@ class PlanStepOutHow(str, Enum):
     RECORDED = "recorded"
     RUN = "run"
     SKIPPED = "skipped"
+    STOPPED = "stopped"
 
     def __str__(self) -> str:
         return str(self.value)

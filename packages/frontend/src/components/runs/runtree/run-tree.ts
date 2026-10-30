@@ -159,6 +159,11 @@ export interface RunNode {
   costSource?: CostSource;
   /** The step replayed pinned data and never ran (`StepOut.origin`). */
   pinned?: boolean;
+  /** resume-plan R10: what a stand-in replayed — a past run's output (`fromRunId`),
+   *  a test case's mock or a pin — and whether it was reused although the
+   *  step or its input had changed since (`stale`). Absent on a row that ran,
+   *  and on one written before the R6 columns. */
+  reuse?: { source: 'recorded' | 'case' | 'pinned'; fromRunId?: string; stale?: boolean };
   /**
    * The model and provider behind the row — and on a group, **only when its
    * whole subtree agrees**.
@@ -637,6 +642,13 @@ function fillFromStep(
   node.costUsd = step.cost_usd ?? undefined;
   node.costSource = step.cost_source;
   if (step.origin === 'pinned') node.pinned = true;
+  if (step.source) {
+    node.reuse = {
+      source: step.source,
+      ...(step.source_run_id ? { fromRunId: step.source_run_id } : {}),
+      ...(step.stale ? { stale: true } : {}),
+    };
+  }
   if (step.model !== null) node.model = step.model;
   if (step.provider !== null) node.provider = step.provider;
   if (step.started_at !== null) node.startedAt = step.started_at;

@@ -19,8 +19,8 @@ A key used to outlive the person who minted it and never expire. Three columns:
 
 from alembic import op
 
-revision = "1792700000"
-down_revision = "1792600000"
+revision = "1792800000"
+down_revision = "1792700000"
 branch_labels = None
 depends_on = None
 

@@ -67,8 +67,8 @@ import {
   canSendAll,
   gateHint,
   gateMessage,
-  hasPicks,
   outcomeSummary,
+  planPreset,
   planTotals,
   runButtonLabel,
   safeDefaults,
@@ -166,8 +166,8 @@ export interface RunPlanPanelProps {
   onSelectRow?: (nodeId: string) => void;
   onHoverRow?: (nodeId: string | null) => void;
   onChoose: (nodeId: string, source: PlanSource) => void;
-  /** run-presets: the footer's Send all / Safe defaults, as an edit of all
-   *  the picks at once. Without it the footer offers neither. */
+  /** run-presets: the header's Send all / Safe defaults, as an edit of
+   *  all the picks at once. Without it the heading offers neither. */
   onChooseAll?: (update: (picks: RowChoices) => RowChoices) => void;
   onRun: () => void;
   running?: boolean;
@@ -360,6 +360,39 @@ export function RunPlanPanel({
           <span className={STATIC_SELECT} data-testid="run-plan-data-from">
             {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
           </span>
+          {/* run-presets: one pick rewrites every row from the start on.
+              Neither stays on; the rows stay the only thing the run reads. */}
+          {planning && rows && onChooseAll && (
+            <>
+              Steps
+              <Select
+                value={planPreset(rows)}
+                onValueChange={(value) =>
+                  onChooseAll((picks) => (value === 'send-all' ? sendAll(rows, picks) : safeDefaults(rows, picks)))
+                }
+                disabled={loading || running}
+              >
+                <SelectTrigger className={HEAD_SELECT} aria-label="Steps" data-testid="run-plan-presets">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-[14rem]">
+                  <SelectItem value="defaults" hint="each step’s default" data-testid="run-plan-safe-defaults">
+                    Safe defaults
+                  </SelectItem>
+                  {canSendAll(rows) && (
+                    <SelectItem value="send-all" hint="for real" data-testid="run-plan-send-all">
+                      Send all
+                    </SelectItem>
+                  )}
+                  {planPreset(rows) === 'custom' && (
+                    <SelectItem value="custom" disabled>
+                      Your picks
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </>
+          )}
         </div>
         {planning && gate && (
           <div
@@ -491,33 +524,7 @@ export function RunPlanPanel({
         ) : (
           <>
             {rows && totals && <PlanTotalsLine rows={rows} />}
-            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-              {/* run-presets: one click rewrites every row from the start on.
-                  Neither stays on; the rows stay the only thing the run reads. */}
-              {rows && onChooseAll && (
-                <div className="mr-auto flex items-center gap-1">
-                  {canSendAll(rows) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onChooseAll((picks) => sendAll(rows, picks))}
-                      disabled={loading || running}
-                      data-testid="run-plan-send-all"
-                    >
-                      Send all
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onChooseAll((picks) => safeDefaults(rows, picks))}
-                    disabled={loading || running || !hasPicks(rows)}
-                    data-testid="run-plan-safe-defaults"
-                  >
-                    Safe defaults
-                  </Button>
-                </div>
-              )}
+            <div className="mt-2 flex items-center justify-end gap-2">
               <Button variant="secondary" onClick={onClose} data-testid="run-plan-cancel">
                 Cancel
               </Button>
@@ -603,9 +610,13 @@ function PlanTotalsLine({ rows }: { rows: PlanRow[] }) {
           stops before <b className="text-ink">{count('stop')}</b>
         </span>
       )}
-      <span className="font-semibold text-danger-ink">
-        {totals.sends > 0 ? `${totals.sends} step${totals.sends === 1 ? ' sends' : 's send'} for real` : 'Nothing sends for real'}
-      </span>
+      {/* Only a plan with a step that could send says whether it does: on a
+          plan with none, "No live sends" reads as "nothing runs live". */}
+      {(totals.sends > 0 || canSendAll(rows)) && (
+        <span className={cn('font-semibold', totals.sends > 0 ? 'text-danger-ink' : 'text-ink-2')}>
+          {totals.sends > 0 ? `${totals.sends} live send${totals.sends === 1 ? '' : 's'}` : 'No live sends'}
+        </span>
+      )}
       {totals.savedMs > 0 && (
         <span className="font-semibold text-good-ink">
           saves ~{seconds(totals.savedMs)}
@@ -708,18 +719,20 @@ function ResultFooter({
             Save as test case
           </button>
         )}
-        {onBackToPlan && (
-          <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
-            <ArrowLeft className="size-4" aria-hidden />
-            Back to plan
-          </Button>
-        )}
-        {onRunAgain && (
-          <Button onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
-            {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
-            Run again
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {onBackToPlan && (
+            <Button variant="secondary" onClick={onBackToPlan} data-testid="run-plan-replan">
+              <ArrowLeft className="size-4" aria-hidden />
+              Back to plan
+            </Button>
+          )}
+          {onRunAgain && (
+            <Button onClick={onRunAgain} disabled={running} data-testid="run-plan-again">
+              {running ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
+              Run again
+            </Button>
+          )}
+        </div>
       </div>
     </>
   );

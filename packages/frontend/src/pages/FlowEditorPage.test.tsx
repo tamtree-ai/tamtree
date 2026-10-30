@@ -1302,7 +1302,7 @@ describe('FlowEditorPage test data', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
     const panel = await screen.findByTestId('run-plan-panel');
     expect(testRunBody()).toBeUndefined();
-    expect(await within(panel).findByTestId('run-plan-totals')).toHaveTextContent('Nothing sends for real');
+    expect(await within(panel).findByTestId('run-plan-totals')).toHaveTextContent('No live sends');
 
     fireEvent.pointerDown(within(panel).getByTestId('run-plan-source'), { button: 0, ctrlKey: false });
     fireEvent.click(within(await screen.findByRole('menu')).getByText('Send'));

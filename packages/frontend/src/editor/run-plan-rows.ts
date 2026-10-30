@@ -61,7 +61,7 @@ export function planRows(
   });
 }
 
-/* ---- run-presets: the footer's two bulk edits of the picks ---- */
+/* ---- run-presets: the header's two bulk edits of the picks ---- */
 
 /** Send all: Send on every row from the start on that can send. A row whose
  *  default already is Send (a start step that can't preview) needs no pick,
@@ -88,6 +88,17 @@ export function safeDefaults(rows: readonly PlanRow[], picks: RowChoices): RowCh
 /** Whether Send all has a row to act on. */
 export function canSendAll(rows: readonly PlanRow[]): boolean {
   return rows.some(({ step, group }) => group !== 'before' && possible(step, 'send'));
+}
+
+/** Which preset the rows from the start on match, for the header's Steps
+ *  select: no picks is Safe defaults, every row that can send sending is Send
+ *  all, anything else is the author's own picks. */
+export type PlanPreset = 'defaults' | 'send-all' | 'custom';
+
+export function planPreset(rows: readonly PlanRow[]): PlanPreset {
+  if (!hasPicks(rows)) return 'defaults';
+  const after = rows.filter(({ step, group }) => group !== 'before' && possible(step, 'send'));
+  return after.length > 0 && after.every((row) => row.choice === 'send') ? 'send-all' : 'custom';
 }
 
 /** Whether Safe defaults has a pick to clear. */

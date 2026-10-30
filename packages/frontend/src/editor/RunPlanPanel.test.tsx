@@ -170,6 +170,12 @@ describe('RunPlanPanel says it is a plan (resume-plan D15)', () => {
     expect(screen.getByTestId('run-plan-totals')).toHaveTextContent(/^Plan:1 will run/);
   });
 
+  it('says nothing about sending when no step could send', () => {
+    const plan = [step('code_1', 'run', ['run'], { default: 'run' }), step('code_2', 'run', ['run'], { default: 'run' })];
+    panel({}, { rows: planRows(plan, 'code_1', {}) });
+    expect(screen.getByTestId('run-plan-totals')).not.toHaveTextContent('live send');
+  });
+
   it('draws a choice as a select, and marks the start point’s as fixed', () => {
     panel();
     const [render, upload] = screen.getAllByTestId('run-plan-source');
@@ -285,36 +291,54 @@ describe('RunPlanPanel phases (resume-plan R8)', () => {
 });
 
 describe('RunPlanPanel Send all / Safe defaults (run-presets RP2)', () => {
-  /* The footer's edit of all the picks, applied to the picks it was given. */
+  /* The header's edit of all the picks, applied to the picks it was given. */
   const applied = (onChooseAll: ReturnType<typeof vi.fn>, picks = {}) => onChooseAll.mock.calls[0][0](picks);
+  const presets = () => screen.getByTestId('run-plan-presets');
+  const openPresets = () => {
+    // Radix Select drives itself with pointer capture + scrollIntoView, neither
+    // of which jsdom implements — stub them so the dropdown can open.
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+    fireEvent.pointerDown(presets(), { button: 0, pointerType: 'mouse' });
+  };
 
-  it('sends every row from the start on that can, leaving the start’s own default', () => {
+  it('sends every row from the start on that can, leaving the start’s own default', async () => {
     const onChooseAll = vi.fn();
     panel({}, { onChooseAll });
-    expect(screen.getByTestId('run-plan-safe-defaults')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('run-plan-send-all'));
+    expect(presets()).toHaveTextContent('Safe defaults');
+    openPresets();
+    fireEvent.click(await screen.findByRole('option', { name: /Send all/ }));
     expect(applied(onChooseAll, { voice: 'run' })).toEqual({ voice: 'run', upload: 'send' });
   });
 
-  it('clears the picks from the start on back to the defaults', () => {
+  it('clears the picks from the start on back to the defaults', async () => {
     const onChooseAll = vi.fn();
     panel({ upload: 'send' }, { onChooseAll });
     expect(screen.getByTestId('run-plan-run')).toHaveTextContent('Resume from Render · 2 send');
-    fireEvent.click(screen.getByTestId('run-plan-safe-defaults'));
+    expect(presets()).toHaveTextContent('Send all');
+    openPresets();
+    fireEvent.click(await screen.findByRole('option', { name: /Safe defaults/ }));
     expect(applied(onChooseAll, { upload: 'send' })).toEqual({});
   });
 
-  it('offers no Send all when nothing from the start on can send', () => {
+  it('names a mix of picks as the author’s own', () => {
+    panel({ upload: 'preview', voice: 'send' }, { onChooseAll: vi.fn(), rows: planRows(PLAN, 'voice', { upload: 'preview' }) });
+    expect(presets()).toHaveTextContent('Your picks');
+  });
+
+  it('offers no Send all when nothing from the start on can send', async () => {
     panel({}, { onChooseAll: vi.fn(), rows: planRows([PLAN[0]], 'settings', {}) });
-    expect(screen.queryByTestId('run-plan-send-all')).not.toBeInTheDocument();
-    expect(screen.getByTestId('run-plan-safe-defaults')).toBeInTheDocument();
+    openPresets();
+    expect(await screen.findByRole('option', { name: /Safe defaults/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Send all/ })).not.toBeInTheDocument();
   });
 
   it('offers neither without a way to apply them, nor once the run starts', () => {
     panel();
-    expect(screen.queryByTestId('run-plan-send-all')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-plan-presets')).not.toBeInTheDocument();
     cleanup();
     panel({}, { onChooseAll: vi.fn(), phase: 'progress' });
-    expect(screen.queryByTestId('run-plan-safe-defaults')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('run-plan-presets')).not.toBeInTheDocument();
   });
 });

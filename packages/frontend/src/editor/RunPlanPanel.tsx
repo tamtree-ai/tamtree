@@ -217,6 +217,9 @@ const seconds = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${
 const dollars = (usd: number) => `$${usd.toFixed(3)}`;
 
 /* The header's compact selects, after the mock's `.p-head select`. */
+/* A header label with its control, kept on one line. */
+const HEAD_PAIR = 'inline-flex items-center gap-2';
+
 const HEAD_SELECT =
   'h-7 w-auto max-w-[11rem] gap-1.5 rounded-btn px-2 py-0 text-xs font-semibold [&>span]:truncate';
 
@@ -325,45 +328,50 @@ export function RunPlanPanel({
             </span>
           </p>
         )}
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-2">
-          Start at
-          {startOptions && startOptions.length > 0 && onStartChange ? (
-            <Select
-              value={startNodeId ?? WHOLE_DRAFT}
-              onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
-              disabled={!planning}
-            >
-              <SelectTrigger className={HEAD_SELECT} aria-label="Start at" data-testid="run-plan-start">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="w-auto min-w-[12rem]">
-                {wholeDraft && <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>}
-                {startOptions.map((option) => (
-                  <SelectItem
-                    key={option.id}
-                    value={option.id}
-                    disabled={Boolean(option.blocked)}
-                    hint={option.blocked ? gateHint(option.blocked) : undefined}
-                    title={option.blocked ? gateMessage(option.blocked, dataFrom) : undefined}
-                  >
-                    {option.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className={STATIC_SELECT} data-testid="run-plan-start">
-              {start ?? 'The trigger'}
+        {/* Each label wraps with its control, never apart from it. */}
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-2">
+          <span className={HEAD_PAIR}>
+            Start at
+            {startOptions && startOptions.length > 0 && onStartChange ? (
+              <Select
+                value={startNodeId ?? WHOLE_DRAFT}
+                onValueChange={(value) => onStartChange(value === WHOLE_DRAFT ? undefined : value)}
+                disabled={!planning}
+              >
+                <SelectTrigger className={HEAD_SELECT} aria-label="Start at" data-testid="run-plan-start">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="w-auto min-w-[12rem]">
+                  {wholeDraft && <SelectItem value={WHOLE_DRAFT}>The trigger (whole draft)</SelectItem>}
+                  {startOptions.map((option) => (
+                    <SelectItem
+                      key={option.id}
+                      value={option.id}
+                      disabled={Boolean(option.blocked)}
+                      hint={option.blocked ? gateHint(option.blocked) : undefined}
+                      title={option.blocked ? gateMessage(option.blocked, dataFrom) : undefined}
+                    >
+                      {option.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <span className={STATIC_SELECT} data-testid="run-plan-start">
+                {start ?? 'The trigger'}
+              </span>
+            )}
+          </span>
+          <span className={HEAD_PAIR}>
+            Data from
+            <span className={STATIC_SELECT} data-testid="run-plan-data-from">
+              {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
             </span>
-          )}
-          Data from
-          <span className={STATIC_SELECT} data-testid="run-plan-data-from">
-            {dataFrom.startsWith('Run ') ? `↺ ${dataFrom}` : dataFrom}
           </span>
           {/* run-presets: one pick rewrites every row from the start on.
               Neither stays on; the rows stay the only thing the run reads. */}
           {planning && rows && onChooseAll && (
-            <>
+            <span className={HEAD_PAIR}>
               Steps
               <Select
                 value={planPreset(rows)}
@@ -391,7 +399,7 @@ export function RunPlanPanel({
                   )}
                 </SelectContent>
               </Select>
-            </>
+            </span>
           )}
         </div>
         {planning && gate && (

@@ -12,7 +12,6 @@
 import { Clock } from 'lucide-react';
 
 import { deletesInLabel } from '../../lib/assets';
-import { formatTimestamp } from '../../lib/format';
 import { cn } from '../../lib/utils';
 
 const SOON_MS = 48 * 3_600_000;
@@ -36,7 +35,15 @@ export function DeletesIn({
         soon ? 'text-warn-ink' : 'text-ink-3',
         className,
       )}
-      title={`Deletes ${formatTimestamp(at)}`}
+      // An explicit date: `formatTimestamp` reads anything after midnight as
+      // "Today", which is only right for the past.
+      title={`Deletes ${new Date(at).toLocaleString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+      })}`}
     >
       <Clock className="h-3 w-3 shrink-0" aria-hidden />
       {label}

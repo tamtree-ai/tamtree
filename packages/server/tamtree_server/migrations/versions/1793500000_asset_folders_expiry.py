@@ -10,11 +10,6 @@
   usual window. Knowledge uploads set it to 24 hours (ADR D1: the original is
   not kept once it has been indexed). NULL — every existing row — never expires.
 
-Also the merge point for the two heads `origin/main` brought in on 2026-10-30
-(`a5545d8f`): main's `1792700000` (run step source) and this branch's
-`1793400000`. Neither touches the other's tables, so the order between them is
-immaterial.
-
 The engine role's table-level `SELECT, INSERT` (0044) and `UPDATE (deleted_at)`
 (1791000000) already cover what the sweep needs; no new grants.
 """
@@ -22,7 +17,7 @@ The engine role's table-level `SELECT, INSERT` (0044) and `UPDATE (deleted_at)`
 from alembic import op
 
 revision = "1793500000"
-down_revision = ("1793400000", "1792700000")
+down_revision = "1793400000"
 branch_labels = None
 depends_on = None
 

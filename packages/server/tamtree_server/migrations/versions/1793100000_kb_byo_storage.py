@@ -34,7 +34,10 @@ their chunks were deleted, and nothing here can bring them back.
 from alembic import op
 
 revision = "1793100000"
-down_revision = "1792600000"
+# Re-parented onto main's 1792700000 (run step source) when origin/main was
+# merged into feat/knowledge-plugins (a5545d8f): the history must stay one
+# unbranched chain (test_migrations_linear), and this branch had not shipped.
+down_revision = "1792700000"
 branch_labels = None
 depends_on = None
 

@@ -372,6 +372,26 @@ describe('KnowledgeNewPage', () => {
     await vi.waitFor(() => expect(finishButton()).toBeEnabled());
   });
 
+  it('sends a change still waiting to be saved when you leave', async () => {
+    const fetchMock = stubApi();
+    const view = mount();
+    await reachContentStep();
+    fireEvent.click(screen.getByText('Upload files'));
+    fireEvent.change(screen.getByLabelText('Choose documents'), {
+      target: { files: [new File(['# Leave'], 'handbook.md', { type: 'text/markdown' })] },
+    });
+    await screen.findByText('In Assets');
+    expect(screen.getByText('Saving…')).toBeInTheDocument();
+    view.unmount(); // inside the debounce
+
+    await vi.waitFor(() => {
+      const bodies = calls(fetchMock, 'PATCH', (u) => u.includes('/knowledge-bases/')).map(
+        ([, init]) => JSON.parse(String((init as RequestInit).body)),
+      );
+      expect(bodies.some((b) => b.draft?.files?.[0]?.asset_id === 'asset-1')).toBe(true);
+    });
+  });
+
   it('finishes by publishing, then queues each uploaded file by its asset', async () => {
     const fetchMock = stubApi();
     mount();

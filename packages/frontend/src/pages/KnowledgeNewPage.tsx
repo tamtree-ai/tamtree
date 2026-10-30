@@ -481,6 +481,19 @@ export function KnowledgeNewPage() {
     return () => window.clearTimeout(timer);
   }, [kbId, hydrated, payloadKey, bindingKey, save]);
 
+  /* Leaving inside the debounce must not drop the last change (an upload that
+     finished a moment before the person clicked away): send it on the way out.
+     The request outlives the page; a no-op when nothing is pending. */
+  const saveOnLeave = useRef(save);
+  saveOnLeave.current = save;
+  useEffect(() => () => void saveOnLeave.current(), []);
+
+  /** A change the server has not been sent yet: "Draft saved" would be a lie. */
+  const unsaved =
+    kbId !== null &&
+    hydrated &&
+    (lastSaved.current?.payload !== payloadKey || lastSaved.current?.binding !== bindingKey);
+
   /* ---- step 2 -------------------------------------------------------------- */
 
   const chooseUseCase = (id: string) => {
@@ -619,12 +632,15 @@ export function KnowledgeNewPage() {
   /* Once the draft exists everything is saved as it changes, so leaving loses
      nothing. Before that, a typed name is the only thing to lose. */
   const dirty = kbId === null && name.trim() !== '';
+  // A full page unload cannot be relied on to finish the flush, so it warns
+  // while a save is pending too; in-app navigation flushes and needs no guard.
+  const unloadRisk = dirty || unsaved;
   useEffect(() => {
-    if (!dirty) return;
+    if (!unloadRisk) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [unloadRisk]);
 
   usePageHeader({ title: 'New Knowledge Base', icon: BookOpen, back: '/knowledge' });
   const guardLeave = dirty
@@ -656,7 +672,7 @@ export function KnowledgeNewPage() {
   }
 
   const saveLabel =
-    saveState === 'saving'
+    saveState === 'saving' || (unsaved && saveState !== 'error')
       ? 'Saving…'
       : saveState === 'error'
         ? 'Couldn’t save'

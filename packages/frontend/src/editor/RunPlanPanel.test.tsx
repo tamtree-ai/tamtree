@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PlanSource, PlanStep } from '../lib/flows';
@@ -281,5 +281,40 @@ describe('RunPlanPanel phases (resume-plan R8)', () => {
   it('offers no save before the run has a result', () => {
     panel({}, { phase: 'progress', outcomes: { voice: 'reused' } });
     expect(screen.queryByTestId('run-plan-save-case')).toBeNull();
+  });
+});
+
+describe('RunPlanPanel Send all / Safe defaults (run-presets RP2)', () => {
+  /* The footer's edit of all the picks, applied to the picks it was given. */
+  const applied = (onChooseAll: ReturnType<typeof vi.fn>, picks = {}) => onChooseAll.mock.calls[0][0](picks);
+
+  it('sends every row from the start on that can, leaving the start’s own default', () => {
+    const onChooseAll = vi.fn();
+    panel({}, { onChooseAll });
+    expect(screen.getByTestId('run-plan-safe-defaults')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('run-plan-send-all'));
+    expect(applied(onChooseAll, { voice: 'run' })).toEqual({ voice: 'run', upload: 'send' });
+  });
+
+  it('clears the picks from the start on back to the defaults', () => {
+    const onChooseAll = vi.fn();
+    panel({ upload: 'send' }, { onChooseAll });
+    expect(screen.getByTestId('run-plan-run')).toHaveTextContent('Resume from Render · 2 send');
+    fireEvent.click(screen.getByTestId('run-plan-safe-defaults'));
+    expect(applied(onChooseAll, { upload: 'send' })).toEqual({});
+  });
+
+  it('offers no Send all when nothing from the start on can send', () => {
+    panel({}, { onChooseAll: vi.fn(), rows: planRows([PLAN[0]], 'settings', {}) });
+    expect(screen.queryByTestId('run-plan-send-all')).not.toBeInTheDocument();
+    expect(screen.getByTestId('run-plan-safe-defaults')).toBeInTheDocument();
+  });
+
+  it('offers neither without a way to apply them, nor once the run starts', () => {
+    panel();
+    expect(screen.queryByTestId('run-plan-send-all')).not.toBeInTheDocument();
+    cleanup();
+    panel({}, { onChooseAll: vi.fn(), phase: 'progress' });
+    expect(screen.queryByTestId('run-plan-safe-defaults')).not.toBeInTheDocument();
   });
 });

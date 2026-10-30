@@ -60,14 +60,19 @@ import {
   type PlanPhase,
   type PlanRow,
   type RowGroup,
+  type RowChoices,
   type RowOutcome,
   SOURCE_LABEL,
   beforeSummary,
+  canSendAll,
   gateHint,
   gateMessage,
+  hasPicks,
   outcomeSummary,
   planTotals,
   runButtonLabel,
+  safeDefaults,
+  sendAll,
 } from './run-plan-rows';
 import type { NodeManifest } from './types';
 import { shortRunId } from './use-editor-run';
@@ -161,6 +166,9 @@ export interface RunPlanPanelProps {
   onSelectRow?: (nodeId: string) => void;
   onHoverRow?: (nodeId: string | null) => void;
   onChoose: (nodeId: string, source: PlanSource) => void;
+  /** run-presets: the footer's Send all / Safe defaults, as an edit of all
+   *  the picks at once. Without it the footer offers neither. */
+  onChooseAll?: (update: (picks: RowChoices) => RowChoices) => void;
   onRun: () => void;
   running?: boolean;
   onClose: () => void;
@@ -231,6 +239,7 @@ export function RunPlanPanel({
   onSelectRow,
   onHoverRow,
   onChoose,
+  onChooseAll,
   onRun,
   running = false,
   onClose,
@@ -483,6 +492,32 @@ export function RunPlanPanel({
           <>
             {rows && totals && <PlanTotalsLine rows={rows} />}
             <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              {/* run-presets: one click rewrites every row from the start on.
+                  Neither stays on; the rows stay the only thing the run reads. */}
+              {rows && onChooseAll && (
+                <div className="mr-auto flex items-center gap-1">
+                  {canSendAll(rows) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onChooseAll((picks) => sendAll(rows, picks))}
+                      disabled={loading || running}
+                      data-testid="run-plan-send-all"
+                    >
+                      Send all
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onChooseAll((picks) => safeDefaults(rows, picks))}
+                    disabled={loading || running || !hasPicks(rows)}
+                    data-testid="run-plan-safe-defaults"
+                  >
+                    Safe defaults
+                  </Button>
+                </div>
+              )}
               <Button variant="secondary" onClick={onClose} data-testid="run-plan-cancel">
                 Cancel
               </Button>

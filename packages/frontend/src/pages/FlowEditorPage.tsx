@@ -2241,6 +2241,7 @@ export function FlowEditorPage() {
                     openSignal: runPanel.openSignal,
                     running: run.isPending,
                     onChoose: (nodeId, source) => setPlanChoices((current) => ({ ...current, [nodeId]: source })),
+                    onChooseAll: setPlanChoices,
                     onClose: () => setRunPanel(null),
                     onRun: () => {
                       if (!panelRows) return;

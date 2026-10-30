@@ -138,13 +138,26 @@ class ApiKeyAuth:
 
     context: WorkspaceContext
     limits: KeyLimits
+    #: Tamtree MCP M3.4: whether `/v1/mcp` lists one `flow_<slug>` tool per
+    #: published flow. On for every key minted before the authoring surface.
+    mcp_flow_tools: bool = True
+    #: The user who minted the key, for audit attribution (`None` before M1).
+    created_by: str | None = None
 
 
 async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
     """SEC-A5 verification for `/v1`: resolve the workspace from the token,
     look up live keys by `prefix` under that workspace's RLS scope, and match
     on a timing-safe digest comparison. Returns `None` for any malformed,
-    unknown, or revoked key."""
+    unknown, revoked or expired key.
+
+    Tamtree MCP M1.2: a key with a recorded creator is narrowed to what that
+    person's *current* membership role allows (`key_scopes.effective_scopes`),
+    looked up on every request — never cached — so a demotion or removal takes
+    effect on the next call. A creator with no membership here resolves the
+    key to `None`."""
+    from tamtree_server.key_scopes import effective_scopes
+
     parsed = _split_api_key(token)
     if parsed is None:
         return None
@@ -157,22 +170,30 @@ async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT key_hash, scopes, rate_limit_rpm, daily_quota, max_concurrency"
-                    " FROM api_keys WHERE prefix = :prefix AND revoked_at IS NULL"
+                    "SELECT k.key_hash, k.scopes, k.rate_limit_rpm, k.daily_quota,"
+                    " k.max_concurrency, k.created_by, k.mcp_flow_tools, m.role AS creator_role"
+                    " FROM api_keys k"
+                    " LEFT JOIN workspace_memberships m"
+                    " ON m.workspace_id = k.workspace_id AND m.user_id = k.created_by"
+                    " WHERE k.prefix = :prefix AND k.revoked_at IS NULL"
+                    " AND (k.expires_at IS NULL OR k.expires_at > now())"
                 ),
                 {"prefix": secret[:API_KEY_PREFIX_LEN]},
             )
         ).all()
     for row in rows:
         if hmac.compare_digest(bytes(row.key_hash), expected):
+            if row.created_by is not None and row.creator_role is None:
+                return None  # the person who minted it is no longer a member
             await _touch_api_key(engine, workspace_id, expected)
             prefix = secret[:API_KEY_PREFIX_LEN]
+            creator_role = str(row.creator_role) if row.creator_role is not None else None
             return ApiKeyAuth(
                 context=WorkspaceContext(
                     workspace_id=workspace_id,
                     principal=f"api_key:{prefix}",
                     role=None,
-                    scopes=list(row.scopes),
+                    scopes=effective_scopes(list(row.scopes), creator_role),
                 ),
                 limits=KeyLimits(
                     key_ref=f"{workspace_id}:{prefix}",
@@ -180,6 +201,8 @@ async def api_key_context(engine: AsyncEngine, token: str) -> ApiKeyAuth | None:
                     daily_quota=row.daily_quota,
                     max_concurrency=row.max_concurrency,
                 ),
+                mcp_flow_tools=bool(row.mcp_flow_tools),
+                created_by=str(row.created_by) if row.created_by is not None else None,
             )
     return None
 

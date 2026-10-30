@@ -29,11 +29,13 @@ class RunFlowIn:
             end_user_ref (Union[None, Unset, str]):
             input_ (Union['RunFlowInInputType0', None, Unset]):
             metadata (Union['RunFlowInMetadataType0', None, Unset]):
+            wait (Union[Unset, bool]):  Default: True.
     """
 
     end_user_ref: Union[None, Unset, str] = UNSET
     input_: Union["RunFlowInInputType0", None, Unset] = UNSET
     metadata: Union["RunFlowInMetadataType0", None, Unset] = UNSET
+    wait: Union[Unset, bool] = True
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.run_flow_in_input_type_0 import RunFlowInInputType0
@@ -61,6 +63,8 @@ class RunFlowIn:
         else:
             metadata = self.metadata
 
+        wait = self.wait
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -70,6 +74,8 @@ class RunFlowIn:
             field_dict["input"] = input_
         if metadata is not UNSET:
             field_dict["metadata"] = metadata
+        if wait is not UNSET:
+            field_dict["wait"] = wait
 
         return field_dict
 
@@ -123,10 +129,13 @@ class RunFlowIn:
 
         metadata = _parse_metadata(d.pop("metadata", UNSET))
 
+        wait = d.pop("wait", UNSET)
+
         run_flow_in = cls(
             end_user_ref=end_user_ref,
             input_=input_,
             metadata=metadata,
+            wait=wait,
         )
 
         return run_flow_in

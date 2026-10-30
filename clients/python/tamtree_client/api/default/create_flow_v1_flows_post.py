@@ -71,6 +71,10 @@ def sync_detailed(
     with gates the first version lands `pending_gate` and activates only when
     the gate passes.
 
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass).
+
     Args:
         body (FlowCreate):
 
@@ -106,6 +110,10 @@ def sync(
     with gates the first version lands `pending_gate` and activates only when
     the gate passes.
 
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass).
+
     Args:
         body (FlowCreate):
 
@@ -135,6 +143,10 @@ async def asyncio_detailed(
     keep the historic behavior — create returns a runnable published flow;
     with gates the first version lands `pending_gate` and activates only when
     the gate passes.
+
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass).
 
     Args:
         body (FlowCreate):
@@ -168,6 +180,10 @@ async def asyncio(
     keep the historic behavior — create returns a runnable published flow;
     with gates the first version lands `pending_gate` and activates only when
     the gate passes.
+
+    Tamtree MCP M2.2: with `publish: false` the flow is created as a draft and
+    nothing goes live — all `draft:flows` may do. Publishing on create still
+    needs `write:flows` (which implies `draft:flows`, so existing keys pass).
 
     Args:
         body (FlowCreate):

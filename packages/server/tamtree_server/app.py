@@ -84,6 +84,7 @@ from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
 from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
+from tamtree_server.v1_authoring import authoring_v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
@@ -522,6 +523,7 @@ def create_app(
     app.include_router(v1_router)
     app.include_router(usage_v1_router)  # month-to-date spend for API keys (engine API A5)
     app.include_router(assets_v1_router)  # a run's saved assets for API keys (engine API D1)
+    app.include_router(authoring_v1_router)  # Tamtree MCP M2: the MCP tools' REST twins
     app.include_router(callbacks_v1_router)  # per-flow outbound callbacks (engine API E1-E3)
     if sync_router is not None:
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)

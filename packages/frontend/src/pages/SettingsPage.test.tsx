@@ -261,6 +261,32 @@ describe('SettingsPage', () => {
     });
   });
 
+  it('the Claude / MCP preset picks its scopes, a 30-day expiry and no per-flow tools', async () => {
+    const fetchMock = mount('admin', '/settings/keys');
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude / MCP' }));
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Claude (MCP)');
+    expect((screen.getByLabelText('Expires') as HTMLSelectElement).value).toBe('30');
+    fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).endsWith('/api/keys') && init?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body.scopes).toEqual([
+        'read:workspace',
+        'draft:flows',
+        'run:flow',
+        'read:runs',
+        'write:skills',
+        'write:credentials',
+      ]);
+      expect(body.expires_in_days).toBe(30);
+      expect(body.mcp_flow_tools).toBe(false);
+    });
+  });
+
   it('shows the unrestricted default and no Remove button in Code security', async () => {
     mount('admin', '/settings/code');
     expect(await screen.findByText(/No bound is set yet/i)).toBeTruthy();

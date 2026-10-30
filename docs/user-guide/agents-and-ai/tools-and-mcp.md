@@ -3,7 +3,7 @@
 Give your agents tools from an outside MCP server, review those tools before any agent uses them, and decide which calls need a person's approval.
 
 !!! info "Before you start"
-    For people who set up agents. Connecting a server and reviewing tools needs the admin [role](../../get-started/key-ideas.md#member-and-role). To publish your own workflows as tools for other programs, see [Your workflows as MCP tools](../../developer-guide/add-capabilities/mcp-server.md). Takes about 10 minutes.
+    For people who set up agents. Connecting a server and reviewing tools needs the admin [role](../../get-started/key-ideas.md#member-and-role). To let an MCP client such as Claude Code build and run your workflows, see [Tamtree as an MCP server](../../developer-guide/add-capabilities/mcp-server.md). Takes about 10 minutes.
 
 ## What it is
 

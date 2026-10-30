@@ -1708,8 +1708,10 @@ export function FlowEditorPage() {
       {/* Step Workbench 4.1 (D7): the one data source every test uses. */}
       {/* Not while viewing a run: there is nothing to test on a run that already
           happened, and "Test with Run #x" beside it is what made a past run
-          read as editable (V2). */}
-      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && (
+          read as editable (V2). Nor while editing on a run's data: that view
+          is for running the draft on a past execution, and the strip already
+          names the run and the way back to the draft. */}
+      {flowQuery.data?.flow_type !== 'crew' && !readOnlyView && editorRun.mode !== 'edit' && (
         <>
           {/* One flask: the flow's tests — pick the case to test with, the last
               results, Manage tests… (workbench redesign L1; it also took over the

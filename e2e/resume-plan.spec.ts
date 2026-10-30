@@ -153,9 +153,12 @@ test('resume plan: the panel runs, resumes with a reuse it owns up to, and the r
   await expect(page.getByTestId('step-workbench')).toBeHidden();
 
   // Resume from Render: Settings has changed, but before the start every step
-  // reuses, with nothing to pick (D16).
+  // reuses, with nothing to pick (D16). Those rows fold into one line until
+  // opened (continue-gating D10).
   await page.getByTestId('canvas-mode-resume').click();
   await expect(panel).toBeVisible();
+  await expect(page.getByTestId('run-plan-before-summary')).toContainText('reused');
+  await page.getByTestId('run-plan-before-summary').click();
   await expect(row(page, 'settings').getByTestId('run-plan-changed')).toBeVisible();
   for (const name of ['settings', 'script']) {
     const source = row(page, name).getByTestId('run-plan-source');

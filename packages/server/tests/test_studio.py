@@ -1608,6 +1608,10 @@ async def test_rerun_and_stop_before_reach_the_plan_and_the_run(api: httpx.Async
         "greet": "run",
         "again": "stopped",
     }
+    # continue-gating: the author named the trigger to run again, and every
+    # other step before the start is recorded, so nothing blocks.
+    assert preflight.json()["blocked"] is None
+    assert preflight.json()["starts"] == []
     # Unchanged and recorded: the row would reuse by default; the request chose Run.
     assert plan["start"]["default"] == "reuse"
     assert plan["start"]["recorded_cost"] is not None

@@ -3,14 +3,17 @@
  *
  * Every run shows its plan first. The server's plan (`PlanStepOut`) says, per
  * step, which sources are possible (`options`) and which one it would pick
- * (`default`, or none and `needs_choice`, D1). The author's picks overlay the
- * defaults, and the picks compile back to the one request the engine reads:
+ * (`default`). Before the start nothing is the author's to pick (D16,
+ * continue-gating D3): a step there with no default is one the run would have
+ * to execute, and the plan's gate blocks the run instead. After it, the
+ * author's picks overlay the defaults, and compile back to the one request the
+ * engine reads:
  * `rerun` for a step that runs although something could stand in, `live` for
  * a step that sends, `stop_before` for a clean end. Everything else is the
  * planner's own answer, so nothing here re-derives what the server decided.
  */
 
-import type { PlanSource, PlanStep, TestRunOptions } from '../lib/flows';
+import type { PlanGate, PlanSource, PlanStep, TestRunOptions } from '../lib/flows';
 import type { NodeRunState } from './run';
 
 export type RowGroup = 'before' | 'start' | 'after';
@@ -45,10 +48,9 @@ export function planRows(
   const startIndex = startNodeId ? shown.findIndex((step) => step.node_id === startNodeId) : 0;
   return shown.map((step, index) => {
     const group: RowGroup = index < startIndex ? 'before' : index === startIndex ? 'start' : 'after';
-    // Before the start the server's default stands (D16): a pick made while
-    // the step was after the start no longer applies. Only a step with no
-    // default (nothing recorded, and it sends) is still the author's.
-    const pick = group === 'before' && step.default ? undefined : choices[step.node_id];
+    // Before the start the server's default stands (D16, continue-gating D3):
+    // a pick made while the step was after the start no longer applies.
+    const pick = group === 'before' ? undefined : choices[step.node_id];
     const picked = pick !== undefined && possible(step, pick);
     return {
       step,
@@ -81,8 +83,6 @@ export function compileRows(
 export interface PlanTotals {
   /** Steps that really send. */
   sends: number;
-  /** Steps still waiting for a choice; the run button waits too (D1). */
-  toChoose: number;
   /** What reuse saves, from the run being reused. */
   savedMs: number;
   savedUsd: number;
@@ -90,18 +90,55 @@ export interface PlanTotals {
 
 export function planTotals(rows: readonly PlanRow[]): PlanTotals {
   let sends = 0;
-  let toChoose = 0;
   let savedMs = 0;
   let savedUsd = 0;
   for (const { step, choice } of rows) {
     if (choice === 'send') sends += 1;
-    if (choice === null) toChoose += 1;
     if (choice === 'reuse' && step.recorded_cost) {
       savedMs += step.recorded_cost.duration_ms;
       savedUsd += step.recorded_cost.cost_usd;
     }
   }
-  return { sends, toChoose, savedMs, savedUsd };
+  return { sends, savedMs, savedUsd };
+}
+
+/** continue-gating D7: why the run can't start here, in the words the panel
+ *  shows. `dataFrom` is what Data from names ("Run #x", "Test case “Ada”"). */
+export function gateMessage(gate: Pick<PlanGate, 'reason' | 'step'>, dataFrom: string): string {
+  const source = dataFrom.replace(/^Test case/, 'test case');
+  switch (gate.reason) {
+    case 'no_saved_output':
+      return `${gate.step} has no saved output in ${source}.`;
+    case 'sent_nothing':
+      return `In ${source}, ${gate.step} sent nothing to this step.`;
+    case 'no_data':
+      return 'Pick a run or test case in Data from to continue from a step.';
+  }
+}
+
+/** continue-gating D2: Start at's short note on a step it grays out. */
+export function gateHint(gate: Pick<PlanGate, 'reason' | 'step'>): string {
+  return gate.reason === 'sent_nothing' ? `${gate.step} sent nothing` : `needs ${gate.step}`;
+}
+
+/** continue-gating D10: the folded "Before the start" line, by where each
+ *  step's output comes from ("3 reused from run #x · 1 pinned"). */
+export function beforeSummary(rows: readonly PlanRow[], reusedFrom?: string): string {
+  const count = (test: (row: PlanRow) => boolean) => rows.filter(test).length;
+  const reused = count((row) => row.step.how === 'recorded');
+  const cased = count((row) => row.step.how === 'mocked');
+  const pinned = count((row) => row.step.how === 'pinned');
+  const input = count((row) => row.step.how === 'run' && row.choice === 'run');
+  const missing = count((row) => row.choice === null);
+  return [
+    reused && `${reused} reused${reusedFrom ? ` from ${reusedFrom}` : ''}`,
+    cased && `${cased} from the test case`,
+    pinned && `${pinned} pinned`,
+    input && 'the trigger’s input',
+    missing && `${missing} with no saved output`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export type PlanEntry = 'run' | 'continue' | 'resume';

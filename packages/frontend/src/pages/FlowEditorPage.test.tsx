@@ -969,6 +969,47 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     expect(screen.queryByRole('option', { name: /whole draft/ })).toBeNull();
   });
 
+  /* continue-gating D2: Start at lists every step, and grays out one the run
+     can't start on without running a step before it, saying which. */
+  it('grays out a start that needs a step the run did not record', async () => {
+    const twoSteps = flow('pipeline');
+    twoSteps.definition = {
+      ...twoSteps.definition!,
+      nodes: [...twoSteps.definition!.nodes, node('step_1', 'tamtree.set'), node('step_2', 'tamtree.set')],
+      connections: [
+        { from_node: 'root_1', to_node: 'step_1' },
+        { from_node: 'step_1', to_node: 'step_2' },
+      ],
+      nodes_in_order: ['root_1', 'step_1', 'step_2'],
+    } as unknown as FlowDefinition;
+    stubApi(twoSteps);
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/run-plan') && init?.method === 'POST'
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                plan: [planStep('root_1', { how: 'recorded', default: 'reuse' }), planStep('step_1'), planStep('step_2')],
+                blocked: null,
+                starts: [{ node_id: 'step_2', reason: 'no_saved_output', step: 'step_1' }],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        : base(input, init),
+    );
+    renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
+    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    const panel = await screen.findByTestId('run-plan-panel');
+    await waitFor(() => expect(within(panel).getByTestId('run-plan-run')).toBeEnabled());
+    fireEvent.click(within(panel).getByRole('combobox', { name: 'Start at' }));
+    expect(await screen.findByRole('option', { name: /step_1/ })).not.toHaveAttribute('aria-disabled');
+    const blocked = screen.getByRole('option', { name: /step_2/ });
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(blocked).toHaveTextContent('needs step_1');
+  });
+
   it('opens straight into editing when the link says so', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');

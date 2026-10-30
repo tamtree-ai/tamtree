@@ -24,6 +24,7 @@ from tamtree_engine import (
     data_edges,
     node_refs,
     partial_run_nodes,
+    pin_output_doc,
     scoped_plan,
     side_effect_mode,
     step_output_key,
@@ -33,6 +34,7 @@ from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import NodeManifest
 
 __all__ = [
+    "PlanGateOut",
     "PlanStepOut",
     "RecordedStep",
     "RunPlanError",
@@ -40,6 +42,8 @@ __all__ = [
     "recorded_facts",
     "recorded_steps",
     "resolve_run_options",
+    "start_gate",
+    "start_gates",
 ]
 
 
@@ -122,6 +126,24 @@ class PlanStepOut(BaseModel):
     recorded_dry_run: bool | None = None
     default: PlanSource | None = None
     needs_choice: bool = False
+
+
+GateReason = Literal["no_saved_output", "sent_nothing", "no_data"]
+"""continue-gating D7: why a run can't start at a step without running one
+before it. `no_saved_output`: a step it needs has nothing to stand in for it
+(it didn't run in the source run, its output has expired, or the test case has
+no data for it). `sent_nothing`: every step wired into the start emitted nothing
+on the port it reads (an empty output, or the other branch of an If). `no_data`:
+a step it needs has no stand-in, and no run or test case is picked at all."""
+
+
+class PlanGateOut(BaseModel):
+    """continue-gating D1: a start the run panel can't run from, and why.
+    `step` is the step the reason names; starting there instead is the fix."""
+
+    node_id: str
+    reason: GateReason
+    step: str
 
 
 class RecordedStep(BaseModel):
@@ -259,11 +281,11 @@ def _plan_rows(
 ) -> None:
     """resume-plan R5: fill each row's options, changes, recorded cost and
     default (D1, D7). Before the start point a step reuses what the run (or
-    the test case) recorded, changed or not: the run starts later, so the
-    steps before it are not the author's to pick (D16). Only a step with
-    nothing recorded runs, and a sender with nothing recorded needs a choice.
-    From the start on, a sending step previews if it can, else stops before;
-    the start itself sends."""
+    the test case, or its pin) recorded, changed or not: the run starts later,
+    so the steps before it are not the author's to pick (D16). Nothing else
+    before the start executes (continue-gating D3): a step with no stand-in has
+    no default, and `start_gate` blocks the plan. From the start on, a sending
+    step previews if it can, else stops before; the start itself sends."""
     nodes = {node.id: node for node in definition.nodes}
     triggers = {
         node.id
@@ -357,27 +379,32 @@ def _plan_rows(
             default = ("preview" if can_preview else "stop") if sends else "run"
         elif node_id in mocked:
             default = "case"
-        elif record is not None:
+        elif record is not None or definition.pinned_data.get(node_id):
             default = "reuse"  # D16: changed or not, before the start reuses
-        elif sends:
-            default = None  # D1: nothing recorded, so the author picks
+        elif node_id in triggers:
+            default = "run"  # a trigger passes the run's input through
         else:
-            default = "run"
+            # continue-gating D3: nothing else executes before the start. A
+            # step with no stand-in here blocks the plan (`start_gate`), so
+            # there is no default to offer and nothing to choose.
+            default = None
         step.default = default
-        step.needs_choice = default is None
+        step.needs_choice = False  # continue-gating D3: never a choice before the start
 
 
 async def recorded_steps(
     store: Any, workspace_id: str, source_run_id: str, node_ids: Collection[str]
-) -> set[str]:
-    """The steps a past run recorded an output for. Probes the same keys the
-    engine reads (`step_output_key`), so a step the store has expired is not
-    claimed as recorded here and then missing at run time."""
-    found: set[str] = set()
+) -> dict[str, dict[str, int]]:
+    """The steps a past run recorded an output for, each with its item count
+    per port (`{"true": 2, "false": 0}`). Probes the same keys the engine reads
+    (`step_output_key`), so a step the store has expired is not claimed as
+    recorded here and then missing at run time. The counts are what
+    `start_gate` reads to tell an emptied branch from one that sent items."""
+    found: dict[str, dict[str, int]] = {}
     for node_id in node_ids:
         doc = await store.get_json(step_output_key(workspace_id, source_run_id, node_id))
         if isinstance(doc, dict) and any(isinstance(v, list) for v in doc.values()):
-            found.add(node_id)
+            found[node_id] = {port: len(v) for port, v in doc.items() if isinstance(v, list)}
     return found
 
 
@@ -472,12 +499,15 @@ async def resolve_run_options(
     overrides: Mapping[str, Mapping[str, Any]] | None = None,
     rerun: Collection[str] = (),
     stop_before: Collection[str] = (),
+    recorded_out: dict[str, dict[str, int]] | None = None,
 ) -> tuple[RunOptions, ScopedPlan]:
     """The `RunOptions` an editor run writes, and the plan it will run.
 
     With a `source_run_id` (Test with a past run), every step that run
     recorded stands in for itself unless the scope runs it, and `$vars` starts
-    from that run's snapshot. Explicit `variables` win over the snapshot."""
+    from that run's snapshot. Explicit `variables` win over the snapshot.
+    `recorded_out`, when given, is filled with what the source run recorded
+    (`recorded_steps`), so the run panel's gate reads it without a second probe."""
     if start_node_id is not None and all(node.id != start_node_id for node in definition.nodes):
         raise RunPlanError(
             422, "validation_error", f"step {start_node_id!r} is not in this workflow"
@@ -502,16 +532,17 @@ async def resolve_run_options(
         rerun=sorted(set(rerun)),
         stop_before=sorted(set(stop_before)),
     )
-    recorded: set[str] = set()
+    recorded: dict[str, dict[str, int]] = {}
     snapshot: dict[str, Any] = {}
     if source_run_id is not None and options.resolved_scope != "flow":
         await _source_run(conn, flow_id, source_run_id)
+        # The start too: the planner never lets it stand in for itself, but
+        # the gate plans every other start from these, and for those it can.
         recorded = await recorded_steps(
-            store,
-            workspace_id,
-            source_run_id,
-            [node.id for node in definition.nodes if node.id != start_node_id],
+            store, workspace_id, source_run_id, [node.id for node in definition.nodes]
         )
+        if recorded_out is not None:
+            recorded_out.update(recorded)
     # Planned against the params the run will execute: a case's overrides can
     # add or drop a `$node()` reference, and the planner follows those.
     plan = scoped_plan(
@@ -529,3 +560,110 @@ async def resolve_run_options(
         snapshot = await _variables_before(conn, source_run_id or "", definition, used)
     options.variables = {**snapshot, **dict(variables or {})}
     return options, plan
+
+
+def start_gate(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    plan: ScopedPlan,
+    start_node_id: str,
+    *,
+    mocks: Mapping[str, StepMock],
+    recorded: Mapping[str, Mapping[str, int]],
+    has_source: bool,
+    rerun: Collection[str] = (),
+) -> PlanGateOut | None:
+    """continue-gating D1: why `plan`, a run from `start_node_id`, would have to
+    execute a step before its start, or `None` when it needn't. The planner
+    already pulls every earlier step with no stand-in into the run (wired, or
+    read through `$node()`, `upstream_to_run`), so such a step is one the plan
+    runs that is not the start or downstream of it. A trigger is never one: it
+    passes the run's input through. A step the author named in `rerun` is not
+    either: they chose it.
+
+    Past that, the start itself must get items: when it is wired, some wired
+    source has to emit on the port it reads. A `$node()` read of an empty port
+    does not block, since the source run saw the same empty port."""
+    nodes = {node.id: node for node in definition.nodes}
+    triggers = {
+        node.id
+        for node in definition.nodes
+        if (manifest := manifests.get(node.type)) is not None and manifest.kind == "trigger"
+    }
+    order = [node_id for node_id in definition.nodes_in_order if node_id in nodes] or list(nodes)
+    downstream, _ = partial_run_nodes(definition, manifests, start_node_id)
+    named = set(rerun)
+    missing = [
+        node_id
+        for node_id in order
+        if plan.sources.get(node_id) == "run"
+        and node_id not in downstream
+        and node_id not in triggers
+        and node_id not in named
+    ]
+    if missing:
+        reason: GateReason = "no_saved_output" if has_source else "no_data"
+        return PlanGateOut(node_id=start_node_id, reason=reason, step=missing[0])
+
+    def emits(node_id: str, port: str) -> bool:
+        source = plan.sources.get(node_id)
+        if source == "mocked":
+            mock = mocks[node_id]
+            return mock.port == port and bool(mock.items)
+        if source == "pinned":
+            # The planner counts only a non-empty pin, so it emits on every
+            # port a pin lands on.
+            return port in pin_output_doc(nodes[node_id].type, [])
+        if source == "recorded":
+            return recorded.get(node_id, {}).get(port, 0) > 0
+        # It runs (a trigger, a step the author re-runs): what it emits is not
+        # known before the run, so it doesn't block.
+        return source != "stopped"
+
+    wired = sorted(
+        (edge for edge in data_edges(definition, manifests) if edge.to_node == start_node_id),
+        key=lambda edge: order.index(edge.from_node) if edge.from_node in order else len(order),
+    )
+    if wired and not any(emits(edge.from_node, edge.from_port) for edge in wired):
+        return PlanGateOut(node_id=start_node_id, reason="sent_nothing", step=wired[0].from_node)
+    return None
+
+
+def start_gates(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    *,
+    mocks: Mapping[str, StepMock],
+    recorded: Mapping[str, Mapping[str, int]],
+    has_source: bool,
+) -> list[PlanGateOut]:
+    """continue-gating D2/D8: every step Start at would gray out, with its
+    reason, in the flow's order. Each is planned from the same recorded facts
+    and the author's picks left out, so this is graph work only: no IO."""
+    nodes = {node.id: node for node in definition.nodes}
+    order = [node_id for node_id in definition.nodes_in_order if node_id in nodes] or list(nodes)
+    gates: list[PlanGateOut] = []
+    for node_id in order:
+        manifest = manifests.get(nodes[node_id].type)
+        if manifest is not None and manifest.kind == "trigger":
+            continue  # starting at the trigger is the whole-draft run
+        plan = scoped_plan(
+            definition,
+            manifests,
+            scope="from",
+            start_node_id=node_id,
+            mocked=mocks,
+            recorded=recorded,
+        )
+        gate = start_gate(
+            definition,
+            manifests,
+            plan,
+            node_id,
+            mocks=mocks,
+            recorded=recorded,
+            has_source=has_source,
+        )
+        if gate is not None:
+            gates.append(gate)
+    return gates

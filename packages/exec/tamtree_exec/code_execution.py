@@ -662,7 +662,7 @@ def deno_binary() -> str:
 #: metadata endpoints and this machine.
 DENO_DENIED_NET = (
     "169.254.169.254",
-    "fd00:ec2::254",
+    "[fd00:ec2::254]",
     "metadata.google.internal",
     "localhost",
     "127.0.0.1",

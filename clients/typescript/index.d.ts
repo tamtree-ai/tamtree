@@ -3062,6 +3062,8 @@ export interface components {
         };
         /** DocumentOut */
         DocumentOut: {
+            /** Asset Id */
+            asset_id?: string | null;
             /** Chunk Count */
             chunk_count: number;
             /**

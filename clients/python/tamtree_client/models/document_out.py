@@ -6,6 +6,8 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="DocumentOut")
 
 
@@ -30,6 +32,7 @@ class DocumentOut:
         updated_at (datetime.datetime):
         uri (str):
         warning (str):
+        asset_id (Union[None, Unset, str]):
     """
 
     chunk_count: int
@@ -49,6 +52,7 @@ class DocumentOut:
     updated_at: datetime.datetime
     uri: str
     warning: str
+    asset_id: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -89,6 +93,12 @@ class DocumentOut:
 
         warning = self.warning
 
+        asset_id: Union[None, Unset, str]
+        if isinstance(self.asset_id, Unset):
+            asset_id = UNSET
+        else:
+            asset_id = self.asset_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -112,6 +122,8 @@ class DocumentOut:
                 "warning": warning,
             }
         )
+        if asset_id is not UNSET:
+            field_dict["asset_id"] = asset_id
 
         return field_dict
 
@@ -167,6 +179,15 @@ class DocumentOut:
 
         warning = d.pop("warning")
 
+        def _parse_asset_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        asset_id = _parse_asset_id(d.pop("asset_id", UNSET))
+
         document_out = cls(
             chunk_count=chunk_count,
             created_at=created_at,
@@ -185,6 +206,7 @@ class DocumentOut:
             updated_at=updated_at,
             uri=uri,
             warning=warning,
+            asset_id=asset_id,
         )
 
         document_out.additional_properties = d

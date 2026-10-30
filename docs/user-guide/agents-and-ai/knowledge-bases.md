@@ -49,6 +49,8 @@ Setup saves as you go. Until you click **Finish**, the knowledge base is a draft
 
 To add more later, open the knowledge base and click **Add documents**. You can upload files, add from a service, add from a link (turn on *Index the whole site, not just this page* to read a whole website, with *Most pages to index* and *Use the site's sitemap*), use a folder on the server, or paste text. **Sync now** reads every source again straight away.
 
+Uploaded files always go to the `knowledge` folder in **Assets** first. Tamtree keeps no copy of a file once it is indexed, so **Re-ingest** on an uploaded document reads the file from Assets again. That works for as long as the file is there: 24 hours after upload, or longer if you move it out of the folder. After that, the document says it needs the file again; choose **Re-upload…** and pick it.
+
 Each document in the *Documents* table shows its status: *Queued*, *Processing*, *Ready* or *Failed*. Agents can only find documents that are *Ready*.
 
 ## Start with the built-in sources

@@ -5913,6 +5913,17 @@
       },
       "DocumentOut": {
         "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
           "chunk_count": {
             "title": "Chunk Count",
             "type": "integer"

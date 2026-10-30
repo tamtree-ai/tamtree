@@ -4,6 +4,7 @@
  * models — the JSON is the contract.
  */
 
+import { KNOWLEDGE_FOLDER, uploadAsset } from './assets';
 import { api } from './api';
 
 /** The three retrieval strategies a KB / search call can use (§17.5). */
@@ -387,6 +388,9 @@ export interface KbDocument {
    *  lifts it out of `source_config` rather than returning that column, so a
    *  source's credential binding and vendor params stay off the wire. */
   run_id: string | null;
+  /** H4: the asset an upload came from. While it is in Assets, Re-ingest reads
+   *  the file from it; once it is gone the document needs a re-upload. */
+  asset_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -676,6 +680,21 @@ export function fileToDocument(file: File): Promise<DocumentCreate> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * H4: an upload, by way of Assets › knowledge. The file is stored as an asset
+ * first (tagged, deleted 24 hours after upload), and the document names it, so
+ * Re-ingest can read it again for as long as it is there.
+ */
+export async function uploadToKnowledge(file: File): Promise<DocumentCreate> {
+  const asset = await uploadAsset(file, { folder: KNOWLEDGE_FOLDER });
+  return {
+    source_kind: 'upload',
+    asset_id: asset.id,
+    filename: asset.name,
+    mime_type: asset.mime_type,
+  };
 }
 
 export const createDocument = (kbId: string, body: DocumentCreate) =>

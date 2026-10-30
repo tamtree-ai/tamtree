@@ -109,6 +109,14 @@ function stubApi(
           headers: { 'Content-Type': 'application/json' },
         }),
       );
+    if (init?.method === 'POST' && url.endsWith('/api/assets')) {
+      // H4: uploads go to Assets › knowledge first; answer with the file's name.
+      const file = (init.body as FormData).get('file') as File;
+      return json(
+        { id: `asset-${file.name}`, name: file.name, mime_type: file.type, folder: 'knowledge' },
+        201,
+      );
+    }
     if (url.endsWith('/documents/preview')) return json(preview);
     if (url.endsWith('/indexing-runs')) return json({ items: indexingRuns });
     if (url.endsWith('/metadata-keys'))
@@ -250,7 +258,15 @@ describe('KnowledgeDetailPage', () => {
       return call;
     });
     const body = JSON.parse(String((post[1] as RequestInit).body));
-    expect(body).toMatchObject({ source_kind: 'upload', filename: 'note.txt' });
+    // H4: by way of Assets › knowledge, so Re-ingest can read it again.
+    expect(body).toMatchObject({
+      source_kind: 'upload',
+      filename: 'note.txt',
+      asset_id: 'asset-note.txt',
+    });
+    expect(body.content_base64).toBeUndefined();
+    const upload = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/assets'));
+    expect(((upload?.[1] as RequestInit).body as FormData).get('folder')).toBe('knowledge');
   });
 
   it('saves retrieval settings as a PATCH', async () => {
@@ -1220,8 +1236,29 @@ describe('KnowledgeDetailPage — empty and unbound states (knowledge-plugins F4
     expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
       source_kind: 'upload',
       filename: 'handbook.md',
+      asset_id: 'asset-handbook.md',
       tags: ['hr'],
     });
+  });
+
+  it('offers Re-ingest for a flagged upload whose file is still in Assets', async () => {
+    const flagged = doc({
+      id: 'from-asset',
+      source_kind: 'upload',
+      uri: 'policy.pdf',
+      status: 'needs_reupload',
+      asset_id: 'asset-1',
+    });
+    const fetchMock = stubApi([kb({})], [flagged]);
+    mount();
+    openMenu(await screen.findByRole('button', { name: 'Actions for policy.pdf' }));
+    expect(await screen.findByRole('menuitem', { name: /Re-upload/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Re-ingest/ }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith('/documents/from-asset/reingest')),
+      ).toBe(true),
+    );
   });
 });
 

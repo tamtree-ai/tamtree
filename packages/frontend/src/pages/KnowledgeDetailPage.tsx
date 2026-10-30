@@ -34,7 +34,7 @@ import {
   distanceMetricLabel,
   documentLabel,
   documentStatusLabel,
-  fileToDocument,
+  uploadToKnowledge,
   pipelineOf,
   queryPipelineOf,
   storedPipeline,
@@ -466,7 +466,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const [reuploading, setReuploading] = useState<KbDocument | null>(null);
   const reupload = useMutation({
     mutationFn: async ({ doc, file }: { doc: KbDocument; file: File }) => {
-      const body = await fileToDocument(file);
+      const body = await uploadToKnowledge(file);
       await createDocument(kb.id, { ...body, tags: doc.tags });
       await deleteDocument(kb.id, doc.id);
     },
@@ -748,7 +748,19 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 </MenuTrigger>
                               </Tooltip>
                               <MenuContent>
-                                {doc.status === 'needs_reupload' ? (
+                                {/* H4: an upload with its file still in Assets
+                                    re-ingests from there, even after it was
+                                    flagged — the file may have been restored. */}
+                                {(doc.status !== 'needs_reupload' || doc.asset_id) && (
+                                  <MenuItem
+                                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
+                                    disabled={reingest.isPending}
+                                    onSelect={() => reingest.mutate(doc.id)}
+                                  >
+                                    Re-ingest
+                                  </MenuItem>
+                                )}
+                                {doc.status === 'needs_reupload' && (
                                   <MenuItem
                                     icon={<Upload className="h-4 w-4" aria-hidden />}
                                     disabled={reupload.isPending}
@@ -758,14 +770,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                     }}
                                   >
                                     Re-upload…
-                                  </MenuItem>
-                                ) : (
-                                  <MenuItem
-                                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
-                                    disabled={reingest.isPending}
-                                    onSelect={() => reingest.mutate(doc.id)}
-                                  >
-                                    Re-ingest
                                   </MenuItem>
                                 )}
                                 <MenuSeparator />
@@ -1186,7 +1190,8 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
       // document, same as the create-knowledge-base wizard — while every
       // other source still resolves to the single document `payload()` builds.
       if (pendingFiles.length > 0) {
-        const docs = await Promise.all(pendingFiles.map((entry) => fileToDocument(entry.file)));
+        // H4: through Assets › knowledge, so Re-ingest can read them again.
+        const docs = await Promise.all(pendingFiles.map((entry) => uploadToKnowledge(entry.file)));
         let failed = 0;
         for (const document of docs) {
           try {
@@ -1247,6 +1252,11 @@ function AddDocumentForm({ kbId, onAdded }: { kbId: string; onAdded: () => void 
           hint={DOCUMENT_UPLOAD_ACCEPT_HINT}
           label="Choose documents"
         />
+        <p className="text-xs text-ink-3">
+          Files go to <Link to="/assets?folder=knowledge" className="underline">Assets › knowledge</Link>{' '}
+          and are deleted 24 hours after upload. Until then, Re-ingest reads them from there; after
+          that, re-upload the file.
+        </p>
       </div>
 
       {extensionSources.length > 0 && (

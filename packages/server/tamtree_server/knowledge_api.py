@@ -1442,6 +1442,10 @@ class DocumentOut(BaseModel):
     run_id: str | None
     created_at: datetime
     updated_at: datetime
+    #: knowledge-plugins H4: the asset an upload came from, lifted out of
+    #: `source_config` like `run_id`. While that asset is live in Assets, a
+    #: re-ingest reads the file from it instead of asking for a re-upload.
+    asset_id: str | None = None
 
 
 class DocumentPage(BaseModel):
@@ -1472,7 +1476,17 @@ def _document_out(row: object) -> DocumentOut:
         run_id=_workflow_run_id(r),
         created_at=r.created_at,  # type: ignore[attr-defined]
         updated_at=r.updated_at,  # type: ignore[attr-defined]
+        asset_id=_source_asset_id(r),
     )
+
+
+def _source_asset_id(row: object) -> str | None:
+    """H4: the asset an upload document was made from, or None."""
+    config = getattr(row, "source_config", None)
+    if isinstance(config, str):
+        config = json.loads(config)
+    value = config.get("asset_id") if isinstance(config, dict) else None
+    return str(value) if value else None
 
 
 def _workflow_run_id(row: object) -> str | None:
@@ -1718,6 +1732,10 @@ async def create_document(
             "mime_type": upload_mime,
             "filename": filename,
         }
+        # H4: remembered, so a re-ingest can read the file from Assets again
+        # for as long as it is there.
+        if body.asset_id:
+            source_config["asset_id"] = str(body.asset_id)
         uri = filename or content_ref
         mime_type = upload_mime
 
@@ -2029,7 +2047,9 @@ async def reingest_document(
             ),
             {"id": document_id, "kb": kb_id},
         )
-    if not await _refetchable(deps, ctx.workspace_id, row):
+    if not await _refetchable(deps, ctx.workspace_id, row) and not await _restore_from_asset(
+        deps, ctx.workspace_id, row
+    ):
         return await _mark_needs_reupload(deps, ctx.workspace_id, kb_id, [str(row.id)], row)
     await _trigger_ingest(deps, ctx.workspace_id, document_id)
     return _document_out(row)
@@ -2050,6 +2070,43 @@ async def _refetchable(deps: V1Deps, workspace_id: str, row: Any) -> bool:
     return await kind_is_re_syncable(
         deps.registry, workspace_id=workspace_id, kind=str(row.source_kind), engine=deps.db
     )
+
+
+async def _restore_from_asset(deps: V1Deps, workspace_id: str, row: Any) -> bool:
+    """H4: put an upload's file back from the asset it came from, if that asset
+    is still live in Assets. Returns whether it did.
+
+    The bytes go back to the document's own `content_ref` — the same key, so
+    the source config (and with it the change-detection fingerprint) is
+    unchanged, and ingest deletes the copy once indexed exactly as before. A
+    trashed, expired or deleted asset is not "in Assets", and the document
+    falls back to needing a re-upload.
+    """
+    if str(row.source_kind) != "upload" or deps.object_store is None:
+        return False
+    config = _as_dict(row.source_config)
+    asset_id, content_ref = config.get("asset_id"), config.get("content_ref")
+    if not asset_id or not content_ref:
+        return False
+    try:
+        asset_uuid = str(uuid.UUID(str(asset_id)))
+    except ValueError:
+        return False
+    from tamtree_engine import WorkspaceObjectStore
+
+    from tamtree_server import assets_service
+
+    async with _tx(deps, workspace_id) as conn:
+        record = await assets_service.get_asset(conn, workspace_id, asset_uuid)
+    if record is None:
+        return False
+    data = await WorkspaceObjectStore(deps.object_store, workspace_id).get_bytes(
+        record.content_storage_key
+    )
+    if data is None:
+        return False
+    await deps.object_store.put_bytes(str(content_ref), data)
+    return True
 
 
 async def _mark_needs_reupload(
@@ -2146,11 +2203,14 @@ async def reindex_kb(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> DocumentPa
             )
         ).all()
     # ADR D1: only what can be fetched again is re-ingested. A top-level upload
-    # needs its file again and is flagged; a fetched child is left alone,
+    # whose asset is still in Assets is read from it (H4); one without needs its
+    # file again and is flagged; a fetched child is left alone,
     # because its parent's re-ingest re-emits it with fresh bytes.
     reupload: list[str] = []
     for row in rows:
-        if await _refetchable(deps, ctx.workspace_id, row):
+        if await _refetchable(deps, ctx.workspace_id, row) or await _restore_from_asset(
+            deps, ctx.workspace_id, row
+        ):
             await _trigger_ingest(deps, ctx.workspace_id, str(row.id))
         elif row.parent_document_id is None:
             reupload.append(str(row.id))

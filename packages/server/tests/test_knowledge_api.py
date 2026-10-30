@@ -2162,3 +2162,60 @@ async def test_an_upload_document_reads_its_bytes_from_an_asset(api: httpx.Async
         headers=CSRF,
     )
     assert gone.status_code == 409 and gone.json()["error"]["code"] == "asset_expired"
+
+
+async def test_reingest_reads_an_upload_from_its_asset_while_it_is_in_assets(
+    api: httpx.AsyncClient,
+) -> None:
+    """H4: an upload made from an asset remembers it. Re-ingest and re-index
+    read the file from Assets while it is there; once it is gone (trashed,
+    expired, deleted) the document needs a re-upload, as before."""
+    kb_id = await _create_kb(api)
+    asset = (
+        await api.post(
+            "/api/assets",
+            files={"file": ("policy.pdf", b"%PDF-1.4 leave policy", "application/pdf")},
+            data={"folder": "knowledge"},
+            headers=CSRF,
+        )
+    ).json()
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "asset_id": asset["id"]},
+            headers=CSRF,
+        )
+    ).json()
+    assert doc["asset_id"] == asset["id"]
+
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] != "needs_reupload"
+    reindexed = (await api.post(f"/api/knowledge-bases/{kb_id}/reindex", headers=CSRF)).json()
+    assert [d["status"] for d in reindexed["items"]] != ["needs_reupload"]
+
+    await api.delete(f"/api/assets/{asset['id']}", headers=CSRF)  # to the trash
+    gone = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert gone.json()["status"] == "needs_reupload"
+
+
+async def test_reingest_of_an_upload_with_no_asset_still_needs_the_file(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "upload", "text": "hello", "filename": "a.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    assert doc["asset_id"] is None
+    again = await api.post(
+        f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}/reingest", headers=CSRF
+    )
+    assert again.json()["status"] == "needs_reupload"

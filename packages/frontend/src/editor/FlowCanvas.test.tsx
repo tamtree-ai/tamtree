@@ -464,6 +464,60 @@ describe('EditorSidePanel', () => {
      a deselection. Nothing is hidden by it: the canvas frames the selected step
      against the width left beside the card (covered live, not here — jsdom
      computes no layout). */
+  /* resume-plan R7c (D12): the run panel floats at the narrow inspector width
+     so the canvas stays in view, and the step drawer shuts under it. */
+  it('floats the run panel at the inspector width and shuts the step drawer', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+      runPlan: <div data-testid="the-plan">plan</div>,
+    });
+    const dock = screen.getByTestId('run-plan-dock');
+    expect(within(dock).getByTestId('the-plan')).toBeInTheDocument();
+    expect(dock.innerHTML).toContain(INSPECTOR_WIDTH_CLASS);
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+    // No "Configure step" pill under the plan.
+    expect(screen.queryByRole('button', { name: /Configure step/ })).toBeNull();
+  });
+
+  /* A drawer opened over the plan (Configure, a double-click) and then its
+     Continue from here: the panel is already open, so only the signal says
+     it was asked for again — and the drawer must give way to it. */
+  it('shuts a step drawer opened over the run panel when the panel is opened again', () => {
+    stubChatApi();
+    const node = agentNode();
+    const panel = (reopenSignal: number, runPlanSignal: number) => (
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              flowId="flow-1"
+              selected={node}
+              selectedId="agent_1"
+              reopenSignal={reopenSignal}
+              runPlan={<div data-testid="the-plan">plan</div>}
+              runPlanSignal={runPlanSignal}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel(0, 1));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+    rerender(panel(1, 1));
+    expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+    rerender(panel(1, 2));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+  });
+
   it('opens the step in the workbench drawer, over the canvas (D10)', () => {
     stubChatApi();
     renderPanel({
@@ -2151,15 +2205,17 @@ describe('FlowCanvas "Move into a loop" (T3.1)', () => {
     fireEvent.click(button());
 
     await waitFor(() => expect(drafts.length).toBeGreaterThan(before));
-    // Create, then publish — in that order.
-    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
+    // Create, then publish — in that order. (The step panel's inline Test
+    // step plan reads `/run-plan`, which writes nothing.)
+    expect(calls.filter((call) => call.startsWith('POST') && !call.endsWith('/run-plan'))).toEqual([
       'POST /api/flows',
       'POST /api/flows/body-1/publish',
     ]);
     // The body carries the moved step behind a Sub-workflow Trigger.
     const created = JSON.parse(
       (vi.mocked(fetch).mock.calls.find(
-        ([, init]) => (init as RequestInit | undefined)?.method === 'POST',
+        ([input, init]) =>
+          (init as RequestInit | undefined)?.method === 'POST' && String(input).endsWith('/api/flows'),
       )![1] as RequestInit).body as string,
     );
     expect(created.name).toBe('Scenes — loop body');

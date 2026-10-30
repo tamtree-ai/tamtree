@@ -11,6 +11,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { saveFlow } from './editor-save';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -181,7 +182,7 @@ test.describe('Set Fields panel — browser verification', () => {
     await page.getByLabel(/name 1/i).first().fill('greeting');
     await page.waitForTimeout(200);
 
-    await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+    await runDraft(page);
     // Poll for the run to actually finish rather than a fixed sleep — a run
     // that is still queued/running reports nothing known for every upstream
     // step, so the picker below would open with nothing to drag. The run

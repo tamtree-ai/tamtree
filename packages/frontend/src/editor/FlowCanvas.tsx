@@ -76,7 +76,6 @@ import {
   listRuns,
   listTriggerHealth,
   publishFlow,
-  type PlanStep,
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
@@ -86,6 +85,7 @@ import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './upstream-ref';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
+import { RunPlanPanel, type RunPlanPanelProps } from './RunPlanPanel';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -133,8 +133,8 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { downstreamReaders, stepsRunFirst } from './run-from-preflight';
-import { cannotDryRun, liveUpTo, previewOf, sendingSteps, type SendPlanSteps } from './send-plan';
-import { runModeBanner, type RunSendMode } from './run-mode';
+import { cannotDryRun, sendingSteps, type SendPlanSteps } from './send-plan';
+import { runModeBanner } from './run-mode';
 import { RunModeBanner } from './RunModeBanner';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import {
@@ -249,7 +249,7 @@ import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
-import { changedSince, staleDownstream } from './staleness';
+import { type RunChange, changedSince, runChangeFor, staleDownstream } from './staleness';
 import { type BuildProgress, buildProgress } from './build-progress';
 import { attemptsFor, useAttemptsRevision } from './steppanel/attempts';
 import { useTestWith } from './use-test-with';
@@ -288,6 +288,7 @@ import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
+import { RunDataBand } from './RunDataBand';
 import { caseEditHref } from './CaseUnfitDialog';
 import { useCaseStepConfig } from './use-case-step-config';
 import { effectiveParams, pinDrift, pinNote } from './case-pins';
@@ -540,6 +541,9 @@ export interface EditorSidePanelProps {
   getDefinition?: () => unknown;
   /** Step Workbench 4.2: Continue from here — a real `scope=from` run. */
   onContinueFrom?: (nodeId: string) => void;
+  /** resume-plan R8: a step that failed in the pinned run — the run panel
+   *  again, started on that step, with the run as its data. */
+  onResumeFrom?: (nodeId: string) => void;
   /** Step Workbench 4.3: the selected step's neighbours, for the rail. */
   rail?: Rail;
   /** Step Workbench 4.4: put a whole config back, as one undo entry. */
@@ -548,6 +552,16 @@ export interface EditorSidePanelProps {
    *  step feeding it did; and how to refresh its input. */
   changedSinceRun?: boolean;
   inputStale?: boolean;
+  /** resume-plan R3: what changed since the run, for the Output pane. */
+  runChange?: RunChange | null;
+  /** resume-plan R7c (D12): the run panel, floated at the narrow inspector
+   *  width so the canvas stays in view. While it is open the step drawer is
+   *  shut; the panel's Back reopens it. */
+  runPlan?: ReactNode;
+  /** Bumped each time the run panel is opened, also onto a panel already
+   *  open (Continue from here in a drawer opened over it), so the drawer
+   *  shuts every time rather than only on the panel's first open. */
+  runPlanSignal?: number;
   onRefreshInput?: (sourceNodeId: string) => void;
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
@@ -574,6 +588,8 @@ export interface EditorSidePanelProps {
   readOnlyNote?: string;
   /** test-case-configuration K9: the loaded test case's band on the step panel. */
   caseBand?: ReactNode;
+  /** The draft on a past run's data: the step panel's "not this run" band. */
+  runDataBand?: ReactNode;
   /** Workbench redesign H3: the same choice as `caseBand`, as data, for the
    *  workbench's case chip. */
   caseScope?: CaseScope;
@@ -1183,6 +1199,7 @@ export function EditorSidePanel({
   composerBusy,
   readOnlyNote,
   caseBand,
+  runDataBand,
   caseScope,
   casePin,
   flowId,
@@ -1243,10 +1260,14 @@ export function EditorSidePanel({
   onInsertDockOpenChange,
   getDefinition,
   onContinueFrom,
+  onResumeFrom,
   rail,
   onRestoreConfig,
   changedSinceRun: selectedChanged,
   inputStale,
+  runChange,
+  runPlan,
+  runPlanSignal,
   onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
@@ -1283,6 +1304,12 @@ export function EditorSidePanel({
      member used to open on selection alone, which made every pass over the crew
      canvas throw the dock open under every click. */
   const [memberPanelOpen, setMemberPanelOpen] = useState(false);
+  /* resume-plan R7c: the run panel takes the right edge; the step drawer
+     shuts under it rather than covering the canvas the plan points at. */
+  const planOpen = Boolean(runPlan);
+  useEffect(() => {
+    if (planOpen) setInspectorOpen(false);
+  }, [planOpen, runPlanSignal]);
   /* Whether the drawer existed-open from its very first render, which is the
      only case the arrival keyframe is for. Captured once: a later open is a
      transition, not an arrival. */
@@ -1339,6 +1366,9 @@ export function EditorSidePanel({
          keeps its own settings, so the band is left out there, unless the flow
          bar is hidden: the bar then carries the Tests menu, which doesn't. */
       caseBand={stepPanel && !flowBarHidden ? undefined : caseBand}
+      /* Unlike the case band, kept in the workbench too: nothing in its bar
+         says the run is not what these settings edit. */
+      runDataBand={runDataBand}
       instance={
         casePin && selected?.data.instance
           ? { ...selected.data.instance, params: casePin.params }
@@ -1386,7 +1416,6 @@ export function EditorSidePanel({
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
       }
-      sendPlanSteps={sendPlanSteps}
       onSettingsChange={casePin ? ignoreEdit : onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
@@ -1454,6 +1483,23 @@ export function EditorSidePanel({
           <SlidersHorizontal className="h-4 w-4" aria-hidden />
           Configure member
         </button>
+      )}
+      {runPlan && (
+        /* Below the focus-mode pills, not over them: the panel floats at the
+           inspector's width (D12), and laid over the run pill it hid the
+           pressed Run draft… that closes it. The workbench drawer covers the
+           pills on purpose; this card is meant to leave the editor in view. */
+        <div
+          className={cn(
+            'pointer-events-none absolute right-0 z-[45] flex min-h-0',
+            flowBarHidden ? 'bottom-0 top-[60px]' : 'inset-y-0',
+          )}
+          data-testid="run-plan-dock"
+        >
+          <div className={cn('pointer-events-auto h-full shrink-0', FLOAT_INSET_CLASS, INSPECTOR_WIDTH_CLASS)}>
+            {runPlan}
+          </div>
+        </div>
       )}
       {stepPanel && (
         <>
@@ -1579,10 +1625,12 @@ export function EditorSidePanel({
                       ? () => onContinueFrom(selectedId)
                       : undefined
                   }
+                  onResume={onResumeFrom && !belongsToFlow ? () => onResumeFrom(selectedId) : undefined}
                   rail={rail}
                   onMoveTo={onSelectStep}
                   onRestoreConfig={composerBusy ? undefined : onRestoreConfig}
                   changedSinceRun={selectedChanged}
+                  runChange={runChange}
                   inboundSources={inboundSources}
                   inputStale={inputStale}
                   onRefreshInput={onRefreshInput}
@@ -1607,7 +1655,7 @@ export function EditorSidePanel({
               scrolled the step off screen. The lit tile is the other way, and
               the more likely one — this is the belt to its braces, so it is a
               quiet pill rather than a second primary. */}
-          {!inspectorOpen && (
+          {!inspectorOpen && !runPlan && (
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
@@ -1632,14 +1680,19 @@ export interface ChildDraft {
   readonly definition: FlowDefinition;
 }
 
+/** resume-plan R7c: the run panel as the page hands it to the canvas, which
+ *  adds what only it can do — select and frame a row's step, and reopen the
+ *  step drawer for Back. */
+export type RunPlanDock = Omit<RunPlanPanelProps, 'onSelectRow' | 'selectedNodeId' | 'onBack' | 'backLabel'> & {
+  /** Continue from here: the step whose panel Back returns to. */
+  backTo?: string;
+  /** Bumped on every open, so an open over the step drawer shuts it. */
+  openSignal?: number;
+};
+
 export interface FlowCanvasProps {
-  /** Send plan S5: the plan of the run button being hovered, focused or whose
-   *  Sends control is open — dims what the run won't touch and forecasts each
-   *  send on its tile. Null when nothing previews. */
-  planPreview?: PlanStep[] | null;
-  /** Send plan S7a: the run on screen's planned mode, when this session
-   *  started it (read before it started, so the banner is right at once). */
-  runSendMode?: RunSendMode | null;
+  /** resume-plan R7c: the run panel, while it is open. */
+  runPlan?: RunPlanDock | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
    *  (run view modes: view ⇄ draft) and the drawer should stay as it was.
    *  Absent: docked on a pinned run, else collapsed. */
@@ -1717,6 +1770,9 @@ export interface FlowCanvasProps {
   }) => Promise<unknown>;
   onRefreshInput?: (sourceNodeId: string, runId: string) => void;
   onContinueFrom?: (nodeId: string) => void;
+  /** resume-plan R8: a step that failed in the pinned run — the run panel
+   *  again, started on that step, with the run as its data. */
+  onResumeFrom?: (nodeId: string) => void;
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
@@ -1771,8 +1827,6 @@ export interface FlowCanvasProps {
 }
 
 function FlowCanvasInner({
-  planPreview,
-  runSendMode,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -1795,12 +1849,14 @@ function FlowCanvasInner({
   onRunFrom,
   getDefinition,
   onContinueFrom,
+  onResumeFrom,
   onRefreshInput,
   onMigratePins,
   onBuildProgress,
   runPending,
   onStopAndRun,
   onTestRun,
+  runPlan,
   focusNodeId,
   publishedVersion,
   focusMode,
@@ -2614,6 +2670,64 @@ function FlowCanvasInner({
       ),
     [changedSinceRun, edges],
   );
+  /* resume-plan R8: the step whose panel row is under the pointer, ringed on
+     the canvas. Cleared when the panel closes, so no ring outlives it. */
+  const [planHoverId, setPlanHoverId] = useState<string | null>(null);
+  const planHoverShown = runPlan ? planHoverId : null;
+  /* D15: the panel is open on a plan that hasn't run. */
+  const planning = Boolean(runPlan) && (runPlan?.phase ?? 'plan') === 'plan';
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const planHover = node.id === planHoverShown ? true : undefined;
+        return node.data.planHover === planHover ? node : { ...node, data: { ...node.data, planHover } };
+      }),
+    );
+  }, [planHoverShown, setNodes]);
+  /* resume-plan R7c (D10): a row selects and frames its step; clicking a step
+     selects its row (the panel follows `selectedId`). Back closes the panel
+     onto the step's own drawer. */
+  const runPlanPanel = runPlan ? (
+    <RunPlanPanel
+      {...runPlan}
+      manifests={manifests}
+      onHoverRow={(nodeId) => {
+        setPlanHoverId(nodeId);
+        runPlan.onHoverRow?.(nodeId);
+      }}
+      selectedNodeId={selectedId}
+      onSelectRow={(nodeId) => {
+        selectNodeById(nodeId);
+        void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
+      }}
+      backLabel={runPlan.backTo ? `${runPlan.backTo}’s settings` : undefined}
+      onBack={
+        runPlan.backTo
+          ? () => {
+              const backTo = runPlan.backTo!;
+              runPlan.onClose();
+              selectNodeById(backTo);
+              setInspectorReopen((signal) => signal + 1);
+            }
+          : undefined
+      }
+    />
+  ) : null;
+  /* resume-plan R3: the selected step's changed fields, and the changed steps
+     feeding it, so the Output pane says exactly what is out of date. */
+  const selectedRunChange = useMemo(() => {
+    const ran = ranDefinition.data?.definition;
+    if (!pinnedRunId || !ran || !selectedId) return null;
+    if (!changedSinceRun.has(selectedId) && !staleInputs.has(selectedId)) return null;
+    return runChangeFor(
+      selectedId,
+      pinnedRunId,
+      ran,
+      nodes.map((node) => node.data.instance).filter(Boolean),
+      changedSinceRun,
+      edges.map((edge) => ({ from_node: edge.source, to_node: edge.target })),
+    );
+  }, [ranDefinition.data, pinnedRunId, selectedId, changedSinceRun, staleInputs, nodes, edges]);
   useEffect(() => {
     setNodes((current) => {
       // The same array when no flag moves: a new one would re-run the memo
@@ -5128,6 +5242,12 @@ function FlowCanvasInner({
         editHref={caseEditHref(caseConfig.testCase)}
       />
     ) : undefined;
+  /* `?run=<id>&mode=edit`: the panel edits the draft, not the run it opened
+     from — said on the step itself, where the editing happens. */
+  const runDataBand =
+    editorRun.mode === 'edit' && pinnedRunId && panelId && selected ? (
+      <RunDataBand key={pinnedRunId} runId={pinnedRunId} onViewAsRan={() => editorRun.setMode('view')} />
+    ) : undefined;
 
   /* Bring a newly expanded frame into view, framed from the projection's own
      geometry rather than from the DOM.
@@ -5812,20 +5932,12 @@ function FlowCanvasInner({
         : [],
     [selectedId, nodeTypes, manifests, edges, pinnedData, nodeParams],
   );
-  /* Send plan S4: what the Sends controls need from the graph. The Run-from
-     notice that named the steps above is gone (D5): the control's This run
-     list names them, from the server's plan. */
+  /* What the step panel's Test step needs from the graph: whether the step can
+     send, and whether it can preview (resume-plan R9). */
   const sendPlanSteps = useMemo((): SendPlanSteps => {
     const instances = nodes.map((node) => node.data.instance);
-    const sending = sendingSteps(instances, manifests);
-    return {
-      sending,
-      blocked: cannotDryRun(instances, manifests),
-      upTo: selectedId
-        ? liveUpTo(selectedId, sending, { nodeTypes, manifests, edges, params: nodeParams })
-        : [],
-    };
-  }, [nodes, manifests, selectedId, nodeTypes, edges, nodeParams]);
+    return { sending: sendingSteps(instances, manifests), blocked: cannotDryRun(instances, manifests) };
+  }, [nodes, manifests]);
 
   /* C5 — hovering Run from here dims everything the run would not touch. The
      set is computed on hover rather than kept live: it is only ever read while
@@ -5852,33 +5964,17 @@ function FlowCanvasInner({
      about?" — and two mechanisms writing `outOfScope` would fight over any
      frame in which both are set. `runScope` wins, because it is the one whose
      button the pointer is physically resting on. */
-  /* Send plan S5 joins it too, for the same reason: a hovered run button's
-     plan (or an open Sends control's) is the server's answer to the same
-     question, and it carries each send's forecast. It wins over C5's local
-     walk, because it is the plan the run will actually execute. */
-  const preview = useMemo(() => (planPreview ? previewOf(planPreview) : null), [planPreview]);
-  const runBanner = useMemo(
-    () => runModeBanner(live, sendPlanSteps.sending, runSendMode),
-    [live, sendPlanSteps.sending, runSendMode],
-  );
+  const runBanner = useMemo(() => runModeBanner(live, sendPlanSteps.sending), [live, sendPlanSteps.sending]);
   useEffect(() => {
-    const scope = preview?.scope ?? runScope ?? changeScope;
+    const scope = runScope ?? changeScope;
     setNodes((current) =>
       current.map((node) => {
         const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
-        const sendForecast = preview?.forecast.get(node.id);
-        const placeholderFrom = preview?.placeholderFrom.get(node.id);
-        if (
-          node.data.outOfScope === outOfScope &&
-          node.data.sendForecast === sendForecast &&
-          node.data.placeholderFrom === placeholderFrom
-        ) {
-          return node;
-        }
-        return { ...node, data: { ...node.data, outOfScope, sendForecast, placeholderFrom } };
+        if (node.data.outOfScope === outOfScope) return node;
+        return { ...node, data: { ...node.data, outOfScope } };
       }),
     );
-  }, [preview, runScope, changeScope, setNodes]);
+  }, [runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the params of the step **the panel
      is on**, not of whatever the canvas has selected, and re-emits (autosave
@@ -6752,6 +6848,7 @@ function FlowCanvasInner({
                     unpricedSteps: 0,
                     meteredSteps: 0,
                     pinnedSteps: 0,
+                    reusedSteps: 0,
                   }
                 }
                 traceLinks={Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : []}
@@ -7069,8 +7166,25 @@ function FlowCanvasInner({
         )}
         {/* Send plan S7a: the run's mode for the whole flow, in the strip the
             composer and propose pills use — which win it when they are up. */}
-        {runBanner && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+        {runBanner && !planning && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
           <RunModeBanner banner={runBanner} className={focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS} />
+        )}
+        {/* resume-plan D15: while the run panel holds a plan, the canvas says
+            nothing has run yet. It takes the run mode's place in the strip:
+            the plan's rows already say what sends. */}
+        {planning && !composerBusy && !(proposalView && !isEmptyOverlay(proposalView)) && (
+          <div
+            data-testid="run-plan-flag"
+            className={cn(
+              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-dashed border-line-2 bg-surface/95 px-3.5 py-1 text-sm text-ink-2 backdrop-blur',
+              focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
+            )}
+          >
+            <span>
+              Planning a run{runPlan?.startName ? <> from <b className="font-semibold text-ink">{runPlan.startName}</b></> : null}: nothing
+              has run yet
+            </span>
+          </div>
         )}
         {composerBusy && (
           <div
@@ -7487,6 +7601,7 @@ function FlowCanvasInner({
         composerBusy={frozen}
         readOnlyNote={readOnly ? VIEWING_RUN_NOTE : undefined}
         caseBand={caseBand}
+        runDataBand={runDataBand}
         caseScope={caseScope}
         casePin={casePin}
         flowId={flowId}
@@ -7546,10 +7661,14 @@ function FlowCanvasInner({
         onSelectStep={selectNodeById}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}
+        onResumeFrom={selectedChild ? undefined : onResumeFrom}
         rail={selectedId && !selectedChild ? railFor(selectedId, edges) : undefined}
         onRestoreConfig={selectedChild ? undefined : onRestoreConfig}
         changedSinceRun={selectedId ? changedSinceRun.has(selectedId) : false}
         inputStale={selectedId ? staleInputs.has(selectedId) : false}
+        runChange={selectedRunChange}
+        runPlan={runPlanPanel}
+        runPlanSignal={runPlan?.openSignal}
         onRefreshInput={
           onRunFrom && pinnedRunId
             ? (sourceId) => onRefreshInput?.(sourceId, pinnedRunId)

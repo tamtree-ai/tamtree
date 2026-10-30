@@ -1,6 +1,6 @@
 # ADR 0018 — Every editor run shows and confirms what it will send; one send setting per step, shared by all run buttons
 
-**Status** Accepted · **Decided** 2026-10-26 · **Accepted** 2026-10-26 (merged to `main` as `0ffd394c`) · **Partly supersedes** [ADR 0011](0011-ephemeral-step-tests.md)'s step-panel mode menu (Dry run / Send for real / Use pinned output)
+**Status** Accepted · **Decided** 2026-10-26 · **Accepted** 2026-10-26 (merged to `main` as `0ffd394c`) · **Partly supersedes** [ADR 0011](0011-ephemeral-step-tests.md)'s step-panel mode menu (Dry run / Send for real / Use pinned output) · **Partly superseded by** [ADR 0020](0020-resume-plan.md): sending is one of a step's sources in the run plan, not a mode with its own control and confirm
 
 *Planned in the `2026-10-26-send-plan` planning subproject. Citations in Context describe the code this
 changed and are pinned to `68881f0f`, the `main` this branch started from. Citations in Decision are pinned

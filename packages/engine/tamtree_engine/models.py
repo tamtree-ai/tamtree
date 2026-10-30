@@ -409,6 +409,11 @@ class RunOptions(BaseModel):
       `{step: {param: value}}`, each value replacing that step's param for this
       run only. Applied wherever the run loads its definition
       (`apply_step_overrides`), so the plan, every step and `$node()` agree.
+    - `rerun` (resume-plan R4): steps that run although a recorded output, a
+      pin or a mock could stand in; covered steps after them stay covered.
+    - `stop_before` (R4): the run ends cleanly before these steps (`scoped_plan`).
+    - `stale` (R6): reused steps that changed, or whose input did, since the
+      source run; their rows say so.
     """
 
     start_node_id: str | None = None
@@ -418,6 +423,11 @@ class RunOptions(BaseModel):
     variables: dict[str, Any] = Field(default_factory=dict)
     live: list[str] = Field(default_factory=list)
     overrides: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    rerun: list[str] = Field(default_factory=list)
+    stop_before: list[str] = Field(default_factory=list)
+    # R6: steps reused although they or their input changed since the source
+    # run, as the server's plan found them; recorded on their rows.
+    stale: list[str] = Field(default_factory=list)
     # 1.5 (D8): the editor's test mode. True (Dry run, the default for Test
     # step and Continue from here when a step is side-effecting) guards every
     # side-effecting step not in `live`; False (Send for real, confirmed in the
@@ -1318,6 +1328,13 @@ class StepRecord(BaseModel):
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.
     origin: Literal["executed", "pinned"] = "executed"
+    # resume-plan R6: what a precompleted row stood in with (`recorded` from
+    # `source_run_id`, a test `case`'s mock, or a pin), and whether it was
+    # reused although the step or its input had changed since. Insert-only,
+    # like `origin`.
+    source: Literal["recorded", "case", "pinned"] | None = None
+    source_run_id: str | None = None
+    stale: bool = False
 
 
 ResumePurpose = Literal["node_callback", "wait_webhook", "test_capture"]

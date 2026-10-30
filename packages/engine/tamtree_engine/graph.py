@@ -424,10 +424,11 @@ def node_refs(value: object) -> set[str]:
     return set()
 
 
-StepSource = Literal["run", "pinned", "mocked", "recorded", "skipped"]
+StepSource = Literal["run", "pinned", "mocked", "recorded", "skipped", "stopped"]
 """How one step gets its output in a scoped run: it executes (`run`), its pin
 is the output (`pinned`), a test case's mock is (`mocked`), a past run's
-recorded output is (`recorded`), or it is outside the scope (`skipped`)."""
+recorded output is (`recorded`), it is outside the scope (`skipped`), or the
+run ends cleanly before reaching it (`stopped`, resume-plan R4)."""
 
 
 @dataclass(frozen=True)
@@ -456,6 +457,8 @@ def scoped_plan(
     start_node_id: str | None,
     mocked: Collection[str] = (),
     recorded: Collection[str] = (),
+    rerun: Collection[str] = (),
+    stop_before: Collection[str] = (),
 ) -> ScopedPlan:
     """Which steps run and where every other step's output comes from.
 
@@ -466,8 +469,18 @@ def scoped_plan(
     pin is the run's input and rides the request instead (see
     `load_execution_plan`). A mock on a trigger is different: a test case
     supplies trigger items through `fixture.trigger`, never as a mock, so a
-    mocked trigger is still honoured as written."""
+    mocked trigger is still honoured as written.
+
+    resume-plan R4: `rerun` names steps the author chose to run although
+    something else (a recorded output, a pin, a mock) could stand in. They
+    outrank everything but the start, and their own unknown upstream runs
+    with them. Covered steps downstream of one stay covered: re-running
+    Settings does not re-run the Render input whose recording the author kept.
+    `stop_before` ends the run cleanly before a step: it does not run, nor
+    does any step every one of whose wired sources is stopped. The start step
+    is never stopped."""
     node_ids = [node.id for node in definition.nodes]
+    rerun_set = set(rerun) - {start_node_id}
     pinned = {node_id for node_id in definition.pinned_data if definition.pinned_data[node_id]}
     mocked_set = set(mocked)
     recorded_set = set(recorded)
@@ -485,7 +498,7 @@ def scoped_plan(
         downstream, _ = partial_run_nodes(definition, manifests, start_node_id)
 
     def known(node_id: str) -> StepSource | None:
-        if node_id == start_node_id:
+        if node_id == start_node_id or node_id in rerun_set:
             return None
         if scope == "step" and node_id in downstream:
             return None
@@ -508,17 +521,50 @@ def scoped_plan(
         in_scope = downstream | upstream_to_run(
             definition, manifests, start_node_id, covered=covered, scope="from"
         )
+    for node_id in sorted(rerun_set & set(node_ids)):
+        in_scope |= {node_id} | upstream_to_run(
+            definition, manifests, node_id, covered=covered, scope="step"
+        )
+    stopped = _stopped(definition, manifests, set(stop_before), in_scope, covered, start_node_id)
     sources: dict[str, StepSource] = {}
     for node_id in node_ids:
         source = known(node_id)
         if source is not None:
             sources[node_id] = source
+        elif node_id in stopped:
+            sources[node_id] = "stopped"
         elif node_id in in_scope:
             sources[node_id] = "run"
         else:
             sources[node_id] = "skipped"
     executes = frozenset(node_id for node_id, source in sources.items() if source == "run")
     return ScopedPlan(executes=executes, sources=sources)
+
+
+def _stopped(
+    definition: FlowDefinition,
+    manifests: Mapping[str, NodeManifest],
+    stop_before: set[str],
+    in_scope: set[str],
+    covered: set[str],
+    start_node_id: str | None,
+) -> set[str]:
+    """resume-plan R4: the steps a `stop_before` keeps from running. A stopped
+    step, and every step that would run whose wired sources are all stopped:
+    the workflow runs a step when any source emitted (`WorkflowPlan.should_run`),
+    so a join with one live branch still runs, on that branch's items."""
+    candidates = in_scope - covered - {start_node_id}
+    stopped = stop_before & candidates
+    if not stopped:
+        return stopped
+    incoming: dict[str, set[str]] = {}
+    for edge in data_edges(definition, manifests):
+        incoming.setdefault(edge.to_node, set()).add(edge.from_node)
+    for node_id in definition.nodes_in_order:  # topological, validated (§17.10)
+        sources = incoming.get(node_id)
+        if node_id in candidates and sources and sources <= stopped:
+            stopped.add(node_id)
+    return stopped
 
 
 def pin_output_doc(

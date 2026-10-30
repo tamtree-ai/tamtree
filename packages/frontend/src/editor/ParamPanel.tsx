@@ -113,7 +113,6 @@ import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
-import type { SendPlanSteps } from './send-plan';
 import { StepPanelNav } from './steppanel/StepPanelNav';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { InRunBannerSlot } from './steppanel/run-banner-slot';
@@ -1684,8 +1683,6 @@ export interface ParamPanelProps {
   /** Why "Run from here" is unavailable, said out loud on the disabled button.
    *  A control that refuses without explaining is worse than no control. */
   runFromDisabledReason?: string;
-  /** Send plan S4: the Sends control beside Run from here (see the footer). */
-  sendPlanSteps?: SendPlanSteps;
   /** §17.10 per-node settings (retries, on_error, timeout) — the Advanced
    *  section's "Error handling & retries" group. Omit and the group is hidden
    *  (non-canvas callers that can't persist a settings change). */
@@ -1766,6 +1763,9 @@ export interface ParamPanelProps {
   /** test-case-configuration K9: whose settings the panel edits while a test
    *  case is loaded (`CaseScopeBand`), above the fields. */
   caseBand?: ReactNode;
+  /** Editing the draft on a past run's data: says the run is not what is
+   *  being edited (`RunDataBand`), above the fields. */
+  runDataBand?: ReactNode;
   /** Step Workbench 5.4 (D10): rendered as the drawer's Settings pane. The
    *  drawer header owns running (Test step, Continue from here) and the Output
    *  pane owns Pin output, so the panel's own copies are not drawn. */
@@ -1794,7 +1794,6 @@ export function ParamPanel({
   onRunFrom,
   runFromDisabled,
   runFromDisabledReason,
-  sendPlanSteps,
   onSettingsChange,
   onNoteInput,
   onNoteCommit,
@@ -1823,6 +1822,7 @@ export function ParamPanel({
   readOnly,
   readOnlyNote = 'The Composer is editing this flow — your changes are paused.',
   caseBand,
+  runDataBand,
   inWorkbench = false,
 }: ParamPanelProps) {
   // The dock is a column pinned against `--inspector-w`, placed for the old
@@ -2768,6 +2768,7 @@ export function ParamPanel({
       {/* H3: the canvas leaves the band out where the workbench's case chip
           carries this choice. */}
       {caseBand && !readOnly && <div className="px-4 pt-2">{caseBand}</div>}
+      {runDataBand && !readOnly && <div className="px-4 pt-2">{runDataBand}</div>}
 
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
@@ -3187,11 +3188,6 @@ export function ParamPanel({
         runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
-        sendPlan={
-          !inWorkbench && !isCloudFunction && flowId && instance && sendPlanSteps
-            ? { flowId, nodeId: instance.id, steps: sendPlanSteps }
-            : undefined
-        }
         downstreamCount={downstreamCount}
         upstreamName={upstreamNames[0] ?? null}
         runState={runState}

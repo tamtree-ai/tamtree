@@ -143,9 +143,11 @@ from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.run_cascade import RunsDeleted, reclaim_run_objects
 from tamtree_server.run_plan import (
     PlanStepOut,
+    RecordedStep,
     RunPlanError,
     TargetDescriber,
     plan_steps,
+    recorded_facts,
     resolve_run_options,
 )
 from tamtree_server.schema_gen import (
@@ -295,6 +297,11 @@ class StudioTestRunIn(BaseModel):
     # 4.1: a test case of this flow as the data source — its mocks, trigger
     # items (the run's input), variables and live list.
     case_id: str | None = None
+    # resume-plan R5: the run panel's row choices. `rerun` runs a step although
+    # the source run recorded it (or a case pins it); `stop_before` ends the run
+    # cleanly before a step after the start.
+    rerun: list[str] = Field(default_factory=list)
+    stop_before: list[str] = Field(default_factory=list)
 
 
 class FlowTagOut(BaseModel):
@@ -646,6 +653,12 @@ class StudioStepOut(StepOut):
     #: `executed`, or `pinned` when the step replayed pinned data and never
     #: ran — its zero cost then means "not re-run in this run", not "free".
     origin: str = "executed"
+    #: resume-plan R6: a precompleted step's stand-in (`recorded`, `case`,
+    #: `pinned`), the run a recording came from, and whether it was reused
+    #: although the step or its input had changed. Studio-only, like `origin`.
+    source: str | None = None
+    source_run_id: str | None = None
+    stale: bool = False
 
 
 class StudioStepPage(BaseModel):
@@ -2913,9 +2926,22 @@ async def _plan_test_run(
                 # Default case is live behind the run plan's confirm (O3),
                 # Continue from here and Refresh input send their mode.
                 dry_run=body.dry_run if body is not None else False,
+                rerun=body.rerun if body is not None else (),
+                stop_before=body.stop_before if body is not None else (),
             )
         except RunPlanError as error:
             raise ApiError(error.status, error.code, str(error)) from error
+        # resume-plan R5: what the source run recorded and cost, per step.
+        recorded: dict[str, RecordedStep] = (
+            await recorded_facts(conn, options.source_run_id) if options.source_run_id else {}
+        )
+    # …and what it ran, so a row can say which fields changed since.
+    ran_definition: FlowDefinition | None = None
+    if options.source_run_id:
+        try:
+            ran_definition = (await get_run_definition(options.source_run_id, ctx, deps)).definition
+        except ApiError:
+            ran_definition = None  # a pruned version or a pre-snapshot run: no diff to show
     steps = plan_steps(
         definition,
         manifests,
@@ -2924,6 +2950,17 @@ async def _plan_test_run(
         guarded=options.dry_run or (body is not None and body.simulate),
         live=options.live,
         describe_target=_target_describer(deps.registry),
+        start_node_id=options.start_node_id,
+        ran_definition=ran_definition,
+        recorded=recorded,
+        mocked=options.mocks,
+    )
+    # resume-plan R6: a step reused although it, or its input, changed since
+    # the source run is recorded as stale on its row.
+    options.stale = sorted(
+        step.node_id
+        for step in steps
+        if step.how == "recorded" and (step.changed or step.input_changed)
     )
     return options, plan, steps
 
@@ -4612,7 +4649,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
                     " s.findings,"
-                    " s.origin,"
+                    " s.origin, s.source, s.source_run_id, s.stale,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -4653,6 +4690,9 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         logs=row.logs,
         findings=row.findings,
         origin=row.origin,
+        source=row.source,
+        source_run_id=str(row.source_run_id) if row.source_run_id is not None else None,
+        stale=bool(row.stale),
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

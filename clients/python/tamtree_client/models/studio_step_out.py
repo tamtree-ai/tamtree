@@ -77,6 +77,9 @@ class StudioStepOut:
             variables (Union['StudioStepOutVariablesType0', None]):
             findings (Union[None, Unset, list['StudioStepOutFindingsType0Item']]):
             origin (Union[Unset, str]):  Default: 'executed'.
+            source (Union[None, Unset, str]):
+            source_run_id (Union[None, Unset, str]):
+            stale (Union[Unset, bool]):  Default: False.
     """
 
     cost_source: Union[None, str]
@@ -102,6 +105,9 @@ class StudioStepOut:
     variables: Union["StudioStepOutVariablesType0", None]
     findings: Union[None, Unset, list["StudioStepOutFindingsType0Item"]] = UNSET
     origin: Union[Unset, str] = "executed"
+    source: Union[None, Unset, str] = UNSET
+    source_run_id: Union[None, Unset, str] = UNSET
+    stale: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -200,6 +206,20 @@ class StudioStepOut:
 
         origin = self.origin
 
+        source: Union[None, Unset, str]
+        if isinstance(self.source, Unset):
+            source = UNSET
+        else:
+            source = self.source
+
+        source_run_id: Union[None, Unset, str]
+        if isinstance(self.source_run_id, Unset):
+            source_run_id = UNSET
+        else:
+            source_run_id = self.source_run_id
+
+        stale = self.stale
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +251,12 @@ class StudioStepOut:
             field_dict["findings"] = findings
         if origin is not UNSET:
             field_dict["origin"] = origin
+        if source is not UNSET:
+            field_dict["source"] = source
+        if source_run_id is not UNSET:
+            field_dict["source_run_id"] = source_run_id
+        if stale is not UNSET:
+            field_dict["stale"] = stale
 
         return field_dict
 
@@ -437,6 +463,26 @@ class StudioStepOut:
 
         origin = d.pop("origin", UNSET)
 
+        def _parse_source(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        source = _parse_source(d.pop("source", UNSET))
+
+        def _parse_source_run_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        source_run_id = _parse_source_run_id(d.pop("source_run_id", UNSET))
+
+        stale = d.pop("stale", UNSET)
+
         studio_step_out = cls(
             cost_source=cost_source,
             cost_usd=cost_usd,
@@ -461,6 +507,9 @@ class StudioStepOut:
             variables=variables,
             findings=findings,
             origin=origin,
+            source=source,
+            source_run_id=source_run_id,
+            stale=stale,
         )
 
         studio_step_out.additional_properties = d

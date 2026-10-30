@@ -33,6 +33,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pin,
+  History,
   Play,
   Rows3,
   ScrollText,
@@ -91,13 +92,14 @@ import { useTestWith } from '../use-test-with';
 import { type Attempt, recordAttempt, useAttempts } from './attempts';
 import { useStepInput } from './InputCard';
 import { ItemTable } from './ItemTable';
-import { WorkbenchHeader } from './WorkbenchHeader';
+import { TestStepPlan, WorkbenchHeader } from './WorkbenchHeader';
 import { TestsMenu } from './CaseStrip';
 import { AgentActions } from './AgentActions';
 import { CaseControls, useCaseMock } from './CaseControls';
 import type { FixtureMock } from '../../lib/evals';
 import { shortRunId } from '../use-editor-run';
-import { type SendPlanSteps, useCaseSendPlan, useSendPlan } from '../send-plan';
+import type { RunChange } from '../staleness';
+import type { SendPlanSteps } from '../send-plan';
 import { RunBannerSlotContext } from './run-banner-slot';
 import { type DiffLine, describeLine, diffValues, shapeDiff } from './attempt-diff';
 import { RECORD_KEY, recordLocation, resultPhrase } from './result-phrase';
@@ -156,6 +158,9 @@ export interface StepWorkbenchProps {
   getDefinition?: () => unknown;
   /** Continue from here: a real `scope=from` run, started by the editor. */
   onContinue?: () => void;
+  /** resume-plan R8: this step failed in the pinned run; the run panel, started
+   *  here on that run's data. */
+  onResume?: () => void;
   /** Send plan S4: what the header's Sends control needs from the graph. */
   sendPlanSteps?: SendPlanSteps;
   /** 4.3: the steps either side, and how to move to one. */
@@ -168,6 +173,8 @@ export interface StepWorkbenchProps {
   /** 6.1: edited since the open run; a step feeding it was. */
   changedSinceRun?: boolean;
   inputStale?: boolean;
+  /** resume-plan R3: which fields changed since the run, here and upstream. */
+  runChange?: RunChange | null;
   onRefreshInput?: (sourceNodeId: string) => void;
   /** The flow's variables, for the Input pane's Variables group — the same
    *  catalogue an `{ } Insert data` chip opens. */
@@ -207,12 +214,14 @@ export function StepWorkbench({
   hasDownstream = false,
   getDefinition,
   onContinue,
+  onResume,
   sendPlanSteps,
   rail,
   onMoveTo,
   onRestoreConfig,
   changedSinceRun = false,
   inputStale = false,
+  runChange = null,
   onRefreshInput,
   inboundSources = [],
   variables,
@@ -263,7 +272,9 @@ export function StepWorkbench({
   const source = sourceKey(selection);
   const caseName = useCaseName(flowId, selection);
   // Send plan S1: the flow's one send setting, shared with the toolbar's Run.
-  const sendPlan = useSendPlan(flowId ?? '', useCaseSendPlan(flowId).picked);
+  /* resume-plan R9 (D7): whether Test step sends this step for real — its own
+     choice on its button, never a flow setting. Preview until picked. */
+  const [testSends, setTestSends] = useState(false);
   const testWithLabel =
     selection.kind === 'case'
       ? `"${caseName ?? 'the selected case'}"`
@@ -347,21 +358,14 @@ export function StepWorkbench({
   useEffect(() => setAttemptIndex(runNewer || pinNewer ? -1 : 0), [attempts.length, runNewer, pinNewer]);
   const shown = attemptIndex >= 0 ? attempts[attemptIndex] : undefined;
   const triggerData = isTrigger ? flowData[nodeId] : undefined;
-  /* W3: the run's output is what this pane would fall back to (no attempt
-     shown), but the step — or one before it — changed since that run, so it is
-     not what this configuration produces. Withheld rather than flagged: a past
-     output only ever sits next to the config that made it. */
-  const withheldOutput =
+  /* resume-plan R3 (reverses run-view-modes W3, ADR 0014): the run's output
+     is what this pane falls back to (no attempt shown), but the step — or one
+     before it — changed since that run. Shown, dimmed and labelled, with
+     exactly what changed: withholding it hid the very data a resume feeds
+     downstream. Until the run's definition loads, the fields are unknown. */
+  const staleRun: RunChange | null =
     !shown && !pinReplayed && runId && (changedSinceRun || inputStale)
-      ? changedSinceRun
-        ? {
-            title: `Changed since run #${shortRunId(runId)}`,
-            detail: 'This step’s settings changed after that run, so its output there isn’t what it produces now. Test step to see.',
-          }
-        : {
-            title: `An earlier step changed since run #${shortRunId(runId)}`,
-            detail: 'This step’s input from that run is out of date, so its output there may not be what it produces now. Test step to see.',
-          }
+      ? (runChange ?? { runId, fields: [], feeding: [] })
       : null;
   /* send-plan S13: with a case picked and no attempt on screen, the step's
      pin is its output — replayed (even with a run open), or, unpinned and no
@@ -373,7 +377,7 @@ export function StepWorkbench({
   const output = shown
     ? attemptOutput(shown, attemptIndex, attempts.length)
     : !runId && triggerData
-      ? triggerOutput(triggerData)
+      ? triggerOutput(triggerData, selection.kind === 'run' ? selection.runId : undefined)
       : (casePinned ?? runOutput);
 
   const keep = (result: StepTestResult, ranNode: string) => {
@@ -387,11 +391,10 @@ export function StepWorkbench({
   const test = useMutation({
     mutationFn: (mode: TestStepMode) =>
       testStep(flowId!, nodeId, {
-        // Send plan S2: the step sends when it is in the flow's send setting,
-        // which travels as `live`; the mode only says whether to use the pin.
+        // The step sends only when Send is its choice, which travels as
+        // `live`; the mode only says whether to use the pin.
         mode: mode === 'pinned' ? 'pinned' : 'dry_run',
-        // A picked case brings its own live list, which the server adds (D2).
-        live: selection.kind === 'case' ? [] : [...sendPlan.live],
+        live: testSends && mode !== 'pinned' ? [nodeId] : [],
         ...(carried ? { inputs: { main: carried.items } } : {}),
         definition: getDefinition?.() ?? undefined,
         source: testSource,
@@ -566,7 +569,7 @@ export function StepWorkbench({
   const header =
     flowId !== undefined || railShown || closeButton ? (
       <div
-        className="@container/bar pointer-events-auto mb-2 flex min-h-12 items-center justify-between gap-3 rounded-lg border border-line-2 bg-surface px-3 py-1.5"
+        className="@container/bar pointer-events-auto mb-2 flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border border-line-2 bg-surface px-3 py-1.5"
         data-testid="workbench-bar"
       >
         <div className="min-w-0 flex-1">{stepTitle}</div>
@@ -593,6 +596,8 @@ export function StepWorkbench({
                 hasPin={Boolean(pinnedData?.[nodeId]?.length)}
                 testing={test.isPending}
                 sendPlanSteps={sendPlanSteps}
+                sends={testSends}
+                onSendsChange={setTestSends}
                 onTestStep={(mode) => test.mutate(mode)}
                 onContinue={onContinue}
               />
@@ -601,6 +606,9 @@ export function StepWorkbench({
           {closeButton && flowId !== undefined && <span className="h-5 w-px bg-line-2" aria-hidden />}
           {closeButton}
         </div>
+        {flowId !== undefined && (
+          <TestStepPlan flowId={flowId} nodeId={nodeId} selection={selection} onFullPlan={onContinue} />
+        )}
       </div>
     ) : null;
 
@@ -680,8 +688,14 @@ export function StepWorkbench({
             <div ref={setBannerSlot} className="mb-2 empty:hidden" data-testid="run-banner-slot" />
             <OutputPane
               nodeType={nodeType}
-              withheld={withheldOutput}
-              changedSinceRun={changedSinceRun && !shown}
+              stale={staleRun}
+              onResume={shown ? undefined : onResume}
+              onRevert={
+                staleRun?.ranParams && onRestoreConfig
+                  ? () => onRestoreConfig(staleRun.ranParams!)
+                  : undefined
+              }
+              changedSinceRun={changedSinceRun && !shown && !staleRun}
               delta={shapeDelta(input.items, output.ports.main ?? [])}
               controls={
                 flowId ? (
@@ -759,7 +773,7 @@ export function StepWorkbench({
 }
 
 /** A trigger's test data as the Output pane reads it: what it hands on. */
-function triggerOutput(data: StepData): OutputState {
+function triggerOutput(data: StepData, runId?: string): OutputState {
   const count = Object.values(data.ports).reduce((sum, items) => sum + items.length, 0);
   return {
     loading: false,
@@ -767,6 +781,7 @@ function triggerOutput(data: StepData): OutputState {
     sent: null,
     logs: null,
     status: 'test_data',
+    fromRun: runId ? shortRunId(runId) : undefined,
     durationMs: null,
     costUsd: null,
     summary: `${ORIGIN_LABEL[data.origin]} · ${count} item${count === 1 ? '' : 's'}`,
@@ -1029,7 +1044,7 @@ function InputPane({
     <p className="text-sm text-ink-3">
       {loading
         ? 'Loading the input…'
-        : 'No data yet. Test the step before this one, or pick a past run in Test with.'}
+        : 'No data yet. Test the step before this one, or pick a run in Tests.'}
     </p>
   );
   return (
@@ -1395,6 +1410,8 @@ interface OutputState {
   summary: string;
   /** When the run's step finished (ms), to tell it from an older attempt. */
   finishedAt?: number | null;
+  /** A trigger's data that came from a run (D9): the run's short id. */
+  fromRun?: string;
 }
 
 function useStepOutput(runId: string | undefined, nodeId: string): OutputState {
@@ -1521,7 +1538,9 @@ function OutputPane({
   onTest,
   testing,
   sourceLabel,
-  withheld,
+  stale,
+  onRevert,
+  onResume,
   recording,
 }: {
   nodeType?: string;
@@ -1538,11 +1557,13 @@ function OutputPane({
   testing?: boolean;
   /** What a test runs on, for the empty state ("Ada, inbound · dry run"). */
   sourceLabel?: string;
-  /** Run view modes (W3): the run's output is not shown, and why — the step,
-   *  or one before it, changed since that run, so the output is not what this
-   *  configuration produces. A past output only ever sits next to the config
-   *  that made it. */
-  withheld?: { title: string; detail: string } | null;
+  /** resume-plan R3: the run's output is shown, but the step or one before it
+   *  changed since that run — what changed, field by field. */
+  stale?: RunChange | null;
+  /** Put the run's settings back on the step (only params changed). */
+  onRevert?: () => void;
+  /** resume-plan R8: offered beside the pinned run's failure. */
+  onResume?: () => void;
   /** send-plan S13: the output an unpinned step's case recorded, for Compare. */
   recording?: Recording | null;
 }) {
@@ -1556,30 +1577,18 @@ function OutputPane({
       // storage unavailable: the pick lasts for this pane
     }
   };
-  if (!hasRun || withheld) {
+  if (!hasRun) {
     return (
       <div
         className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
-        data-testid={withheld ? 'output-withheld' : 'output-empty'}
+        data-testid="output-empty"
       >
-        {/* Withheld is a warning, not an invitation: there is an output, and
-            it is out of date. The plain empty state keeps the brand's play. */}
-        {withheld ? (
-          <span className={cn('flex size-10 items-center justify-center rounded-full border', noticeBox('warn'), noticeInk('warn'))}>
-            <TriangleAlert className="size-5" aria-hidden />
-          </span>
-        ) : (
-          <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
-            <Play className="size-5" aria-hidden />
-          </span>
-        )}
-        <p className={cn('text-sm font-[650]', withheld ? noticeInk('warn') : 'text-ink')}>
-          {withheld?.title ?? 'See what this step produces'}
-        </p>
+        <span className="flex size-10 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
+          <Play className="size-5" aria-hidden />
+        </span>
+        <p className="text-sm font-[650] text-ink">See what this step produces</p>
         <p className="max-w-[34ch] text-xs text-ink-3">
-          {withheld
-            ? withheld.detail
-            : `Runs on ${sourceLabel ?? 'your test data'}. A dry run sends nothing for real.`}
+          {`Runs on ${sourceLabel ?? 'your test data'}. A dry run sends nothing for real.`}
         </p>
         {onTest && (
           <Button size="sm" onClick={onTest} disabled={testing} data-testid="output-test-step">
@@ -1591,7 +1600,14 @@ function OutputPane({
       </div>
     );
   }
-  if (state.loading) return <p className="text-sm text-ink-3">Loading the output…</p>;
+  if (state.loading) {
+    return (
+      <div className="flex flex-col gap-3">
+        {stale && <StaleRunNotice stale={stale} onTest={onTest} testing={testing} onRevert={onRevert} />}
+        <p className="text-sm text-ink-3">Loading the output…</p>
+      </div>
+    );
+  }
   const ports = Object.entries(state.ports);
   const count = ports.reduce((sum, [, items]) => sum + items.length, 0);
   const dryRun = Boolean(state.sent && state.sent.dry_run);
@@ -1606,7 +1622,10 @@ function OutputPane({
         : state.status === 'needs_run'
           ? { text: 'Needs a real run', tone: 'bg-warn-soft text-warn-ink', Icon: CircleAlert }
           : state.status === 'test_data'
-            ? { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
+            ? state.fromRun
+              ? // resume-plan D9: a run's data is never called test data.
+                { text: `From run #${state.fromRun}`, tone: 'bg-brand-soft text-brand-ink', Icon: History }
+              : { text: 'Test data', tone: 'bg-brand-soft text-brand-ink', Icon: FlaskConical }
             : state.status === 'case_pin'
               ? // The case controls below carry Pinned, with Edit and Unpin.
                 { text: '', tone: '', Icon: null }
@@ -1669,6 +1688,13 @@ function OutputPane({
       {state.error && (
         <p className={`rounded-btn border ${noticeBox('error')} px-2 py-1.5 text-xs text-danger-ink`}>{state.error}</p>
       )}
+      {state.status === 'failed' && onResume && (
+        <Button size="sm" variant="secondary" className="self-start" onClick={onResume} data-testid="output-resume">
+          <Play className="size-4" aria-hidden />
+          Resume from here…
+        </Button>
+      )}
+      {stale && <StaleRunNotice stale={stale} onTest={onTest} testing={testing} onRevert={onRevert} />}
       {changedSinceRun && (
         <p className={`rounded-btn border ${noticeBox('warn')} px-2 py-1.5 text-xs text-warn-ink`} data-testid="changed-since-run">
           ⟳ Changed since this run: this output is not what the step would produce now. Test step to see.
@@ -1701,7 +1727,9 @@ function OutputPane({
           <p className="text-sm text-ink-3">This step returned nothing.</p>
         ) : (
           ports.map(([port, items]) => (
-            <div key={port}>
+            /* Dimmed, not hidden: it is what the run recorded, not what the
+               step produces now (R3). */
+            <div key={port} className={cn(stale && 'opacity-60')} data-testid={stale ? 'output-stale' : undefined}>
               {ports.length > 1 && (
                 <p className="mb-1 text-xs font-[650] text-ink-2">
                   {port} · {items.length} item{items.length === 1 ? '' : 's'}
@@ -1751,6 +1779,76 @@ function OutputPane({
         ) : (
           <p className="text-sm text-ink-3">No logs.</p>
         ))}
+    </div>
+  );
+}
+
+const showValue = (value: unknown) => {
+  if (value === undefined) return '(not set)';
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+};
+
+/** resume-plan R3, design §5: the run's output is on screen, but it was
+ *  recorded with older settings — this step's, or a step's before it. Says
+ *  exactly which fields, and offers the moves that make sense. */
+function StaleRunNotice({
+  stale,
+  onTest,
+  testing,
+  onRevert,
+}: {
+  stale: RunChange;
+  onTest?: () => void;
+  testing?: boolean;
+  onRevert?: () => void;
+}) {
+  const run = `run #${shortRunId(stale.runId)}`;
+  const own = stale.fields.length > 0;
+  const feeding = stale.feeding
+    .map(({ id, fields }) => (fields.length > 0 ? `${id} (${fields.join(', ')})` : id))
+    .join(', ');
+  return (
+    <div className={cn('flex flex-col gap-1.5 rounded-btn border px-2.5 py-2 text-xs', noticeBox('warn'))} data-testid="stale-run-notice">
+      <p className={cn('flex items-center gap-1.5 font-[650]', noticeInk('warn'))}>
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+        {own || !feeding ? `Output from ${run}, recorded with older settings` : `Output from ${run}: an earlier step changed`}
+      </p>
+      {own ? (
+        <ul className="flex flex-col gap-0.5 text-ink-2" aria-label={`Changed since ${run}`}>
+          {stale.fields.map((field) => (
+            <li key={field.path} data-testid="stale-field">
+              <span className="font-[650]">{field.path.replace(/^params\./, '')}</span>{' '}
+              <span className="line-through opacity-70">{showValue(field.before)}</span> → {showValue(field.after)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {feeding && (
+        <p className="text-ink-2" data-testid="stale-feeding">
+          {own ? 'An earlier step changed too: ' : 'Changed since that run: '}
+          {feeding}
+        </p>
+      )}
+      {!own && !feeding && (
+        <p className="text-ink-2">This step, or one before it, changed after that run.</p>
+      )}
+      <p className="text-ink-3">This is what the step produced in that run, not what it produces now.</p>
+      {(onTest || onRevert) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onTest && (
+            <Button size="sm" onClick={onTest} disabled={testing} data-testid="stale-test-step">
+              {testing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
+              Test step
+            </Button>
+          )}
+          {onRevert && (
+            <Button size="sm" variant="ghost" onClick={onRevert} data-testid="stale-revert">
+              Revert to run’s settings
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

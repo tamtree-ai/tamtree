@@ -54,6 +54,7 @@ describe('runUsage', () => {
       unpricedSteps: 0,
       meteredSteps: 0,
       pinnedSteps: 0,
+      reusedSteps: 0,
     });
   });
 
@@ -71,6 +72,7 @@ describe('runUsage', () => {
       unpricedSteps: 0,
       meteredSteps: 0,
       pinnedSteps: 0,
+      reusedSteps: 0,
     });
   });
 
@@ -83,6 +85,7 @@ describe('runUsage', () => {
       unpricedSteps: 0,
       meteredSteps: 0,
       pinnedSteps: 0,
+      reusedSteps: 0,
     });
   });
 
@@ -104,6 +107,7 @@ describe('runUsage', () => {
       unpricedSteps: 0,
       meteredSteps: 2,
       pinnedSteps: 0,
+      reusedSteps: 0,
     });
   });
 
@@ -128,6 +132,7 @@ describe('runUsage', () => {
       unpricedSteps: 1,
       meteredSteps: 2,
       pinnedSteps: 0,
+      reusedSteps: 0,
     });
   });
 
@@ -143,7 +148,17 @@ describe('runUsage', () => {
       cost: 0,
       meteredSteps: 0,
       pinnedSteps: 2,
+      reusedSteps: 0,
     });
+  });
+
+  it('counts the stand-ins that reused a past run’s output apart (resume-plan R10)', () => {
+    const steps = [
+      step({ node_id: 'topic', origin: 'pinned', source: 'recorded', source_run_id: 'run-e8f61d' }),
+      step({ step_index: 1, node_id: 'script', origin: 'pinned', source: 'recorded', stale: true }),
+      step({ step_index: 2, node_id: 'settings', origin: 'pinned', source: 'pinned' }),
+    ];
+    expect(runUsage(run(), steps)).toMatchObject({ pinnedSteps: 3, reusedSteps: 2 });
   });
 
   it('still reports an unpriced step beside a finished run total', () => {

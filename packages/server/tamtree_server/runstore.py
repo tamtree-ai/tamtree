@@ -380,6 +380,10 @@ class PostgresRunStore:
                 # Insert-only, like `node_type`: the write that creates the row
                 # knows whether the step executed or replayed pinned data.
                 "origin": record.origin,
+                # resume-plan R6: insert-only too.
+                "source": record.source,
+                "source_run_id": record.source_run_id,
+                "stale": record.stale,
             }
             #: Empty unless the ledger insert below writes a row — see
             #: `_USAGE_ACCUMULATE`. The two must agree: adding to `run_steps`
@@ -468,14 +472,15 @@ class PostgresRunStore:
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd, cost_source, model,"
                         " items_in, items_out, ports, variables, logs, sent, findings,"
-                        " iteration, origin)"
+                        " iteration, origin, source, source_run_id, stale)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
                         " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
                         " CAST(:variables AS jsonb), CAST(:logs AS jsonb), CAST(:sent AS jsonb),"
-                        " CAST(:findings AS jsonb), :iteration, :origin)"
+                        " CAST(:findings AS jsonb), :iteration, :origin,"
+                        " :source, CAST(:source_run_id AS uuid), :stale)"
                     ),
                     params,
                 )

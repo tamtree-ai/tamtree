@@ -87,6 +87,21 @@ describe('worstStatus', () => {
 });
 
 describe('buildRunTree', () => {
+  it('carries where a stand-in’s output came from (resume-plan R10)', () => {
+    const tree = buildRunTree(
+      [
+        step('fetch', { origin: 'pinned', source: 'recorded', source_run_id: 'run-e8f61d', stale: true }),
+        step('enrich', { step_index: 1, origin: 'pinned', source: 'pinned', source_run_id: null }),
+        step('batch', { step_index: 2 }),
+      ],
+      FLOW,
+    );
+    const [fetch, enrich, batch] = tree.children ?? [];
+    expect(fetch.reuse).toEqual({ source: 'recorded', fromRunId: 'run-e8f61d', stale: true });
+    expect(enrich.reuse).toEqual({ source: 'pinned' });
+    expect(batch.reuse).toBeUndefined();
+  });
+
   it('nests a sub-flow’s steps under the step that invoked it', () => {
     const tree = buildRunTree(
       [

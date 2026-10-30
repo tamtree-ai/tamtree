@@ -1,0 +1,198 @@
+/**
+ * resume-plan R7a: the run panel's rows (design v5 §1–§4, D7).
+ *
+ * Every run shows its plan first. The server's plan (`PlanStepOut`) says, per
+ * step, which sources are possible (`options`) and which one it would pick
+ * (`default`, or none and `needs_choice`, D1). The author's picks overlay the
+ * defaults, and the picks compile back to the one request the engine reads:
+ * `rerun` for a step that runs although something could stand in, `live` for
+ * a step that sends, `stop_before` for a clean end. Everything else is the
+ * planner's own answer, so nothing here re-derives what the server decided.
+ */
+
+import type { PlanSource, PlanStep, TestRunOptions } from '../lib/flows';
+import type { NodeRunState } from './run';
+
+export type RowGroup = 'before' | 'start' | 'after';
+
+export interface PlanRow {
+  step: PlanStep;
+  group: RowGroup;
+  /** The author's pick, else the server's default; null still needs one. */
+  choice: PlanSource | null;
+  /** Whether the author picked it (it then wins over a default, D1). */
+  picked: boolean;
+}
+
+/** The author's picks, by step. */
+export type RowChoices = Readonly<Record<string, PlanSource>>;
+
+const STANDS_IN = new Set<PlanStep['how']>(['recorded', 'mocked', 'pinned']);
+
+/** A pick that is no longer possible (the step changed, a run was unpicked)
+ *  falls back to the default rather than compiling to something refused. */
+function possible(step: PlanStep, source: PlanSource): boolean {
+  return step.options?.some((option) => option.source === source && option.available) ?? false;
+}
+
+export function planRows(
+  plan: readonly PlanStep[],
+  startNodeId: string | undefined,
+  choices: RowChoices,
+): PlanRow[] {
+  const shown = plan.filter((step) => step.how !== 'skipped' || choices[step.node_id] === 'stop');
+  // A whole-flow run starts at the trigger, which the plan lists first.
+  const startIndex = startNodeId ? shown.findIndex((step) => step.node_id === startNodeId) : 0;
+  return shown.map((step, index) => {
+    const group: RowGroup = index < startIndex ? 'before' : index === startIndex ? 'start' : 'after';
+    // Before the start the server's default stands (D16): a pick made while
+    // the step was after the start no longer applies. Only a step with no
+    // default (nothing recorded, and it sends) is still the author's.
+    const pick = group === 'before' && step.default ? undefined : choices[step.node_id];
+    const picked = pick !== undefined && possible(step, pick);
+    return {
+      step,
+      group,
+      choice: picked ? pick : (step.default ?? null),
+      picked,
+    };
+  });
+}
+
+/** The rows as the request the run panel sends (and re-plans with). */
+export function compileRows(
+  rows: readonly PlanRow[],
+): Required<Pick<TestRunOptions, 'rerun' | 'stopBefore' | 'live' | 'dryRun'>> {
+  const rerun: string[] = [];
+  const stopBefore: string[] = [];
+  const live: string[] = [];
+  for (const { step, choice } of rows) {
+    if (choice === 'stop') stopBefore.push(step.node_id);
+    if (choice === 'send') live.push(step.node_id);
+    if ((choice === 'run' || choice === 'send' || choice === 'preview') && STANDS_IN.has(step.how)) {
+      rerun.push(step.node_id);
+    }
+  }
+  // Sending is a row's choice, never a mode: every other sending step builds
+  // its request and sends nothing (D7).
+  return { rerun, stopBefore, live, dryRun: true };
+}
+
+export interface PlanTotals {
+  /** Steps that really send. */
+  sends: number;
+  /** Steps still waiting for a choice; the run button waits too (D1). */
+  toChoose: number;
+  /** What reuse saves, from the run being reused. */
+  savedMs: number;
+  savedUsd: number;
+}
+
+export function planTotals(rows: readonly PlanRow[]): PlanTotals {
+  let sends = 0;
+  let toChoose = 0;
+  let savedMs = 0;
+  let savedUsd = 0;
+  for (const { step, choice } of rows) {
+    if (choice === 'send') sends += 1;
+    if (choice === null) toChoose += 1;
+    if (choice === 'reuse' && step.recorded_cost) {
+      savedMs += step.recorded_cost.duration_ms;
+      savedUsd += step.recorded_cost.cost_usd;
+    }
+  }
+  return { sends, toChoose, savedMs, savedUsd };
+}
+
+export type PlanEntry = 'run' | 'continue' | 'resume';
+
+/** The panel's one run button names where it starts and what it sends
+ *  ("Run draft", "Run from Voice", "Resume from Render · 1 send"). */
+export function runButtonLabel(entry: PlanEntry, startName: string | undefined, sends: number): string {
+  const what =
+    entry === 'resume'
+      ? `Resume from ${startName ?? 'here'}`
+      : entry === 'continue' && startName
+        ? `Run from ${startName}`
+        : 'Run draft';
+  return sends > 0 ? `${what} · ${sends} send` : what;
+}
+
+export const SOURCE_LABEL: Record<PlanSource, string> = {
+  reuse: 'Reuse',
+  case: 'Test case data',
+  run: 'Run',
+  send: 'Send',
+  preview: 'Preview only',
+  stop: 'Stop before',
+};
+
+/* ---- R8: the same rows, once the run is going and once it has ended ---- */
+
+export type PlanPhase = 'plan' | 'progress' | 'result';
+
+/** What happened to a row's step in the run the panel started (design §1's
+ *  chips: Reused, Running…, Ran, Sent, Previewed, Stopped here). */
+export type RowOutcome =
+  | 'pending'
+  | 'running'
+  | 'reused'
+  | 'ran'
+  | 'sent'
+  | 'previewed'
+  | 'failed'
+  | 'stopped'
+  | 'not_reached';
+
+/** A row's outcome from the stream's view of its step. A reused step never
+ *  runs, so it reads Reused from the start; a step the stream never reached is
+ *  Pending while the run goes and Not reached once it has ended. */
+export function rowOutcome(
+  choice: PlanSource | null,
+  state: Pick<NodeRunState, 'status'> | undefined,
+  ended: boolean,
+): RowOutcome {
+  switch (state?.status) {
+    case 'running':
+      return 'running';
+    case 'failed':
+      return 'failed';
+    case 'succeeded':
+      if (choice === 'reuse' || choice === 'case') return 'reused';
+      if (choice === 'send') return 'sent';
+      if (choice === 'preview') return 'previewed';
+      return 'ran';
+    default:
+      if (choice === 'reuse' || choice === 'case') return 'reused';
+      if (choice === 'stop') return ended ? 'stopped' : 'pending';
+      return ended ? 'not_reached' : 'pending';
+  }
+}
+
+export const OUTCOME_LABEL: Record<RowOutcome, string> = {
+  pending: 'Pending',
+  running: 'Running…',
+  reused: 'Reused',
+  ran: 'Ran',
+  sent: 'Sent',
+  previewed: 'Previewed',
+  failed: 'Failed',
+  stopped: 'Stopped here',
+  not_reached: 'Not reached',
+};
+
+/** The result line: "3 ran · 1 sent · 2 reused from run #e8f61d · stopped
+ *  before 1". `reusedFrom` names the run the reused outputs came from (R10). */
+export function outcomeSummary(outcomes: readonly RowOutcome[], reusedFrom?: string): string {
+  const count = (outcome: RowOutcome) => outcomes.filter((each) => each === outcome).length;
+  return [
+    count('ran') && `${count('ran')} ran`,
+    count('sent') && `${count('sent')} sent`,
+    count('previewed') && `${count('previewed')} previewed`,
+    count('reused') && `${count('reused')} reused${reusedFrom ? ` from ${reusedFrom}` : ''}`,
+    count('failed') && `${count('failed')} failed`,
+    count('stopped') && `stopped before ${count('stopped')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

@@ -93,7 +93,7 @@ describe('DataStrip', () => {
 
     expect(screen.getByText('topic')).toBeInTheDocument();
     expect(screen.getByText('erosion')).toBeInTheDocument();
-    expect(screen.getByText('No test case')).toBeInTheDocument();
+    expect(screen.getByText('No data')).toBeInTheDocument();
     // The lifetime sentence: where it is kept, never used in production.
     expect(screen.getByText(/no test case picked/i)).toBeInTheDocument();
   });
@@ -255,6 +255,9 @@ describe('the source chip and the sources menu', () => {
     );
 
     expect(screen.getByText('Run #01a00f')).toBeInTheDocument();
+    // resume-plan D9: a run's data is never called test data.
+    expect(screen.getByText('From run #01a00f · 1 field')).toBeInTheDocument();
+    expect(screen.queryByText(/^Test data/)).toBeNull();
     expand();
     expect(screen.getByText(/a change saves a new test case/i)).toBeInTheDocument();
     // A run's data can't be cleared: it was never ours to clear.
@@ -300,7 +303,7 @@ describe('the source chip and the sources menu', () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByText(/no test case picked starts with no data/)).toBeInTheDocument();
+    expect(screen.getByText(/With no data picked, a run starts with nothing here/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage tests in Evals' })).toHaveAttribute('href', '/evals/s1');
     expect(screen.getAllByText('Fields').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /Add sample data/ })).not.toBeInTheDocument();

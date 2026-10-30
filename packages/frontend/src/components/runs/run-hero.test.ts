@@ -40,7 +40,7 @@ function input(overrides: Partial<RunHeroInput> = {}): RunHeroInput {
     status: 'succeeded',
     root: root(SIX),
     durationMs: 4200,
-    usage: { tokens: 18_200, cost: 0.042, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0 },
+    usage: { tokens: 18_200, cost: 0.042, source: 'billed', unpricedSteps: 0, meteredSteps: 1, pinnedSteps: 0, reusedSteps: 0 },
     ...overrides,
   };
 }
@@ -238,7 +238,7 @@ describe('runHeroTiles — the four states', () => {
 
   it('an unmeasured run reports an absence rather than a zero', () => {
     const old = root([node({ id: 'fetch', displayName: 'Fetch' })]);
-    const tiles = runHeroTiles(input({ root: old, usage: { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0 } }));
+    const tiles = runHeroTiles(input({ root: old, usage: { tokens: 0, cost: 0, source: null, unpricedSteps: 0, meteredSteps: 0, pinnedSteps: 0, reusedSteps: 0 } }));
     expect(tiles[2]).toMatchObject({ value: '—', tone: 'muted' });
     expect(tiles[3]).toMatchObject({ value: 'No spend', tone: 'muted' });
   });

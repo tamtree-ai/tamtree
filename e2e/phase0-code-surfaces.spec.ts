@@ -6,6 +6,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
+import { runDraft } from './run-draft';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -85,7 +86,7 @@ test('phase 0 — six code-step surfaces', async ({ page }) => {
   const { consoleErrors } = await openFlow(page);
 
   // -- Run the whole flow once so gen/transform have real output & contracts --
-  await page.getByRole('button', { name: 'Run draft', exact: true }).click();
+  await runDraft(page);
   await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // ================= Open transform's panel =================

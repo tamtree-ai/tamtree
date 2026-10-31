@@ -632,10 +632,12 @@ class Settings(BaseSettings):
     app_image_gc_interval_s: int = Field(
         default=3600, validation_alias="TAMTREE_APP_IMAGE_GC_INTERVAL_S"
     )
-    # How often the build sweep runs. Publish-to-running is what a developer
-    # feels here, so it is short — and unlike the runtime reconcile's interval,
-    # nothing about it is a security parameter.
-    app_build_interval_s: int = Field(default=30, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
+    # How often the build sweep runs as a backstop. A publish starts a sweep
+    # itself (MO13b), so this catches what that missed: a version whose
+    # packages were still resolving when its sweep ran, or a kick that never
+    # landed. 120 s bounds that wait; it was 30 s when the tick was the only
+    # way a build started. Nothing about it is a security parameter.
+    app_build_interval_s: int = Field(default=120, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
 
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).

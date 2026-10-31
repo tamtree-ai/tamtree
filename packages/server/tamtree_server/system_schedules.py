@@ -455,14 +455,14 @@ async def sync_app_runtime_schedule(
 APP_BUILD_SCHEDULE_ID = "tamtree-app-build-sweep"
 
 
-async def ensure_app_build_schedule(client: Client, *, interval_s: int = 30) -> None:
+async def ensure_app_build_schedule(client: Client, *, interval_s: int = 120) -> None:
     """Create the Pipeline B build sweep Schedule if it does not exist yet
     (D16 batch 6). The interval comes from `TAMTREE_APP_BUILD_INTERVAL_S`.
 
-    The shortest cadence in this module, and the only reason is felt latency: a
-    publish inserts a `pending` version and returns, so this tick is the gap
-    between `tamtree publish` printing a version number and that version being
-    runnable. Nothing about the interval is a security parameter — a version
+    A backstop since MO13b: a publish starts its own sweep (`apps_api.
+    _kick_build_sweep`), so this tick only catches what that missed, such as a
+    version whose packages were still resolving when its sweep ran. Its
+    interval bounds that wait. Nothing about the interval is a security parameter — a version
     that is not `ready` is not dispatchable, so a slow sweep costs a wait rather
     than a wrong answer.
 

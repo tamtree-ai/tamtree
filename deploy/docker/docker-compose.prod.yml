@@ -125,8 +125,8 @@ services:
     secrets: *app-secrets
     # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
     # (docs/self-hosting/size-and-cost/sizing.md). 2.5 GiB is that p95 with the stated 1.5x headroom.
-    # On a 4 GB "hobby" box, lower this and postgres together — the two of them
-    # are the whole memory budget.
+    # On a 4 GB "hobby" box, lower this and postgres, but not temporal — see
+    # .env.example for the tested values.
     mem_limit: ${TAMTREE_MEM_LIMIT:-2560m}
     mem_reservation: 1g
     logging: *json-logging
@@ -155,7 +155,13 @@ services:
       # is permanently red — which is worse than absent, because a red target
       # people learn to ignore is a red target that hides a real outage.
       PROMETHEUS_ENDPOINT: 0.0.0.0:8000
-    # Measured 103 MiB idle. Grows with concurrent workflow state.
+      # Without a Go memory limit the heap grows to twice its live size and the
+      # kernel swaps the slack once the cgroup cap is hit. ~78% of the default 1g;
+      # lower it with TEMPORAL_MEM_LIMIT.
+      GOMEMLIMIT: ${TEMPORAL_GOMEMLIMIT:-800MiB}
+    # Measured 103 MiB idle on a fresh install, but ~600 MiB after 25 days on a
+    # live one (sizing.md, "Measured: a long-running install"). Keep 1g even on
+    # a 4 GB box.
     mem_limit: ${TEMPORAL_MEM_LIMIT:-1g}
     mem_reservation: 128m
     logging: *json-logging

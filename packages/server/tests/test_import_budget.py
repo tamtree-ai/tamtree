@@ -55,6 +55,9 @@ _BUDGET: list[tuple[str, str, str | None]] = [
             "tamtree_nodes",
         )
     ],
+    # Discovery imports `tamtree_ai.nodes` and `.rerankers` for their manifests;
+    # the Router behind them loads on a step's first call (MO9, D11).
+    ("registry", "litellm", None),
     *[(role, module, None) for role in ("worker-runs", "worker-system") for module in _WORKER],
     # The crew runner loads its harness on the first crew segment, not at boot,
     # and the system namespace runs no crew segments (MO11 keeps it that way).
@@ -93,11 +96,13 @@ def test_role_does_not_load(role: str, module: str) -> None:
     assert module not in _loaded(role)
 
 
-@pytest.mark.parametrize("role", ["api", "webhook", "worker-runs", "worker-system"])
+@pytest.mark.parametrize("role", ["registry", "api", "webhook", "worker-runs", "worker-system"])
 def test_the_probe_reaches_the_role_itself(role: str) -> None:
     """Guards the guard: a probe that died at its first import would pass every
     row above. Each role must at least have loaded its own entry point."""
-    expected = {"api": "tamtree_server.app", "webhook": "tamtree_server.webhook_app"}.get(
-        role, "tamtree_engine.temporal"
-    )
+    expected = {
+        "registry": "tamtree_ai.nodes",
+        "api": "tamtree_server.app",
+        "webhook": "tamtree_server.webhook_app",
+    }.get(role, "tamtree_engine.temporal")
     assert expected in _loaded(role)

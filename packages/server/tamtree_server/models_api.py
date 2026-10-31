@@ -2,8 +2,8 @@
 test-connection probe, and the global `model_pricing` price book, all behind
 session auth (pattern: `studio.py`).
 
-Layering (§20.2 rule 3): this module imports **only** `tamtree_ai.models`
-(the litellm-only Router layer) — never `tamtree_ai.providers`, whose
+Layering (§20.2 rule 3): this module imports **only** `tamtree_ai.model_types`
+(the litellm-free half of the model layer) — never `tamtree_ai.providers`, whose
 langchain adapter must stay inside `packages/ai`.
 
 API keys never come back out: a profile's key is written to a `credentials`
@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_ai.models import FAKE_PROVIDER, TestConnectionResult
+from tamtree_ai.model_types import FAKE_PROVIDER, TestConnectionResult
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace

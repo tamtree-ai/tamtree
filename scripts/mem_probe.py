@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Replay one role's boot without services and report what it loaded (MO4).
 
-usage: uv run python scripts/mem_probe.py {bare,api,webhook,worker-runs,worker-system} [--json]
+usage: uv run python scripts/mem_probe.py ROLE [--json]
+
+ROLE is one of bare, registry, api, webhook, worker-runs, worker-system.
 
 Each role runs its real boot path as far as it gets with nothing listening: the
 app's lifespan for `api` and `webhook`, and `build_runtime_context` plus
 `worker_activities` for each worker namespace (where `tamtree worker` stops to
-connect to Temporal). The database, Redis and Temporal addresses point at a
+connect to Temporal). `registry` is plugin discovery alone (`build_registry`),
+which every role but the webhook runs. The database, Redis and Temporal addresses point at a
 closed port and `TAMTREE_ENV=dev`, so the boot guards fail soft.
 
 It prints peak RSS, the module count, modules per top-level package, and the
@@ -28,7 +31,7 @@ import sys
 import traceback
 from typing import Any
 
-ROLES = ("bare", "api", "webhook", "worker-runs", "worker-system")
+ROLES = ("bare", "registry", "api", "webhook", "worker-runs", "worker-system")
 
 #: Packages worth a first-import chain: the heavy ones, and the ones a role is
 #: told not to load.
@@ -94,6 +97,12 @@ def _chain() -> list[str]:
 async def _boot(role: str) -> str:
     if role == "bare":
         return "interpreter only"
+    if role == "registry":
+        from tamtree_server.plugin_boot import build_registry
+        from tamtree_server.settings import Settings
+
+        build_registry(Settings())
+        return "registry built"
     if role in ("api", "webhook"):
         import uvicorn  # noqa: F401  (`tamtree serve` imports it before the app)
 

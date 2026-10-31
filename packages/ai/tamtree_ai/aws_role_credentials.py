@@ -30,10 +30,10 @@ deployment hook either, so it calls `apply_aws_role_keys` itself: the hook's
 own body, so the two paths cannot drift.
 """
 
+import functools
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from litellm.integrations.custom_logger import CustomLogger
 from pydantic import BaseModel, ConfigDict
 from tamtree_plugin_sdk import AwsCredentials
 
@@ -126,11 +126,19 @@ async def apply_aws_role_keys(kwargs: dict[str, Any]) -> dict[str, Any] | None:
     return kwargs
 
 
-class _AwsRoleCredentialHook(CustomLogger):
-    async def async_pre_call_deployment_hook(
-        self, kwargs: dict[str, Any], call_type: Any
-    ) -> dict[str, Any] | None:
-        return await apply_aws_role_keys(kwargs)
+@functools.cache
+def _hook_class() -> type:
+    """The hook, defined on first use: its base class is litellm's, and this
+    module is imported by the litellm-free `model_types.py` (MO9)."""
+    from litellm.integrations.custom_logger import CustomLogger
+
+    class _AwsRoleCredentialHook(CustomLogger):
+        async def async_pre_call_deployment_hook(
+            self, kwargs: dict[str, Any], call_type: Any
+        ) -> dict[str, Any] | None:
+            return await apply_aws_role_keys(kwargs)
+
+    return _AwsRoleCredentialHook
 
 
 def install() -> None:
@@ -139,5 +147,6 @@ def install() -> None:
     place before any call is made."""
     import litellm
 
-    if not any(isinstance(callback, _AwsRoleCredentialHook) for callback in litellm.callbacks):
-        litellm.callbacks.append(_AwsRoleCredentialHook())
+    hook = _hook_class()
+    if not any(isinstance(callback, hook) for callback in litellm.callbacks):
+        litellm.callbacks.append(hook())

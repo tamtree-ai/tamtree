@@ -9,7 +9,10 @@ work does, and fails if a later change brings the module back.
 
 `fastapi`/`starlette` are deliberately on no worker's list: litellm imports
 them itself (`litellm/integrations/custom_guardrail.py`), and the workers need
-litellm.
+litellm. Nor are `mcp.server`/`uvicorn`, a finding of MO7: the `mcp` package's
+own `__init__` imports `mcp.server` (and through FastMCP, uvicorn), so the MCP
+*client* the crew tools use brings them. That is ~10 MB over litellm, not
+worth deferring the client for. What MO7 removed is ours: `/v1` and auth.
 """
 
 import functools
@@ -30,7 +33,7 @@ def _pending(task: str) -> pytest.MarkDecorator:
 
 
 _API = ["alembic", "mako", "boto3", "psycopg"]
-_WORKER = ["alembic", "mako", "boto3"]
+_WORKER = ["alembic", "mako", "boto3", "tamtree_server.v1", "tamtree_server.auth"]
 
 #: (role, module that must not load, the task that removes it or None if gone).
 _BUDGET: list[tuple[str, str, str | None]] = [
@@ -45,11 +48,6 @@ _BUDGET: list[tuple[str, str, str | None]] = [
     ("webhook", "tamtree_server.studio", "MO8"),
     ("webhook", "tamtree_nodes", "MO8"),
     *[(role, module, None) for role in ("worker-runs", "worker-system") for module in _WORKER],
-    *[
-        (role, module, "MO7")
-        for role in ("worker-runs", "worker-system")
-        for module in ("mcp.server", "tamtree_server.v1", "tamtree_server.auth", "uvicorn")
-    ],
     # The crew runner loads its harness on the first crew segment, not at boot,
     # and the system namespace runs no crew segments (MO11 keeps it that way).
     *[

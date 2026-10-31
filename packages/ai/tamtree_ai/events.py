@@ -35,16 +35,21 @@ from tamtree_kernel.pricing import step_cost_usd
 
 __all__ = [
     "CAPTURE_MAX_BYTES",
+    "MEMBER_EVENT_CAP",
     "CapturedLlmCall",
     "CrewEventEmitter",
+    "Delegation",
     "EventSink",
     "MemberUsage",
     "capture_llm_call",
     "capture_payload",
+    "current_delegation",
     "map_stream_chunk",
     "reset_capture_sink",
+    "reset_delegation",
     "reset_token_sink",
     "set_capture_sink",
+    "set_delegation",
     "set_token_sink",
     "usage_from_message",
 ]
@@ -53,6 +58,10 @@ _CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
 _WRITE_TODOS = "write_todos"
 _DELEGATE_TOOL = "task"
 _OBSERVE_MAX = 500
+# CE2: one delegation streams at most this many member events. A member that
+# loops on a tool would otherwise flood the stream and the persisted event log;
+# the rest are counted and reported as one marker when the delegation returns.
+MEMBER_EVENT_CAP = 60
 
 TokenSink = Callable[[str], Awaitable[None]]
 _token_sink: ContextVar[TokenSink | None] = ContextVar("crew_token_sink", default=None)
@@ -67,10 +76,45 @@ def reset_token_sink(token: Token[TokenSink | None]) -> None:
 
 
 async def emit_token_delta(delta: str) -> None:
-    """Called from model `_astream` implementations during a crew segment."""
+    """Called from model `_astream` implementations during a crew segment.
+
+    A member's model call runs in the lead's task context, so it sees the
+    lead's sink too. Its deltas are dropped (CE1, D3): unattributed, they would
+    stream a member's draft into the chat as the lead's reply. A member's work
+    reaches the stream as its think / act / observe events instead."""
     sink = _token_sink.get()
-    if sink is not None and delta:
+    if sink is not None and delta and _delegation.get() is None:
         await sink(delta)
+
+
+# -- CE1 delegation scope --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Delegation:
+    """The lead's `task` call a member is running inside: its tool call id
+    and the member it named."""
+
+    delegation_id: str
+    member: str
+
+
+# Set by `DelegationScopeMiddleware` around each lead `task` call. LangGraph's
+# ToolNode runs parallel calls as separate asyncio tasks, so each delegation
+# sees its own value (CW4) and the member's graph inherits it.
+_delegation: ContextVar[Delegation | None] = ContextVar("crew_delegation", default=None)
+
+
+def set_delegation(delegation: Delegation | None) -> Token[Delegation | None]:
+    return _delegation.set(delegation)
+
+
+def reset_delegation(token: Token[Delegation | None]) -> None:
+    _delegation.reset(token)
+
+
+def current_delegation() -> Delegation | None:
+    return _delegation.get()
 
 
 # -- OB-T2 prompt/response capture (opt-in, off by default) ---------------------
@@ -192,6 +236,11 @@ def usage_from_message(message: BaseMessage) -> tuple[int, int]:
     return tokens_in, tokens_out
 
 
+def _call_id(call: Mapping[str, Any]) -> str | None:
+    value = call.get("id")
+    return value if isinstance(value, str) and value else None
+
+
 def _observe_summary(content: Any) -> str:
     text = content if isinstance(content, str) else json.dumps(content, default=str)
     if len(text) <= _OBSERVE_MAX:
@@ -259,11 +308,14 @@ class CrewEventEmitter:
         workspace_id: str,
         sink: EventSink | None,
         rates: dict[str, Decimal] | None = None,
+        cost_budget_usd: Decimal | None = None,
     ) -> None:
         self._run_id = run_id
         self._workspace_id = workspace_id
         self._sink = sink
         self._rates = rates
+        # CE13: what this segment may still spend before the run's cost cap.
+        self._cost_budget_usd = cost_budget_usd
         self._iteration = 0
         self._tokens_in = 0
         self._tokens_out = 0
@@ -275,6 +327,9 @@ class CrewEventEmitter:
         # graph-build time (so the provider/model/rates are the member's own,
         # resolved once) and filled in by `MemberUsageMiddleware`.
         self._member_usage: dict[str, MemberUsage] = {}
+        # CE2: delegation id -> member events streamed / held back over the cap.
+        self._member_events: dict[str, int] = {}
+        self._member_hidden: dict[str, int] = {}
 
     @property
     def model_calls(self) -> int:
@@ -327,6 +382,12 @@ class CrewEventEmitter:
         return self.cost_usd + sum(
             (u.cost_usd for u in self._member_usage.values()), start=Decimal(0)
         )
+
+    @property
+    def over_cost_budget(self) -> bool:
+        """CE13: the segment has spent what was left under the run's cap —
+        lead and members, each at its own rate. False when there is no cap."""
+        return self._cost_budget_usd is not None and self.total_cost_usd >= self._cost_budget_usd
 
     def register_member(
         self,
@@ -441,16 +502,29 @@ class CrewEventEmitter:
                     iteration=self._iteration,
                     act_type=act_type,
                     target=target,
+                    call_id=_call_id(call),
                 )
             )
 
     async def on_tool_message(self, message: ToolMessage) -> None:
         # CW5: a `task` result is the member's returned work — attribute it.
-        # (The member's internal token/act/think events run inside the
-        # subagent subgraph and don't surface to the parent `stream_mode=
-        # "updates"` stream, so per-member attribution is at delegation +
-        # result granularity in v1; see the harness module docstring.)
-        member = self._member_by_call.get(str(getattr(message, "tool_call_id", "")))
+        # The member's own steps streamed while it ran (CE1, `on_member_*`);
+        # this is the delegation closing.
+        call_id = str(getattr(message, "tool_call_id", "")) or None
+        member = self._member_by_call.get(call_id or "")
+        hidden = self._member_hidden.pop(call_id or "", 0)
+        if member is not None and hidden:
+            await self._publish(
+                ThinkEvent(
+                    run_id=self._run_id,
+                    seq=0,
+                    ts=_now(),
+                    iteration=self._iteration,
+                    summary=f"{hidden} more {'step' if hidden == 1 else 'steps'} hidden",
+                    member=member,
+                    delegation_id=call_id,
+                )
+            )
         await self._publish(
             ObserveEvent(
                 run_id=self._run_id,
@@ -459,6 +533,75 @@ class CrewEventEmitter:
                 iteration=self._iteration,
                 summary=_observe_summary(message.content),
                 member=member,
+                call_id=call_id,
+            )
+        )
+
+    # -- CE1: a member's own steps ------------------------------------------------
+    #
+    # Reported by `MemberEventMiddleware` from inside the member, where the
+    # lead's `updates` stream cannot see. Each carries the member's name and the
+    # delegation it ran inside; `iteration` is the lead's, the turn that
+    # delegated. None of them counts toward the turn budget — that is counted
+    # from the lead's own `AIMessage`s in the harness loop.
+
+    def _admit_member_event(self, delegation: Delegation | None, member: str) -> bool:
+        key = delegation.delegation_id if delegation is not None else member
+        count = self._member_events.get(key, 0) + 1
+        self._member_events[key] = count
+        if count <= MEMBER_EVENT_CAP:
+            return True
+        self._member_hidden[key] = self._member_hidden.get(key, 0) + 1
+        return False
+
+    async def on_member_think(self, member: str, summary: str) -> None:
+        delegation = _delegation.get()
+        if not summary or not self._admit_member_event(delegation, member):
+            return
+        await self._publish(
+            ThinkEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=_observe_summary(summary),
+                member=member,
+                delegation_id=delegation.delegation_id if delegation is not None else None,
+            )
+        )
+
+    async def on_member_act(self, member: str, tool: str, call_id: str | None) -> None:
+        delegation = _delegation.get()
+        if not self._admit_member_event(delegation, member):
+            return
+        await self._publish(
+            ActEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                act_type="tool",
+                target=tool,
+                member=member,
+                delegation_id=delegation.delegation_id if delegation is not None else None,
+                call_id=call_id,
+            )
+        )
+
+    async def on_member_observe(self, member: str, content: Any, call_id: str | None) -> None:
+        delegation = _delegation.get()
+        if not self._admit_member_event(delegation, member):
+            return
+        await self._publish(
+            ObserveEvent(
+                run_id=self._run_id,
+                seq=0,
+                ts=_now(),
+                iteration=self._iteration,
+                summary=_observe_summary(content),
+                member=member,
+                delegation_id=delegation.delegation_id if delegation is not None else None,
+                call_id=call_id,
             )
         )
 

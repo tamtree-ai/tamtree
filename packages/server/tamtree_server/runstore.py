@@ -501,6 +501,24 @@ class PostgresRunStore:
             await self._begin(conn, workspace_id)
             return await budget_block(conn, workspace_id) is not None
 
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        """CE13: the summed cost of this run's steps under `step_prefix` — a
+        crew's lead, members and pipeline-as-tool children all write theirs
+        under the crew's prefix. `starts_with`, not `LIKE`, because a node id
+        may contain `_`."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            total = (
+                await conn.execute(
+                    text(
+                        "SELECT COALESCE(SUM(cost_usd), 0) FROM run_steps"
+                        " WHERE run_id = :run_id AND starts_with(node_id, :prefix)"
+                    ),
+                    {"run_id": run_id, "prefix": step_prefix},
+                )
+            ).scalar_one()
+        return float(total)
+
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         """P4.9 §6.5 record_usage read-back: the run's summed step usage."""
         async with self._engine.begin() as conn:

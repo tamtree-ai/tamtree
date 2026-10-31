@@ -374,6 +374,15 @@ class AgentNode:
                 "default": 40,
             },
             {
+                "name": "max_cost_usd",
+                "label": "Cost limit per run (USD)",
+                "type": "number",
+                "description": (
+                    "Stop a run once it has spent this much, counting every member and any"
+                    " pipeline the crew runs as a tool. Leave empty for no limit."
+                ),
+            },
+            {
                 "name": "segment_max_turns",
                 "label": "Segment max turns",
                 "type": "number",

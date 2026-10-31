@@ -26,7 +26,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from argon2 import PasswordHasher
 from sqlalchemy import text
@@ -63,6 +63,15 @@ DEV_API_KEY_NAME = "dev (seeded)"
 HIL_CREW_NAME = "Refund Assistant (crew, HiL demo)"
 HIL_SCRIPTED_PROFILE = "Scripted HiL (dev)"
 HIL_TOOL_NAME = "Send refund (demo)"
+
+# CE3: a crew whose lead delegates to one member that calls a tool, so a real
+# run streams the member's own steps (think / act / observe under its
+# delegation). Both run on scripted profiles; the member reuses the HiL tool,
+# which runs ungated on the editor's trusted channel.
+MEMBER_EVENTS_CREW_NAME = "Order Desk (crew, member events demo)"
+MEMBER_EVENTS_MEMBER = "Order Lookup"
+MEMBER_EVENTS_LEAD_PROFILE = "Scripted delegation (dev)"
+MEMBER_EVENTS_MEMBER_PROFILE = "Scripted member (dev)"
 
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
@@ -392,6 +401,175 @@ async def _ensure_hil_demo_crew(
     return True, profile_created
 
 
+async def _ensure_scripted_profile(
+    conn: AsyncConnection, workspace_id: str, name: str, script: dict[str, Any]
+) -> tuple[str, bool]:
+    """A `fake` profile carrying `script` as its `scripted_tool`, and whether
+    it was created. Repoints an existing one whose script drifted (a
+    hand-deleted tool's fresh id)."""
+    params = json.dumps({"scripted_tool": script})
+    profile_id = await _lookup_id(conn, "model_profiles", workspace_id, name)
+    if profile_id is not None:
+        await conn.execute(
+            text(
+                "UPDATE model_profiles SET params = CAST(:params AS jsonb)"
+                " WHERE id = :id AND workspace_id = :ws"
+                " AND params -> 'scripted_tool' IS DISTINCT FROM CAST(:script AS jsonb)"
+            ),
+            {"id": profile_id, "ws": workspace_id, "params": params, "script": json.dumps(script)},
+        )
+        return profile_id, False
+    profile_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO model_profiles (id, workspace_id, name, provider, model, params,"
+            " is_default)"
+            " VALUES (:id, :ws, :name, 'fake', 'fakemodel', CAST(:params AS jsonb), false)"
+        ),
+        {"id": profile_id, "ws": workspace_id, "name": name, "params": params},
+    )
+    return profile_id, True
+
+
+async def _ensure_scripted_agent(
+    conn: AsyncConnection, workspace_id: str, name: str, instructions: str, profile_id: str
+) -> str:
+    """A reusable agent with one active version on `profile_id`, by name. The
+    crew lead's config lives on the agent, never on the Agent root node."""
+    agent = (
+        await conn.execute(
+            text("SELECT id, active_version_id FROM agents WHERE workspace_id = :ws AND name = :n"),
+            {"ws": workspace_id, "n": name},
+        )
+    ).first()
+    if agent is not None and agent.active_version_id:
+        await conn.execute(
+            text(
+                "UPDATE agent_versions SET model_profile_id = :mp"
+                " WHERE id = :vid AND workspace_id = :ws"
+                " AND model_profile_id IS DISTINCT FROM :mp"
+            ),
+            {"mp": profile_id, "ws": workspace_id, "vid": str(agent.active_version_id)},
+        )
+        return str(agent.id)
+    agent_id = str(agent.id) if agent else str(uuid7())
+    if agent is None:
+        await conn.execute(
+            text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": agent_id, "ws": workspace_id, "name": name},
+        )
+    version_id = str(uuid7())
+    await conn.execute(
+        text(
+            "INSERT INTO agent_versions (id, workspace_id, agent_id, version, instructions,"
+            " model_profile_id)"
+            " SELECT :id, :ws, :aid, COALESCE(MAX(version), 0) + 1, :ins, :mp"
+            " FROM agent_versions WHERE agent_id = :aid"
+        ),
+        {
+            "id": version_id,
+            "ws": workspace_id,
+            "aid": agent_id,
+            "ins": instructions,
+            "mp": profile_id,
+        },
+    )
+    await conn.execute(
+        text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
+        {"vid": version_id, "id": agent_id},
+    )
+    return agent_id
+
+
+async def _ensure_member_events_demo_crew(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[bool, int]:
+    """Install the CE3 member-events fixture. Returns (flow created, profiles
+    created). Runs after `_ensure_hil_demo_crew`, whose tool the member uses."""
+    tool_id = await _lookup_id(conn, "tools", workspace_id, HIL_TOOL_NAME)
+    if tool_id is None:
+        return False, 0
+    lead_profile_id, lead_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        MEMBER_EVENTS_LEAD_PROFILE,
+        {
+            "tool_name": "task",
+            "tool_args": {
+                "description": "Look up order #4021 and say where it is.",
+                "subagent_type": MEMBER_EVENTS_MEMBER,
+            },
+            "prelude": "I'll ask Order Lookup.",
+            "final_text": "Order Lookup checked: order #4021 is on its way.",
+        },
+    )
+    _, member_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        MEMBER_EVENTS_MEMBER_PROFILE,
+        {
+            "tool_name": tool_id,
+            "tool_input": {"message": "Look up order #4021"},
+            "prelude": "Checking the order system.",
+            "final_text": "Order #4021 shipped yesterday.",
+        },
+    )
+    profiles = int(lead_created) + int(member_created)
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{MEMBER_EVENTS_CREW_NAME} lead",
+        "You run the order desk. Ask Order Lookup for order status.",
+        lead_profile_id,
+    )
+    if await _lookup_id(conn, "flows", workspace_id, MEMBER_EVENTS_CREW_NAME) is not None:
+        return False, profiles
+
+    definition = FlowDefinition.model_validate(
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "crew",
+            "nodes": [
+                {
+                    "id": "lead",
+                    "type": "tamtree.agent",
+                    "position": [80.0, 160.0],
+                    "params": {
+                        "agent_id": agent_id,
+                        "members": [
+                            {
+                                "name": MEMBER_EVENTS_MEMBER,
+                                "description": "Looks orders up in the order system.",
+                                "instructions": "Use your tool to look the order up.",
+                                "model_profile": MEMBER_EVENTS_MEMBER_PROFILE,
+                                "tools": [
+                                    {"id": tool_id, "kind": "native", "side_effecting": True}
+                                ],
+                            }
+                        ],
+                    },
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+    _validate_definition(definition, registry)
+    await conn.execute(
+        text(
+            "INSERT INTO flows (workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:ws, :name, 'crew', :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "ws": workspace_id,
+            "name": MEMBER_EVENTS_CREW_NAME,
+            "task_queue": TQ_CREW,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return True, profiles
+
+
 #: Params that name another flow by id. Both are resolved statically when the
 #: run's plan is built (`build_plan`), against published flows only — which is
 #: why the seeder has to rewrite the corpus slugs and publish what they point at.
@@ -613,6 +791,13 @@ async def seed_dev(
         flows_existing += not hil_flow
         profiles_created += hil_profile
         profiles_existing += not hil_profile
+        events_flow, events_profiles = await _ensure_member_events_demo_crew(
+            conn, workspace_id, registry
+        )
+        flows_created += events_flow
+        flows_existing += not events_flow
+        profiles_created += events_profiles
+        profiles_existing += 2 - events_profiles
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

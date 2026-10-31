@@ -1476,6 +1476,7 @@ class PipelineWorkflow:
                     # Synthetic thread: a stable, run-scoped conversation id so
                     # the nested crew's checkpoints never touch a real thread.
                     conversation_id=f"{inp.run_id}:{prefix}",
+                    max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,
@@ -2114,6 +2115,7 @@ class CrewWorkflow:
                             crew.max_iterations - turns,
                         ),
                         segment_seq=turns,  # deterministic usage-step key (P4.9)
+                        max_cost_usd=crew.max_cost_usd,
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=90),
@@ -2139,6 +2141,15 @@ class CrewWorkflow:
                 # P4.9 kill-switch: cancel at the segment boundary — never
                 # start another segment once the workspace budget is spent.
                 return await self._finish(inp, run, "cancelled", cancel_reason="budget_exceeded")
+            if seg.cost_capped:
+                # CE13: the author's own limit for one run, so a classified
+                # tenant error rather than a cancel — and never retried. The
+                # trace and usage rows the run wrote stay; a nested crew
+                # reports it upward as a failed step (`_fail_terminally`).
+                message = f"Stopped at the ${crew.max_cost_usd or 0:,.2f} cost limit for one run."
+                raise ApplicationError(
+                    message, RunError.of("workflow.cost_limit", message), non_retryable=True
+                )
             if seg.kind == "final_answer":
                 answer = seg.answer
                 break

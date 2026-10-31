@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ObserveBubble } from './chat/ChatBubbles';
+import { ChatMessageList, ObserveBubble } from './chat/ChatBubbles';
 import { CrewChatPanel } from './CrewChatPanel';
 import { applyRunEvent, newRunProgress } from './run';
 
@@ -259,6 +259,65 @@ describe('CrewChatPanel', () => {
     render(<ObserveBubble summary={observe.summary} member={observe.member} />);
     expect(screen.getByText('Billing Specialist')).toBeInTheDocument();
     expect(screen.getByText('Refund issued.')).toBeInTheDocument();
+  });
+
+  describe('a member at work (CE3)', () => {
+    const delegate = {
+      event: 'act',
+      iteration: 1,
+      act_type: 'delegate',
+      target: 'Order Lookup',
+      call_id: 'call-task',
+    };
+    const memberAct = {
+      event: 'act',
+      iteration: 1,
+      act_type: 'tool',
+      target: 'web_fetch',
+      member: 'Order Lookup',
+      delegation_id: 'call-task',
+      call_id: 'call-fetch',
+    };
+    const result = {
+      event: 'observe',
+      iteration: 1,
+      summary: 'Order 42 shipped.',
+      member: 'Order Lookup',
+      call_id: 'call-task',
+    };
+    const play = (events: object[]) =>
+      events.reduce(applyRunEvent, newRunProgress('run-1')).messages;
+
+    it('says what the member is calling while its delegation is open', () => {
+      render(<ChatMessageList items={play([delegate, memberAct])} />);
+      expect(screen.getByText(/Order Lookup is calling/)).toBeInTheDocument();
+      expect(screen.getByText('web_fetch')).toBeInTheDocument();
+    });
+
+    it('says the member is working before its first tool call', () => {
+      render(<ChatMessageList items={play([delegate])} />);
+      expect(screen.getByText('Order Lookup is working…')).toBeInTheDocument();
+    });
+
+    it('goes quiet once the member returns', () => {
+      render(<ChatMessageList items={play([delegate, memberAct, result])} />);
+      expect(screen.queryByText(/is calling|is working/)).not.toBeInTheDocument();
+    });
+
+    it('goes quiet when the run ends with the delegation still open', () => {
+      render(
+        <ChatMessageList
+          items={play([delegate, memberAct, { event: 'run_failed', message: 'Stopped.' }])}
+        />,
+      );
+      expect(screen.queryByText(/is calling|is working/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the member’s steps in the trace, chipped with its name', () => {
+      render(<ChatMessageList items={play([delegate, memberAct, result])} />);
+      fireEvent.click(screen.getByRole('button', { name: /Show trace/ }));
+      expect(screen.getAllByText('Order Lookup').length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   it('retracts the streamed answer on a retract_and_regenerate guardrail (CW7)', () => {

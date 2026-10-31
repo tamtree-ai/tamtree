@@ -522,6 +522,23 @@ def _check_input_contract(schema: Any, items: list[Item]) -> str | None:
     return None
 
 
+def _optional_usd(raw: Any) -> float | None:
+    """CE13: a cost-cap param as dollars, or None when unset. A value that is
+    not a positive number is refused rather than read as "no limit" — an
+    author who typed a limit meant to have one."""
+    if raw in (None, ""):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = -1.0
+    if value <= 0:
+        raise TamtreeRunError.of(
+            "workflow.invalid_definition", f"the cost limit must be a positive amount, not {raw!r}"
+        )
+    return value
+
+
 def _wait_seconds(node: NodeInstance) -> float:
     raw = node.params.get("seconds", 0)
     try:
@@ -1610,6 +1627,7 @@ class PipelineActivities:
                 node_id=node.id,
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
+        crew_max_cost_usd: float | None = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
@@ -1618,6 +1636,7 @@ class PipelineActivities:
             )
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
+            crew_max_cost_usd = _optional_usd(node.params.get("max_cost_usd"))
         if role == "subflow":
             subflow_flow_id, published = await self._resolve_child_flow(
                 run, node, "flow_id", "sub-workflow node", "flow"
@@ -1654,6 +1673,7 @@ class PipelineActivities:
             crew_flow_id=crew_flow_id,
             crew_flow_version=crew_flow_version,
             crew_task_queue=crew_task_queue,
+            crew_max_cost_usd=crew_max_cost_usd,
             subflow_flow_id=subflow_flow_id,
             subflow_flow_version=subflow_flow_version,
             subflow_task_queue=subflow_task_queue,

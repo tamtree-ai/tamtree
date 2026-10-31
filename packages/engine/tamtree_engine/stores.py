@@ -381,6 +381,13 @@ class RunStore(Protocol):
         run's `run_steps` usage columns, for the terminal event."""
         ...
 
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        """CE13: what the steps under `step_prefix` of this run have cost so
+        far. A crew's lead, members and pipeline-as-tool children all write
+        their rows under the crew's prefix, so one sum covers them; `""` is the
+        whole run."""
+        ...
+
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:

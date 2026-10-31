@@ -8,6 +8,9 @@ from typing import Any
 
 
 class PollStoreStubs:
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        return 0.0  # CE13: no fake run spends anything unless a test says so
+
     async def create_polled_run(
         self,
         workspace_id: str,

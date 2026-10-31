@@ -109,12 +109,26 @@ interface ChatItemBase {
   seq: number;
 }
 
+/**
+ * CE1: who a trace item belongs to. A crew member's own steps carry its name
+ * and the `delegationId` of the lead's `task` call they ran inside; the lead's
+ * own items carry neither, except its delegation's returned result, which is
+ * stamped with the member (CW5). `callId` pairs a delegation's act with that
+ * result, which is how the chat knows a delegation is still open.
+ */
+interface MemberStep {
+  member?: string | null;
+  delegationId?: string | null;
+  callId?: string | null;
+}
+
 export type ChatItem =
   | (ChatItemBase & { type: 'user'; content: string })
   | (ChatItemBase & { type: 'assistant'; content: string; streaming?: boolean })
-  | (ChatItemBase & { type: 'think'; iteration: number; summary: string })
-  | (ChatItemBase & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
-  | (ChatItemBase & { type: 'observe'; iteration: number; summary: string; member?: string | null })
+  | (ChatItemBase & MemberStep & { type: 'think'; iteration: number; summary: string })
+  | (ChatItemBase &
+      MemberStep & { type: 'act'; iteration: number; actType: 'tool' | 'delegate'; target: string })
+  | (ChatItemBase & MemberStep & { type: 'observe'; iteration: number; summary: string })
   | (ChatItemBase & {
       type: 'guardrail';
       rule: string;
@@ -305,18 +319,25 @@ interface ThinkPayload extends WirePayloadBase {
   event: 'think';
   iteration: number;
   summary: string;
+  member?: string | null;
+  delegation_id?: string | null;
 }
 interface ActPayload extends WirePayloadBase {
   event: 'act';
   iteration: number;
   act_type: 'tool' | 'delegate';
   target: string;
+  member?: string | null;
+  delegation_id?: string | null;
+  call_id?: string | null;
 }
 interface ObservePayload extends WirePayloadBase {
   event: 'observe';
   iteration: number;
   summary: string;
   member?: string | null; // CW5: the crew member this result is attributed to
+  delegation_id?: string | null;
+  call_id?: string | null;
 }
 interface AwaitingHumanPayload extends WirePayloadBase {
   event: 'awaiting_human';
@@ -722,6 +743,8 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             type: 'think',
             iteration: data.iteration,
             summary: data.summary,
+            member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
           },
         ],
       };
@@ -739,6 +762,9 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             iteration: data.iteration,
             actType: data.act_type,
             target: data.target,
+            member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
+            callId: data.call_id ?? null,
           },
         ],
       };
@@ -755,6 +781,8 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             iteration: data.iteration,
             summary: data.summary,
             member: data.member ?? null,
+            delegationId: data.delegation_id ?? null,
+            callId: data.call_id ?? null,
           },
         ],
       };

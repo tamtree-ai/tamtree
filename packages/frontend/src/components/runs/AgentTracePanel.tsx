@@ -8,6 +8,11 @@
  * one cursor-paged list, and a step is a slice of it; refetching per step would
  * turn opening four steps into four round trips for the same rows.
  *
+ * A crew member's own steps (CE1) carry the `delegation_id` of the lead's
+ * `task` call they ran inside, and are grouped under that delegation's row —
+ * collapsed, because the lead's story is what most people came for. Parallel
+ * delegations each keep their own group.
+ *
  * Two absences are normal and neither is an error:
  *  - a run from before this feature shipped has no events at all;
  *  - a workspace with prompt capture off has no `llm_call` rows, so the prompt
@@ -18,6 +23,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { Disclosure } from '../ui/disclosure';
 import { getRunEventPayload, type RunEventOut } from '../../lib/flows';
 import { getObservabilityConfig } from '../../lib/observability';
 import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
@@ -67,6 +73,93 @@ export function eventsForStep(
 function summaryOf(event: RunEventOut): string {
   const value = event.payload.summary;
   return typeof value === 'string' ? value : '';
+}
+
+function stringField(event: RunEventOut, key: string): string | null {
+  const value = event.payload[key];
+  return typeof value === 'string' && value ? value : null;
+}
+
+/** One row of the trace: a lead event, or a delegation with its member's steps. */
+type TraceItem =
+  | { kind: 'event'; event: RunEventOut }
+  | {
+      kind: 'delegation';
+      act: RunEventOut;
+      steps: RunEventOut[];
+      /** The member's returned result has not come back yet. */
+      open: boolean;
+    };
+
+/**
+ * The trace as rows: each member step moves under the delegation it ran
+ * inside. A step whose delegation is not in this slice (an older run's
+ * events, or a filtered page) stays where it is rather than vanishing.
+ */
+export function traceItems(events: readonly RunEventOut[]): TraceItem[] {
+  const delegations = new Map<string, Extract<TraceItem, { kind: 'delegation' }>>();
+  for (const event of events) {
+    const callId = stringField(event, 'call_id');
+    if (event.event === 'act' && event.payload.act_type === 'delegate' && callId) {
+      delegations.set(callId, { kind: 'delegation', act: event, steps: [], open: true });
+    }
+  }
+  const items: TraceItem[] = [];
+  for (const event of events) {
+    const callId = stringField(event, 'call_id');
+    const group = delegations.get(stringField(event, 'delegation_id') ?? '');
+    if (group) {
+      group.steps.push(event);
+      continue;
+    }
+    if (event.event === 'act' && callId && delegations.get(callId)?.act === event) {
+      items.push(delegations.get(callId)!);
+      continue;
+    }
+    if (event.event === 'observe' && callId && delegations.has(callId)) {
+      delegations.get(callId)!.open = false;
+    }
+    items.push({ kind: 'event', event });
+  }
+  return items;
+}
+
+function DelegationRow({
+  runId,
+  item,
+}: {
+  runId: string;
+  item: Extract<TraceItem, { kind: 'delegation' }>;
+}) {
+  const target = String(item.act.payload.target ?? '');
+  const count = item.steps.length;
+  const description = item.open
+    ? 'Working…'
+    : count === 0
+      ? 'No steps of its own'
+      : `${count} ${count === 1 ? 'step' : 'steps'}`;
+  if (count === 0 && !item.open) return <TraceRow runId={runId} event={item.act} />;
+  return (
+    <Disclosure
+      title={
+        <>
+          Asked <span className="font-mono text-xs text-ink">{target}</span>
+        </>
+      }
+      description={description}
+      className="text-sm"
+    >
+      {count === 0 ? (
+        <p className="text-sm text-ink-3">{target} is working…</p>
+      ) : (
+        <div className="space-y-2">
+          {item.steps.map((event) => (
+            <TraceRow key={event.seq} runId={runId} event={event} />
+          ))}
+        </div>
+      )}
+    </Disclosure>
+  );
 }
 
 /**
@@ -296,9 +389,13 @@ export function AgentTracePanel({ runId, stepId, events, loading, standalone = f
         </p>
       ) : (
         <div className="mt-2 space-y-2">
-          {mine.map((event) => (
-            <TraceRow key={event.seq} runId={runId} event={event} />
-          ))}
+          {traceItems(mine).map((item) =>
+            item.kind === 'delegation' ? (
+              <DelegationRow key={item.act.seq} runId={runId} item={item} />
+            ) : (
+              <TraceRow key={item.event.seq} runId={runId} event={item.event} />
+            ),
+          )}
           {noModelCalls && captureOff && <CaptureOffNote />}
         </div>
       )}

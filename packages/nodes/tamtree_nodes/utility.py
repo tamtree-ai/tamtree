@@ -657,7 +657,16 @@ class CrewNode:
                 "description": (
                     "The published crew to run at this step — publish a crew to see it here."
                 ),
-            }
+            },
+            {
+                "name": "max_cost_usd",
+                "label": "Cost limit (USD)",
+                "type": "number",
+                "description": (
+                    "Stop the crew once this step has spent this much. Replaces the crew's"
+                    " own limit here; leave empty to keep it."
+                ),
+            },
         ],
     )
 

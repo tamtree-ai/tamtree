@@ -28,16 +28,20 @@ error back to the lead); the segment then retries under the §6.4.1
 exactly-once contract. Isolating member failures would require forking
 deepagents (out of scope, §20.2).
 
-Member attribution + spend (CW5/LL5, v1 boundary): the segment streams with
+Member attribution + spend (CW5/LL5): the segment streams with
 `stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
 inside the `tools` node and its **internal** messages never surface to the
-parent stream. So a member's token/act/think events are not individually
-streamed. What IS attributed on the stream: the delegation (`act` with
+parent stream. What the stream itself attributes: the delegation (`act` with
 `act_type="delegate"`, `target=member`) and the member's **returned result**
-(the `task` ToolMessage → an `observe` stamped with `member`, CW5). Full
-per-member *streaming* would require `subgraphs=True`, which rewrites this
-interrupt/budget/exactly-once loop — deferred rather than destabilize the
-§6.4.1 path (tracked as a known v1 limitation).
+(the `task` ToolMessage → an `observe` stamped with `member`, CW5).
+
+A member's own steps stream as of CE1, without `subgraphs=True` (which would
+rewrite this interrupt/budget/exactly-once loop): `MemberEventMiddleware`
+(`member_events.py`) sits outermost in each member's stack and reports its
+think / act / observe, stamped with `member` and the `delegation_id` of the
+lead's `task` call, which `DelegationScopeMiddleware` in the lead's stack
+scopes. They never count as turns. A member's token deltas are dropped rather
+than streamed unattributed as the lead's (D3).
 
 Member **spend**, however, is metered as of T4, and not through the stream:
 `MemberUsageMiddleware` (`usage_middleware.py`) sits innermost in each
@@ -59,6 +63,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 from typing import Annotated, Any, Protocol, runtime_checkable
 
 from deepagents.middleware import FilesystemMiddleware, SubAgentMiddleware
@@ -106,6 +111,7 @@ from tamtree_ai.events import (
 )
 from tamtree_ai.fsbackend import ObjectStoreBackend, crew_fs_key
 from tamtree_ai.guardrail_middleware import GuardrailMiddleware
+from tamtree_ai.member_events import DelegationScopeMiddleware, MemberEventMiddleware
 from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
@@ -871,6 +877,8 @@ class _SegmentInput(BaseModel):
     turn_budget: int
     segment_seq: int = 0  # deterministic usage-step key (P4.9)
     capture_prompts: bool = False  # OB-T2: opt-in prompt/response capture
+    # CE13: what this segment may spend before the run's cost cap; None = no cap.
+    cost_budget_usd: float | None = None
 
 
 # -- the runner ---------------------------------------------------------------
@@ -1316,6 +1324,10 @@ class CrewSegmentRunner:
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
         ]
+        if config.members or config.allow_general_subagents:
+            # CE1: scopes each `task` call so the member's events know which
+            # delegation they belong to.
+            middleware.append(DelegationScopeMiddleware())
         if guard is not None:
             # First = outermost (§5.1): the guardrail wrap sees the final
             # request and the final response of every lead model call.
@@ -1338,7 +1350,12 @@ class CrewSegmentRunner:
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
             member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime, binary_sink)
-            member_middleware = list(base_member_middleware)
+            # CE1: first = outermost, so it reports what the guardrail let
+            # through, not a draft a `regenerate` replaced.
+            member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
+                MemberEventMiddleware(member=member.name, sink=emitter),
+                *base_member_middleware,
+            ]
             if run.untrusted_channel:
                 member_gate = self._approval_gate(member.tools)
                 if member_gate is not None:
@@ -1351,7 +1368,11 @@ class CrewSegmentRunner:
                 emitter, member.name, member_profile, rates_by_profile
             )
             member_middleware.append(
-                MemberUsageMiddleware(member=member.name, report=emitter.on_member_usage)
+                MemberUsageMiddleware(
+                    member=member.name,
+                    report=emitter.on_member_usage,
+                    over_budget=lambda: emitter.over_cost_budget,
+                )
             )
             subagents.append(
                 SubAgent(
@@ -1377,8 +1398,13 @@ class CrewSegmentRunner:
                         "model": lead_model,
                         "tools": [],
                         "middleware": [
+                            MemberEventMiddleware(member=general, sink=emitter),
                             *base_member_middleware,
-                            MemberUsageMiddleware(member=general, report=emitter.on_member_usage),
+                            MemberUsageMiddleware(
+                                member=general,
+                                report=emitter.on_member_usage,
+                                over_budget=lambda: emitter.over_cost_budget,
+                            ),
                         ],
                     }
                 )
@@ -1643,7 +1669,13 @@ class CrewSegmentRunner:
         # The emitter exists before the graph: the P7.1 guardrail middleware
         # publishes its decisions through it.
         emitter = CrewEventEmitter(
-            run_id=run.run_id, workspace_id=run.workspace_id, sink=self._events, rates=rates
+            run_id=run.run_id,
+            workspace_id=run.workspace_id,
+            sink=self._events,
+            rates=rates,
+            cost_budget_usd=(
+                Decimal(str(seg.cost_budget_usd)) if seg.cost_budget_usd is not None else None
+            ),
         )
         # P7.4 simulate mode: wrap the runtime so side-effecting tools return
         # mocks (never real effects) and every call is recorded for the
@@ -1700,6 +1732,7 @@ class CrewSegmentRunner:
         turns_used = 0
         delegations: list[str] = []
         interrupted = False
+        cost_capped = False
         pending_interrupt: tuple[str, str, dict[str, Any] | None] | None = None
 
         async def _emit_interrupt() -> None:
@@ -1744,6 +1777,13 @@ class CrewSegmentRunner:
                     backend.dirty = False
                 if turns_used >= seg.turn_budget:
                     break
+                if emitter.over_cost_budget:
+                    # CE13: stop at this superstep. Members stopped calling
+                    # their models the moment the cap was crossed; this ends
+                    # the lead's loop too. The usage rows below still record
+                    # everything that was spent.
+                    cost_capped = True
+                    break
         finally:
             reset_token_sink(token_token)
             if capture_token is not None:
@@ -1762,7 +1802,19 @@ class CrewSegmentRunner:
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
         pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
-        if pipeline_call is not None:
+        if cost_capped:
+            result |= {
+                "kind": "cost_cap",
+                "answer": next(
+                    (
+                        str(message.content)
+                        for message in reversed(state.values.get("messages", []))
+                        if isinstance(message, AIMessage) and message.content
+                    ),
+                    "",
+                ),
+            }
+        elif pipeline_call is not None:
             # P4.10c: parked on a `run_pipeline` call — the workflow runs the
             # child pipeline and resumes this segment with its result.
             result |= {"kind": "pipeline_call", "pipeline_call": pipeline_call}

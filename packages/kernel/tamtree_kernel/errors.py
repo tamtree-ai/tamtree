@@ -73,6 +73,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # §17.13: a suspended step's callback or poll did not finish before the
     # step's own `max_wait` — the author's deadline, so theirs to read
     "workflow.wait_timeout": ErrorCategory.WORKFLOW,
+    # CE13: a crew run reached the cost cap its author set for one run — their
+    # limit, working as intended, so never retried
+    "workflow.cost_limit": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

@@ -103,6 +103,8 @@ class _PendingAct:
     target: str
     act_type: str
     start_ns: int
+    call_id: str | None = None
+    member: str | None = None
 
 
 def _row(event: RunEvent, workspace_id: str) -> dict[str, Any]:
@@ -295,11 +297,13 @@ class PersistentRunEventSink:
         """OB2-T5: each tool call as an `execute_tool` span, from the act/observe
         pair that brackets it.
 
-        The events carry no call id, so the pairing is positional within an
-        iteration: one AI message can request several tools at once, and the
-        results come back in the order they were requested. That is the only
-        correlation the §17.4 vocabulary offers — widening it would mean adding
-        a field to a frozen event, which this task is not the place for.
+        As of CE1 an act and its observe carry the tool call's `call_id`, and
+        the pairing is exact. Events from an older worker carry none, so the
+        fallback is positional within an iteration: one AI message can request
+        several tools at once, and the results come back in the order they
+        were requested. Only acts without a `call_id` take part in the
+        positional match — a crew member's steps share the lead's iteration
+        and would otherwise close the lead's delegation.
 
         An `observe` with no pending act is dropped rather than guessed at: the
         `write_todos` tool reports as a `think` event but still produces a tool
@@ -321,10 +325,14 @@ class PersistentRunEventSink:
                             target=str(payload.get("target") or ""),
                             act_type=str(payload.get("act_type") or "tool"),
                             start_ns=_ts_ns(payload.get("ts")),
+                            call_id=payload.get("call_id"),
+                            member=payload.get("member"),
                         )
                     )
                     continue
-                act = self._take_pending_act(row["run_id"], int(payload.get("iteration") or 0))
+                act = self._take_pending_act(
+                    row["run_id"], int(payload.get("iteration") or 0), payload.get("call_id")
+                )
                 if act is None:
                     continue
                 record_tool_call(
@@ -334,7 +342,7 @@ class PersistentRunEventSink:
                     seq=act.seq,
                     tool_name=act.target,
                     act_type=act.act_type,
-                    member=payload.get("member"),
+                    member=act.member or payload.get("member"),
                     start_ns=act.start_ns,
                     end_ns=max(_ts_ns(payload.get("ts")), act.start_ns),
                     summary=payload.get("summary"),
@@ -342,13 +350,20 @@ class PersistentRunEventSink:
             except Exception:  # pragma: no cover - defensive: telemetry is never fatal
                 logger.debug("tool span emission failed", exc_info=True)
 
-    def _take_pending_act(self, run_id: str, iteration: int) -> _PendingAct | None:
-        """The oldest unobserved act of this iteration, removed from the queue."""
+    def _take_pending_act(
+        self, run_id: str, iteration: int, call_id: str | None = None
+    ) -> _PendingAct | None:
+        """The act this observe ends, removed from the queue: the one with its
+        `call_id`, or for an observe without one, the oldest unobserved act of
+        this iteration that has none either."""
         pending = self._pending_acts.get(run_id)
         if not pending:
             return None
         for index, act in enumerate(pending):
-            if act.iteration == iteration:
+            if call_id is not None:
+                if act.call_id == call_id:
+                    return pending.pop(index)
+            elif act.call_id is None and act.iteration == iteration:
                 return pending.pop(index)
         return None
 

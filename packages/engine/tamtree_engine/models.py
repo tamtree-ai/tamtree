@@ -136,7 +136,7 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
-SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call"]
+SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call", "cost_cap"]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
 # Each nested child appends one dot-terminated segment to `step_prefix`, so
@@ -461,6 +461,10 @@ class CrewRunInput(RunInput):
     # segments, carried across Continue-As-New so the run's final crew-node
     # output item keeps every ref, not just the last generation's.
     carried_binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE13: a Crew step's own cost cap, which wins over the crew's. None = use
+    # the crew's (`CrewSpec.max_cost_usd`). Carried across Continue-As-New by
+    # `model_copy`; what the run has spent is read from its ledger, never carried.
+    max_cost_usd: float | None = None
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -545,6 +549,10 @@ class CrewSpec(BaseModel):
     # (`FlowDefinition.settings.error_flow_id`), carried so a failed
     # top-level crew run can dispatch it like a pipeline does.
     error_flow_id: str | None = None
+    # CE13: the most one run of this crew may spend, lead plus members plus any
+    # pipeline it runs as a tool. None = no cap (the workspace budget, P9.7,
+    # still applies). Not positive is an authoring error, not "no limit".
+    max_cost_usd: float | None = Field(default=None, gt=0)
 
 
 class CrewSegmentInput(BaseModel):
@@ -565,6 +573,11 @@ class CrewSegmentInput(BaseModel):
     # read in a workflow body), so a mid-run toggle cannot leave one run half
     # captured. Off by default — capture is opt-in per workspace (OB-D2).
     capture_prompts: bool = False
+    # CE13: the run's cost cap, set by the workflow from `CrewSpec`; the
+    # activity reads what the run has spent and hands the harness the rest as
+    # `cost_budget_usd`, so a long segment stops at its next superstep.
+    max_cost_usd: float | None = None
+    cost_budget_usd: float | None = None
 
 
 class SegmentResult(BaseModel):
@@ -586,6 +599,9 @@ class SegmentResult(BaseModel):
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
+    # CE13: the run has spent its cost cap — set by `run_crew_segment` after
+    # the segment's usage is ledgered. The workflow fails the run, non-retryably.
+    cost_capped: bool = False
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
@@ -1441,6 +1457,9 @@ class PlanNode(BaseModel):
     crew_flow_id: str | None = None
     crew_flow_version: int | None = None
     crew_task_queue: str | None = None
+    # CE13: the Crew step's own cost cap (its `max_cost_usd` param), handed to
+    # the child as `CrewRunInput.max_cost_usd`.
+    crew_max_cost_usd: float | None = None
     # P9.2 Execute Sub-workflow: the referenced pipeline flow, pinned the
     # same way — the workflow stages the input contract and starts the child
     # `PipelineWorkflow` from these.

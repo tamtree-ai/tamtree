@@ -945,6 +945,8 @@ class FanOutModel(BaseChatModel):
     member_delay: float = 0.3
     intervals: dict[str, tuple[float, float]] = Field(default_factory=dict)
     fail_members: set[str] = Field(default_factory=set)
+    # CE1: when set, each member calls this tool once before answering.
+    member_tool: str | None = None
     _cursor: int = PrivateAttr(default=0)
 
     @property
@@ -981,7 +983,15 @@ class FanOutModel(BaseChatModel):
             self.intervals[role] = (start, time.monotonic())
             if role in self.fail_members:
                 raise RuntimeError(f"{role} blew up")
-            message = AIMessage(content=f"{role} done")
+            if self.member_tool and not isinstance(messages[-1], ToolMessage):
+                message = AIMessage(
+                    content=f"{role} is looking.",
+                    tool_calls=[
+                        {"name": self.member_tool, "args": {"input": {}}, "id": f"call-{role}-tool"}
+                    ],
+                )
+            else:
+                message = AIMessage(content=f"{role} done")
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
@@ -1091,9 +1101,8 @@ async def test_parallel_member_exception_fails_the_segment() -> None:
 async def test_member_result_observe_event_is_attributed() -> None:
     """CW5: a member's returned result (the `task` tool result) streams as an
     `observe` event carrying the member's name, so the chat panel can label
-    who produced it. (Member *internal* token/act/think events run inside the
-    subagent subgraph and are not individually streamed in v1 — attribution is
-    at delegation + result granularity; see the harness docstring.)"""
+    who produced it. It is the lead's event, so it carries the delegation's
+    `call_id` and no `delegation_id` — that marks a member's own steps (CE1)."""
     model = FanOutModel(
         member_delay=0.0,
         lead_script=[
@@ -1122,6 +1131,7 @@ async def test_member_result_observe_event_is_attributed() -> None:
     observes = [e for e in recorder.lifecycle if isinstance(e, ObserveEvent)]
     assert observes and observes[0].member == "alpha"
     assert "alpha done" in observes[0].summary
+    assert observes[0].call_id == "call-a" and observes[0].delegation_id is None
 
 
 # -- CW3 slice 1: crew members carry tools & skills ---------------------------
@@ -1182,9 +1192,8 @@ async def test_member_tool_executes_through_runtime_and_streams() -> None:
         "crew.delegate"
     ]
     # The member's work reaches the §17.4 stream: the lead's delegation is an
-    # `act(delegate)` and the member's returned answer an `observe`. (The
-    # member's *internal* tool-call act runs inside the subagent subgraph, so
-    # its per-member attribution is CW5/P10.15, not this slice.)
+    # `act(delegate)` and the member's returned answer an `observe`. (Its own
+    # tool call streams too, as of CE1 — see the member-events tests.)
     from tamtree_kernel.events import ActEvent, ObserveEvent
 
     delegate_targets = [
@@ -3192,3 +3201,282 @@ async def test_a_bare_member_prompt_is_unchanged() -> None:
     runner, _ = _runner(FakeModel(responses=[AIMessage(content="ok")]), crew_flow())
     prompt = await runner._member_prompt("ws-1", config.members[0])
     assert prompt == "You look things up."
+
+
+# -- CE1/CE2: a member's own steps stream -------------------------------------
+#
+# `MemberEventMiddleware` reports from inside the member, where the lead's
+# `updates` stream cannot see; `DelegationScopeMiddleware` tells it which
+# `task` call it is running under.
+
+
+def _specialist_flow() -> FlowDefinition:
+    return crew_flow(
+        members=[
+            {
+                "name": "specialist",
+                "description": "Looks things up.",
+                "instructions": "You look things up.",
+                "tools": [{"id": "lookup", "kind": "native", "side_effecting": False}],
+            }
+        ]
+    )
+
+
+async def test_a_member_s_tool_call_streams_as_its_own_act_and_observe() -> None:
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    events = RecordingEvents()
+    runner, _ = _runner(
+        _member_tool_model("lookup"),
+        _specialist_flow(),
+        tool_runtime=RecordingToolRuntime(),
+        events=events,
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    inner = [
+        e
+        for e in events.lifecycle
+        if isinstance(e, ThinkEvent | ActEvent | ObserveEvent) and e.delegation_id is not None
+    ]
+    assert [type(e) for e in inner] == [ThinkEvent, ActEvent, ObserveEvent]
+    think, act, observe = inner
+    assert all(e.member == "specialist" for e in inner)
+    assert all(e.delegation_id == "call-task" for e in inner)
+    assert isinstance(think, ThinkEvent) and think.summary == "Looking it up."
+    assert isinstance(act, ActEvent) and act.target == "lookup" and act.act_type == "tool"
+    assert isinstance(observe, ObserveEvent)
+    assert act.call_id == observe.call_id == "call-tool"
+    # They stream inside the delegation: after its act, before its result.
+    order = events.lifecycle
+    delegate = next(e for e in order if isinstance(e, ActEvent) and e.act_type == "delegate")
+    result = next(e for e in order if isinstance(e, ObserveEvent) and e.call_id == "call-task")
+    assert order.index(delegate) < order.index(think) < order.index(observe) < order.index(result)
+    # The member's final reply is not doubled: it comes back as the result only.
+    assert not any("It launched in May." in getattr(e, "summary", "") for e in inner)
+
+
+async def test_member_steps_do_not_spend_the_lead_s_turn_budget() -> None:
+    runner, _ = _runner(
+        _member_tool_model("lookup"), _specialist_flow(), tool_runtime=RecordingToolRuntime()
+    )
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["turns_used"] == 2  # the lead's delegation and its answer
+
+
+async def test_parallel_members_events_carry_their_own_delegation() -> None:
+    from tamtree_kernel.events import ActEvent, ObserveEvent, ThinkEvent
+
+    model = FanOutModel(
+        member_delay=0.05,
+        member_tool="lookup",
+        lead_script=[
+            AIMessage(
+                content="Fanning out.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "half A", "subagent_type": "alpha"},
+                        "id": "call-a",
+                    },
+                    {
+                        "name": "task",
+                        "args": {"description": "half B", "subagent_type": "beta"},
+                        "id": "call-b",
+                    },
+                ],
+            ),
+            AIMessage(content="Both halves are done."),
+        ],
+    )
+    tool = [{"id": "lookup", "kind": "native", "side_effecting": False}]
+    flow = crew_flow(
+        members=[
+            {"name": "alpha", "description": "A.", "instructions": "MEMBER-ALPHA", "tools": tool},
+            {"name": "beta", "description": "B.", "instructions": "MEMBER-BETA", "tools": tool},
+        ]
+    )
+    events = RecordingEvents()
+    runner, _ = _runner(model, flow, tool_runtime=RecordingToolRuntime(), events=events)
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    member_acts = {
+        e.member: e.delegation_id
+        for e in events.lifecycle
+        if isinstance(e, ActEvent) and e.member is not None
+    }
+    assert member_acts == {"alpha": "call-a", "beta": "call-b"}
+    by_delegation = {
+        (e.delegation_id, e.member)
+        for e in events.lifecycle
+        if isinstance(e, ThinkEvent | ActEvent | ObserveEvent) and e.delegation_id is not None
+    }
+    assert by_delegation == {("call-a", "alpha"), ("call-b", "beta")}
+
+
+async def test_a_member_s_token_deltas_never_stream_as_the_lead_s() -> None:
+    """CE1 investigation: a member's model call runs in the lead's task context
+    and so sees the lead's token sink. Today's models do not stream under
+    `stream_mode="updates"`, so nothing leaks; this pins that a streaming member
+    could not leak either — its draft would read as the lead's reply (D3)."""
+    from tamtree_ai.events import (
+        Delegation,
+        emit_token_delta,
+        reset_delegation,
+        reset_token_sink,
+        set_delegation,
+        set_token_sink,
+    )
+
+    seen: list[str] = []
+
+    async def sink(delta: str) -> None:
+        seen.append(delta)
+
+    token = set_token_sink(sink)
+    try:
+        await emit_token_delta("lead ")
+        scope = set_delegation(Delegation(delegation_id="call-task", member="specialist"))
+        try:
+            await emit_token_delta("member draft")
+        finally:
+            reset_delegation(scope)
+        await emit_token_delta("again")
+    finally:
+        reset_token_sink(token)
+    assert seen == ["lead ", "again"]
+
+    events = RecordingEvents()
+    runner, _ = _runner(
+        _member_tool_model("lookup"),
+        _specialist_flow(),
+        tool_runtime=RecordingToolRuntime(),
+        events=events,
+    )
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    streamed = "".join(t.delta for t in events.tokens)
+    assert "Looking it up." not in streamed and "It launched in May." not in streamed
+    assert all(t.member is None for t in events.tokens)
+
+
+async def test_a_looping_member_is_capped_with_one_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CE2: a member that loops on a tool must not flood the stream. Past the
+    cap its steps are counted, and the delegation reports them as one marker
+    when it returns."""
+    from tamtree_ai import events as crew_events
+    from tamtree_ai.events import (
+        CrewEventEmitter,
+        Delegation,
+        reset_delegation,
+        set_delegation,
+    )
+    from tamtree_kernel.events import ThinkEvent
+
+    monkeypatch.setattr(crew_events, "MEMBER_EVENT_CAP", 3)
+    recorder = RecordingEvents()
+    emitter = CrewEventEmitter(run_id="run-1", workspace_id="ws-1", sink=recorder)
+    await emitter.on_ai_message(
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "task", "args": {"subagent_type": "looper"}, "id": "call-task"}],
+        )
+    )
+    scope = set_delegation(Delegation(delegation_id="call-task", member="looper"))
+    try:
+        for n in range(5):
+            await emitter.on_member_act("looper", "lookup", f"call-{n}")
+            await emitter.on_member_observe("looper", "nothing yet", f"call-{n}")
+    finally:
+        reset_delegation(scope)
+    await emitter.on_tool_message(ToolMessage(content="gave up", tool_call_id="call-task"))
+
+    inner = [e for e in recorder.lifecycle if getattr(e, "delegation_id", None) == "call-task"]
+    assert len(inner) == 4  # three admitted, then the marker
+    marker = inner[-1]
+    assert isinstance(marker, ThinkEvent) and marker.summary == "7 more steps hidden"
+    assert marker.member == "looper"
+
+
+# -- CE13: the per-run cost cap -------------------------------------------------
+
+
+class _PricedProfiles(FixedProfiles):
+    async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
+        from decimal import Decimal
+
+        return {"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")}
+
+
+def _capped_segment(budget: float) -> dict[str, Any]:
+    return {**_segment(), "cost_budget_usd": budget}
+
+
+async def test_cost_cap_stops_the_segment_at_the_next_superstep() -> None:
+    """The lead's first reply already spends past what was left, so the
+    segment stops there: no delegation runs, and the spend is still ledgered."""
+    model = _delegating_model()
+    runner, _ = _runner(model, _member_flow())
+    runner._models = _PricedProfiles()
+    result = await runner.run_segment(_capped_segment(0.000001), heartbeat=_noop_heartbeat)
+
+    assert result["kind"] == "cost_cap"
+    assert result["turns_used"] == 1
+    assert result["answer"] == "Delegating."  # partial output is kept
+    assert len(model.calls) == 1  # the member never ran
+    lead = _usage_steps(result)["crew-usage:0"]
+    assert lead["tokens_in"] > 0 and float(lead["cost_usd"]) > 0
+
+
+async def test_cost_cap_leaves_a_segment_under_it_alone() -> None:
+    runner, _ = _runner(_delegating_model(), _member_flow())
+    runner._models = _PricedProfiles()
+    result = await runner.run_segment(_capped_segment(1000.0), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+
+
+async def test_cost_cap_ends_a_member_without_another_model_call() -> None:
+    """Inside a delegation the lead's loop cannot stop the member — its calls
+    all sit in one lead superstep — so the member's own middleware answers
+    for it once the cap is crossed, and the delegation returns."""
+    from tamtree_ai.usage_middleware import COST_CAP_REPLY, MemberUsageMiddleware
+
+    reported: list[tuple[str, int, int]] = []
+
+    async def report(member: str, tokens_in: int, tokens_out: int) -> None:
+        reported.append((member, tokens_in, tokens_out))
+
+    async def handler(request: Any) -> Any:
+        raise AssertionError("the model must not be called over the cap")
+
+    middleware = MemberUsageMiddleware(member="researcher", report=report, over_budget=lambda: True)
+    response = await middleware.awrap_model_call(request=None, handler=handler)  # type: ignore[arg-type]
+    assert [message.content for message in response.result] == [COST_CAP_REPLY]
+    assert reported == []  # nothing was spent, so nothing is billed
+
+
+async def test_cost_cap_counts_members_against_the_budget() -> None:
+    from decimal import Decimal
+
+    from tamtree_ai.events import CrewEventEmitter
+
+    emitter = CrewEventEmitter(
+        run_id="run-1",
+        workspace_id="ws-1",
+        sink=None,
+        rates={"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")},
+        cost_budget_usd=Decimal("0.5"),
+    )
+    emitter.register_member(
+        "researcher",
+        provider="fake",
+        model="m",
+        rates={"input_per_1k": Decimal("1"), "output_per_1k": Decimal("1")},
+    )
+    assert not emitter.over_cost_budget
+    await emitter.on_member_usage("researcher", 400, 200)  # $0.60, all the member's
+    assert emitter.cost_usd == 0
+    assert emitter.over_cost_budget

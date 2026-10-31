@@ -124,6 +124,15 @@ class SpyRunStore(PollStoreStubs):
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         return UsageTotals()
 
+    async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
+        return float(
+            sum(
+                step.cost_usd or 0
+                for step in self.steps
+                if step.run_id == run_id and step.node_id.startswith(step_prefix)
+            )
+        )
+
     async def clear_conversation(
         self, workspace_id: str, conversation_id: str, *, workflow_id: str
     ) -> None:
@@ -564,3 +573,126 @@ def test_heavy_limiter_fails_fast_over_cap() -> None:
     limiter.acquire("ws-b")  # other workspaces unaffected (MS4)
     limiter.release("ws-a")
     limiter.acquire("ws-a")  # slot freed
+
+
+# -- CE13: the per-run cost cap -------------------------------------------------
+
+
+def _usage_step(run_id: str, node_id: str, cost: str) -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "workspace_id": "ws-1",
+        "node_id": node_id,
+        "node_type": "crew.usage",
+        "step_index": 0,
+        "status": "succeeded",
+        "cost_usd": cost,
+    }
+
+
+async def test_cost_cap_stops_the_run_between_segments(client: Client) -> None:
+    """The first segment spends past the cap; the second never starts, and the
+    run fails with the author's limit named — classified, not retried."""
+    run = RUN.model_copy(update={"run_id": "run-cap-1"})
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "turn_budget",
+                "turns_used": 10,
+                "steps": [_usage_step("run-cap-1", "crew-usage:0", "0.60")],
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "unreachable"},
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+    assert output.error == "Stopped at the $0.50 cost limit for one run."
+    assert len(runner.calls) == 1
+    assert runner.calls[0]["cost_budget_usd"] == 0.5  # nothing spent yet
+    assert ("run-cap-1", "failed") in runs.transitions
+    assert [step.node_id for step in runs.steps] == ["crew-usage:0"]  # spend kept
+
+
+async def test_cost_cap_mid_segment_fails_the_run(client: Client) -> None:
+    """The harness stopped the segment at a superstep (`cost_cap`)."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "cost_cap",
+                "turns_used": 1,
+                "answer": "partial",
+                "steps": [_usage_step("run-cap-2", "crew-usage:0", "0.51")],
+            }
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-cap-2"}))
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+
+
+async def test_cost_cap_counts_what_a_pipeline_tool_already_spent(client: Client) -> None:
+    """A pipeline-as-tool child writes its rows under the crew's prefix on the
+    same run; spend already over the cap stops the next segment from starting."""
+    runner = ScriptedRunner([{"kind": "final_answer", "turns_used": 1, "answer": "x"}])
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=0.5))
+    await runs.record_step(
+        StepRecord.model_validate(_usage_step("run-cap-3", "pipe2.enrich", "0.70"))
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-cap-3"}))
+    assert output.status == "failed"
+    assert runner.calls == []
+
+
+async def test_cost_cap_is_reported_upward_by_a_nested_crew(client: Client) -> None:
+    """A Crew step's own cap wins over the crew's, counts only that step's
+    rows, and comes back as a failed outcome for the parent's on_error."""
+    run = RUN.model_copy(update={"run_id": "run-cap-4", "step_prefix": "ask.", "max_cost_usd": 0.2})
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "turn_budget",
+                "turns_used": 10,
+                "steps": [_usage_step("run-cap-4", "crew-usage:0", "0.25")],
+            }
+        ]
+    )
+    ctx, runs = _runtime(runner, crew_flow(max_cost_usd=5))
+    # The parent pipeline's own spend is not the crew step's.
+    await runs.record_step(StepRecord.model_validate(_usage_step("run-cap-4", "summarise", "9")))
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.cost_limit"
+    assert output.error == "Stopped at the $0.20 cost limit for one run."
+    assert runner.calls[0]["cost_budget_usd"] == 0.2
+    assert ("run-cap-4", "failed") not in runs.transitions  # the parent owns the row
+
+
+async def test_load_crew_lets_a_crew_step_cap_win() -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(max_cost_usd=5))
+    assert (await CrewActivities(ctx).load_crew(RUN)).max_cost_usd == 5
+    stepped = RUN.model_copy(update={"max_cost_usd": 0.25})
+    assert (await CrewActivities(ctx).load_crew(stepped)).max_cost_usd == 0.25
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow())
+    assert (await CrewActivities(ctx).load_crew(RUN)).max_cost_usd is None
+
+
+async def test_load_crew_refuses_a_cap_that_is_not_positive() -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(max_cost_usd=0))
+    with pytest.raises(ApplicationError):
+        await CrewActivities(ctx).load_crew(RUN)
+
+
+def test_a_crew_step_cost_limit_must_be_a_positive_amount() -> None:
+    from tamtree_engine.activities.pipeline import _optional_usd
+    from tamtree_kernel.errors import TamtreeRunError
+
+    assert _optional_usd(None) is None and _optional_usd("") is None
+    assert _optional_usd("2.5") == 2.5
+    for bad in (0, -1, "lots"):
+        with pytest.raises(TamtreeRunError):
+            _optional_usd(bad)

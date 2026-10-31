@@ -128,12 +128,24 @@ class StepCompleteEvent(_Base):
     dry_run: bool | None = None
 
 
+# CE1 crew member events: a member's own think / act / observe stream with
+# `member` set and `delegation_id` naming the lead's `task` call they ran
+# inside, so two members working in parallel (CW4) nest under the right
+# delegation. `delegation_id` is what tells a member's *internal* event from
+# the lead's: the lead's events never carry one — not even the member's
+# returned result, which is the lead's `task` observe stamped with `member`
+# (CW5). `call_id` is the tool call an act or observe belongs to, the exact
+# pairing the positional `iteration` match could only guess at. All additive;
+# `None` from a pre-CE1 worker.
+
+
 class ThinkEvent(_Base):
     event: Literal["think"] = "think"
     iteration: int
     summary: str
     # CW5: attributed member (`None` = the lead). Additive.
     member: str | None = None
+    delegation_id: str | None = None
 
 
 class ActEvent(_Base):
@@ -141,6 +153,9 @@ class ActEvent(_Base):
     iteration: int
     act_type: Literal["tool", "delegate"]
     target: str
+    member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
 
 
 class ObserveEvent(_Base):
@@ -150,6 +165,8 @@ class ObserveEvent(_Base):
     # CW5: attributed member (`None` = the lead). A member's returned result
     # (the `task` tool result) carries the member's name. Additive.
     member: str | None = None
+    delegation_id: str | None = None
+    call_id: str | None = None
 
 
 class AwaitingHumanEvent(_Base):

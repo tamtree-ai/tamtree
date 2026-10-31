@@ -32,6 +32,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. |
 | `max_iterations` | `number` | no | `40` |  |
+| `max_cost_usd` | `number` | no | — | Stop a run once it has spent this much, counting every member and any pipeline the crew runs as a tool. Leave empty for no limit. |
 | `segment_max_turns` | `number` | no | `10` |  |
 | `human_input_timeout_s` | `number` | no | `86400.0` |  |
 | `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` |  |
@@ -604,6 +605,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step — publish a crew to see it here. |
+| `max_cost_usd` | `number` | no | — | Stop the crew once this step has spent this much. Replaces the crew's own limit here; leave empty to keep it. |
 
 ### `tamtree.http_request`
 

@@ -651,10 +651,17 @@ class ScriptedToolModel(BaseChatModel):
     the same reply. On the final turn it inspects the last tool result: a
     completed call yields `final_text` (with the effective message echoed, so an
     edit-args approval is visible); a gate rejection yields `reject_text`.
+
+    `tool_args` (CE3) sends its dict as the call's arguments as-is, for a
+    built-in tool that does not take the runtime's `{"input": …}` envelope —
+    the crew's `task` delegation, which is how the member-events fixture
+    delegates. Its result is a member's answer, not a dev-action echo, so the
+    final turn is `final_text` unconditionally.
     """
 
     tool_name: str
     tool_input: dict[str, Any] = Field(default_factory=dict)
+    tool_args: dict[str, Any] | None = None
     prelude: str = ""
     final_text: str = "Done."
     reject_text: str = "I won't do that without your approval."
@@ -666,6 +673,7 @@ class ScriptedToolModel(BaseChatModel):
         return cls(
             tool_name=str(script["tool_name"]),
             tool_input=dict(script.get("tool_input") or {}),
+            tool_args=dict(script["tool_args"]) if script.get("tool_args") else None,
             prelude=str(script.get("prelude") or ""),
             final_text=str(script.get("final_text") or "Done."),
             reject_text=str(script.get("reject_text") or "I won't do that without your approval."),
@@ -688,6 +696,8 @@ class ScriptedToolModel(BaseChatModel):
         return self.bind(tools=formatted, **kwargs)
 
     def _final_text(self, messages: list[BaseMessage]) -> str:
+        if self.tool_args is not None:
+            return self.final_text
         last_tool = next(
             (m for m in reversed(messages) if isinstance(m, ToolMessage)),
             None,
@@ -706,7 +716,11 @@ class ScriptedToolModel(BaseChatModel):
                 [
                     {
                         "name": self.tool_name,
-                        "args": {"input": dict(self.tool_input)},
+                        "args": (
+                            dict(self.tool_args)
+                            if self.tool_args is not None
+                            else {"input": dict(self.tool_input)}
+                        ),
                         "id": f"call-{self.tool_name}",
                         "type": "tool_call",
                     }

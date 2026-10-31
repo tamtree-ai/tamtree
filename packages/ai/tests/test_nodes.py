@@ -79,6 +79,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
         "agent_id",
         "members",
         "max_iterations",
+        "max_cost_usd",
         "segment_max_turns",
         "human_input_timeout_s",
         "timeout_default",

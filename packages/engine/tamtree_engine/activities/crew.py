@@ -151,9 +151,12 @@ class CrewActivities:
                 "segment_max_turns",
                 "human_input_timeout_s",
                 "timeout_default",
+                "max_cost_usd",
             )
             if root.params.get(key) not in (None, "")
         }
+        if run.max_cost_usd is not None:  # CE13: a Crew step's own cap wins
+            knobs["max_cost_usd"] = run.max_cost_usd
         if definition.settings.error_flow_id:  # P9.2 flow-level on-failure handler
             knobs["error_flow_id"] = definition.settings.error_flow_id
         # A nested crew-as-node (P4.10b) shares the parent run row, already
@@ -179,6 +182,13 @@ class CrewActivities:
         if self._ctx.traces is not None and not inp.run.simulate:
             capture = await self._ctx.traces.capture_prompts_enabled(workspace_id)
         traced = inp.model_copy(update={"capture_prompts": capture})
+        if inp.max_cost_usd is not None:
+            # CE13: refuse to start a segment the run cannot afford, and tell
+            # the harness what is left so it stops mid-segment at the cap.
+            spent = await self._spent_usd(inp)
+            if spent >= inp.max_cost_usd:
+                return SegmentResult(kind="cost_cap", turns_used=0, cost_capped=True)
+            traced = traced.model_copy(update={"cost_budget_usd": inp.max_cost_usd - spent})
         self._limiter.acquire(workspace_id)
         try:
             result = await self._runner().run_segment(
@@ -202,7 +212,20 @@ class CrewActivities:
             # P4.9 kill-switch: the segment's usage step just ledgered — the
             # workflow cancels at this boundary instead of looping on.
             segment = segment.model_copy(update={"budget_exceeded": True})
+        if inp.max_cost_usd is not None and (
+            segment.kind == "cost_cap" or await self._spent_usd(inp) >= inp.max_cost_usd
+        ):
+            # CE13: read back from the ledger rather than trusted from the
+            # harness, so a pipeline-as-tool child's rows count as well.
+            segment = segment.model_copy(update={"cost_capped": True})
         return segment
+
+    async def _spent_usd(self, inp: CrewSegmentInput) -> float:
+        if self._ctx.runs is None:
+            raise worker_misconfigured("a run store")
+        return await self._ctx.runs.spent_usd(
+            inp.run.workspace_id, inp.run.run_id, step_prefix=inp.run.step_prefix
+        )
 
     @activity.defn
     @run_error_boundary

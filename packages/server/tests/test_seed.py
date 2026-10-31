@@ -78,19 +78,21 @@ async def test_seed_twice_creates_no_duplicates(
     first = await seed_dev(admin_engine, registry, ollama=True, out=io.StringIO())
     second = await seed_dev(admin_engine, registry, ollama=True, out=io.StringIO())
 
-    # The seed installs the corpus plus one extra fixture beyond it: the
-    # P10.11/CW6 crew-HiL demo crew (its own flow + scripted model profile).
-    total_flows = corpus + 1
+    # The seed installs the corpus plus two fixtures beyond it: the P10.11/CW6
+    # crew-HiL demo crew (its own flow + scripted model profile) and the CE3
+    # member-events demo crew (its flow + a lead and a member profile).
+    total_flows = corpus + 2
     assert second.workspace_id == first.workspace_id
     assert second.user_id == first.user_id
     assert first.flows_created + first.flows_existing == total_flows
     assert second.flows_created == 0
     assert second.flows_existing == total_flows
     assert second.profiles_created == 0
-    assert second.profiles_existing == 3  # FakeModel + Ollama + Scripted HiL
+    # FakeModel + Ollama + Scripted HiL + Scripted delegation + Scripted member
+    assert second.profiles_existing == 5
 
     users, memberships, flows, profiles = await _dev_rows(admin_engine, first.workspace_id)
-    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 3)
+    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 5)
 
 
 @pytest.mark.parametrize(

@@ -40,11 +40,11 @@ def _graph() -> dict[str, tuple[set[str], set[str]]]:
     classes: dict[str, ast.ClassDef] = {}
     functions: dict[str, ast.AST] = {}
     for source in _WORKFLOW_SOURCES:
-        for node in ast.parse(source.read_text()).body:
-            if isinstance(node, ast.ClassDef):
-                classes[node.name] = node
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                functions[node.name] = node
+        for statement in ast.parse(source.read_text()).body:
+            if isinstance(statement, ast.ClassDef):
+                classes[statement.name] = statement
+            elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                functions[statement.name] = statement
     graph: dict[str, tuple[set[str], set[str]]] = {}
     for name in (w.__name__ for w in WORKFLOWS):
         activities: set[str] = set()

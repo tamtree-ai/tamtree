@@ -62,7 +62,9 @@ const webFetchSwitch = (page: Page) =>
 
 async function save(page: Page) {
   await expect(saveBar(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Save' }).click();
+  // Exact: a used-by agent's bar also carries a "…edits apply everywhere
+  // after you save" button.
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(saveBar(page)).toBeHidden();
 }
 
@@ -126,6 +128,10 @@ test('built-in web_fetch: switched on in the editor, then read by the crew', asy
   await page.waitForURL('**/runs/*');
 
   const trace = page.getByTestId('agent-trace');
-  await expect(trace.getByText('web_fetch', { exact: true })).toBeVisible({ timeout: 15_000 });
+  // The act row; the scripted profile also reports the tool's name as its
+  // model on each "Model call" row.
+  await expect(trace.locator('p', { hasText: /^Used\s*web_fetch$/ })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(trace).toContainText(PAGE_TITLE);
 });

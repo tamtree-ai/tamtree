@@ -587,10 +587,14 @@ async def _ensure_web_fetch_demo_crew(
         workspace_id,
         WEB_FETCH_PROFILE,
         {
+            # `tool_input`, not `tool_args`: a built-in takes the same
+            # `{"input": …}` envelope as any catalog tool, and a failed fetch
+            # then answers `reject_text`, so the reply shows the read worked.
             "tool_name": "web_fetch",
-            "tool_args": {"url": WEB_FETCH_FIXTURE_URL},
+            "tool_input": {"url": WEB_FETCH_FIXTURE_URL},
             "prelude": "Reading the release notes page.",
             "final_text": "The release notes say version 4.2 adds dark mode.",
+            "reject_text": "I couldn't read the release notes page.",
         },
     )
     agent_id = await _ensure_scripted_agent(

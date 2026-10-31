@@ -26,26 +26,36 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.http_client import (
     EgressPolicyError,
     ResponseTooLargeError,
     SafeHttpClient,
     request_bounded,
 )
+from tamtree_plugin_sdk.search import SearchProvider, SearchProviderError
 from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
     "CURRENT_DATETIME",
     "HTTP_REQUEST",
     "WEB_FETCH",
+    "WEB_SEARCH",
     "CurrentDatetimeRuntime",
     "HttpRequestRuntime",
+    "SearchSetup",
     "WebFetchRuntime",
+    "WebSearchRuntime",
+    "resolve_search_setup",
+    "search_setup_hint",
 ]
 
 WEB_FETCH = "builtin.web_fetch"
 HTTP_REQUEST = "builtin.http_request"
 CURRENT_DATETIME = "builtin.current_datetime"
+WEB_SEARCH = "builtin.web_search"
 
 #: What a fetch may download before it is refused outright.
 FETCH_MAX_BYTES = 5 * 1024 * 1024
@@ -267,5 +277,110 @@ class CurrentDatetimeRuntime:
             "time": now.strftime("%H:%M:%S"),
             "weekday": now.strftime("%A"),
             "unix": int(now.timestamp()),
+        }
+        return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
+
+
+# -- web_search (CE6) ------------------------------------------------------------
+
+
+class SearchSetup:
+    """The provider a workspace's web search uses, and the credential it reads."""
+
+    def __init__(self, provider: SearchProvider, credential_id: str) -> None:
+        self.provider = provider
+        self.credential_id = credential_id
+
+
+def search_setup_hint(providers: dict[str, SearchProvider]) -> str:
+    """What to tell an author (or a model) when web search is not set up."""
+    if not providers:
+        return "Web search isn't available on this Tamtree."
+    names = " or ".join(sorted(provider.display_name for provider in providers.values()))
+    return f"Set up web search: add a {names} API key under Credentials."
+
+
+async def resolve_search_setup(
+    conn: AsyncConnection, workspace_id: str, providers: dict[str, SearchProvider]
+) -> SearchSetup | None:
+    """The workspace's web search: the newest credential whose type a
+    registered provider reads. `conn` must already carry the workspace (RLS).
+
+    There is no separate setting: holding a provider's credential *is* the
+    setup, so the Credentials page is the one place it is done. When a
+    workspace holds several, the newest wins."""
+    by_type = {provider.credential_type: provider for provider in providers.values()}
+    if not by_type:
+        return None
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id::text AS id, type FROM credentials"
+                " WHERE workspace_id = :ws AND type = ANY(:types)"
+                " ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"ws": workspace_id, "types": sorted(by_type)},
+        )
+    ).first()
+    return None if row is None else SearchSetup(by_type[str(row.type)], str(row.id))
+
+
+class WebSearchRuntime(_HttpBuiltin):
+    """`web_search(query, k?)` through the workspace's search provider.
+
+    The provider gets the egress-policed client and the decrypted credential
+    fields, read fresh on every call, never held on the spec."""
+
+    name = WEB_SEARCH
+
+    def __init__(
+        self,
+        *,
+        engine: AsyncEngine,
+        registry: PluginRegistry,
+        block_private: bool = True,
+        client_factory: ClientFactory | None = None,
+    ) -> None:
+        super().__init__(block_private=block_private, client_factory=client_factory)
+        self._engine = engine
+        self._registry = registry
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        start = time.monotonic()
+        query = str(input.get("query") or "").strip()
+        if not query:
+            return _fail("web_search needs a query.", start)
+        k = input.get("k")
+        k = max(1, min(int(k), 20)) if isinstance(k, int | float) and not isinstance(k, bool) else 5
+        providers = self._registry.search_providers()
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            setup = await resolve_search_setup(conn, workspace_id, providers)
+        credentials = self._registry.credential_providers().get("envelope")
+        if setup is None or credentials is None:
+            return _fail(search_setup_hint(providers), start)
+        try:
+            credential = await credentials.get(workspace_id, setup.credential_id)
+            async with self._client(limits) as client:
+                results = await setup.provider.search(query, k, credential=credential, http=client)
+        except SearchProviderError as error:
+            return _fail(f"Web search failed: {error}", start)
+        except Exception as error:  # surfaced to the model, never a crash
+            return _fail(_network_error(setup.provider.display_name, error), start)
+        output = {
+            "query": query,
+            "provider": setup.provider.name,
+            "results": [result.model_dump() for result in results[:k]],
         }
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))

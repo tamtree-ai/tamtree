@@ -3056,6 +3056,36 @@
         "title": "BuiltinToolEntry",
         "type": "object"
       },
+      "BuiltinToolStatus": {
+        "description": "CE6/CE7: whether a built-in can be switched on in this workspace. What\neach tool is (its label and description) is the editor's copy.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "available"
+        ],
+        "title": "BuiltinToolStatus",
+        "type": "object"
+      },
       "CallbackIn": {
         "properties": {
           "enabled": {

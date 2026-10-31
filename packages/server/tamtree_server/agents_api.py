@@ -24,9 +24,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_kernel.builtin_tools import BuiltinToolEntry
+from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS, BuiltinToolEntry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
+from tamtree_kernel.registry import PluginRegistry
 
 from tamtree_server.attach_checks import (
     check_knowledge_base_ids,
@@ -39,6 +40,7 @@ from tamtree_server.attach_checks import (
 )
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.builtin_tools import resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -1278,6 +1280,59 @@ async def get_agents_rollup(
     )
 
 
+class BuiltinToolStatus(BaseModel):
+    """CE6/CE7: whether a built-in can be switched on in this workspace. What
+    each tool is (its label and description) is the editor's copy."""
+
+    id: str
+    available: bool
+    # Why not, in a sentence the picker shows ("Set up web search: …").
+    hint: str | None = None
+
+
+async def _search_hint(
+    conn: AsyncConnection, registry: PluginRegistry, workspace_id: str
+) -> str | None:
+    """None when web search is set up in this workspace, else what to do."""
+    providers = registry.search_providers()
+    if await resolve_search_setup(conn, workspace_id, providers) is not None:
+        return None
+    return search_setup_hint(providers)
+
+
+async def _check_builtin_setup(
+    conn: AsyncConnection,
+    registry: PluginRegistry,
+    workspace_id: str,
+    fields: _VersionFields,
+    *,
+    before: list[BuiltinToolEntry] | None = None,
+) -> None:
+    """Refuse switching `web_search` on where no search provider is set up.
+    Only a newly switched-on tool is refused: an agent that already has it
+    stays saveable after the workspace's key is removed (the tool then tells
+    the model it is not set up)."""
+    had = {entry.id for entry in before or []}
+    wanted = {entry.id for entry in fields.builtin_tools}
+    if "web_search" in wanted - had:
+        hint = await _search_hint(conn, registry, workspace_id)
+        if hint is not None:
+            raise ApiError(422, "web_search_not_set_up", hint)
+
+
+# Registered before `/{agent_id}`, like `/rollup`, so it is not read as an id.
+@agents_router.get("/builtin-tools")
+async def list_builtin_tools(ctx: WorkspaceDep, deps: DepsDep) -> list[BuiltinToolStatus]:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        search_hint = await _search_hint(conn, deps.registry, ctx.workspace_id)
+    return [
+        BuiltinToolStatus(id=tool_id, available=search_hint is None, hint=search_hint)
+        if tool_id == "web_search"
+        else BuiltinToolStatus(id=tool_id, available=True)
+        for tool_id in sorted(BUILTIN_TOOL_IDS)
+    ]
+
+
 @agents_router.get("/{agent_id}")
 async def get_agent(agent_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AgentOut:
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -1478,6 +1533,7 @@ async def create_agent(body: AgentCreate, ctx: WorkspaceDep, deps: DepsDep) -> A
     )
     async with _tx(deps, ctx.workspace_id) as conn:
         await _validate_attachments(conn, fields)
+        await _check_builtin_setup(conn, deps.registry, ctx.workspace_id, fields)
         try:
             await conn.execute(
                 text(
@@ -1543,6 +1599,13 @@ async def update_agent(
         if _VERSION_FIELDS & body.model_fields_set:
             fields = _merge_version(body, base)
             await _validate_attachments(conn, fields)
+            await _check_builtin_setup(
+                conn,
+                deps.registry,
+                ctx.workspace_id,
+                fields,
+                before=_builtin_entries(base.builtin_tools),
+            )
             next_version = (
                 await conn.execute(
                     text(

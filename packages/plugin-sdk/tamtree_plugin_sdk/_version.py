@@ -739,5 +739,8 @@ from typing import Final
 # (default `False`) marks a tool whose output is outside content; after a
 # segment reads it, later side-effecting calls need approval even on a trusted
 # channel. The first-party built-in tools (`web_fetch`, `web_search`,
-# `http_request`) set it; no existing tool changes. `^2.0` pins load unchanged.
+# `http_request`) set it; no existing tool changes. Also (CE6) a new group,
+# `tamtree.search_providers`: the `SearchProvider` Protocol (`search.py`, with
+# `SearchResult`/`SearchProviderError`), `SearchProviderContract`, and
+# `registry.search_providers()`. `^2.0` pins load unchanged.
 CONTRACTS_VERSION: Final = "2.12.0"

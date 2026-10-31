@@ -27,6 +27,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_PLUGINS,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -59,6 +60,7 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_TELEMETRY_EXPORTERS: "telemetry_exporter",
     GROUP_FUNCTION_PROVIDERS: "function_provider",
     GROUP_RECORD_SOURCES: "record_source",
+    GROUP_SEARCH_PROVIDERS: "search_provider",
     GROUP_MODEL_PROVIDERS: "model_provider",
     GROUP_PLUGINS: "plugin",
 }

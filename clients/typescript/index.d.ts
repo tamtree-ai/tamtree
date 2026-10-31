@@ -2480,6 +2480,19 @@ export interface components {
              */
             id: "web_fetch" | "http_request" | "web_search" | "current_datetime";
         };
+        /**
+         * BuiltinToolStatus
+         * @description CE6/CE7: whether a built-in can be switched on in this workspace. What
+         *     each tool is (its label and description) is the editor's copy.
+         */
+        BuiltinToolStatus: {
+            /** Available */
+            available: boolean;
+            /** Hint */
+            hint?: string | null;
+            /** Id */
+            id: string;
+        };
         /** CallbackIn */
         CallbackIn: {
             /**

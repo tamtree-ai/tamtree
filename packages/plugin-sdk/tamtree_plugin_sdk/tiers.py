@@ -57,6 +57,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_NODES,
     GROUP_RECORD_SOURCES,
     GROUP_RERANKERS,
+    GROUP_SEARCH_PROVIDERS,
     GROUP_SKILL_SOURCES,
     GROUP_TELEMETRY_EXPORTERS,
     GROUP_TOOLS,
@@ -115,6 +116,10 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     # the part an `HttpOperationSpec` cannot say. Claiming is the nodes', not
     # the source's, so there is nothing declarative left to offer.
     GROUP_RECORD_SOURCES: frozenset({"code"}),
+    # Code-only (CE6): a search provider is one HTTP call plus a response
+    # mapping, already as small as a declarative spec would be, and it reads a
+    # credential, which only code is handed.
+    GROUP_SEARCH_PROVIDERS: frozenset({"code"}),
     # Code-only, and only the computed half (ADR: credential setup steps). A
     # credential type's setup steps and their static guidance are data on
     # `CredentialTypeSpec.setup`, so the declarative tier already has them

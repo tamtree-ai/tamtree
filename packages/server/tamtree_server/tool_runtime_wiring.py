@@ -30,9 +30,11 @@ from tamtree_server.builtin_tools import (
     CURRENT_DATETIME,
     HTTP_REQUEST,
     WEB_FETCH,
+    WEB_SEARCH,
     CurrentDatetimeRuntime,
     HttpRequestRuntime,
     WebFetchRuntime,
+    WebSearchRuntime,
 )
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
@@ -230,6 +232,11 @@ def build_tool_runtime(
         WEB_FETCH: WebFetchRuntime(block_private=Settings().egress_block_private_effective()),
         HTTP_REQUEST: HttpRequestRuntime(block_private=Settings().egress_block_private_effective()),
         CURRENT_DATETIME: CurrentDatetimeRuntime(),
+        WEB_SEARCH: WebSearchRuntime(
+            engine=db_engine,
+            registry=registry,
+            block_private=Settings().egress_block_private_effective(),
+        ),
     }
     # Dev-only echo tool for the crew-HiL browser verify (P10.11/CW6); never
     # registered in production, and only the dev seed ever attaches it.

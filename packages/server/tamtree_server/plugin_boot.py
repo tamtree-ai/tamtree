@@ -10,6 +10,7 @@ local `tamtree run`) stay on plain `PluginRegistry()` and are out of scope.
 """
 
 import importlib
+import importlib.metadata
 import logging
 import subprocess
 import sys
@@ -102,6 +103,7 @@ def build_registry(
     *,
     engine: AsyncEngine | None = None,
     object_store: ObjectStoreHandle | None = None,
+    groups: frozenset[str] | None = None,
 ) -> PluginRegistry:
     """The single secure boot path: dev-plugin install (or prod refusal),
     then allowlisted discovery (§17.8) — a refused plugin stops the boot.
@@ -111,6 +113,11 @@ def build_registry(
     settings and — if its manifest declares `database` — the engine itself.
     Without one (tests, ephemeral callers) `registry.host` is `None`, which every
     consumer must tolerate.
+
+    `groups` limits discovery to those entry-point groups, under the same
+    allowlist and the same refusals. The webhook role uses it to load only the
+    telemetry exporters (MO8, D5): a role that discovered every plugin carried
+    litellm and every node for an exporter it may not even use.
     """
     install_dev_plugins(settings)
     host = (
@@ -122,7 +129,12 @@ def build_registry(
     if host is not None:
         # Bound before discover() so a plugin's register() can already use it.
         host.bind(registry)
-    registry.discover()
+    if groups is None:
+        registry.discover()
+    else:
+        registry.discover(
+            provider=lambda: [ep for ep in importlib.metadata.entry_points() if ep.group in groups]
+        )
     # D-G6: a contributed credential type that shadows a built-in stops the boot
     # rather than winning — a shadowed type stores a secret in the wrong shape.
     refuse_credential_type_clashes(registry)

@@ -162,7 +162,7 @@ async def test_s3_put_object_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
         created["kwargs"] = kwargs
         return fake
 
-    monkeypatch.setattr("tamtree_nodes.connectors.launch.boto3.client", fake_client)
+    monkeypatch.setattr("boto3.client", fake_client)
     kit = (
         NodeTestKit(S3PutObjectNode())
         .params(bucket="my-bucket", key="path/to/obj", body="hello")
@@ -188,9 +188,7 @@ async def test_s3_put_object_propagates_error(monkeypatch: pytest.MonkeyPatch) -
         def put_object(self, **kwargs: object) -> dict[str, str]:
             raise RuntimeError("AccessDenied")
 
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: _Raising()
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: _Raising())
     kit = (
         NodeTestKit(S3PutObjectNode())
         .params(bucket="b", key="k", body="x")
@@ -205,9 +203,7 @@ async def test_s3_put_object_propagates_error(monkeypatch: pytest.MonkeyPatch) -
 
 async def test_s3_put_object_uploads_binary_attachment(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeS3Client()
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     ref = BinaryRef(
         id="b1",
         file_name="clip.png",
@@ -234,7 +230,7 @@ async def test_s3_put_object_uploads_binary_attachment(monkeypatch: pytest.Monke
 
 async def test_s3_put_object_requires_body_or_binary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client",
+        "boto3.client",
         lambda service, **kwargs: _FakeS3Client(),
     )
     kit = (
@@ -252,7 +248,7 @@ async def test_s3_put_object_after_a_dry_run_says_why_the_file_is_missing(
     # A dry-run HTTP Request upstream emits `status: "dry_run"` and no bytes;
     # the put must fail as the flow's own step error, not `platform.unexpected`.
     monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client",
+        "boto3.client",
         lambda service, **kwargs: _FakeS3Client(),
     )
     item = Item.model_validate({"json": {"status": "dry_run", "headers": {}, "body": None}})
@@ -283,9 +279,7 @@ class _FakeS3Downloader:
 
 async def test_s3_get_object_downloads_as_binary_ref(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeS3Downloader(b"JPEGbytes", "image/jpeg")
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3GetObjectNode())
         .params(bucket="b", key="photos/x.jpg", output_binary_property="photo")
@@ -337,7 +331,7 @@ def _capture_client(monkeypatch: pytest.MonkeyPatch, fake: object) -> dict[str, 
         created.update(kwargs)
         return fake
 
-    monkeypatch.setattr("tamtree_nodes.connectors.launch.boto3.client", fake_client)
+    monkeypatch.setattr("boto3.client", fake_client)
     return created
 
 
@@ -559,9 +553,7 @@ def test_the_s3_nodes_take_either_connection() -> None:
 
 async def test_s3_get_object_defaults_octet_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeS3Downloader(b"raw", None)  # no ContentType from S3
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3GetObjectNode())
         .params(bucket="b", key="k")
@@ -611,9 +603,7 @@ async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.Mon
             {"Key": "p/b.txt", "Size": 5, "ETag": '"e2"', "LastModified": modified},
         ]
     )
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3ListObjectsNode())
         .params(bucket="b", prefix="p/", max_keys=10)
@@ -654,9 +644,7 @@ async def test_s3_list_objects_pages_past_the_single_page_ceiling(
     that it *ran* proves nothing.
     """
     fake = _FakeS3Lister(_objects(1205), page_size=1000)
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3ListObjectsNode())
         .params(bucket="b", prefix="p/", max_keys=5000)
@@ -675,9 +663,7 @@ async def test_s3_list_objects_stops_at_max_keys_mid_page(
     walk rather than merely trimming the result, so a mistyped prefix over a data
     lake costs one page, not the lake."""
     fake = _FakeS3Lister(_objects(1000), page_size=10)
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3ListObjectsNode())
         .params(bucket="b", max_keys=25)
@@ -693,9 +679,7 @@ async def test_s3_list_objects_clamps_max_keys_to_the_hard_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = _FakeS3Lister(_objects(20_000), page_size=1000)
-    monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kwargs: fake)
     kit = (
         NodeTestKit(S3ListObjectsNode())
         .params(bucket="b", max_keys=10_000_000)
@@ -778,7 +762,7 @@ async def test_postgres_query_reads_rows(monkeypatch: pytest.MonkeyPatch) -> Non
         captured["conninfo"] = conninfo
         return conn
 
-    monkeypatch.setattr("tamtree_nodes.connectors.launch.psycopg.connect", fake_connect)
+    monkeypatch.setattr("psycopg.connect", fake_connect)
     kit = (
         NodeTestKit(PostgresQueryNode())
         .params(query="SELECT id, name FROM users")
@@ -813,7 +797,7 @@ async def test_postgres_query_propagates_error(monkeypatch: pytest.MonkeyPatch) 
 
     cursor = _RaisingCursor(rows=[], description=[])
     monkeypatch.setattr(
-        "tamtree_nodes.connectors.launch.psycopg.connect",
+        "psycopg.connect",
         lambda conninfo: _FakeConn(cursor),
     )
     kit = (

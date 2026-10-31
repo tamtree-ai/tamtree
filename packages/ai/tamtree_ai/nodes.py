@@ -8,7 +8,9 @@ Single-call nodes: manifest kind `ai_root` routes them to `run_agent_step`
 (§6.5), with per-item param resolution (§6.6) and the profile coming from
 `ctx.model_profile()` (workspace default when the param is blank).
 
-Model access is the LiteLLM Router only (`models.py`). The langchain
+Model access is the LiteLLM Router only (`models.py`), loaded on a step's
+first call rather than at import: plugin discovery imports this module for its
+manifests and must not pull in litellm (MO9). The langchain
 adapter (`providers.py`) is the P4.3 crew harness's entry point — pulling
 it in here would drag langchain into every worker that only runs pipelines.
 """
@@ -17,10 +19,9 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import jsonschema
-from litellm.router import Router
 from tamtree_kernel.events import ActEvent, ObserveEvent, TokenEvent
 from tamtree_kernel.run_context import RunContext, as_run_context
 from tamtree_plugin_sdk import (
@@ -34,7 +35,7 @@ from tamtree_plugin_sdk.tools import ToolSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
-from tamtree_ai.models import (
+from tamtree_ai.model_types import (
     FAKE_PROVIDER,
     ModelProfile,
     billed_cost,
@@ -44,6 +45,9 @@ from tamtree_ai.models import (
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
+
+if TYPE_CHECKING:
+    from litellm.router import Router
 
 __all__ = [
     "AI_NODES",
@@ -134,7 +138,7 @@ class _RouterCache:
     def __init__(self) -> None:
         self._routers: dict[str, Router] = {}
 
-    def get(self, profile: ModelProfile) -> Router:
+    def get(self, profile: ModelProfile) -> "Router":
         router = self._routers.get(profile.id)
         if router is None:
             router = build_router([profile])
@@ -184,7 +188,7 @@ def _structured_messages(instruction: str, text: str, schema: dict[str, Any]) ->
 
 
 async def _agent_completion(
-    router: Router,
+    router: "Router",
     *,
     profile: ModelProfile,
     messages: list[Any],
@@ -962,7 +966,7 @@ def _parse_json_reply(raw: str) -> Any:
 
 
 async def _structured_completion(
-    router: Router,
+    router: "Router",
     profile: ModelProfile,
     *,
     instruction: str,

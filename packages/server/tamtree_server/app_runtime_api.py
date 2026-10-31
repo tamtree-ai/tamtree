@@ -26,6 +26,7 @@ the connectors surface set the precedent (host only, never credential material).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -53,6 +54,8 @@ from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["app_runtime_router"]
 
@@ -262,10 +265,28 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
             target_id=ctx.workspace_id,
             metadata={"previous_status": existing.status if existing else None},
         )
+    await _ensure_reconcile(deps)
     # Nothing is provisioned yet, so nothing is lifted yet — say so rather than
     # implying the tier changed the moment the row was written.
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
     return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
+
+
+async def _ensure_reconcile(deps: V1Deps) -> None:
+    """The row just written is the reconciler's to act on, and on a self-host box
+    with no chart or endpoint the api's boot may have removed its Schedule (MO13a,
+    D10). Best-effort, like the boot's own: if Temporal is unreachable now, the
+    next boot sees the row and installs it."""
+    if deps.temporal_system is None:
+        return
+    from tamtree_server.system_schedules import ensure_app_runtime_schedule
+
+    try:
+        await ensure_app_runtime_schedule(
+            deps.temporal_system, interval_s=Settings().app_runtime_health_interval_s
+        )
+    except Exception as exc:
+        logger.warning("app-runtime schedule ensure after a request failed: %s", exc)
 
 
 class AppRuntimeChannelIn(BaseModel):

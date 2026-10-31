@@ -55,6 +55,7 @@ __all__ = [
     "PostgresEndpointResolver",
     "RuntimeWake",
     "WorkspaceRuntime",
+    "any_workspace_runtime",
     "build_channel_credentials",
     "evaluate_lift",
     "isolation_shortfall",
@@ -227,6 +228,32 @@ def posture_mismatch(
     if not isolation.get("read_only_root_fs"):
         return "its runtime reports a writable root filesystem"
     return None
+
+
+async def any_workspace_runtime(engine: AsyncEngine) -> bool:
+    """Whether any workspace has a runtime row, in any status (MO13a, D10).
+
+    The api's boot asks this to decide whether the reconcile Schedule is needed
+    where settings alone do not say so. FORCE RLS leaves no cross-tenant read,
+    so it walks `workspaces` (no RLS) and looks per workspace in one
+    transaction, the way the reconciler's own `scan` does. It stops at the first
+    row. A `deprovisioning` row counts: the reconciler is what finishes it.
+    """
+    async with engine.begin() as conn:
+        workspaces = (await conn.execute(text("SELECT id FROM workspaces"))).scalars().all()
+        for workspace_id in workspaces:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(workspace_id)}
+            )
+            found = (
+                await conn.execute(
+                    text("SELECT 1 FROM workspace_runtimes WHERE workspace_id = :ws"),
+                    {"ws": str(workspace_id)},
+                )
+            ).first()
+            if found is not None:
+                return True
+    return False
 
 
 async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRuntime | None:

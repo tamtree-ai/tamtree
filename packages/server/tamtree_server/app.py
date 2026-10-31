@@ -375,7 +375,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
                     ensure_app_image_gc_schedule,
-                    ensure_app_runtime_schedule,
                     ensure_asset_trash_purge_schedule,
                     ensure_binary_gc_schedule,
                     ensure_digest_sweep_schedule,
@@ -386,6 +385,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_resume_token_sweep_schedule,
                     ensure_trace_retention_schedule,
                     sync_app_build_schedule,
+                    sync_app_runtime_schedule,
                 )
 
                 try:
@@ -427,12 +427,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("kb-sync schedule bootstrap failed: %s", exc)
                 try:
-                    # D16 batch 3: registered on every deployment, not only the
-                    # hosted one. A self-host box has no fleet, so the sweep
-                    # scans, finds nothing and costs one query — cheaper than a
-                    # conditional whose two branches drift.
-                    await ensure_app_runtime_schedule(
-                        temporal_system, interval_s=settings.app_runtime_health_interval_s
+                    # D16 batch 3. Where runtimes can exist (hosted, an endpoint,
+                    # a chart) or a runtime row does, and removed otherwise
+                    # (MO13a, D10). Like the build sweep, every tick is a whole
+                    # workflow execution, so a box with no runtimes was paying
+                    # ~1,440 a day for nothing. `POST /app-runtime` ensures it
+                    # too, so a runtime asked for after boot is reconciled.
+                    from tamtree_server.app_runtime import any_workspace_runtime
+
+                    await sync_app_runtime_schedule(
+                        temporal_system,
+                        settings,
+                        has_runtimes=lambda: any_workspace_runtime(engine),
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-runtime schedule bootstrap failed: %s", exc)

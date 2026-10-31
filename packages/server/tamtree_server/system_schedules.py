@@ -10,6 +10,7 @@ place that already owns system-namespace bootstrap (KB ingest dispatch,
 promotion dispatch)."""
 
 import contextlib
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
 from tamtree_engine import (
@@ -82,6 +83,7 @@ __all__ = [
     "ensure_trace_retention_schedule",
     "remove_schedule",
     "sync_app_build_schedule",
+    "sync_app_runtime_schedule",
 ]
 
 ONLINE_EVAL_SCHEDULE_ID = "tamtree-online-eval"
@@ -401,6 +403,26 @@ async def ensure_app_runtime_schedule(client: Client, *, interval_s: int = 60) -
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),
         )
+
+
+async def sync_app_runtime_schedule(
+    client: Client, settings: Settings, *, has_runtimes: Callable[[], Awaitable[bool]]
+) -> None:
+    """Install the App Runtime reconcile where runtimes can exist, remove it
+    where none do (MO13a, D10).
+
+    Settings decide first: hosted, a self-host endpoint or a chart always keep
+    it, and hosted never pays for the row check. Otherwise it stays only while
+    `workspace_runtimes` holds a row, because self-host has rows too: `POST
+    /app-runtime` writes one (and ensures this Schedule as it does), and
+    `tamtree app-runtime register` addresses it. Checking rows here is what
+    stops the next boot from deleting a Schedule that request installed. A
+    deployment with no runtimes and none possible drops ~1,440 executions a day.
+    """
+    if settings.app_runtime_reconcile_configured() or await has_runtimes():
+        await ensure_app_runtime_schedule(client, interval_s=settings.app_runtime_health_interval_s)
+    else:
+        await remove_schedule(client, APP_RUNTIME_SCHEDULE_ID)
 
 
 APP_BUILD_SCHEDULE_ID = "tamtree-app-build-sweep"

@@ -21,8 +21,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
+from tamtree_server.app_runtime import any_workspace_runtime
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
+from tamtree_server.system_schedules import APP_RUNTIME_SCHEDULE_ID
 from tamtree_server.v1 import V1Deps
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -309,3 +311,53 @@ async def test_a_workspace_is_told_its_own_gateway_port(api: httpx.AsyncClient) 
 
     assert resp.status_code == 201
     assert 15001 <= resp.json()["egress_port"] <= 32767
+
+
+# --- MO13a (D10): asking for a runtime ensures its reconcile -------------------
+
+
+class _RecordingTemporal:
+    def __init__(self) -> None:
+        self.created: list[str] = []
+
+    async def create_schedule(self, schedule_id: str, schedule: Any) -> None:
+        self.created.append(schedule_id)
+
+
+async def test_asking_for_a_runtime_ensures_the_reconcile_schedule(
+    app_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    temporal = _RecordingTemporal()
+    app = create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),
+            crypto=EnvelopeCrypto(ROOT_KEY),
+            temporal_system=temporal,  # type: ignore[arg-type]
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="app-runtime-test-secret-0123456789"),
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        register = await client.post(
+            "/api/auth/register",
+            json={
+                "name": "Runtime Admin",
+                "email": f"runtime-{uuid.uuid4().hex[:10]}@example.com",
+                "password": "correct horse ok",
+            },
+            headers=CSRF,
+        )
+        assert register.status_code == 201, register.text
+        asked = await client.post("/api/app-runtime", headers=CSRF)
+        assert asked.status_code == 201, asked.text
+    assert temporal.created == [APP_RUNTIME_SCHEDULE_ID]
+
+
+async def test_the_boot_sees_a_requested_runtime(
+    api: httpx.AsyncClient, app_engine: AsyncEngine
+) -> None:
+    """What lets the next boot keep the Schedule the request installed."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    assert await any_workspace_runtime(app_engine)

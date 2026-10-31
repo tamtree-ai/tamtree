@@ -396,6 +396,19 @@ class Settings(BaseSettings):
         """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
         return self.deployment_profile.strip().lower() == "hosted"
 
+    def app_runtime_reconcile_configured(self) -> bool:
+        """True when settings alone say App Runtimes exist here, so the reconcile
+        Schedule is needed whatever `workspace_runtimes` holds (MO13a, D10):
+        hosted (per-workspace runtimes, the SEC-D3 floor), a single self-host
+        endpoint, or a chart this deployment installs runtimes from. Otherwise
+        it is needed only while a runtime row exists; see
+        `sync_app_runtime_schedule`."""
+        return bool(
+            self.is_hosted_profile()
+            or (self.app_runtime_endpoint or "").strip()
+            or (self.app_runtime_chart or "").strip()
+        )
+
     # D16, external-runtime batch 2. When set, Code steps dispatch to the App
     # Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the
     # worker's own subprocess sandbox. One address for the whole deployment is

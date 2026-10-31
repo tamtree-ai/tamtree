@@ -1,4 +1,4 @@
-"""MO13a: the App build sweep is installed only where a builder is configured.
+"""MO13a: the App schedules are installed only where their feature can act.
 
 Each tick of a tamtree-system Schedule is a whole workflow execution, so a sweep
 registered on a box that can never act on it is pure Temporal load. These pin
@@ -16,8 +16,10 @@ from tamtree_server.app_builds import build_app_build_reconciler
 from tamtree_server.settings import Settings
 from tamtree_server.system_schedules import (
     APP_BUILD_SCHEDULE_ID,
+    APP_RUNTIME_SCHEDULE_ID,
     remove_schedule,
     sync_app_build_schedule,
+    sync_app_runtime_schedule,
 )
 from temporalio.client import ScheduleAlreadyRunningError, ScheduleIntervalSpec
 from temporalio.service import RPCError, RPCStatusCode
@@ -52,8 +54,15 @@ class _FakeClient:
         return _Handle(self, schedule_id)
 
 
+_RUNTIME = (
+    "TAMTREE_DEPLOYMENT_PROFILE",
+    "TAMTREE_APP_RUNTIME_ENDPOINT",
+    "TAMTREE_APP_RUNTIME_CHART",
+)
+
+
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
-    for name in _BUILDER:
+    for name in (*_BUILDER, *_RUNTIME):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -125,3 +134,54 @@ async def test_removing_surfaces_anything_other_than_not_found() -> None:
 
     with pytest.raises(RPCError):
         await remove_schedule(_Down(), APP_BUILD_SCHEDULE_ID)  # type: ignore[arg-type]
+
+
+# --- the App Runtime reconcile (D10) -------------------------------------------
+
+
+async def _no_rows() -> bool:
+    return False
+
+
+async def _rows() -> bool:
+    return True
+
+
+async def _unasked() -> bool:
+    raise AssertionError("settings decided; the rows must not be read")
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"TAMTREE_DEPLOYMENT_PROFILE": "hosted"},
+        {"TAMTREE_APP_RUNTIME_ENDPOINT": "app-runtime:50051"},
+        {"TAMTREE_APP_RUNTIME_CHART": "oci://registry.internal/workspace-runtime"},
+    ],
+    ids=["hosted", "endpoint", "chart"],
+)
+async def test_settings_that_mean_runtimes_keep_the_reconcile(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str]
+) -> None:
+    settings = _settings(monkeypatch, **env)
+    client = _FakeClient()
+    await sync_app_runtime_schedule(client, settings, has_runtimes=_unasked)  # type: ignore[arg-type]
+    assert APP_RUNTIME_SCHEDULE_ID in client.schedules
+
+
+async def test_a_runtime_row_keeps_the_reconcile_on_a_bare_self_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`POST /app-runtime` with no chart or endpoint: the next boot must not
+    delete the Schedule that request installed."""
+    client = _FakeClient(APP_RUNTIME_SCHEDULE_ID)
+    await sync_app_runtime_schedule(client, _settings(monkeypatch), has_runtimes=_rows)  # type: ignore[arg-type]
+    assert APP_RUNTIME_SCHEDULE_ID in client.schedules
+
+
+async def test_no_runtimes_and_none_possible_removes_the_reconcile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeClient(APP_RUNTIME_SCHEDULE_ID)
+    await sync_app_runtime_schedule(client, _settings(monkeypatch), has_runtimes=_no_rows)  # type: ignore[arg-type]
+    assert APP_RUNTIME_SCHEDULE_ID not in client.schedules

@@ -220,10 +220,12 @@ def test_crew_node_takes_a_crew_reference_under_the_same_param_key() -> None:
     *control* changes and nothing else — same param name, still required, still
     a flow-id string on the wire — so every stored definition, golden, template
     and the crew-side "run this crew as a step" shortcut keep working."""
-    [param] = CrewNode.manifest.params
+    # CE13 added the optional `max_cost_usd` after it; the reference stays first.
+    param, *rest = CrewNode.manifest.params
     assert param.name == "crew_flow_id"
     assert param.type == "crew_reference"
     assert param.required is True
+    assert [(p.name, p.required) for p in rest] == [("max_cost_usd", False)]
 
 
 # -- Phase 5: Respond to Webhook ---------------------------------------------------

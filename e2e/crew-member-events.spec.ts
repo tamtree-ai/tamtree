@@ -30,18 +30,21 @@ async function login(page: Page) {
 
 async function openCrew(page: Page) {
   await page.goto('/flows');
-  const row = page.locator('tr', { hasText: CREW });
-  await expect(row).toBeVisible();
-  await row.click();
+  // The workflows listing is a card grid; each card's title is a link.
+  const card = page.getByRole('link', { name: CREW, exact: true });
+  await expect(card).toBeVisible();
+  await card.click();
   await page.waitForURL('**/flows/*/edit');
 
-  const publishButton = page.getByRole('button', { name: 'Publish' });
+  const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
     await page.getByRole('button', { name: 'Publish now' }).click();
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
+  // The chat lives on the side panel's Test tab; the header's "Test chat" opens it.
+  await page.getByRole('button', { name: 'Test chat' }).click();
   const panel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
   await expect(panel).toBeVisible();
   return panel;

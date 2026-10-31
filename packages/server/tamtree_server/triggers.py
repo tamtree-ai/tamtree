@@ -60,9 +60,9 @@ from temporalio.client import (
 )
 from temporalio.service import RPCError
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.declarative_extensions import declarative_trigger_specs_on
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError
 
 __all__ = ["deregister_flow_triggers", "preview_schedule_times", "register_flow_triggers"]
 

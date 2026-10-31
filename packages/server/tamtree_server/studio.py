@@ -33,7 +33,6 @@ import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, cast
@@ -117,6 +116,7 @@ from tamtree_server.code_run import (
     variable_defaults,
 )
 from tamtree_server.declarative_extensions import declarative_trigger_specs_on
+from tamtree_server.deps import workspace_tx
 from tamtree_server.digests import (
     active_digests,
     cancel_digest_workflows,
@@ -233,15 +233,10 @@ studio_flows_router = APIRouter(prefix="/api", dependencies=[Depends(require_wor
 logger = logging.getLogger(__name__)
 
 
-@asynccontextmanager
-async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
-    """One transaction carrying the session workspace's RLS context."""
-    async with deps.db.begin() as conn:
-        await conn.execute(
-            text("SELECT set_config('app.workspace_id', :workspace_id, true)"),
-            {"workspace_id": workspace_id},
-        )
-        yield conn
+#: One transaction carrying the session workspace's RLS context. Lives in
+#: `deps` so the webhook can use it without this module (MO7); kept under its
+#: old name here for the routers that import it (D7).
+_tx = workspace_tx
 
 
 # -- schemas ----------------------------------------------------------------

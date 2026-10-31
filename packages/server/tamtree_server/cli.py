@@ -360,7 +360,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         ledger=_ledger_composer,
     )
-    from tamtree_server.callbacks import HttpOutputDeliverer
+    from tamtree_server.callback_delivery import HttpOutputDeliverer
     from tamtree_server.digests import PostgresDigestStore
     from tamtree_server.resume_tokens import DbResumeTokenStore
 

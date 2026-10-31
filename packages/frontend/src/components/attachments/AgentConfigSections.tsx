@@ -28,6 +28,7 @@ import { NewModelProfileDrawer } from '../create/NewModelProfileDrawer';
 import { NewPersonaDrawer } from '../create/NewPersonaDrawer';
 import { AttachmentSection } from './AttachmentSection';
 import { AttachmentRow } from './AttachmentRow';
+import { BuiltinToolsSection } from './BuiltinToolsSection';
 import { PickerDialog, type PickerOption } from './PickerDialog';
 import { AGENT_SECTION_ANCHORS } from './agent-anchors';
 import {
@@ -307,6 +308,19 @@ export function AgentConfigSections({
           />
         </div>
       </Section>
+
+      <BuiltinToolsSection
+        enabled={form.builtin_tools}
+        allowAutonomous={form.builtin_allow_autonomous}
+        onToggle={toggle('builtin_tools')}
+        onAllowAutonomous={(id, allowed) => {
+          const next = { ...form.builtin_allow_autonomous };
+          if (allowed) next[id] = true;
+          else delete next[id];
+          set('builtin_allow_autonomous', next);
+        }}
+        density={density}
+      />
 
       <AttachmentSection
         title="Tools"

@@ -19,7 +19,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS, BuiltinToolEntry, BuiltinToolId
+from tamtree_kernel.builtin_tools import (
+    BUILTIN_TOOL_IDS,
+    DEFAULT_BUILTIN_TOOLS,
+    BuiltinToolEntry,
+    BuiltinToolId,
+)
 from tamtree_plugin_sdk.tools import ToolSpec
 
 __all__ = [
@@ -126,9 +131,6 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
 # The stored ids and entry shape live in the kernel (the API needs them at
 # boot); this registry must describe exactly those ids.
 assert set(BUILTIN_TOOLS) == BUILTIN_TOOL_IDS
-
-#: D5 (CE8): what a newly created agent starts with — the read-only pair.
-DEFAULT_BUILTIN_TOOLS: tuple[str, ...] = ("web_fetch", "current_datetime")
 
 
 def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:

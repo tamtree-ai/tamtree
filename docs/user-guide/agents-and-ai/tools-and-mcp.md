@@ -19,6 +19,23 @@ flowchart LR
     A -- "server changes the tool" --> P
 ```
 
+## Built-in tools
+
+Some tools come with Tamtree and need no server. Turn them on for an agent under *Built-in tools* on the agent's page. For a crew member that is not based on an agent, they are in the member's panel.
+
+| Tool | What it does | Asks a person first |
+|---|---|---|
+| *Read web pages* | Opens a page by its address and reads its text. | No |
+| *Search the web* | Finds pages for a question. It needs a Tavily API key in the workspace: add a credential of the type *Tavily API key* under **Credentials**. Tavily's free plan covers 1,000 searches a month. | No |
+| *Check the date and time* | Knows today's date and the time in any timezone. | No |
+| *Send HTTP requests* | Calls any web API. It sends no stored credential. | Yes, unless you turn on *Without asking* under it |
+
+A new agent starts with *Read web pages* and *Check the date and time* on. Agents created before built-in tools existed have none on until you turn them on.
+
+A web page or search result can carry text written to mislead an agent. So once an agent has read one, every later call to a tool that changes something waits for a person to approve it, even in a test chat. The approval card says the agent read content from the web. A tool you allowed to run without asking still runs.
+
+On a production Tamtree, built-in tools cannot reach private network addresses, the same rule MCP servers follow.
+
 ## Connect a server
 
 1. Open **Tools & MCP** and click **Connect MCP server**. You can also do this from an agent's tool picker, with **Connect an MCP server**, without leaving the agent.

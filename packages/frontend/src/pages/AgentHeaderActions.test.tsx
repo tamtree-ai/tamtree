@@ -21,6 +21,8 @@ const FORM: AgentFormState = {
   memory_mode: 'long_term',
   model_tier: NONE,
   tool_allow_autonomous: {},
+  builtin_tools: [],
+  builtin_allow_autonomous: {},
 };
 
 function body(payload: unknown, status = 200) {

@@ -365,6 +365,8 @@ class AgentNode:
                     " an untrusted channel, like the lead's). Pick a member's tools in the"
                     " panel — they are stored as ids and read from the tool catalog on every"
                     " run, so a tool that later starts needing approval gets it here too."
+                    " A member's `builtin_tools` switches on first-party tools that need no"
+                    " setup: web_fetch, web_search, current_datetime, http_request."
                 ),
             },
             {

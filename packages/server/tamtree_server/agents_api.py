@@ -24,7 +24,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS, BuiltinToolEntry
+from tamtree_kernel.builtin_tools import (
+    BUILTIN_TOOL_IDS,
+    DEFAULT_BUILTIN_TOOLS,
+    BuiltinToolEntry,
+)
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_kernel.registry import PluginRegistry
@@ -128,7 +132,11 @@ class AgentCreate(BaseModel):
     knowledge_base_ids: list[str] = Field(default_factory=list)
     # CE4: switched-on first-party built-ins, `{id, allow_autonomous}` each. An
     # id outside the registry is a 422 (`BuiltinToolEntry`); a repeat binds once.
-    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
+    # Omitted, a new agent starts with the read-only pair (D5, CE8); send `[]`
+    # for none.
+    builtin_tools: list[BuiltinToolEntry] = Field(
+        default_factory=lambda: [BuiltinToolEntry(id=tool_id) for tool_id in DEFAULT_BUILTIN_TOOLS]
+    )
 
 
 class AgentUpdate(BaseModel):

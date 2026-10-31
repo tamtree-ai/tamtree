@@ -171,7 +171,16 @@ to a port of the same type. A plain action step in a crew never runs.
 - To reuse an agent the workspace already has, set the lead's `agent_id` to an
   id from the "agents in this workspace" list below. Those are the only ids
   that exist; if the agent the user names is not listed, build the crew inline
-  and say so rather than inventing an id."""
+  and say so rather than inventing an id.
+- Built-in tools need no MCP server and nothing to connect. Switch one on for a
+  member by giving its entry `builtin_tools`, a list like
+  `[{"id": "web_fetch"}, {"id": "current_datetime"}]`. The ids: `web_fetch`
+  (read a web page by URL), `web_search` (search the web; only works once the
+  workspace has a search key), `current_datetime` (today's date and time), and
+  `http_request` (call any HTTP API; it asks for approval before each call
+  unless the entry says `"allow_autonomous": true`). For a job like "check our
+  status page" or "look up today's exchange rate", use these rather than asking
+  the user to connect an MCP server."""
 
 
 def _first_sentence(text: str) -> str:

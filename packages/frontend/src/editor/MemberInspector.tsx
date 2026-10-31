@@ -76,6 +76,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
+  Blocks,
   BookOpen,
   Cpu,
   FileText,
@@ -91,6 +92,10 @@ import {
 import { useEffect, useState } from 'react';
 
 import { AttachmentRow } from '../components/attachments/AttachmentRow';
+import {
+  BUILTIN_TOOLS_FOOTNOTE,
+  BuiltinToolRows,
+} from '../components/attachments/BuiltinToolsSection';
 import {
   buildAttachmentItems,
   itemLookup,
@@ -118,6 +123,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui';
+import {
+  memberBuiltinEntries,
+  setBuiltinAutonomy,
+  toggleBuiltinEntry,
+} from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
@@ -449,6 +459,8 @@ export function MemberInspector({
     ? buildAttachmentItems(toolIds, itemLookup(attachedTools.map(toolItem)))
     : toolIds.map(pendingItem);
 
+  const builtinEntries = memberBuiltinEntries(record.builtin_tools);
+
   const skillIds = memberSkillIds(record);
   const skillRows = buildAttachmentItems(skillIds, itemLookup(skillItems.map(skillItem)));
 
@@ -652,6 +664,31 @@ export function MemberInspector({
               <Note>Following {baseLabel}'s model. Picking one pins it here.</Note>
             )}
           </MemberSection>
+
+          {/* CE7: a blank member's own built-ins. A member based on an agent
+              inherits the agent's (`_AGENT_INHERITED_FIELDS`), edited there. */}
+          {!basedOnId && (
+            <MemberSection
+              title="Built-in tools"
+              icon={Blocks}
+              hint="Ready to use, with nothing to connect."
+            >
+              <BuiltinToolRows
+                enabled={builtinEntries.map((entry) => entry.id)}
+                allowAutonomous={Object.fromEntries(
+                  builtinEntries.map((entry) => [entry.id, entry.allow_autonomous]),
+                )}
+                disabled={readOnly}
+                onToggle={(id) =>
+                  commit({ builtin_tools: toggleBuiltinEntry(builtinEntries, id) })
+                }
+                onAllowAutonomous={(id, allowed) =>
+                  commit({ builtin_tools: setBuiltinAutonomy(builtinEntries, id, allowed) })
+                }
+              />
+              <p className="text-xs text-ink-3">{BUILTIN_TOOLS_FOOTNOTE}</p>
+            </MemberSection>
+          )}
 
           <MemberSection
             title="Tools"

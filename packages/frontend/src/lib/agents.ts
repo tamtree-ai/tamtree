@@ -48,6 +48,24 @@ export interface ToolAttachOption {
   allow_autonomous: boolean;
 }
 
+/** A switched-on built-in tool (crew-essentials CE4) — `web_fetch`, … — and
+ *  its approval opt-out, which only `http_request` (side-effecting) uses.
+ *  Mirrors the server's `BuiltinToolEntry`. */
+export interface BuiltinToolEntry {
+  id: BuiltinToolId;
+  allow_autonomous: boolean;
+}
+
+export type BuiltinToolId = 'web_fetch' | 'web_search' | 'http_request' | 'current_datetime';
+
+/** `GET /api/agents/builtin-tools`: whether each built-in can be switched on in
+ *  this workspace, and if not, the sentence saying how to set it up. */
+export interface BuiltinToolStatus {
+  id: BuiltinToolId;
+  available: boolean;
+  hint: string | null;
+}
+
 export interface AgentSkillSummary {
   skill_version_id: string;
   skill_id: string;
@@ -80,6 +98,9 @@ export interface Agent {
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
+  /** CE4. The server always sends it; optional so payloads and fixtures from
+   *  before built-ins still type, read as `?? []`. */
+  builtin_tools?: BuiltinToolEntry[];
   tools: AgentToolSummary[];
   skills: AgentSkillSummary[];
   knowledge: AgentKnowledgeSummary[];
@@ -107,6 +128,9 @@ export interface AgentCreate {
    *  for the one case (restoring an old version) that relies on this distinction. */
   tool_options?: Record<string, ToolAttachOption>;
   knowledge_base_ids?: string[];
+  /** Sent = full replace; omitted copies forward (`AgentUpdate`) or takes the
+   *  server's creation default (`AgentCreate`, D5). */
+  builtin_tools?: BuiltinToolEntry[];
 }
 
 export interface AgentUpdate {
@@ -129,9 +153,15 @@ export interface AgentUpdate {
    *  for the one case (restoring an old version) that relies on this distinction. */
   tool_options?: Record<string, ToolAttachOption>;
   knowledge_base_ids?: string[];
+  /** Sent = full replace; omitted copies forward (`AgentUpdate`) or takes the
+   *  server's creation default (`AgentCreate`, D5). */
+  builtin_tools?: BuiltinToolEntry[];
 }
 
 export const listAgents = () => api<{ items: Agent[] }>('/api/agents');
+
+export const listBuiltinToolStatus = () =>
+  api<BuiltinToolStatus[]>('/api/agents/builtin-tools');
 
 export const getAgent = (id: string) => api<Agent>(`/api/agents/${id}`);
 
@@ -248,6 +278,9 @@ export interface AgentVersionDetail {
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
+  /** CE4. The server always sends it; optional so payloads and fixtures from
+   *  before built-ins still type, read as `?? []`. */
+  builtin_tools?: BuiltinToolEntry[];
   tools: AgentToolSummary[];
   skills: AgentSkillSummary[];
   knowledge: AgentKnowledgeSummary[];

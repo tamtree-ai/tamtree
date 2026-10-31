@@ -565,6 +565,25 @@ async def test_builtin_tools_round_trip_and_copy_forward(
     assert v1.json()["builtin_tools"] == entries
 
 
+async def test_a_new_agent_starts_with_the_read_only_builtins(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """D5 (CE8): omitted, a new agent gets web_fetch + current_datetime; an
+    explicit empty list is honoured."""
+    client, _ = api
+    default = await client.post("/api/agents", json={"name": "Defaults"}, headers=CSRF)
+    assert default.status_code == 201, default.text
+    assert default.json()["builtin_tools"] == [
+        {"id": "web_fetch", "allow_autonomous": False},
+        {"id": "current_datetime", "allow_autonomous": False},
+    ]
+    none = await client.post(
+        "/api/agents", json={"name": "Bare", "builtin_tools": []}, headers=CSRF
+    )
+    assert none.status_code == 201, none.text
+    assert none.json()["builtin_tools"] == []
+
+
 async def test_unknown_builtin_tool_is_refused(api: tuple[httpx.AsyncClient, str]) -> None:
     client, _ = api
     created = await client.post(

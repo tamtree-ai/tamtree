@@ -198,4 +198,4 @@ def test_db_upgrade_names_a_duplicate_id_as_such(
 def test_migration_heads_are_current() -> None:
     """`db/_heads.py` must name exactly the heads the scripts declare. If this
     fails, run `make migration-heads` and commit the result."""
-    assert HEADS == tuple(sorted(_script_dir(MIGRATIONS_DIR).get_heads()))
+    assert tuple(sorted(_script_dir(MIGRATIONS_DIR).get_heads())) == HEADS

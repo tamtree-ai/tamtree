@@ -233,7 +233,7 @@ class AwsLambdaProvider:
         three times. Looked at once per function per worker, after the call
         has gone: it is advice, so a failed look (keys without
         `lambda:GetFunctionEventInvokeConfig`, a blip) says nothing."""
-        from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+        from botocore.exceptions import ClientError
 
         key = (region, self._name(ref), ref.qualifier)
         if key in self._retries_checked:
@@ -284,7 +284,7 @@ class AwsLambdaProvider:
         return self._client_factory(credentials, region, read_timeout_s, invoke)
 
     async def _call(self, method: Callable[..., Any], region: str, what: str, **kwargs: Any) -> Any:
-        from botocore.exceptions import (  # type: ignore[import-untyped]
+        from botocore.exceptions import (
             BotoCoreError,
             ClientError,
             ConnectTimeoutError,

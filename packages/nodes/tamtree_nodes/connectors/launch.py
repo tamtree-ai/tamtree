@@ -581,7 +581,7 @@ async def read_s3_source(
     keys = await _s3_keys(credential_type, fields, region=region, session_name=session_name)
 
     def _read() -> bytes:
-        from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+        from botocore.exceptions import ClientError
 
         client = _s3_client(keys, region, None)
         extra = {"VersionId": source.version_id} if source.version_id else {}
@@ -761,7 +761,7 @@ class S3PutObjectNode(ProgrammaticNode):
                 signing: AwsCredentials = keys,
                 region_name: str = region,
             ) -> dict[str, Any]:
-                from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+                from botocore.exceptions import ClientError
 
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 extra = {"ContentType": ctype} if ctype else {}
@@ -835,7 +835,7 @@ class S3GetObjectNode(ProgrammaticNode):
                 region_name: str = region,
                 limit: int = cap,
             ) -> tuple[bytes, str]:
-                from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+                from botocore.exceptions import ClientError
 
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 try:
@@ -939,7 +939,7 @@ class S3ListObjectsNode(ProgrammaticNode):
                 signing: AwsCredentials = keys,
                 region_name: str = region,
             ) -> list[dict[str, Any]]:
-                from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+                from botocore.exceptions import ClientError
 
                 client = _s3_client(signing, region_name, conn.endpoint_url)
                 paginator = client.get_paginator("list_objects_v2")

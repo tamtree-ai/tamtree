@@ -252,7 +252,7 @@ async def probe_keys(fields: Mapping[str, str], *, region: str) -> tuple[bool, s
 
 
 def _caller_arn(keys: AwsCredentials, region: str) -> str:
-    from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+    from botocore.exceptions import BotoCoreError, ClientError
 
     sts = _sts(region, keys)
     try:
@@ -309,7 +309,7 @@ async def probe_buckets(
     whatever its key prefix, so a role held to `jobs/` still answers. It proves
     the bucket is in the role's policy and exists, not that a given key can be
     read."""
-    from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+    from botocore.exceptions import BotoCoreError, ClientError
 
     if not buckets:
         return True, (
@@ -352,7 +352,7 @@ async def probe_buckets(
 
 
 def _locate_bucket(keys: AwsCredentials, region: str, bucket: str) -> None:
-    import boto3  # type: ignore[import-untyped]
+    import boto3
 
     s3 = boto3.client(
         "s3",
@@ -365,7 +365,7 @@ def _locate_bucket(keys: AwsCredentials, region: str, bucket: str) -> None:
 
 
 def _assume_without_external_id(role_arn: str, region: str) -> None:
-    from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+    from botocore.exceptions import BotoCoreError, ClientError
 
     sts = _sts(region)
     try:
@@ -455,8 +455,8 @@ def _is_provider_role(arn: str) -> bool:
 
 def _provider_identity() -> str | None:
     """The ARN this process runs as when that is a provider-managed role."""
-    import boto3  # type: ignore[import-untyped]
-    from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
 
     try:
         arn = str(boto3.client("sts").get_caller_identity()["Arn"])
@@ -472,8 +472,8 @@ async def caller_principal_arn() -> str | None:
     better than one no customer should trust."""
 
     def _who() -> str | None:
-        import boto3  # type: ignore[import-untyped]
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+        import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
 
         try:
             arn = boto3.client("sts").get_caller_identity()["Arn"]

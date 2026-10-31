@@ -51,6 +51,9 @@ from temporalio.client import (
     SchedulePolicy,
     ScheduleSpec,
 )
+from temporalio.service import RPCError, RPCStatusCode
+
+from tamtree_server.settings import Settings
 
 __all__ = [
     "APP_BUILD_SCHEDULE_ID",
@@ -77,6 +80,8 @@ __all__ = [
     "ensure_partition_maintenance_schedule",
     "ensure_resume_token_sweep_schedule",
     "ensure_trace_retention_schedule",
+    "remove_schedule",
+    "sync_app_build_schedule",
 ]
 
 ONLINE_EVAL_SCHEDULE_ID = "tamtree-online-eval"
@@ -431,6 +436,33 @@ async def ensure_app_build_schedule(client: Client, *, interval_s: int = 30) -> 
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),
         )
+
+
+async def sync_app_build_schedule(client: Client, settings: Settings) -> None:
+    """Install the build sweep where a builder is configured, remove it where
+    not (MO13a).
+
+    Every tick is a full workflow execution in tamtree-system, not one query:
+    at 30 s that was ~2,900 executions a day on a box that could never build
+    anything, and most of what Temporal kept in memory and in retention. With no
+    builder a `pending` version stays `pending` either way (`_refusal` defers it
+    rather than failing it), so the sweep had nothing to do there. Removing the
+    schedule, not only skipping its creation, is what stops a deployment that
+    was registering it before this.
+    """
+    if settings.app_builder_configured():
+        await ensure_app_build_schedule(client, interval_s=settings.app_build_interval_s)
+    else:
+        await remove_schedule(client, APP_BUILD_SCHEDULE_ID)
+
+
+async def remove_schedule(client: Client, schedule_id: str) -> None:
+    """Delete a Schedule if it exists; one that is already gone is not an error."""
+    try:
+        await client.get_schedule_handle(schedule_id).delete()
+    except RPCError as error:
+        if error.status != RPCStatusCode.NOT_FOUND:
+            raise
 
 
 APP_IMAGE_GC_SCHEDULE_ID = "tamtree-app-image-gc"

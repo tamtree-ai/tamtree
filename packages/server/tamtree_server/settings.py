@@ -549,6 +549,18 @@ class Settings(BaseSettings):
     # tenant's source code in a layer — so this is an in-cluster registry, and
     # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
     app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
+
+    def app_builder_configured(self) -> bool:
+        """True when this deployment can build App images: a builder, a BuildKit
+        address and a registry, all three. The one condition behind both the
+        worker's builder (`build_app_build_reconciler`) and whether the api
+        installs the build sweep at all (MO13a), so the two cannot drift."""
+        return bool(
+            (self.app_build_builder_bin or "").strip()
+            and (self.app_build_buildkit_addr or "").strip()
+            and (self.app_build_registry or "").strip()
+        )
+
     # The same registry, named as it is reachable from outside the cluster. One
     # registry, two vantages: BuildKit pushes using the name above, and
     # *everything else* reads with this one — the supply-chain scanners, the

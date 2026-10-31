@@ -374,7 +374,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal_system = None
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
-                    ensure_app_build_schedule,
                     ensure_app_image_gc_schedule,
                     ensure_app_runtime_schedule,
                     ensure_asset_trash_purge_schedule,
@@ -386,6 +385,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ensure_partition_maintenance_schedule,
                     ensure_resume_token_sweep_schedule,
                     ensure_trace_retention_schedule,
+                    sync_app_build_schedule,
                 )
 
                 try:
@@ -437,12 +437,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-runtime schedule bootstrap failed: %s", exc)
                 try:
-                    # D16 batch 6 Pipeline B, registered everywhere for the same
-                    # reason: a deployment with no builder scans, finds nothing
-                    # actionable it can act on, and costs one query.
-                    await ensure_app_build_schedule(
-                        temporal_system, interval_s=settings.app_build_interval_s
-                    )
+                    # D16 batch 6 Pipeline B. Only where a builder is configured,
+                    # and removed where one is not (MO13a): each tick is a whole
+                    # workflow execution, not one query, and a box with no
+                    # builder can never act on what it finds. The drift this
+                    # once avoided is answered by one predicate shared with the
+                    # worker's builder, and a test for each branch.
+                    await sync_app_build_schedule(temporal_system, settings)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-build schedule bootstrap failed: %s", exc)
                 try:

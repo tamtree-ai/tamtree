@@ -1,0 +1,127 @@
+"""MO13a: the App build sweep is installed only where a builder is configured.
+
+Each tick of a tamtree-system Schedule is a whole workflow execution, so a sweep
+registered on a box that can never act on it is pure Temporal load. These pin
+both branches of `sync_app_build_schedule` — and the predicate it shares with the
+worker's builder — so "install it" and "build with it" cannot drift apart.
+
+A fake client rather than `WorkflowEnvironment.start_local()`: what is under
+test is which calls are made, not what Temporal does with them.
+"""
+
+from typing import Any
+
+import pytest
+from tamtree_server.app_builds import build_app_build_reconciler
+from tamtree_server.settings import Settings
+from tamtree_server.system_schedules import (
+    APP_BUILD_SCHEDULE_ID,
+    remove_schedule,
+    sync_app_build_schedule,
+)
+from temporalio.client import ScheduleAlreadyRunningError, ScheduleIntervalSpec
+from temporalio.service import RPCError, RPCStatusCode
+
+_BUILDER = {
+    "TAMTREE_APP_BUILD_BUILDER_BIN": "/opt/runtime/deploy/build/build_app.py",
+    "TAMTREE_APP_BUILD_BUILDKIT_ADDR": "tcp://buildkitd:1234",
+    "TAMTREE_APP_BUILD_REGISTRY": "registry.internal:5000",
+}
+
+
+class _Handle:
+    def __init__(self, client: "_FakeClient", schedule_id: str) -> None:
+        self._client = client
+        self._id = schedule_id
+
+    async def delete(self) -> None:
+        if self._client.schedules.pop(self._id, None) is None:
+            raise RPCError("schedule not found", RPCStatusCode.NOT_FOUND, b"")
+
+
+class _FakeClient:
+    def __init__(self, *existing: str) -> None:
+        self.schedules: dict[str, Any] = dict.fromkeys(existing)
+
+    async def create_schedule(self, schedule_id: str, schedule: Any) -> None:
+        if schedule_id in self.schedules:
+            raise ScheduleAlreadyRunningError()
+        self.schedules[schedule_id] = schedule
+
+    def get_schedule_handle(self, schedule_id: str) -> _Handle:
+        return _Handle(self, schedule_id)
+
+
+def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
+    for name in _BUILDER:
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return Settings()
+
+
+async def test_a_deployment_with_a_builder_gets_the_sweep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(monkeypatch, **_BUILDER, TAMTREE_APP_BUILD_INTERVAL_S="45")
+    client = _FakeClient()
+    await sync_app_build_schedule(client, settings)  # type: ignore[arg-type]
+    schedule = client.schedules[APP_BUILD_SCHEDULE_ID]
+    [interval] = schedule.spec.intervals
+    assert isinstance(interval, ScheduleIntervalSpec)
+    assert interval.every.total_seconds() == 45
+
+
+async def test_a_deployment_with_no_builder_gets_no_sweep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeClient()
+    await sync_app_build_schedule(client, _settings(monkeypatch))  # type: ignore[arg-type]
+    assert APP_BUILD_SCHEDULE_ID not in client.schedules
+
+
+async def test_a_sweep_left_by_an_earlier_release_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeClient(APP_BUILD_SCHEDULE_ID, "tamtree-kb-sync")
+    await sync_app_build_schedule(client, _settings(monkeypatch))  # type: ignore[arg-type]
+    assert list(client.schedules) == ["tamtree-kb-sync"]
+
+
+@pytest.mark.parametrize("missing", sorted(_BUILDER))
+async def test_two_of_the_three_builder_settings_is_no_builder(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    env = {name: value for name, value in _BUILDER.items() if name != missing}
+    settings = _settings(monkeypatch, **env)
+    assert not settings.app_builder_configured()
+    client = _FakeClient(APP_BUILD_SCHEDULE_ID)
+    await sync_app_build_schedule(client, settings)  # type: ignore[arg-type]
+    assert APP_BUILD_SCHEDULE_ID not in client.schedules
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_the_schedule_and_the_worker_agree_on_what_a_builder_is(
+    monkeypatch: pytest.MonkeyPatch, configured: bool
+) -> None:
+    settings = _settings(monkeypatch, **(_BUILDER if configured else {}))
+    reconciler = build_app_build_reconciler(
+        None,  # type: ignore[arg-type]  # never queried: only the wiring is read
+        settings=settings,
+        object_store=None,
+    )
+    assert settings.app_builder_configured() is configured
+    assert (reconciler._builder is not None) is configured
+
+
+async def test_removing_a_schedule_that_is_not_there_is_not_an_error() -> None:
+    await remove_schedule(_FakeClient(), "tamtree-never-created")  # type: ignore[arg-type]
+
+
+async def test_removing_surfaces_anything_other_than_not_found() -> None:
+    class _Down(_FakeClient):
+        def get_schedule_handle(self, schedule_id: str) -> _Handle:
+            raise RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
+
+    with pytest.raises(RPCError):
+        await remove_schedule(_Down(), APP_BUILD_SCHEDULE_ID)  # type: ignore[arg-type]

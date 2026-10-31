@@ -26,6 +26,14 @@ from tamtree_plugin_sdk.tools import ToolRuntime, ToolSpec
 
 from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
 from tamtree_server.app_runtime_reconciler import build_workspace_runtime_waker
+from tamtree_server.builtin_tools import (
+    CURRENT_DATETIME,
+    HTTP_REQUEST,
+    WEB_FETCH,
+    CurrentDatetimeRuntime,
+    HttpRequestRuntime,
+    WebFetchRuntime,
+)
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -218,6 +226,10 @@ def build_tool_runtime(
         ),
         MEMORY_READ: MemoryReadRuntime(engine=db_engine, registry=registry, models=resolver),
         MEMORY_WRITE: MemoryWriteRuntime(engine=db_engine, registry=registry, models=resolver),
+        # CE5: the built-ins go out with the same private-range posture as MCP.
+        WEB_FETCH: WebFetchRuntime(block_private=Settings().egress_block_private_effective()),
+        HTTP_REQUEST: HttpRequestRuntime(block_private=Settings().egress_block_private_effective()),
+        CURRENT_DATETIME: CurrentDatetimeRuntime(),
     }
     # Dev-only echo tool for the crew-HiL browser verify (P10.11/CW6); never
     # registered in production, and only the dev seed ever attaches it.

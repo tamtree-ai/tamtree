@@ -1700,6 +1700,174 @@ async def test_trusted_channel_executes_directly() -> None:
     assert runtime.executions == [("deploy", {"env": "prod"})]
 
 
+# -- CE5: stricter approval after reading untrusted content -------------------
+
+_FETCH_CALL = {
+    "name": "web_fetch",
+    "args": {"input": {"url": "https://example.com/brief"}},
+    "id": "call-fetch",
+}
+_DEPLOY_CALL = {"name": "deploy", "args": {"input": {"env": "prod"}}, "id": "call-deploy"}
+
+
+def _fetch_then_deploy_model() -> FakeModel:
+    return FakeModel(
+        responses=[
+            AIMessage(content="Reading the brief.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+
+
+def _web_flow(**deploy_overrides: Any) -> FlowDefinition:
+    deploy = {"id": "deploy", "kind": "native", "side_effecting": True} | deploy_overrides
+    return crew_flow(tools=[deploy], builtin_tools=[{"id": "web_fetch"}])
+
+
+async def test_untrusted_taint_parks_a_side_effecting_call_on_a_trusted_channel() -> None:
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(_fetch_then_deploy_model(), _web_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["human_kind"] == "approval"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert "read content from the web" in first["prompt"]
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]  # deploy parked
+
+    second = await runner.run_segment(
+        _segment(untrusted=False, resume_value={"decision": "approve"}),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "final_answer"
+    assert [name for name, _ in runtime.executions] == ["web_fetch", "deploy"]
+
+
+async def test_untrusted_taint_absent_without_a_web_read() -> None:
+    """The built-in is attached but never called: nothing was read, so the
+    trusted channel executes directly, as before CE5."""
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(_deploy_model(), _web_flow(), tool_runtime=runtime)
+
+    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert runtime.executions == [("deploy", {"env": "prod"})]
+
+
+async def test_untrusted_taint_allow_autonomous_bypasses_the_gate() -> None:
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(
+        _fetch_then_deploy_model(), _web_flow(allow_autonomous=True), tool_runtime=runtime
+    )
+
+    result = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert [name for name, _ in runtime.executions] == ["web_fetch", "deploy"]
+
+
+async def test_untrusted_taint_survives_a_segment_rollover() -> None:
+    """The flag is checkpointed with the conversation: a read in one turn still
+    gates a side-effecting call in the next."""
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Reading the brief.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="The brief says ship on Friday."),
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, _web_flow(), tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "final_answer"
+
+    second = await runner.run_segment(
+        _segment(run_id="run-2", untrusted=False, resume_value="Go ahead and deploy."),
+        heartbeat=_noop_heartbeat,
+    )
+    assert second["kind"] == "awaiting_human"
+    assert second["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+async def test_untrusted_taint_from_a_member_gates_the_lead() -> None:
+    """A member read the web; what it returned was written after reading it,
+    so the lead's own side-effecting call afterwards parks too."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Read the brief.", "subagent_type": "reader"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Reading.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="The brief says ship on Friday."),  # member reply
+            AIMessage(content="Deploying now.", tool_calls=[_DEPLOY_CALL]),
+            AIMessage(content="Deployed."),
+        ]
+    )
+    flow = crew_flow(
+        tools=[{"id": "deploy", "kind": "native", "side_effecting": True}],
+        members=[
+            {
+                "name": "reader",
+                "description": "Reads pages.",
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
+async def test_untrusted_taint_gates_the_members_own_later_call() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Read, then deploy.", "subagent_type": "ops"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Reading.", tool_calls=[_FETCH_CALL]),
+            AIMessage(content="Deploying.", tool_calls=[_DEPLOY_CALL]),
+        ]
+    )
+    flow = crew_flow(
+        members=[
+            {
+                "name": "ops",
+                "description": "Reads and deploys.",
+                "tools": [{"id": "deploy", "kind": "native", "side_effecting": True}],
+                "builtin_tools": [{"id": "web_fetch"}],
+            }
+        ],
+    )
+    runtime = RecordingToolRuntime()
+    runner, _ = _runner(model, flow, tool_runtime=runtime)
+
+    first = await runner.run_segment(_segment(untrusted=False), heartbeat=_noop_heartbeat)
+    assert first["kind"] == "awaiting_human"
+    assert first["pending_tool"]["name"] == "deploy"
+    assert [name for name, _ in runtime.executions] == ["web_fetch"]
+
+
 async def test_allow_autonomous_opts_a_tool_out_of_the_gate() -> None:
     """SEC-F3: the per-attachment opt-out — untrusted channel, but this
     specific tool is flagged autonomous and executes directly."""

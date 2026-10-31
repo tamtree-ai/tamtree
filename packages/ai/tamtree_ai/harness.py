@@ -118,6 +118,7 @@ from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_sys
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
+from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
 
 __all__ = [
@@ -1350,6 +1351,21 @@ class CrewSegmentRunner:
         base_member_middleware: list[AgentMiddleware[Any, Any, Any]] = (
             [guard] if guard is not None else []
         )
+        # CE5: once an agent reads output from an `untrusted_source` tool, its
+        # later side-effecting calls park on approval even on a trusted
+        # channel. The ledger carries a member's reading back to the lead.
+        lead_specs = with_builtin_tools(config.tools, config.builtin_tools)
+        member_specs_by_name = {
+            member.name: with_builtin_tools(member.tools, member.builtin_tools)
+            for member in config.members
+        }
+        untrusted_ids = {
+            spec.id
+            for specs in (lead_specs, *member_specs_by_name.values())
+            for spec in specs
+            if spec.untrusted_source
+        }
+        ledger = UntrustedLedger()
         subagents: list[SubAgent] = []
         rates_by_profile: dict[tuple[str, str], dict[str, Any] | None] = {}
         for member in config.members:
@@ -1364,7 +1380,7 @@ class CrewSegmentRunner:
             # in its system prompt). The approval gate wraps a member's
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
-            member_specs = with_builtin_tools(member.tools, member.builtin_tools)
+            member_specs = member_specs_by_name[member.name]
             member_tools = self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink)
             # CE1: first = outermost, so it reports what the guardrail let
             # through, not a draft a `regenerate` replaced.
@@ -1376,6 +1392,14 @@ class CrewSegmentRunner:
                 member_gate = self._approval_gate(member_specs)
                 if member_gate is not None:
                     member_middleware.append(member_gate)
+            if any(spec.untrusted_source for spec in member_specs):
+                member_middleware.append(
+                    UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
+                )
+                if not run.untrusted_channel:
+                    member_taint_gate = untrusted_gate(member_specs)
+                    if member_taint_gate is not None:
+                        member_middleware.append(member_taint_gate)
             # T4: last = innermost, so it wraps the model call itself and
             # counts a guardrail `regenerate`'s second call too. This is the
             # only place a member's spend is visible — its messages never
@@ -1427,6 +1451,11 @@ class CrewSegmentRunner:
             )
         if subagents:
             middleware.append(SubAgentMiddleware(backend=backend, subagents=subagents))
+        if untrusted_ids:
+            # Ahead of summarization, so the evidence is seen before compaction.
+            middleware.append(
+                UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
+            )
         middleware.extend(
             [
                 create_summarization_middleware(
@@ -1445,9 +1474,15 @@ class CrewSegmentRunner:
         # only — editor test-runs and API-key runs execute directly; the
         # per-attachment `allow_autonomous` flag opts a single tool out.
         if run.untrusted_channel:
-            lead_gate = self._approval_gate(with_builtin_tools(config.tools, config.builtin_tools))
+            lead_gate = self._approval_gate(lead_specs)
             if lead_gate is not None:
                 middleware.append(lead_gate)
+        elif untrusted_ids:
+            # CE5: on a trusted channel, gated only after an untrusted read
+            # (on an untrusted one the §6.8 gate above already parks them).
+            taint_gate = untrusted_gate(lead_specs)
+            if taint_gate is not None:
+                middleware.append(taint_gate)
         system_prompt = assemble_system_prompt(
             PromptAssemblyInput(
                 policies=config.policies,

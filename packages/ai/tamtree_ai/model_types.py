@@ -7,7 +7,8 @@ The registry imports `tamtree_ai.nodes` and `tamtree_ai.rerankers` to read
 their manifests, and both need the profile shape at import time. Neither needs
 a Router until a step actually runs. `models.py` re-exports everything here,
 so its importers don't change; what needs litellm (the Router, the probe, the
-hooks it installs) stays there.
+hooks it installs) stays there. So does `TestConnectionResult`: the `/v1`
+OpenAPI names its schema after the defining module, and only the probe uses it.
 
 `build_router` below is a forwarder, not the Router factory: it imports
 `models.py` on its first call, which is also what installs the hooks and drops
@@ -30,7 +31,6 @@ __all__ = [
     "FAKE_RESPONSE",
     "MissingCredentialError",
     "ModelProfile",
-    "TestConnectionResult",
     "bedrock_call_params",
     "bedrock_region",
     "billed_cost",
@@ -68,16 +68,6 @@ class ModelProfile(BaseModel):
     #: what a model can actually do, and a profile mislabelled here must not stop
     #: working. Defaults to `chat`, which is what every pre-P5.1 profile is.
     modality: str = "chat"
-
-
-class TestConnectionResult(BaseModel):
-    ok: bool
-    message: str
-    latency_ms: int
-    #: Vector width, from an embedding probe only (P5.1). `None` for a chat or
-    #: rerank profile, where the question has no answer — distinct from 0, which
-    #: would claim the model returned an empty vector.
-    dim: int | None = None
 
 
 class MissingCredentialError(ValueError):

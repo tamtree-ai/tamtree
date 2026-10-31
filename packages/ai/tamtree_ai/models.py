@@ -23,6 +23,7 @@ import time
 from typing import Any
 
 from litellm.router import Router
+from pydantic import BaseModel
 from tamtree_kernel.pricing import snapshot_catalog
 
 from tamtree_ai.aws_role_credentials import install as install_aws_role_credentials
@@ -32,7 +33,6 @@ from tamtree_ai.model_types import (
     FAKE_RESPONSE,
     MissingCredentialError,
     ModelProfile,
-    TestConnectionResult,
     bedrock_call_params,
     bedrock_region,
     billed_cost,
@@ -141,6 +141,17 @@ __all__ = [
     "missing_credential",
     "test_connection",
 ]
+
+
+class TestConnectionResult(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int
+    #: Vector width, from an embedding probe only (P5.1). `None` for a chat or
+    #: rerank profile, where the question has no answer — distinct from 0, which
+    #: would claim the model returned an empty vector.
+    dim: int | None = None
+
 
 # Profile params that are routing configuration, not sampling parameters.
 _BASE_URL_KEYS = ("base_url", "api_base")

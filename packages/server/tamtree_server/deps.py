@@ -9,8 +9,9 @@ them (D7): `V1Deps`, and `studio._tx` as `workspace_tx`.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import ObjectStore
@@ -21,7 +22,7 @@ from tamtree_server.api_errors import ApiError
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import RunEventStream
 
-__all__ = ["V1Deps", "base_deps", "workspace_tx"]
+__all__ = ["IngressDepsDep", "V1Deps", "base_deps", "workspace_tx"]
 
 
 @dataclass
@@ -53,6 +54,13 @@ def base_deps(request: Request) -> V1Deps:
     if not isinstance(deps, V1Deps):
         raise ApiError(500, "internal", "v1 API dependencies are not initialized")
     return deps
+
+
+#: The deps of an unauthenticated ingress route (a webhook, a resume URL), with
+#: no `/v1` key gate: its credential is a signature or a token in the URL. On
+#: such a route `v1.DepsDep` resolves to exactly this (its key gate yields
+#: nothing off `/v1`), so the webhook app can serve these routes without `v1`.
+IngressDepsDep = Annotated[V1Deps, Depends(base_deps)]
 
 
 @asynccontextmanager

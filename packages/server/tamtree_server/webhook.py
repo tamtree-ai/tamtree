@@ -39,11 +39,10 @@ from tamtree_server.admission import check_budget, check_concurrency
 from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
 from tamtree_server.callback_delivery import verify as verify_signature
-from tamtree_server.deps import V1Deps, workspace_tx
+from tamtree_server.deps import IngressDepsDep, V1Deps, workspace_tx
 from tamtree_server.events import TERMINAL_EVENTS
 from tamtree_server.runstore import CREW_TRIGGER_REFUSED, write_trigger_state
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import DepsDep
 from tamtree_server.webhook_capture import parse_body, record_delivery
 
 __all__ = ["webhook_router"]
@@ -469,7 +468,7 @@ async def _admit_run(
 
 
 @webhook_router.post("/webhook/{path}")
-async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Response:
+async def receive_webhook(path: str, request: Request, deps: IngressDepsDep) -> Response:
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.temporal is None:
@@ -692,7 +691,7 @@ async def receive_webhook(path: str, request: Request, deps: DepsDep) -> Respons
 
 
 @webhook_router.post("/webhook/test/{token}")
-async def receive_test_capture(token: str, request: Request, deps: DepsDep) -> Response:
+async def receive_test_capture(token: str, request: Request, deps: IngressDepsDep) -> Response:
     """T3.7 "listen for a test event": catch one delivery, start nothing.
 
     A deliberately separate path from the live ingress above. This one exists

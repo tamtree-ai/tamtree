@@ -40,13 +40,21 @@ _BUDGET: list[tuple[str, str, str | None]] = [
     *[("api", module, None) for module in _API],
     ("api", "tamtree_engine.activities", "MO10"),
     *[("webhook", module, None) for module in _API],
-    ("webhook", "tamtree_engine.activities", "MO8/MO10"),
-    ("webhook", "litellm", "MO8"),
-    ("webhook", "openai", "MO8"),
-    ("webhook", "mcp", "MO7/MO8"),
-    ("webhook", "tamtree_server.v1", "MO7/MO8"),
-    ("webhook", "tamtree_server.studio", "MO8"),
-    ("webhook", "tamtree_nodes", "MO8"),
+    # `tamtree_engine/__init__.py` imports `activities` itself, so any role
+    # touching the engine package carries it until MO10 makes those exports lazy.
+    ("webhook", "tamtree_engine.activities", "MO10"),
+    *[
+        ("webhook", module, None)
+        for module in (
+            "litellm",
+            "openai",
+            "mcp",
+            "tamtree_server.v1",
+            "tamtree_server.studio",
+            "tamtree_server.app",
+            "tamtree_nodes",
+        )
+    ],
     *[(role, module, None) for role in ("worker-runs", "worker-system") for module in _WORKER],
     # The crew runner loads its harness on the first crew segment, not at boot,
     # and the system namespace runs no crew segments (MO11 keeps it that way).
@@ -89,5 +97,7 @@ def test_role_does_not_load(role: str, module: str) -> None:
 def test_the_probe_reaches_the_role_itself(role: str) -> None:
     """Guards the guard: a probe that died at its first import would pass every
     row above. Each role must at least have loaded its own entry point."""
-    expected = "tamtree_server.app" if role in ("api", "webhook") else "tamtree_engine.temporal"
+    expected = {"api": "tamtree_server.app", "webhook": "tamtree_server.webhook_app"}.get(
+        role, "tamtree_engine.temporal"
+    )
     assert expected in _loaded(role)

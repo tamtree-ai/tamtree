@@ -96,11 +96,15 @@ async def _boot(role: str) -> str:
         return "interpreter only"
     if role in ("api", "webhook"):
         import uvicorn  # noqa: F401  (`tamtree serve` imports it before the app)
-        from tamtree_server import app as app_mod
 
-        target = app_mod.app if role == "api" else app_mod.webhook_app
+        if role == "api":
+            from tamtree_server.app import app as target
+            from tamtree_server.app import lifespan
+        else:  # its own module since MO8, as `tamtree webhook` serves it
+            from tamtree_server.webhook_app import webhook_app as target
+            from tamtree_server.webhook_app import webhook_lifespan as lifespan
         try:
-            async with app_mod.lifespan(target):
+            async with lifespan(target):
                 return "lifespan entered"
         except Exception as exc:  # past the registry, anything may need a service
             return f"lifespan stopped early: {type(exc).__name__}: {exc}"[:300]

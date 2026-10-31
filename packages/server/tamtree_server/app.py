@@ -61,6 +61,9 @@ from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
 from tamtree_server.functions_api import aws_setup_router, functions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
+from tamtree_server.http_common import STATUS_CODES as _STATUS_CODES
+from tamtree_server.http_common import _malformed_value_handler
+from tamtree_server.http_common import add_security_headers as _add_security_headers
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
@@ -88,6 +91,10 @@ from tamtree_server.v1_authoring import authoring_v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
 from tamtree_server.vectorstores_api import vector_stores_router
 from tamtree_server.webhook import webhook_router
+
+# MO8: the webhook role is its own app now; both names stay importable from here.
+from tamtree_server.webhook_app import create_webhook_app as create_webhook_app
+from tamtree_server.webhook_app import webhook_app as webhook_app
 from tamtree_server.widget_runtime import widget_runtime_router
 from tamtree_server.widgets_api import widgets_router
 from tamtree_server.workspace_api import workspace_router
@@ -138,15 +145,6 @@ except ModuleNotFoundError:  # kernel-only boot (tamtree-kernel-smoke)
 
 logger = logging.getLogger("tamtree.server")
 
-_STATUS_CODES = {
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    409: "conflict",
-    422: "validation_error",
-    429: "rate_limited",
-}
-
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CSRF_HEADER = "X-Tamtree-Client"
 CSRF_VALUE = "studio"
@@ -184,35 +182,6 @@ def _mount_spa(app: FastAPI) -> None:
         if full_path and "/" not in full_path and candidate.is_file():
             return FileResponse(candidate)  # top-level files: favicon.ico, vite.svg, …
         return FileResponse(index_file)  # client-side routing → index.html
-
-
-#: L3: framing is locked to the studio's own origin everywhere except the widget
-#: surface, whose iframe embed exists to be framed by customer sites.
-_FRAMEABLE_PREFIX = "/widget/"
-
-
-def _add_security_headers(app: FastAPI) -> None:
-    """L3: baseline response headers, for deployments without an edge proxy
-    that adds them (Caddy does in the shipped Compose). `setdefault`, so a
-    route — or a proxy-aware deployment's own middleware — that sets one wins.
-    HSTS only when the public URL is https: on plain HTTP it would be ignored
-    by browsers at best and pin a dev hostname at worst."""
-    hsts = Settings().public_url.lower().startswith("https://")
-
-    @app.middleware("http")
-    async def security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        headers = response.headers
-        headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if not request.url.path.startswith(_FRAMEABLE_PREFIX):
-            headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
-            headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        if hsts:
-            headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-        return response
 
 
 def _mount_widget(app: FastAPI) -> None:
@@ -703,74 +672,6 @@ def create_app(
     return app
 
 
-#: SQLSTATE `invalid_text_representation`: text that does not parse as the
-#: column's type — in practice an id that is not a UUID reaching `CAST(:id AS uuid)`.
-_INVALID_TEXT_REPRESENTATION = "22P02"
-
-
-async def _malformed_value_handler(request: Request, exc: Exception) -> JSONResponse:
-    """D16-L3: a malformed value is the caller's mistake, not a 500.
-
-    One handler rather than a `uuid` type on every path parameter, because the
-    cast lives in SQL across dozens of routes (`/api/flows/undefined/activate`
-    answered 500 live) and the next route would forget the type. Only this one
-    SQLSTATE is translated; any other database error is re-raised and stays a
-    500, so a real fault is never dressed up as bad input. 422 rather than 404
-    because the value may as easily be in the body as in the path.
-    """
-    orig = getattr(exc, "orig", None)
-    # Two shapes of one mistake. A cast Postgres evaluates itself raises 22P02.
-    # But asyncpg encodes a parameter it has typed as `uuid` on the client,
-    # before Postgres sees it, and raises the *generic* `asyncpg.DataError` for
-    # that — exactly that class, where every server-side data exception gets a
-    # specific subclass. Matched by name because asyncpg ships no type stubs.
-    cause = type(getattr(orig, "__cause__", None))
-    client_side = (cause.__module__, cause.__name__) == ("asyncpg.exceptions", "DataError")
-    if not client_side and getattr(orig, "sqlstate", None) != _INVALID_TEXT_REPRESENTATION:
-        raise exc
-    return ApiError(
-        422,
-        "validation_error",
-        "a value in this request is not in the expected format — for example, an id "
-        "that is not a UUID",
-    ).response()
-
-
-def create_webhook_app(deps: V1Deps | None = None) -> FastAPI:
-    """The §18.2 `tamtree webhook` role: the trigger ingress alone — no
-    session auth, no studio, no `/v1` — sharing the boot wiring (lifespan)
-    and the §11.1 error envelope with the full app."""
-    app = FastAPI(title="Tamtree Webhook Ingress", lifespan=lifespan)
-    app.state.v1 = deps
-    app.state.auth = None
-    if deps is not None:
-        app.state.registry = deps.registry
-
-    @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    app.include_router(webhook_router)
-    # §17.13: the one other public, unauthenticated ingress — a suspended
-    # step's resume URL. The token is the credential.
-    app.include_router(resume_router)
-    _add_security_headers(app)  # L3
-
-    @app.exception_handler(ApiError)
-    async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-        return exc.response()
-
-    @app.exception_handler(StarletteHTTPException)
-    async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = _STATUS_CODES.get(exc.status_code, "internal")
-        return ApiError(exc.status_code, code, str(exc.detail)).response()
-
-    app.add_exception_handler(DBAPIError, _malformed_value_handler)  # D16-L3
-
-    return app
-
-
 # Capability URLs (resume, test capture) never reach the access log.
 redact_access_log()
 app = create_app()
-webhook_app = create_webhook_app()

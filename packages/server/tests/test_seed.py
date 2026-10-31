@@ -80,8 +80,9 @@ async def test_seed_twice_creates_no_duplicates(
 
     # The seed installs the corpus plus two fixtures beyond it: the P10.11/CW6
     # crew-HiL demo crew (its own flow + scripted model profile) and the CE3
-    # member-events demo crew (its flow + a lead and a member profile).
-    total_flows = corpus + 2
+    # member-events demo crew (its flow + a lead and a member profile), and the
+    # CE7 web-fetch demo crew (its flow + one profile).
+    total_flows = corpus + 3
     assert second.workspace_id == first.workspace_id
     assert second.user_id == first.user_id
     assert first.flows_created + first.flows_existing == total_flows
@@ -89,10 +90,11 @@ async def test_seed_twice_creates_no_duplicates(
     assert second.flows_existing == total_flows
     assert second.profiles_created == 0
     # FakeModel + Ollama + Scripted HiL + Scripted delegation + Scripted member
-    assert second.profiles_existing == 5
+    # + Scripted web fetch
+    assert second.profiles_existing == 6
 
     users, memberships, flows, profiles = await _dev_rows(admin_engine, first.workspace_id)
-    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 5)
+    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 6)
 
 
 @pytest.mark.parametrize(

@@ -73,6 +73,14 @@ MEMBER_EVENTS_MEMBER = "Order Lookup"
 MEMBER_EVENTS_LEAD_PROFILE = "Scripted delegation (dev)"
 MEMBER_EVENTS_MEMBER_PROFILE = "Scripted member (dev)"
 
+# CE7: a crew whose lead reads one web page with the `web_fetch` built-in. The
+# lead is seeded with no built-ins, so the e2e switches the tool on in the
+# editor first; the page is served by the spec itself on a fixed local port
+# (dev egress allows private addresses).
+WEB_FETCH_CREW_NAME = "Release Notes Reader (crew, web fetch demo)"
+WEB_FETCH_PROFILE = "Scripted web fetch (dev)"
+WEB_FETCH_FIXTURE_URL = "http://127.0.0.1:4599/release-notes.html"
+
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
 FLOW_NAMES = {
@@ -570,6 +578,63 @@ async def _ensure_member_events_demo_crew(
     return True, profiles
 
 
+async def _ensure_web_fetch_demo_crew(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[bool, bool]:
+    """Install the CE7 web-fetch fixture. Returns (flow, profile) created."""
+    profile_id, profile_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        WEB_FETCH_PROFILE,
+        {
+            "tool_name": "web_fetch",
+            "tool_args": {"url": WEB_FETCH_FIXTURE_URL},
+            "prelude": "Reading the release notes page.",
+            "final_text": "The release notes say version 4.2 adds dark mode.",
+        },
+    )
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{WEB_FETCH_CREW_NAME} lead",
+        "Read the release notes page and summarise what is new.",
+        profile_id,
+    )
+    if await _lookup_id(conn, "flows", workspace_id, WEB_FETCH_CREW_NAME) is not None:
+        return False, profile_created
+
+    definition = FlowDefinition.model_validate(
+        {
+            "api_version": "tamtree.dev/v1",
+            "flow_type": "crew",
+            "nodes": [
+                {
+                    "id": "lead",
+                    "type": "tamtree.agent",
+                    "position": [80.0, 160.0],
+                    "params": {"agent_id": agent_id, "members": []},
+                }
+            ],
+            "connections": [],
+            "nodes_in_order": ["lead"],
+        }
+    )
+    _validate_definition(definition, registry)
+    await conn.execute(
+        text(
+            "INSERT INTO flows (workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:ws, :name, 'crew', :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "ws": workspace_id,
+            "name": WEB_FETCH_CREW_NAME,
+            "task_queue": TQ_CREW,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+    return True, profile_created
+
+
 #: Params that name another flow by id. Both are resolved statically when the
 #: run's plan is built (`build_plan`), against published flows only — which is
 #: why the seeder has to rewrite the corpus slugs and publish what they point at.
@@ -798,6 +863,11 @@ async def seed_dev(
         flows_existing += not events_flow
         profiles_created += events_profiles
         profiles_existing += 2 - events_profiles
+        fetch_flow, fetch_profile = await _ensure_web_fetch_demo_crew(conn, workspace_id, registry)
+        flows_created += fetch_flow
+        flows_existing += not fetch_flow
+        profiles_created += fetch_profile
+        profiles_existing += not fetch_profile
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

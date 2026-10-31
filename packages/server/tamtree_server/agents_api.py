@@ -14,7 +14,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, Protocol
@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_ai.builtin_tools import BuiltinToolEntry
+from tamtree_kernel.builtin_tools import BuiltinToolEntry
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 
@@ -371,7 +371,9 @@ class _VersionFields:
     # column's own default and `_insert_join`'s `.get(ref_id, False)` read.
     tool_allow_autonomous: dict[str, bool]
     knowledge_base_ids: list[str]
-    builtin_tools: list[BuiltinToolEntry]
+    # Defaulted so the other version writers (template import, git sync) that
+    # predate built-ins keep building this unchanged and write `[]`.
+    builtin_tools: list[BuiltinToolEntry] = field(default_factory=list)
 
 
 def _ids(value: object) -> list[str]:

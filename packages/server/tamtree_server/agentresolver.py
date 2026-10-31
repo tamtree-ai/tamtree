@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_ai.builtin_tools import BUILTIN_TOOLS
+from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS
 
 __all__ = ["PostgresAgentResolver"]
 
@@ -403,6 +403,6 @@ class PostgresAgentResolver:
             "builtin_tools": [
                 entry
                 for entry in (head.builtin_tools or [])
-                if isinstance(entry, dict) and entry.get("id") in BUILTIN_TOOLS
+                if isinstance(entry, dict) and entry.get("id") in BUILTIN_TOOL_IDS
             ],
         }

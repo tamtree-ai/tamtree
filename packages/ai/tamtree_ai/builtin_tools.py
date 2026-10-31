@@ -17,9 +17,9 @@ client and settings this package does not own.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, get_args
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from tamtree_kernel.builtin_tools import BUILTIN_TOOL_IDS, BuiltinToolEntry, BuiltinToolId
 from tamtree_plugin_sdk.tools import ToolSpec
 
 __all__ = [
@@ -123,23 +123,12 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
     )
 }
 
-#: The ids as a type, so an unknown one is a plain validation error (a 422 at
-#: the API) and the OpenAPI schema lists them. Kept equal to the registry.
-BuiltinToolId = Literal["web_fetch", "http_request", "web_search", "current_datetime"]
-assert set(get_args(BuiltinToolId)) == set(BUILTIN_TOOLS)
+# The stored ids and entry shape live in the kernel (the API needs them at
+# boot); this registry must describe exactly those ids.
+assert set(BUILTIN_TOOLS) == BUILTIN_TOOL_IDS
 
 #: D5 (CE8): what a newly created agent starts with — the read-only pair.
 DEFAULT_BUILTIN_TOOLS: tuple[str, ...] = ("web_fetch", "current_datetime")
-
-
-class BuiltinToolEntry(BaseModel):
-    """One switched-on built-in, as stored. `allow_autonomous` is the same
-    per-attachment opt-out of the approval gate a catalog tool carries."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: BuiltinToolId
-    allow_autonomous: bool = False
 
 
 def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:

@@ -8,6 +8,13 @@
             "title": "Allow General Subagents",
             "type": "boolean"
           },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {
@@ -337,6 +344,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -779,6 +793,20 @@
             ],
             "title": "Allow General Subagents"
           },
+          "builtin_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BuiltinToolEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Tools"
+          },
           "description": {
             "anyOf": [
               {
@@ -1031,6 +1059,13 @@
           "allow_general_subagents": {
             "title": "Allow General Subagents",
             "type": "boolean"
+          },
+          "builtin_tools": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltinToolEntry"
+            },
+            "title": "Builtin Tools",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -2993,6 +3028,32 @@
           "monthly_limit_usd"
         ],
         "title": "BudgetPut",
+        "type": "object"
+      },
+      "BuiltinToolEntry": {
+        "additionalProperties": false,
+        "description": "One switched-on built-in, as stored. `allow_autonomous` is the same\nper-attachment opt-out of the approval gate a catalog tool carries.",
+        "properties": {
+          "allow_autonomous": {
+            "default": false,
+            "title": "Allow Autonomous",
+            "type": "boolean"
+          },
+          "id": {
+            "enum": [
+              "web_fetch",
+              "http_request",
+              "web_search",
+              "current_datetime"
+            ],
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BuiltinToolEntry",
         "type": "object"
       },
       "CallbackIn": {
@@ -22128,6 +22189,11 @@
           "side_effecting": {
             "default": false,
             "title": "Side Effecting",
+            "type": "boolean"
+          },
+          "untrusted_source": {
+            "default": false,
+            "title": "Untrusted Source",
             "type": "boolean"
           }
         },

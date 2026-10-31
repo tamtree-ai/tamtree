@@ -29,6 +29,7 @@ class ToolSpec:
         input_schema (Union[Unset, ToolSpecInputSchema]):
         mcp_server_id (Union[None, Unset, str]):
         side_effecting (Union[Unset, bool]):  Default: False.
+        untrusted_source (Union[Unset, bool]):  Default: False.
     """
 
     id: str
@@ -41,6 +42,7 @@ class ToolSpec:
     input_schema: Union[Unset, "ToolSpecInputSchema"] = UNSET
     mcp_server_id: Union[None, Unset, str] = UNSET
     side_effecting: Union[Unset, bool] = False
+    untrusted_source: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +82,8 @@ class ToolSpec:
 
         side_effecting = self.side_effecting
 
+        untrusted_source = self.untrusted_source
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -104,6 +108,8 @@ class ToolSpec:
             field_dict["mcp_server_id"] = mcp_server_id
         if side_effecting is not UNSET:
             field_dict["side_effecting"] = side_effecting
+        if untrusted_source is not UNSET:
+            field_dict["untrusted_source"] = untrusted_source
 
         return field_dict
 
@@ -164,6 +170,8 @@ class ToolSpec:
 
         side_effecting = d.pop("side_effecting", UNSET)
 
+        untrusted_source = d.pop("untrusted_source", UNSET)
+
         tool_spec = cls(
             id=id,
             kind=kind,
@@ -175,6 +183,7 @@ class ToolSpec:
             input_schema=input_schema,
             mcp_server_id=mcp_server_id,
             side_effecting=side_effecting,
+            untrusted_source=untrusted_source,
         )
 
         tool_spec.additional_properties = d

@@ -1485,6 +1485,8 @@ export interface components {
              * @default false
              */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /** Description */
             description?: string | null;
             /**
@@ -1593,6 +1595,8 @@ export interface components {
         AgentOut: {
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -1732,6 +1736,8 @@ export interface components {
         AgentUpdate: {
             /** Allow General Subagents */
             allow_general_subagents?: boolean | null;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][] | null;
             /** Description */
             description?: string | null;
             /** Instructions */
@@ -1800,6 +1806,8 @@ export interface components {
             agent_id: string;
             /** Allow General Subagents */
             allow_general_subagents: boolean;
+            /** Builtin Tools */
+            builtin_tools?: components["schemas"]["BuiltinToolEntry"][];
             /**
              * Created At
              * Format: date-time
@@ -2454,6 +2462,23 @@ export interface components {
             unpriced_block_count?: number | null;
             /** Warn Threshold Pct */
             warn_threshold_pct?: number | null;
+        };
+        /**
+         * BuiltinToolEntry
+         * @description One switched-on built-in, as stored. `allow_autonomous` is the same
+         *     per-attachment opt-out of the approval gate a catalog tool carries.
+         */
+        BuiltinToolEntry: {
+            /**
+             * Allow Autonomous
+             * @default false
+             */
+            allow_autonomous: boolean;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "web_fetch" | "http_request" | "web_search" | "current_datetime";
         };
         /** CallbackIn */
         CallbackIn: {
@@ -10061,6 +10086,11 @@ export interface components {
              * @default false
              */
             side_effecting: boolean;
+            /**
+             * Untrusted Source
+             * @default false
+             */
+            untrusted_source: boolean;
         };
         /** ToolTestRequest */
         ToolTestRequest: {

@@ -97,6 +97,7 @@ from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
+from tamtree_ai.builtin_tools import BuiltinToolEntry, with_builtin_tools
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
     CapturedLlmCall,
@@ -357,6 +358,9 @@ class MemberConfig(BaseModel):
     # the agent shape (skill_version_id list) — no id/spec split needed.
     tool_ids: list[str] = Field(default_factory=list)
     tools: list[ToolSpec] = Field(default_factory=list)
+    # CE4: switched-on first-party built-ins (`web_fetch`, …), bound as native
+    # specs at graph build beside `tools` (`with_builtin_tools`).
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     # CW-MC 2.2: a member may *reference* a published workspace agent instead of
     # spelling itself out — build "Billing Specialist" once, drop it into any
@@ -389,6 +393,8 @@ class CrewConfig(BaseModel):
     # §5.1: ad-hoc general-purpose subagents are off by default.
     allow_general_subagents: bool = False
     tools: list[ToolSpec] = Field(default_factory=list)
+    # CE4: the lead's switched-on built-ins; see `MemberConfig.builtin_tools`.
+    builtin_tools: list[BuiltinToolEntry] = Field(default_factory=list)
     # P4.7 prompt assembly slots ①② (full DB attach lands with agents tables).
     persona: str = ""
     policies: list[str] = Field(default_factory=list)
@@ -453,6 +459,7 @@ _AGENT_INHERITED_FIELDS = (
     "policies",
     "skills",
     "tools",
+    "builtin_tools",
 )
 
 
@@ -503,6 +510,8 @@ async def _resolve_member_agents(
             value = base[field]
             if field == "tools":
                 value = [ToolSpec.model_validate(spec) for spec in value]
+            elif field == "builtin_tools":
+                value = [BuiltinToolEntry.model_validate(entry) for entry in value]
             setattr(member, field, value)
 
 
@@ -1248,7 +1257,13 @@ class CrewSegmentRunner:
         return [
             _human_input_tool(),
             _run_pipeline_tool(),
-            *self._runtime_tools(config.tools, run, clock, runtime, binary_sink),
+            *self._runtime_tools(
+                with_builtin_tools(config.tools, config.builtin_tools),
+                run,
+                clock,
+                runtime,
+                binary_sink,
+            ),
         ]
 
     @staticmethod
@@ -1349,7 +1364,8 @@ class CrewSegmentRunner:
             # in its system prompt). The approval gate wraps a member's
             # side-effecting tools on an untrusted channel too (§6.8), so a
             # member tool never fires unapproved.
-            member_tools = self._runtime_tools(member.tools, run, clock, tool_runtime, binary_sink)
+            member_specs = with_builtin_tools(member.tools, member.builtin_tools)
+            member_tools = self._runtime_tools(member_specs, run, clock, tool_runtime, binary_sink)
             # CE1: first = outermost, so it reports what the guardrail let
             # through, not a draft a `regenerate` replaced.
             member_middleware: list[AgentMiddleware[Any, Any, Any]] = [
@@ -1357,7 +1373,7 @@ class CrewSegmentRunner:
                 *base_member_middleware,
             ]
             if run.untrusted_channel:
-                member_gate = self._approval_gate(member.tools)
+                member_gate = self._approval_gate(member_specs)
                 if member_gate is not None:
                     member_middleware.append(member_gate)
             # T4: last = innermost, so it wraps the model call itself and
@@ -1429,7 +1445,7 @@ class CrewSegmentRunner:
         # only — editor test-runs and API-key runs execute directly; the
         # per-attachment `allow_autonomous` flag opts a single tool out.
         if run.untrusted_channel:
-            lead_gate = self._approval_gate(config.tools)
+            lead_gate = self._approval_gate(with_builtin_tools(config.tools, config.builtin_tools))
             if lead_gate is not None:
                 middleware.append(lead_gate)
         system_prompt = assemble_system_prompt(

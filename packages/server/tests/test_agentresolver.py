@@ -328,6 +328,34 @@ async def test_resolve_unknown_agent_is_none(admin_engine: AsyncEngine) -> None:
     assert await PostgresAgentResolver(admin_engine).resolve_agent(ws, str(uuid.uuid4())) is None
 
 
+async def test_resolve_agent_carries_builtin_tools_and_drops_unknown_ids(
+    admin_engine: AsyncEngine,
+) -> None:
+    """CE4: the version's switched-on built-ins come back as entries (the
+    harness binds them); an id the registry no longer knows is dropped rather
+    than failing the graph build."""
+    ws = await _seed_workspace(admin_engine)
+    agent_id = await _seed_agent(
+        admin_engine, ws, persona_id=None, policy_ids=[], skill_version_ids=[], tool_ids=[]
+    )
+    stored = [
+        {"id": "web_fetch", "allow_autonomous": False},
+        {"id": "retired_tool", "allow_autonomous": False},
+        {"id": "http_request", "allow_autonomous": True},
+    ]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE agent_versions SET builtin_tools = CAST(:b AS jsonb) WHERE agent_id = :aid"
+            ),
+            {"b": json.dumps(stored), "aid": agent_id},
+        )
+
+    resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
+    assert resolved is not None
+    assert resolved["builtin_tools"] == [stored[0], stored[2]]
+
+
 @pytest.mark.usefixtures("admin_engine")
 async def test_resolve_agent_without_active_version_is_none(admin_engine: AsyncEngine) -> None:
     ws = await _seed_workspace(admin_engine)

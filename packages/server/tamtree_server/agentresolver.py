@@ -15,13 +15,14 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_ai.builtin_tools import BUILTIN_TOOLS
 
 __all__ = ["PostgresAgentResolver"]
 
 _HEAD_SQL = text(
     "SELECT v.id AS version_id, v.instructions, v.allow_general_subagents,"
     " v.memory_mode,"
-    " v.model_tier,"
+    " v.model_tier, v.builtin_tools,"
     " mp.name AS model_profile_name,"
     " pv.content_md AS persona_content,"
     " v.policy_ids"
@@ -395,4 +396,13 @@ class PostgresAgentResolver:
             "memory_mode": head.memory_mode,  # P6.5 recall/extraction gate
             "skills": skills,
             "tools": tools,
+            # CE4: `{id, allow_autonomous}` entries; the harness binds them as
+            # native specs (`tamtree_ai.builtin_tools`), for the lead and for a
+            # member that references this agent alike. An id the registry no
+            # longer knows is dropped rather than failing the graph build.
+            "builtin_tools": [
+                entry
+                for entry in (head.builtin_tools or [])
+                if isinstance(entry, dict) and entry.get("id") in BUILTIN_TOOLS
+            ],
         }

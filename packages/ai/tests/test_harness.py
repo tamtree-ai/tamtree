@@ -2764,6 +2764,31 @@ async def test_member_agent_id_supplies_the_baseline() -> None:
     assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
 
 
+async def test_member_inherits_builtin_tools_unless_it_sets_its_own() -> None:
+    """CE4: a referenced agent's built-ins are one more inherited field — taken
+    when the member leaves `builtin_tools` unset, and never when it sets it,
+    even to an empty list."""
+    agents = StaticAgents(
+        {"researcher": {"builtin_tools": [{"id": "web_fetch", "allow_autonomous": False}]}}
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            members=[
+                {"name": "Inherits", "agent_id": "researcher"},
+                {"name": "Opts out", "agent_id": "researcher", "builtin_tools": []},
+                {"name": "Inline", "builtin_tools": [{"id": "current_datetime"}]},
+            ]
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    inherits, opts_out, inline = config.members
+    assert [entry.id for entry in inherits.builtin_tools] == ["web_fetch"]
+    assert opts_out.builtin_tools == []
+    assert [entry.id for entry in inline.builtin_tools] == ["current_datetime"]
+
+
 async def test_member_name_and_description_never_come_from_the_agent() -> None:
     """The lead addresses members by MEMBER name, so those two stay local."""
     agents = StaticAgents(

@@ -9,6 +9,8 @@ A fake client rather than `WorkflowEnvironment.start_local()`: what is under
 test is which calls are made, not what Temporal does with them.
 """
 
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,11 +19,12 @@ from tamtree_server.settings import Settings
 from tamtree_server.system_schedules import (
     APP_BUILD_SCHEDULE_ID,
     APP_RUNTIME_SCHEDULE_ID,
+    ensure_app_build_schedule,
     remove_schedule,
     sync_app_build_schedule,
     sync_app_runtime_schedule,
 )
-from temporalio.client import ScheduleAlreadyRunningError, ScheduleIntervalSpec
+from temporalio.client import ScheduleAlreadyRunningError, ScheduleIntervalSpec, ScheduleState
 from temporalio.service import RPCError, RPCStatusCode
 
 _BUILDER = {
@@ -37,13 +40,24 @@ class _Handle:
         self._id = schedule_id
 
     async def delete(self) -> None:
-        if self._client.schedules.pop(self._id, None) is None:
+        if self._id not in self._client.schedules:
             raise RPCError("schedule not found", RPCStatusCode.NOT_FOUND, b"")
+        del self._client.schedules[self._id]
+
+    async def update(self, updater: Any) -> None:
+        current = self._client.schedules[self._id]
+        if current is None:  # seeded by id only: nothing to compare against
+            return
+        result = updater(SimpleNamespace(description=SimpleNamespace(schedule=current)))
+        if result is not None:
+            self._client.schedules[self._id] = result.schedule
+            self._client.writes += 1
 
 
 class _FakeClient:
     def __init__(self, *existing: str) -> None:
         self.schedules: dict[str, Any] = dict.fromkeys(existing)
+        self.writes = 0
 
     async def create_schedule(self, schedule_id: str, schedule: Any) -> None:
         if schedule_id in self.schedules:
@@ -185,3 +199,35 @@ async def test_no_runtimes_and_none_possible_removes_the_reconcile(
     client = _FakeClient(APP_RUNTIME_SCHEDULE_ID)
     await sync_app_runtime_schedule(client, _settings(monkeypatch), has_runtimes=_no_rows)  # type: ignore[arg-type]
     assert APP_RUNTIME_SCHEDULE_ID not in client.schedules
+
+
+# --- MO13c: an existing Schedule is brought up to date ------------------------
+
+
+def _every(client: _FakeClient, schedule_id: str) -> list[timedelta]:
+    return [interval.every for interval in client.schedules[schedule_id].spec.intervals]
+
+
+async def test_a_changed_interval_reaches_an_existing_schedule() -> None:
+    client = _FakeClient()
+    await ensure_app_build_schedule(client, interval_s=30)  # type: ignore[arg-type]
+    await ensure_app_build_schedule(client, interval_s=600)  # type: ignore[arg-type]
+    assert _every(client, APP_BUILD_SCHEDULE_ID) == [timedelta(seconds=600)]
+    assert client.writes == 1
+
+
+async def test_an_unchanged_schedule_is_not_rewritten() -> None:
+    client = _FakeClient()
+    await ensure_app_build_schedule(client, interval_s=30)  # type: ignore[arg-type]
+    await ensure_app_build_schedule(client, interval_s=30)  # type: ignore[arg-type]
+    assert client.writes == 0
+
+
+async def test_an_update_keeps_a_pause_an_operator_set() -> None:
+    client = _FakeClient()
+    await ensure_app_build_schedule(client, interval_s=30)  # type: ignore[arg-type]
+    paused = ScheduleState(paused=True, note="paused by the operator")
+    client.schedules[APP_BUILD_SCHEDULE_ID].state = paused
+    await ensure_app_build_schedule(client, interval_s=600)  # type: ignore[arg-type]
+    assert client.schedules[APP_BUILD_SCHEDULE_ID].state == paused
+    assert _every(client, APP_BUILD_SCHEDULE_ID) == [timedelta(seconds=600)]

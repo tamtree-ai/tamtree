@@ -114,6 +114,37 @@ BUILTIN_TOOLS: dict[str, BuiltinTool] = {
             untrusted_source=True,
         ),
         BuiltinTool(
+            id="code_run",
+            # No native runtime: the harness binds `code_run.code_run_tool`,
+            # which parks the segment so the engine runs the code (CE15).
+            entrypoint="builtin.code_run",
+            description=(
+                "Run a short Python program in a sandbox and return what it printed"
+                " and the value it assigned to `result`. Use it for exact arithmetic,"
+                " reshaping data or parsing a file, not for anything you can answer"
+                " directly. No network, no package installs, standard-library imports"
+                " only. `data` is bound as a variable; the scratch files you name in"
+                " `files` are in the working folder, and files written to ./out/ are"
+                " saved back to the scratch files."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "code": {"type": "string", "description": "The Python program."},
+                    "data": {"description": "JSON your code reads as `data`."},
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Scratch file paths to copy into the folder.",
+                    },
+                },
+                "required": ["code"],
+            },
+            # So the approval gates see it; whether one asks depends on the
+            # entry's `approval` mode (`builtin_tool_specs`).
+            side_effecting=True,
+        ),
+        BuiltinTool(
             id="current_datetime",
             entrypoint="builtin.current_datetime",
             description=(
@@ -143,6 +174,12 @@ def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:
             continue
         seen.add(entry.id)
         tool = BUILTIN_TOOLS[entry.id]
+        allow_autonomous = entry.allow_autonomous
+        if entry.id == "code_run":
+            # CE15: `never` is the opt-out every gate already honours; the
+            # other two modes are gated (`always` by its own gate, see
+            # `code_run.always_gate`).
+            allow_autonomous = entry.code_run_approval == "never"
         specs.append(
             ToolSpec(
                 id=tool.id,
@@ -150,7 +187,7 @@ def builtin_tool_specs(entries: list[BuiltinToolEntry]) -> list[ToolSpec]:
                 entrypoint=tool.entrypoint,
                 side_effecting=tool.side_effecting,
                 untrusted_source=tool.untrusted_source,
-                allow_autonomous=entry.allow_autonomous,
+                allow_autonomous=allow_autonomous,
                 description=tool.description,
                 input_schema=tool.input_schema,
             )

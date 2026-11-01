@@ -90,6 +90,11 @@ class EngineSettings(BaseModel):
     # sheet-records: where the app is served (`TAMTREE_PUBLIC_URL`), so a node
     # can leave a link to its run (`ctx.run_url()`). Empty ⇒ no link.
     public_url: str = ""
+    # CE15: whether this deployment can run the `code_run` built-in. False on
+    # hosted multi-tenant (SEC-D3: no code runtime yet, and never the subprocess
+    # sandbox there) and where an App Runtime endpoint is set, since the runtime
+    # agent does not speak `code_run` yet. A call then fails closed.
+    code_run_available: bool = False
 
 
 @dataclass(frozen=True)

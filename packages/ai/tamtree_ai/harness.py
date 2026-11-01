@@ -98,6 +98,13 @@ from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_ai.builtin_tools import BuiltinToolEntry, with_builtin_tools
+from tamtree_ai.code_run import (
+    CODE_RUN,
+    CODE_RUN_ENTRYPOINT,
+    always_gate,
+    code_run_tool,
+    code_run_view,
+)
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (
     CapturedLlmCall,
@@ -653,6 +660,11 @@ async def _resolve_member_tool_ids(
                 ", ".join(missing),
             )
         member.tools = specs
+
+
+def _without_always_gated(specs: list[ToolSpec], gate: object | None) -> list[ToolSpec]:
+    """`specs` minus `code_run` when its own `always` gate is installed."""
+    return specs if gate is None else [spec for spec in specs if spec.id != CODE_RUN]
 
 
 def _crew_config(source: dict[str, Any]) -> CrewConfig:
@@ -1240,6 +1252,10 @@ class CrewSegmentRunner:
         across the whole segment like `clock`."""
         tools: list[BaseTool] = []
         for spec in specs:
+            if spec.entrypoint == CODE_RUN_ENTRYPOINT:
+                # CE15: parks the segment; the engine runs the code (never here).
+                tools.append(code_run_tool())
+                continue
             if runtime is None:
                 raise ValueError("crew has tools attached but no ToolRuntime is wired")
             tools.append(
@@ -1400,16 +1416,23 @@ class CrewSegmentRunner:
                 MemberEventMiddleware(member=member.name, sink=emitter),
                 *base_member_middleware,
             ]
+            member_always = (
+                None if run.untrusted_channel else always_gate(member.builtin_tools, member_specs)
+            )
             if run.untrusted_channel:
                 member_gate = self._approval_gate(member_specs)
                 if member_gate is not None:
                     member_middleware.append(member_gate)
+            elif member_always is not None:
+                member_middleware.append(member_always)
             if any(spec.untrusted_source for spec in member_specs):
                 member_middleware.append(
                     UntrustedContentMiddleware(untrusted_tools=untrusted_ids, ledger=ledger)
                 )
                 if not run.untrusted_channel:
-                    member_taint_gate = untrusted_gate(member_specs)
+                    member_taint_gate = untrusted_gate(
+                        _without_always_gated(member_specs, member_always)
+                    )
                     if member_taint_gate is not None:
                         member_middleware.append(member_taint_gate)
             # T4: last = innermost, so it wraps the model call itself and
@@ -1489,12 +1512,18 @@ class CrewSegmentRunner:
             lead_gate = self._approval_gate(lead_specs)
             if lead_gate is not None:
                 middleware.append(lead_gate)
-        elif untrusted_ids:
-            # CE5: on a trusted channel, gated only after an untrusted read
-            # (on an untrusted one the §6.8 gate above already parks them).
-            taint_gate = untrusted_gate(lead_specs)
-            if taint_gate is not None:
-                middleware.append(taint_gate)
+        else:
+            # CE15: `code_run` set to `always` asks every time, so the taint
+            # gate below leaves it out rather than asking twice.
+            lead_always = always_gate(config.builtin_tools, lead_specs)
+            if lead_always is not None:
+                middleware.append(lead_always)
+            if untrusted_ids:
+                # CE5: on a trusted channel, gated only after an untrusted read
+                # (on an untrusted one the §6.8 gate above already parks them).
+                taint_gate = untrusted_gate(_without_always_gated(lead_specs, lead_always))
+                if taint_gate is not None:
+                    middleware.append(taint_gate)
         # CE14: last, so its `after_model` runs first and an accepted answer
         # ends the turn before any other hook sees it.
         schema = output_schema(run.output_schema or config.output_schema)
@@ -1675,7 +1704,7 @@ class CrewSegmentRunner:
         every gated call of the turn; anything that is not an explicit
         decision (plain text, a timeout default) REJECTS: the gate never
         auto-approves (SEC-F3)."""
-        if cls._pipeline_call_view(pending) is not None:
+        if cls._pipeline_call_view(pending) is not None or code_run_view(pending) is not None:
             return Command(resume=value if value is not None else {})
         kind, _, tool = cls._interrupt_view(pending)
         if kind != "approval":
@@ -1807,9 +1836,13 @@ class CrewSegmentRunner:
             nonlocal pending_interrupt
             state_now = await graph.aget_state(thread_cfg)
             pending = self._pending_interrupt(state_now)
-            if pending is None or self._pipeline_call_view(pending) is not None:
-                # A pipeline-as-tool call is not a human wait — no
-                # awaiting_human event; the workflow drives it (P4.10c).
+            if (
+                pending is None
+                or self._pipeline_call_view(pending) is not None
+                or code_run_view(pending) is not None
+            ):
+                # A pipeline-as-tool or `code_run` call is not a human wait —
+                # no awaiting_human event; the workflow drives it (P4.10c, CE15).
                 return
             pending_interrupt = self._interrupt_view(pending)
             human_kind, prompt, pending_tool = pending_interrupt
@@ -1870,6 +1903,7 @@ class CrewSegmentRunner:
         pending = self._pending_interrupt(state)
         result: dict[str, Any] = {"turns_used": turns_used}
         pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
+        code_call = code_run_view(pending) if pending is not None else None
         if cost_capped:
             result |= {
                 "kind": "cost_cap",
@@ -1886,6 +1920,10 @@ class CrewSegmentRunner:
             # P4.10c: parked on a `run_pipeline` call — the workflow runs the
             # child pipeline and resumes this segment with its result.
             result |= {"kind": "pipeline_call", "pipeline_call": pipeline_call}
+        elif code_call is not None:
+            # CE15: parked on a `code_run` call — the workflow runs it on
+            # engine-workers and resumes this segment with the result.
+            result |= {"kind": "code_run", "code_run": code_call}
         elif pending is not None or interrupted:
             if pending_interrupt is not None:
                 human_kind, prompt, pending_tool = pending_interrupt

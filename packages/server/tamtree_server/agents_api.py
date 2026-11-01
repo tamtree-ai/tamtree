@@ -44,8 +44,9 @@ from tamtree_server.attach_checks import (
 )
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.builtin_tools import resolve_search_setup, search_setup_hint
+from tamtree_server.builtin_tools import code_run_hint, resolve_search_setup, search_setup_hint
 from tamtree_server.cost_bands import cost_band_columns
+from tamtree_server.settings import Settings
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["agents_router"]
@@ -1316,27 +1317,35 @@ async def _check_builtin_setup(
     *,
     before: list[BuiltinToolEntry] | None = None,
 ) -> None:
-    """Refuse switching `web_search` on where no search provider is set up.
-    Only a newly switched-on tool is refused: an agent that already has it
-    stays saveable after the workspace's key is removed (the tool then tells
-    the model it is not set up)."""
+    """Refuse switching `web_search` on where no search provider is set up,
+    and `code_run` where the workspace hasn't allowed it (CE15). Only a newly
+    switched-on tool is refused: an agent that already has it stays saveable
+    after the key is removed or the switch turned off (the tool then tells
+    the model why it can't run)."""
     had = {entry.id for entry in before or []}
     wanted = {entry.id for entry in fields.builtin_tools}
     if "web_search" in wanted - had:
         hint = await _search_hint(conn, registry, workspace_id)
         if hint is not None:
             raise ApiError(422, "web_search_not_set_up", hint)
+    if "code_run" in wanted - had:
+        hint = await code_run_hint(conn, workspace_id, hosted=Settings().is_hosted_profile())
+        if hint is not None:
+            raise ApiError(422, "code_run_not_allowed", hint)
 
 
 # Registered before `/{agent_id}`, like `/rollup`, so it is not read as an id.
 @agents_router.get("/builtin-tools")
 async def list_builtin_tools(ctx: WorkspaceDep, deps: DepsDep) -> list[BuiltinToolStatus]:
     async with _tx(deps, ctx.workspace_id) as conn:
-        search_hint = await _search_hint(conn, deps.registry, ctx.workspace_id)
+        hints = {
+            "web_search": await _search_hint(conn, deps.registry, ctx.workspace_id),
+            "code_run": await code_run_hint(
+                conn, ctx.workspace_id, hosted=Settings().is_hosted_profile()
+            ),
+        }
     return [
-        BuiltinToolStatus(id=tool_id, available=search_hint is None, hint=search_hint)
-        if tool_id == "web_search"
-        else BuiltinToolStatus(id=tool_id, available=True)
+        BuiltinToolStatus(id=tool_id, available=hints.get(tool_id) is None, hint=hints.get(tool_id))
         for tool_id in sorted(BUILTIN_TOOL_IDS)
     ]
 

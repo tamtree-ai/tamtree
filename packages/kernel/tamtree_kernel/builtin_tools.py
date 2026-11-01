@@ -8,18 +8,28 @@ What each tool *is* — its description, schema and policy flags — is
 
 from typing import Final, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
-__all__ = ["BUILTIN_TOOL_IDS", "DEFAULT_BUILTIN_TOOLS", "BuiltinToolEntry", "BuiltinToolId"]
+__all__ = [
+    "BUILTIN_TOOL_IDS",
+    "DEFAULT_BUILTIN_TOOLS",
+    "BuiltinToolEntry",
+    "BuiltinToolId",
+    "CodeRunApproval",
+]
 
 #: The ids as a type, so an unknown one is a plain validation error (a 422 at
 #: the API) and the OpenAPI schema lists them.
-BuiltinToolId = Literal["web_fetch", "http_request", "web_search", "current_datetime"]
+BuiltinToolId = Literal["web_fetch", "http_request", "web_search", "current_datetime", "code_run"]
 BUILTIN_TOOL_IDS: Final[frozenset[str]] = frozenset(get_args(BuiltinToolId))
 
 #: D5 (CE8): what a newly created agent starts with — the read-only pair, which
 #: never needs approval. Existing agents are not backfilled.
 DEFAULT_BUILTIN_TOOLS: Final[tuple[BuiltinToolId, ...]] = ("web_fetch", "current_datetime")
+
+#: CE15 (D7): when `code_run` asks a person first. `after_untrusted_content`
+#: parks it once the agent has read web content in the run (CE5's flag).
+CodeRunApproval = Literal["always", "after_untrusted_content", "never"]
 
 
 class BuiltinToolEntry(BaseModel):
@@ -30,3 +40,16 @@ class BuiltinToolEntry(BaseModel):
 
     id: BuiltinToolId
     allow_autonomous: bool = False
+    #: `code_run` only (CE15): its approval mode, which replaces
+    #: `allow_autonomous` for that tool. None reads as the default.
+    approval: CodeRunApproval | None = None
+
+    @model_validator(mode="after")
+    def _approval_is_code_run_only(self) -> "BuiltinToolEntry":
+        if self.approval is not None and self.id != "code_run":
+            raise ValueError(f"approval applies to code_run only, not {self.id}")
+        return self
+
+    @property
+    def code_run_approval(self) -> CodeRunApproval:
+        return self.approval or "after_untrusted_content"

@@ -48,6 +48,7 @@ __all__ = [
     "SearchSetup",
     "WebFetchRuntime",
     "WebSearchRuntime",
+    "code_run_hint",
     "resolve_search_setup",
     "search_setup_hint",
 ]
@@ -384,3 +385,26 @@ class WebSearchRuntime(_HttpBuiltin):
             "results": [result.model_dump() for result in results[:k]],
         }
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
+
+
+# -- code_run (CE15) --------------------------------------------------------------
+
+CODE_RUN_OFF = (
+    "Running code is switched off for this workspace. An admin can allow it under"
+    " Settings: \u201cAgents may run code\u201d."
+)
+CODE_RUN_NO_RUNTIME = "Needs the code runtime, which this deployment doesn't have yet."
+
+
+async def code_run_hint(conn: AsyncConnection, workspace_id: str, *, hosted: bool) -> str | None:
+    """None when agents in this workspace may switch on `code_run`, else why
+    not. Hosted multi-tenant has no code runtime yet, and `code_run` never
+    falls back to the subprocess sandbox there (SEC-D3)."""
+    if hosted:
+        return CODE_RUN_NO_RUNTIME
+    allowed = (
+        await conn.execute(
+            text("SELECT agents_may_run_code FROM workspaces WHERE id = :ws"), {"ws": workspace_id}
+        )
+    ).scalar_one_or_none()
+    return None if allowed else CODE_RUN_OFF

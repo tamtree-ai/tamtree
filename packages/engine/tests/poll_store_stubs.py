@@ -11,6 +11,9 @@ class PollStoreStubs:
     async def spent_usd(self, workspace_id: str, run_id: str, *, step_prefix: str = "") -> float:
         return 0.0  # CE13: no fake run spends anything unless a test says so
 
+    async def agents_may_run_code(self, workspace_id: str) -> bool:
+        return False  # CE15: off, as in a new workspace
+
     async def create_polled_run(
         self,
         workspace_id: str,

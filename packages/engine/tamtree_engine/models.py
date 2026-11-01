@@ -105,6 +105,7 @@ __all__ = [
     "ResumeTokenSweepInput",
     "ResumeTokenSweepResult",
     "ResumeValue",
+    "RunCodeToolInput",
     "RunInput",
     "RunOptions",
     "RunOutput",
@@ -136,7 +137,9 @@ __all__ = [
 RunStatus = Literal["succeeded", "failed", "cancelled"]
 OnError = Literal["stop", "continue", "error_output"]
 NodeRole = Literal["standard", "agent", "approval", "crew", "subflow", "loop", "wait"]
-SegmentKind = Literal["final_answer", "awaiting_human", "turn_budget", "pipeline_call", "cost_cap"]
+SegmentKind = Literal[
+    "final_answer", "awaiting_human", "turn_budget", "pipeline_call", "code_run", "cost_cap"
+]
 
 # P4.10: nesting levels a run may compose (pipeline → crew → pipeline → …).
 # Each nested child appends one dot-terminated segment to `step_prefix`, so
@@ -599,6 +602,10 @@ class SegmentResult(BaseModel):
     # ({"flow_id", "input"}) when kind == "pipeline_call" — the workflow runs
     # the child `PipelineWorkflow` and resumes the segment with its result.
     pipeline_call: dict[str, Any] | None = None
+    # CE15: the `code_run` interrupt payload ({"code", "data", "files"}) when
+    # kind == "code_run". The workflow runs it on engine-workers, never in the
+    # ai-worker that ran this segment, and resumes with the result.
+    code_run: dict[str, Any] | None = None
     # P4.9 kill-switch: set by `run_crew_segment` after the segment's ledger
     # write; the workflow finalizes `cancelled` instead of looping on.
     budget_exceeded: bool = False
@@ -1175,6 +1182,20 @@ class PipelineCallResult(BaseModel):
 
     output_ref: str | None = None
     output: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RunCodeToolInput(BaseModel):
+    """CE15: one `code_run` call, run by `CrewActivities.run_code_tool` on
+    `tq-default`. `ordinal` is the workflow's own count of calls, so it keys
+    the call's step row deterministically. `data` is capped by the harness
+    (it rides workflow history); scratch files are read from the object
+    store by the activity, never passed through here."""
+
+    run: CrewRunInput
+    ordinal: str
+    code: str
+    data: Any = None
+    files: list[str] = Field(default_factory=list)
 
 
 class PublishedFlow(BaseModel):

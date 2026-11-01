@@ -519,6 +519,18 @@ class PostgresRunStore:
             ).scalar_one()
         return float(total)
 
+    async def agents_may_run_code(self, workspace_id: str) -> bool:
+        """CE15: the workspace's "Agents may run code" switch."""
+        async with self._engine.begin() as conn:
+            await self._begin(conn, workspace_id)
+            allowed = (
+                await conn.execute(
+                    text("SELECT agents_may_run_code FROM workspaces WHERE id = :ws"),
+                    {"ws": workspace_id},
+                )
+            ).scalar_one_or_none()
+        return bool(allowed)
+
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         """P4.9 §6.5 record_usage read-back: the run's summed step usage."""
         async with self._engine.begin() as conn:

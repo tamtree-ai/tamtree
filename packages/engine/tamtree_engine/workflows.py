@@ -142,6 +142,7 @@ with workflow.unsafe.imports_passed_through():
         ResumeStepInput,
         ResumeTokenSweepInput,
         ResumeTokenSweepResult,
+        RunCodeToolInput,
         RunInput,
         RunOutput,
         RunStatus,
@@ -172,8 +173,9 @@ with workflow.unsafe.imports_passed_through():
     # P6.1: the sweep names the ingest queue directly. Every other child start
     # here is a *run*, whose queue is chosen per flow by an activity (§6.11);
     # an ingest has no flow and has always been TQ_HEAVY, so there is nothing
-    # to decide and nothing to carry through history.
-    from tamtree_engine.runtime import TQ_HEAVY
+    # to decide and nothing to carry through history. CE15's `code_run`
+    # activity names TQ_DEFAULT the same way: where Code steps run.
+    from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
     from tamtree_engine.suspension import next_poll_interval
 
 __all__ = [
@@ -261,6 +263,9 @@ _POLL_RETRY = RetryPolicy(
 
 #: D1b: a sample fetch is one request with no retries; the editor waits on it.
 _POLL_SAMPLE_TIMEOUT = timedelta(seconds=60)
+
+#: CE15: `code_run` calls one agent may make between human replies.
+CODE_RUN_MAX_CALLS = 20
 
 _HOUSEKEEPING_TIMEOUT = timedelta(seconds=30)
 # Housekeeping is exactly that shape — a short transaction against the run
@@ -1908,6 +1913,10 @@ class CrewWorkflow:
         self._inbox: list[HumanMessage] = []
         # T2.1: see `PipelineWorkflow._finalized`.
         self._finalized = False
+        # CE15: `code_run` calls since the last human reply (capped), and in
+        # this execution (keys each call's step row).
+        self._code_runs = 0
+        self._code_run_seq = 0
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
@@ -2170,6 +2179,13 @@ class CrewWorkflow:
                 if turns >= _CONTINUE_AS_NEW_TURNS:
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
+            if seg.kind == "code_run":
+                # CE15: the agent called `code_run`. It runs on engine-workers
+                # (`tq-default`), never in the ai-worker that ran the segment.
+                resume = await self._code_run_resume(inp, seg, turns)
+                if turns >= _CONTINUE_AS_NEW_TURNS:
+                    workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+                continue
             if seg.kind == "awaiting_human":
                 # P4.10b: a crew running as a pipeline node has no conversation
                 # to answer on, so the wait has to be made legible on the run
@@ -2202,6 +2218,7 @@ class CrewWorkflow:
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
                 )
+                self._code_runs = 0  # a human turn resets the code_run cap
                 if got:
                     resume = self._inbox.pop(0).resume_payload()
                 elif seg.human_kind == "approval":
@@ -2223,6 +2240,37 @@ class CrewWorkflow:
         return await self._finish(
             inp, run, "succeeded", answer=answer, binary=binary, structured=structured
         )
+
+    async def _code_run_resume(
+        self, inp: CrewRunInput, seg: SegmentResult, turns: int
+    ) -> dict[str, Any]:
+        """CE15: run one `code_run` call and return what the parked segment
+        resumes with. Past the per-turn cap the agent is told so instead."""
+        call = seg.code_run or {}
+        self._code_run_seq += 1
+        self._code_runs += 1
+        if self._code_runs > CODE_RUN_MAX_CALLS:
+            return {
+                "ok": False,
+                "error": f"code_run is limited to {CODE_RUN_MAX_CALLS} calls per turn.",
+            }
+        result: dict[str, Any] = await workflow.execute_activity_method(
+            CrewActivities.run_code_tool,
+            RunCodeToolInput(
+                run=inp,
+                ordinal=f"{turns}.{self._code_run_seq}",
+                code=str(call.get("code", "")),
+                data=call.get("data"),
+                files=[str(name) for name in call.get("files") or []],
+            ),
+            task_queue=TQ_DEFAULT,
+            # 30 s of code plus staging; the sandbox kills the code at 30 s.
+            start_to_close_timeout=timedelta(seconds=90),
+            # A busy workspace (2 at once) retries; a run is never repeated
+            # for a failure of the code itself, which is an ordinary result.
+            retry_policy=_TRANSIENT_RETRY,
+        )
+        return result
 
     async def _pipeline_call_resume(
         self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int

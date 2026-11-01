@@ -71,7 +71,12 @@ import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES, WEBHOOK_TRIGGER_TYPES } from './flow-lint';
+import {
+  CREW_LEAD_TYPES,
+  VARIABLE_ASSIGNMENTS_PARAM,
+  VARIABLE_WRITER_TYPES,
+  WEBHOOK_TRIGGER_TYPES,
+} from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { NextRunsCard } from './steppanel/NextRunsCard';
 import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
@@ -130,6 +135,7 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
+import { MEMBERS_PARAM } from './members-projection';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
@@ -1707,6 +1713,10 @@ export interface ParamPanelProps {
   /** The flow this step belongs to, when it is not the flow on the canvas —
    *  i.e. a step inside an expanded sub-workflow frame. */
   belongsToFlow?: string;
+  /** A crew canvas draws the lead's members as tiles beside it, each opening
+   *  its own drawer, so the lead's raw `members` JSON is left out here. A
+   *  pipeline's Agent step has no tiles, and keeps the field. */
+  membersOnCanvas?: boolean;
   /** C5: hovering Run from here asks the canvas to dim everything outside the
    *  scope that run would touch. */
   onRunScopeHover?: (active: boolean) => void;
@@ -1789,6 +1799,7 @@ export function ParamPanel({
   onStopAndRun,
   downstreamCount,
   belongsToFlow,
+  membersOnCanvas = false,
   onRunScopeHover,
   onClose,
   inboundSources = [],
@@ -2226,7 +2237,11 @@ export function ParamPanel({
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'))
+    .filter(
+      (field) =>
+        !(membersOnCanvas && CREW_LEAD_TYPES.has(manifest.name) && field.name === MEMBERS_PARAM),
+    );
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */

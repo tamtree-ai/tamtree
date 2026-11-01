@@ -720,6 +720,24 @@ describe('display_options gating', () => {
     expect(screen.getByText('Message text')).toBeInTheDocument();
   });
 
+  describe('the crew lead\'s members', () => {
+    const lead: ParamField[] = [
+      { name: 'agent_id', label: 'Agent', type: 'string' },
+      { name: 'members', label: 'Members', type: 'json', default: [] },
+    ];
+
+    it('leaves out the members JSON on a crew canvas, where they are tiles', () => {
+      panel(lead, {}, [], { name: 'tamtree.agent', props: { membersOnCanvas: true } });
+      expect(screen.getByText('Agent')).toBeInTheDocument();
+      expect(screen.queryByText('Members')).not.toBeInTheDocument();
+    });
+
+    it('keeps it on a pipeline Agent step, which has no tiles', () => {
+      panel(lead, {}, [], { name: 'tamtree.agent' });
+      expect(screen.getByText('Members')).toBeInTheDocument();
+    });
+  });
+
   it('isFieldVisible: missing controller value never satisfies the clause', () => {
     const field: ParamField = {
       name: 'text',

@@ -1438,6 +1438,7 @@ export function EditorSidePanel({
          run already in flight is temporary, while a step inside a sub-workflow
          frame is never runnable from here at all. */
       belongsToFlow={belongsToFlow}
+      membersOnCanvas={showCrewChat}
       runFromDisabled={runPending || Boolean(runFromDisabledReason)}
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)

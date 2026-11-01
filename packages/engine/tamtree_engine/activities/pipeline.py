@@ -4694,14 +4694,16 @@ class _NodeExecutionContext:
             raise KeyError(f"workspace has no {what}")
         return profiles
 
-    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
         """The Agent step's published-agent read. Bound to this run's
         workspace, so a node can never name another tenant's agent. Unavailable
         on workers booted without a DB handle (in-memory/dev) — fail loudly
         there, like `ctx.assets`, rather than pretend the agent is missing."""
         if self._agents is None:
             raise RuntimeError("agent source is not configured on this worker")
-        return await self._agents.resolve_agent(self.workspace_id, agent_id)
+        return await self._agents.resolve_agent(self.workspace_id, agent_id, version_id=version_id)
 
     async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]:
         """P4.8 slot ④: the pinned skill versions, workspace-bound like

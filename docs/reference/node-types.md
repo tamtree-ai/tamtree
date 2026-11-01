@@ -30,6 +30,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
+| `agent_version_id` | `string` | no | — | Set when the workflow is published: the version of the agent that the published workflow runs. A draft follows the agent's latest version. |
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
 | `overrides` | `json` | no | — | What this crew changes about its lead agent, leaving the agent itself as it is: instructions, model_profile/model_tier, tool_ids (or tools: [] for none), builtin_tools, skills, persona_id, and policy_ids, which add to the agent's policies. A field left out follows the agent. |
 | `max_iterations` | `number` | no | `40` | One turn is the lead thinking once and acting, including handing work to a member. |
@@ -55,6 +56,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `max_tool_calls` | `number` | no | `8` | How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work. |
 | `output_schema` | `json` | no | — | Fields the agent answers with, instead of a paragraph; they become this step's output. It gets one try to fix an answer that does not fit, then the step fails. Leave empty for a text answer. |
 | `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
+| `agent_version_id` | `string` | no | — | Set when the workflow is published: the version of the agent that the published workflow runs. A draft follows the agent's latest version. |
 
 ### `tamtree.classify`
 

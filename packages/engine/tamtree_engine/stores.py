@@ -751,7 +751,9 @@ class AgentSource(Protocol):
     `allow_general_subagents`/`memory_mode`. None ⇒ the agent is gone or has no
     published version."""
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
 
 @runtime_checkable

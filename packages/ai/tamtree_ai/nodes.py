@@ -360,6 +360,19 @@ class AgentNode:
                 ),
             },
             {
+                # CE19: stamped by Publish into the version snapshot — the
+                # agent version this published step runs. Never authored; a
+                # draft has none and follows the agent's active version.
+                "name": "agent_version_id",
+                "label": "Pinned agent version",
+                "type": "string",
+                "literal_only": True,
+                "description": (
+                    "Set when the workflow is published: the version of the agent that"
+                    " the published workflow runs. A draft follows the agent's latest version."
+                ),
+            },
+            {
                 "name": "members",
                 "label": "Members",
                 "type": "json",
@@ -685,6 +698,19 @@ class AgentStepNode:
                 ),
             },
             _TIER_PARAM,
+            {
+                # CE19: stamped by Publish into the version snapshot — the
+                # agent version this published step runs. Never authored; a
+                # draft has none and follows the agent's active version.
+                "name": "agent_version_id",
+                "label": "Pinned agent version",
+                "type": "string",
+                "literal_only": True,
+                "description": (
+                    "Set when the workflow is published: the version of the agent that"
+                    " the published workflow runs. A draft follows the agent's latest version."
+                ),
+            },
         ],
     )
 
@@ -703,7 +729,9 @@ class AgentStepNode:
                     "'agent_id' must resolve to an agent — pick one in the panel"
                 )
             if agent_id not in agents:
-                agents[agent_id] = await _load_agent(ctx, agent_id)
+                # CE19: Publish pins the version a published step runs.
+                pin = ctx.param("agent_version_id")
+                agents[agent_id] = await _load_agent(ctx, agent_id, str(pin) if pin else None)
             agent, system_prompt = agents[agent_id]
 
             prompt = ctx.param("prompt", item=item)
@@ -997,7 +1025,9 @@ async def _call_tool(
     return payload
 
 
-async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, Any], str]:
+async def _load_agent(
+    ctx: ExecutionContext, agent_id: str, version_id: str | None = None
+) -> tuple[dict[str, Any], str]:
     """The referenced agent's config and its assembled system prompt.
 
     A missing or unpublished agent stops the step: the author asked for
@@ -1005,7 +1035,7 @@ async def _load_agent(ctx: ExecutionContext, agent_id: str) -> tuple[dict[str, A
     the same call the crew harness makes. Non-retryable for the same reason
     `_plan_node` refuses a Crew step whose crew has no published version: the
     fix is to publish or re-point, never to try again."""
-    agent = await ctx.resolve_agent(agent_id)
+    agent = await ctx.resolve_agent(agent_id, version_id=version_id)
     if agent is None:
         raise NodeConfigurationError(
             f"agent {agent_id!r} not found or has no published version"

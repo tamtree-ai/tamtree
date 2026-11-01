@@ -301,9 +301,14 @@ class AgentSource(Protocol):
     (content_md), `policies` (list[content_md]), `allow_general_subagents`,
     `tools` (ToolSpec-shaped dicts), `skills` (skill_version_ids in attach
     order). `members` is not included — crew composition stays per-flow.
-    Returns None if the agent or its active version is gone."""
+    Returns None if the agent or its active version is gone.
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None: ...
+    CE19: `version_id` is a published flow's pin; the resolver reads that
+    version, falling back to the active one when the pin is not this agent's."""
+
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None: ...
 
     async def resolve_tools(self, workspace_id: str, tool_ids: list[str]) -> list[dict[str, Any]]:
         """CW-MC 1.2: resolve catalog tool ids to `ToolSpec`-shaped dicts in
@@ -403,6 +408,9 @@ class MemberConfig(BaseModel):
     # `allow_general_subagents` and `memory_mode` are deliberately IGNORED — a
     # member cannot re-delegate or own a memory identity.
     agent_id: str | None = None
+    # CE19: set by Publish — the version of `agent_id` this published flow runs.
+    # A draft has none and follows the agent's active version.
+    agent_version_id: str | None = None
     # CW-MC 2.3: prompt-assembly slots ①② for members, authored as ids and
     # resolved to content at build (the `tool_ids` pattern). `persona`/`policies`
     # hold the resolved content and may also be set directly (inline/test path).
@@ -464,7 +472,9 @@ async def crew_config_from_flow(
         if agent_id:
             if agents is None or workspace_id is None:
                 raise ValueError("crew references an agent but no AgentSource is wired")
-            resolved = await agents.resolve_agent(workspace_id, str(agent_id))
+            resolved = await agents.resolve_agent(
+                workspace_id, str(agent_id), version_id=_pin(node.params)
+            )
             if resolved is None:
                 raise unresolvable_agent(str(agent_id), node_id=node.id)
             data = dict(resolved)
@@ -503,6 +513,16 @@ _AGENT_INHERITED_FIELDS = (
     "tools",
     "builtin_tools",
 )
+
+
+def _pin(params: dict[str, Any]) -> str | None:
+    """The `agent_version_id` Publish stamped beside an `agent_id` (CE19)."""
+    value = params.get("agent_version_id")
+    return value if isinstance(value, str) and value else None
+
+
+def _member_ref(member: MemberConfig) -> tuple[str, str | None]:
+    return str(member.agent_id), member.agent_version_id or None
 
 
 def _inherit_from(target: BaseModel, base: dict[str, Any], explicit: set[str]) -> None:
@@ -630,18 +650,18 @@ async def _resolve_member_agents(
     if agents is None or workspace_id is None:
         raise ValueError("crew member references an agent but no AgentSource is wired")
 
-    # One resolve per distinct agent, not per member: the same agent dropped in
-    # twice is one lookup.
-    wanted = list(dict.fromkeys(str(member.agent_id) for member in needs))
-    resolved: dict[str, dict[str, Any]] = {}
-    for agent_id in wanted:
-        found = await agents.resolve_agent(workspace_id, agent_id)
+    # One resolve per distinct agent version, not per member: the same agent
+    # dropped in twice is one lookup.
+    wanted = list(dict.fromkeys(_member_ref(member) for member in needs))
+    resolved: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for agent_id, version_id in wanted:
+        found = await agents.resolve_agent(workspace_id, agent_id, version_id=version_id)
         if found is None:
             raise unresolvable_agent(agent_id)
-        resolved[agent_id] = found
+        resolved[(agent_id, version_id)] = found
 
     for member in needs:
-        _inherit_from(member, resolved[str(member.agent_id)], member.model_fields_set)
+        _inherit_from(member, resolved[_member_ref(member)], member.model_fields_set)
 
 
 async def _resolve_member_prompt_parts(

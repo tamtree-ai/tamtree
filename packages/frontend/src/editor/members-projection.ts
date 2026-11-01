@@ -80,6 +80,9 @@ export const MEMBERS_PARAM = 'members';
 /** CE16: the lead's member-shaped record of what this crew changes about its
  *  agent (`_apply_lead_overrides`). */
 export const LEAD_OVERRIDES_PARAM = 'overrides';
+/** CE19: the agent version Publish pins beside an `agent_id`, on a node's
+ *  params or a member entry. Only published versions carry it. */
+export const AGENT_PIN_PARAM = 'agent_version_id';
 export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
 
 /**

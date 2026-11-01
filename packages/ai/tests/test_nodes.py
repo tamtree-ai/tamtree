@@ -78,6 +78,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     # `overrides`) and the loop knobs stay on the node.
     assert param_names == [
         "agent_id",
+        "agent_version_id",
         "members",
         "overrides",
         "max_iterations",
@@ -456,6 +457,7 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
         "max_tool_calls",
         "output_schema",
         "model_tier",
+        "agent_version_id",
     ]
     agent_param = manifest.params[0]
     # The same picker the crew lead uses (`agent_reference`), and required —
@@ -577,9 +579,9 @@ async def test_agent_step_resolves_the_agent_once_for_the_whole_batch(
     resolves: list[str] = []
     original = ctx.resolve_agent
 
-    async def counting(agent_id: str) -> Any:
+    async def counting(agent_id: str, *, version_id: str | None = None) -> Any:
         resolves.append(agent_id)
-        return await original(agent_id)
+        return await original(agent_id, version_id=version_id)
 
     monkeypatch.setattr(ctx, "resolve_agent", counting)
     outputs = await AgentStepNode().execute(ctx)

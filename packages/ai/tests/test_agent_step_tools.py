@@ -387,6 +387,20 @@ async def test_dry_run_previews_even_when_a_gated_tool_would_refuse(
     assert ctx.usage == []
 
 
+async def test_a_published_step_reads_the_agent_version_it_pinned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CE19: Publish stamps `agent_version_id`; the step asks for that version."""
+    Script([[_content("never reached")]]).install(monkeypatch)
+    pinned = _ctx(params={"dry_run": True, "agent_version_id": "v3"})
+    await AgentStepNode().execute(pinned)
+    assert pinned.agent_calls == [("a1", "v3")]
+
+    draft = _ctx(params={"dry_run": True})
+    await AgentStepNode().execute(draft)
+    assert draft.agent_calls == [("a1", None)]
+
+
 async def test_a_failing_tool_is_fed_back_as_an_error_the_model_can_react_to(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

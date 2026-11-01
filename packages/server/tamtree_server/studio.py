@@ -82,6 +82,7 @@ from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import Item, ToolLimits, ToolSpec
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.agent_pins import strip_agent_pins
 from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
@@ -2238,11 +2239,15 @@ async def rollback_flow_version(
             )
         # C2a: a rollback rewrites the draft, so it is the lock holder's to make.
         await check_edit_lock(conn, flow_id, edit_session, _session_user_id(ctx))
+        # CE19: the draft never holds agent pins; the republished version
+        # keeps the target's, so it runs the agent versions it ran before.
+        target_definition = FlowDefinition.model_validate(target.definition)
+        draft = strip_agent_pins(target_definition).model_dump(mode="json", by_alias=True)
         await record_draft_revision(
             conn,
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
-            definition=target.definition,
+            definition=draft,
             source="rollback",
             author_id=_session_user_id(ctx),
         )
@@ -2251,7 +2256,7 @@ async def rollback_flow_version(
                 "UPDATE flows SET draft_definition = CAST(:definition AS jsonb),"
                 " updated_at = now() WHERE id = :id"
             ),
-            {"definition": json.dumps(target.definition), "id": flow_id},
+            {"definition": json.dumps(draft), "id": flow_id},
         )
         staged = await stage_publish(
             conn,
@@ -2262,6 +2267,7 @@ async def rollback_flow_version(
             workspace_id=ctx.workspace_id,
             flow_id=flow_id,
             published_by=_session_user_id(ctx),
+            keep_agent_pins_from=target_definition,
         )
         # SEC-H1 minimum event set: rollback is auditable.
         await record_audit(
@@ -2310,7 +2316,8 @@ async def restore_flow_version(
         raise ApiError(404, "not_found", f"flow {flow_id} has no version {version}")
     return await _restore_draft(
         flow_id,
-        FlowDefinition.model_validate(row.definition),
+        # CE19: a draft follows its agents' latest versions, so no pins.
+        strip_agent_pins(FlowDefinition.model_validate(row.definition)),
         body,
         ctx,
         deps,

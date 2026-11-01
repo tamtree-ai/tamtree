@@ -209,8 +209,15 @@ class StaticAgents:
         self.mandatory = mandatory or []
         self.tool_calls: list[list[str]] = []  # one entry per resolve_tools call
         self.prompt_part_calls: list[tuple[list[str], list[str]]] = []
+        self.version_calls: list[tuple[str, str | None]] = []
 
-    async def resolve_agent(self, workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def resolve_agent(
+        self, workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
+        self.version_calls.append((agent_id, version_id))
+        # A pinned version is keyed `agent@version` here (CE19).
+        if version_id and f"{agent_id}@{version_id}" in self.agents:
+            return self.agents[f"{agent_id}@{version_id}"]
         return self.agents.get(agent_id)
 
     async def resolve_prompt_parts(
@@ -3131,9 +3138,11 @@ async def test_the_same_agent_in_two_members_resolves_once() -> None:
     calls: list[str] = []
     original = agents.resolve_agent
 
-    async def counting(workspace_id: str, agent_id: str) -> dict[str, Any] | None:
+    async def counting(
+        workspace_id: str, agent_id: str, *, version_id: str | None = None
+    ) -> dict[str, Any] | None:
         calls.append(agent_id)
-        return await original(workspace_id, agent_id)
+        return await original(workspace_id, agent_id, version_id=version_id)
 
     agents.resolve_agent = counting  # type: ignore[method-assign]
     await crew_config_from_flow(
@@ -3169,6 +3178,41 @@ async def test_member_agent_id_without_a_source_fails_loud() -> None:
         await crew_config_from_flow(
             crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]), _registry()
         )
+
+
+# -- CE19: a published flow runs the agent versions it pinned -----------------
+
+
+async def test_a_pinned_lead_and_member_read_their_pinned_versions() -> None:
+    agents = StaticAgents(
+        {
+            "lead": {"instructions": "Live lead."},
+            "lead@v1": {"instructions": "Pinned lead."},
+            "billing": {"instructions": "Live billing."},
+            "billing@v7": {"instructions": "Pinned billing."},
+        }
+    )
+    config = await crew_config_from_flow(
+        crew_flow(
+            agent_id="lead",
+            agent_version_id="v1",
+            members=[
+                {"name": "Pinned", "agent_id": "billing", "agent_version_id": "v7"},
+                {"name": "Draft", "agent_id": "billing"},
+            ],
+        ),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.instructions == "Pinned lead."
+    pinned, draft = config.members
+    assert pinned.instructions == "Pinned billing."
+    assert draft.instructions == "Live billing."
+    # One resolve per agent *version*: the same agent at two versions is two.
+    assert sorted(agents.version_calls, key=str) == sorted(
+        [("lead", "v1"), ("billing", "v7"), ("billing", None)], key=str
+    )
 
 
 # -- CE16: the lead's own changes over its agent -------------------------------

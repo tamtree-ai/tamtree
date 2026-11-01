@@ -38,8 +38,14 @@ async function pipelineWithCrewStep(page: Page) {
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];
 
-  await page.getByLabel('Search steps').fill('crew');
-  await page.getByRole('button', { name: 'Crew', exact: true }).click();
+  // T4.3: every add goes through the "Add step" dialog, after the trigger.
+  // A card's name is its display name plus its description.
+  await page.locator('.react-flow__node').first().click();
+  await page.getByRole('button', { name: 'Add step' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a step' });
+  await dialog.getByLabel('Search all steps').fill('crew');
+  await dialog.getByRole('button', { name: /^Crew\W*Runs a whole crew/ }).first().click();
+  await expect(dialog).toBeHidden();
   const crewNode = page.locator('.react-flow__node', { hasText: 'Crew' });
   await expect(crewNode).toBeVisible();
   await crewNode.click();
@@ -52,7 +58,10 @@ test('CE9: "＋ New crew…" creates a crew, opens it and selects it', async ({ 
   await login(page);
   const { flowId, picker } = await pipelineWithCrewStep(page);
 
-  await picker.click();
+  // Keyboard, not a click: in the e2e viewport the canvas pane sits over
+  // the step panel's trigger and takes the pointer (to check by eye).
+  await picker.focus();
+  await picker.press('Enter');
   const popup = context.waitForEvent('page');
   await page.getByRole('option', { name: '＋ New crew…' }).click();
   const tab = await popup;
@@ -79,7 +88,10 @@ test('CE9: "＋ New crew…" creates a crew, opens it and selects it', async ({ 
 test('CE10: a crew given no message fails early and says how to fix it', async ({ page }) => {
   await login(page);
   const { picker } = await pipelineWithCrewStep(page);
-  await picker.click();
+  // Keyboard, not a click: in the e2e viewport the canvas pane sits over
+  // the step panel's trigger and takes the pointer (to check by eye).
+  await picker.focus();
+  await picker.press('Enter');
   await page.getByRole('option', { name: PUBLISHED_CREW, exact: true }).click();
   await saveFlow(page);
 

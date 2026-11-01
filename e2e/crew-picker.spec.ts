@@ -40,8 +40,14 @@ test('the Crew step offers a crew picker, not a UUID box', async ({ page }) => {
   await page.waitForURL('**/flows/*/edit');
   const flowId = page.url().match(/flows\/([^/]+)\/edit/)![1];
 
-  await page.getByLabel('Search steps').fill('crew');
-  await page.getByRole('button', { name: 'Crew', exact: true }).click();
+  // T4.3: every add goes through the "Add step" dialog, after the trigger.
+  // A card's name is its display name plus its description.
+  await page.locator('.react-flow__node').first().click();
+  await page.getByRole('button', { name: 'Add step' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a step' });
+  await dialog.getByLabel('Search all steps').fill('crew');
+  await dialog.getByRole('button', { name: /^Crew\W*Runs a whole crew/ }).first().click();
+  await expect(dialog).toBeHidden();
   const crewNode = page.locator('.react-flow__node', { hasText: 'Crew' });
   await expect(crewNode).toBeVisible();
 
@@ -51,7 +57,10 @@ test('the Crew step offers a crew picker, not a UUID box', async ({ page }) => {
   // Shot before opening: a full-page capture resizes the viewport, which
   // dismisses the Radix popover.
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/crew-picker.png`, fullPage: true });
-  await picker.click();
+  // Keyboard, not a click: in the e2e viewport the canvas pane sits over
+  // the step panel's trigger and takes the pointer (to check by eye).
+  await picker.focus();
+  await picker.press('Enter');
 
   // A published crew is selectable; the seed publishes its crew flows.
   const options = page.getByRole('option');

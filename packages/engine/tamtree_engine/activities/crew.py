@@ -174,6 +174,8 @@ class CrewActivities:
                 "human_input_timeout_s",
                 "timeout_default",
                 "max_cost_usd",
+                "on_max_iterations",
+                "on_human_timeout",
             )
             if root.params.get(key) not in (None, "")
         }

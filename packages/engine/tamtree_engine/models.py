@@ -547,10 +547,20 @@ class CrewSpec(BaseModel):
     branches on. Everything the harness needs (instructions, members, tools,
     model profile) stays activity-side — refs-not-payloads (§6.2)."""
 
-    max_iterations: int = 40
-    segment_max_turns: int = 10  # §6.4 default
-    human_input_timeout_s: float = 86_400.0  # 24 h park before timeout_default
+    # Bounded: 0 turns would end a crew before it starts (and report success),
+    # a 0-turn segment would loop without ever advancing, and a 0 s wait times
+    # out on arrival. Each is refused at load as the author's error.
+    max_iterations: int = Field(default=40, ge=1)
+    segment_max_turns: int = Field(default=10, ge=1)  # §6.4 default
+    human_input_timeout_s: float = Field(default=86_400.0, gt=0)  # 24 h park
     timeout_default: str = "No human reply arrived in time; continue with your best judgment."
+    # What a run that used every turn without answering does: fail
+    # (`workflow.turn_limit`), or succeed with what the lead last said.
+    on_max_iterations: Literal["fail", "return_last"] = "fail"
+    # What an unanswered *question* does once the wait runs out: hand the lead
+    # `timeout_default`, or fail (`workflow.human_timeout`). An approval that
+    # times out is rejected either way — never approved (§6.8).
+    on_human_timeout: Literal["continue", "fail"] = "continue"
     # P9.2 error workflows: the crew flow's on-failure handler
     # (`FlowDefinition.settings.error_flow_id`), carried so a failed
     # top-level crew run can dispatch it like a pipeline does.

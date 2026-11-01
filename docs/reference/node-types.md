@@ -32,10 +32,12 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
 | `max_iterations` | `number` | no | `40` | One turn is the lead thinking once and acting, including handing work to a member. |
+| `on_max_iterations` | `options` | no | `fail` | Fail, so a crew that loops never shows as succeeded — or succeed with what the lead last said. |
 | `max_cost_usd` | `number` | no | — | Counts every member and any pipeline the crew runs. A Crew step's own limit overrides this one. Leave empty for no limit. |
 | `output_schema` | `json` | no | — | Fields the crew answers with, instead of a paragraph. When this crew runs as a Crew step, these fields are the step's output. Leave empty for a text answer. |
 | `segment_max_turns` | `number` | no | `10` |  |
 | `human_input_timeout_s` | `number` | no | `86400.0` | How long the crew pauses for a reply or an approval. It uses no compute while it waits. |
+| `on_human_timeout` | `options` | no | `continue` | For a question: carry on with the message below, or stop the run. An approval that times out is rejected either way. |
 | `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` | An approval that times out is never approved. It is rejected, with this message as the reason. |
 
 ### `tamtree.agent_step`

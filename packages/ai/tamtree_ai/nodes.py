@@ -385,6 +385,20 @@ class AgentNode:
                 ),
             },
             {
+                "name": "on_max_iterations",
+                "label": "When the limit is reached",
+                "type": "options",
+                "default": "fail",
+                "options": [
+                    {"value": "fail", "label": "Fail the run"},
+                    {"value": "return_last", "label": "Return the last answer"},
+                ],
+                "description": (
+                    "Fail, so a crew that loops never shows as succeeded — or succeed with"
+                    " what the lead last said."
+                ),
+            },
+            {
                 "name": "max_cost_usd",
                 "label": "Cost limit per run (USD)",
                 "type": "number",
@@ -421,6 +435,20 @@ class AgentNode:
                 "description": (
                     "How long the crew pauses for a reply or an approval. It uses no"
                     " compute while it waits."
+                ),
+            },
+            {
+                "name": "on_human_timeout",
+                "label": "If nobody replies",
+                "type": "options",
+                "default": "continue",
+                "options": [
+                    {"value": "continue", "label": "Continue"},
+                    {"value": "fail", "label": "Fail the run"},
+                ],
+                "description": (
+                    "For a question: carry on with the message below, or stop the run."
+                    " An approval that times out is rejected either way."
                 ),
             },
             {

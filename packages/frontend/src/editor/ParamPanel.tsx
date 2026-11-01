@@ -1537,7 +1537,13 @@ function SettingFieldRow(props: FieldControlProps) {
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
-        className={compactSelect ? 'w-[148px]' : undefined}
+        className={
+          compactSelect
+            ? field.name === 'on_max_iterations'
+              ? 'w-[208px]'
+              : 'w-[148px]'
+            : undefined
+        }
       >
         {field.name === 'human_input_timeout_s' ? (
           <DurationInput value={value} onChange={onChange} label={field.label} />

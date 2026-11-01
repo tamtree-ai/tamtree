@@ -766,6 +766,16 @@ describe('display_options gating', () => {
     const lead: ParamField[] = [
       { name: 'agent_id', label: 'Agent', type: 'agent_reference' },
       { name: 'max_iterations', label: 'Max turns per run', type: 'number', default: 40 },
+      {
+        name: 'on_max_iterations',
+        label: 'When the limit is reached',
+        type: 'options',
+        default: 'fail',
+        options: [
+          { value: 'fail', label: 'Fail the run' },
+          { value: 'return_last', label: 'Return the last answer' },
+        ],
+      },
       { name: 'max_cost_usd', label: 'Cost limit per run (USD)', type: 'number' },
       { name: 'output_schema', label: 'Answer shape', type: 'json' },
       { name: 'segment_max_turns', label: 'Segment max turns', type: 'number', default: 10 },
@@ -790,6 +800,9 @@ describe('display_options gating', () => {
         expect(screen.getByText(title)).toBeInTheDocument();
       }
       expect(screen.queryByText('Segment max turns')).not.toBeInTheDocument();
+      // Each policy sits in the card of the limit it answers.
+      const limits = screen.getByText('Limits').closest('section') ?? document.body;
+      expect(within(limits as HTMLElement).getByText('When the limit is reached')).toBeInTheDocument();
     });
 
     it('answers in text until structured fields are asked for', () => {

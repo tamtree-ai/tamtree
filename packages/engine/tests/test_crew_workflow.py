@@ -687,6 +687,113 @@ async def test_load_crew_refuses_a_cap_that_is_not_positive() -> None:
         await CrewActivities(ctx).load_crew(RUN)
 
 
+async def test_running_out_of_turns_fails_by_default(client: Client) -> None:
+    """Crew lead panel: every turn used and no answer is a failure the author
+    can read, not a success with nothing in it."""
+    runner = ScriptedRunner([{"kind": "turn_budget", "turns_used": 10, "answer": "still going"}])
+    ctx, runs = _runtime(runner, crew_flow(max_iterations=10))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-turns-1"}))
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.turn_limit"
+    assert output.error == "Stopped at the 10-turn limit for one run before the crew answered."
+    assert ("run-turns-1", "failed") in runs.transitions
+
+
+async def test_running_out_of_turns_can_return_what_the_lead_last_said(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 5, "answer": "first draft"},
+            {"kind": "turn_budget", "turns_used": 5, "answer": "second draft"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(max_iterations=10, on_max_iterations="return_last"))
+    run = RUN.model_copy(update={"run_id": "run-turns-2", "step_prefix": "crew1."})
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "succeeded"
+    assert output.answer == "second draft"
+
+
+async def test_a_spent_run_is_not_rolled_over(client: Client) -> None:
+    """At the default 40 turns the old loop continued-as-new into a run with
+    no turns left, which then ended at once without the lead's last words."""
+    runner = ScriptedRunner(
+        [
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10},
+            {"kind": "turn_budget", "turns_used": 10, "answer": "last words"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(on_max_iterations="return_last"))
+    run = RUN.model_copy(update={"run_id": "run-turns-3", "step_prefix": "crew1."})
+    output = await _execute(client, ctx, run)
+
+    assert output.status == "succeeded"
+    assert output.answer == "last words"
+    assert [seg["run"]["start_turns"] for seg in runner.calls] == [0, 0, 0, 0]
+
+
+async def test_an_unanswered_question_can_fail_the_run(client: Client) -> None:
+    runner = ScriptedRunner(
+        [
+            {"kind": "awaiting_human", "turns_used": 1, "prompt": "Which region?"},
+            {"kind": "final_answer", "turns_used": 1, "answer": "unreachable"},
+        ]
+    )
+    ctx, _ = _runtime(runner, crew_flow(human_input_timeout_s=60.0, on_human_timeout="fail"))
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-wait-1"}))
+
+    assert output.status == "failed"
+    assert output.run_error is not None and output.run_error.code == "workflow.human_timeout"
+    assert len(runner.calls) == 1
+
+
+async def test_an_unanswered_approval_is_still_rejected_when_questions_fail(
+    client: Client,
+) -> None:
+    """§6.8: an approval that times out is rejected, whatever the policy for
+    questions — the lead hears why and carries on."""
+    runner = ScriptedRunner(
+        [
+            {
+                "kind": "awaiting_human",
+                "turns_used": 1,
+                "prompt": "Approve?",
+                "human_kind": "approval",
+                "pending_tool": {"name": "deploy", "args": {}},
+            },
+            {"kind": "final_answer", "turns_used": 1, "answer": "done"},
+        ]
+    )
+    ctx, _ = _runtime(
+        runner,
+        crew_flow(
+            human_input_timeout_s=60.0, timeout_default="not approved", on_human_timeout="fail"
+        ),
+    )
+    output = await _execute(client, ctx, RUN.model_copy(update={"run_id": "run-wait-2"}))
+
+    assert output.status == "succeeded"
+    assert runner.calls[1]["resume_value"] == {"decision": "reject", "message": "not approved"}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"max_iterations": 0},
+        {"segment_max_turns": 0},
+        {"human_input_timeout_s": 0},
+        {"on_max_iterations": "shrug"},
+    ],
+)
+async def test_load_crew_refuses_limits_that_cannot_work(params: dict[str, Any]) -> None:
+    ctx, _ = _runtime(ScriptedRunner([]), crew_flow(**params))
+    with pytest.raises(ApplicationError):
+        await CrewActivities(ctx).load_crew(RUN)
+
+
 def test_a_crew_step_cost_limit_must_be_a_positive_amount() -> None:
     from tamtree_engine.activities.pipeline import _optional_usd
     from tamtree_kernel.errors import TamtreeRunError

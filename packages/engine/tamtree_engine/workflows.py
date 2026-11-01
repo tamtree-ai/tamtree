@@ -78,6 +78,7 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnResult,
         CrewRunInput,
         CrewSegmentInput,
+        CrewSpec,
         DigestReleaseInput,
         DigestSignal,
         DigestSweepInput,
@@ -303,6 +304,11 @@ _CALLBACKS_PATCH = "engine-api-callbacks"
 # sheet-records: a failed or cancelled run gives back the records it took. A new
 # activity in `_finalize`, so runs already in flight replay without it.
 _RELEASE_CLAIMS_PATCH = "records-release-claims"
+# Crew lead panel: a crew that runs out of turns follows `on_max_iterations`
+# (fail by default) instead of finishing "succeeded" with no answer, and never
+# rolls over into a run with no turns left. Runs already in flight replay the
+# old way.
+_CREW_TURN_LIMIT_PATCH = "crew-turn-limit"
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -1898,6 +1904,17 @@ class PipelineWorkflow:
         )
 
 
+def _may_roll_over(turns: int, crew: CrewSpec) -> bool:
+    """§6.4 Continue-As-New, but only while turns remain: a run rolled over
+    with its turns spent would leave the loop at once, without what this one
+    knew (`last_said`). Asked of the patch only where the answer differs."""
+    if turns < _CONTINUE_AS_NEW_TURNS:
+        return False
+    if turns < crew.max_iterations:
+        return True
+    return not workflow.patched(_CREW_TURN_LIMIT_PATCH)
+
+
 @workflow.defn
 class CrewWorkflow:
     """§6.4 — the normative pseudocode, implemented exactly.
@@ -2111,6 +2128,10 @@ class CrewWorkflow:
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
         structured: dict[str, Any] | None = None  # CE14
+        answered = False
+        # What the lead last said in a segment that ran out of turns — the
+        # answer when `on_max_iterations` is "return_last".
+        last_said: str | None = None
         # P14 T6/F1: refs accumulate across every segment (a tool may emit
         # binary in a segment that then parks or rolls the turn budget) and
         # across Continue-As-New (via `carried_binary`), so the crew node's
@@ -2150,6 +2171,8 @@ class CrewWorkflow:
                 raise
             turns += seg.turns_used
             binary.update(seg.binary)  # F1: keep refs from non-final segments too
+            if seg.kind == "turn_budget" and seg.answer:
+                last_said = seg.answer
             resume = None
             if seg.budget_exceeded:
                 # P4.9 kill-switch: cancel at the segment boundary — never
@@ -2167,6 +2190,7 @@ class CrewWorkflow:
             if seg.kind == "final_answer":
                 answer = seg.answer
                 structured = seg.structured
+                answered = True
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -2176,14 +2200,14 @@ class CrewWorkflow:
                 if isinstance(outcome, RunOutput):  # nested budget cancel propagated up
                     return outcome
                 resume = outcome
-                if turns >= _CONTINUE_AS_NEW_TURNS:
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "code_run":
                 # CE15: the agent called `code_run`. It runs on engine-workers
                 # (`tq-default`), never in the ai-worker that ran the segment.
                 resume = await self._code_run_resume(inp, seg, turns)
-                if turns >= _CONTINUE_AS_NEW_TURNS:
+                if _may_roll_over(turns, crew):
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
@@ -2225,11 +2249,29 @@ class CrewWorkflow:
                     # §6.8 human_input_timeout policy: an approval gate is
                     # never auto-approved — timing out rejects the tool call.
                     resume = {"decision": "reject", "message": crew.timeout_default}
+                elif crew.on_human_timeout == "fail":
+                    message = "Nobody replied to the crew's question in time, so the run stopped."
+                    raise ApplicationError(
+                        message, RunError.of("workflow.human_timeout", message), non_retryable=True
+                    )
                 else:
                     resume = crew.timeout_default
             # seg.kind == "turn_budget": loop continues with a fresh segment
-            if turns >= _CONTINUE_AS_NEW_TURNS:
+            if _may_roll_over(turns, crew):
                 workflow.continue_as_new(inp.next_segment(turns, resume, binary))
+        if not answered and workflow.patched(_CREW_TURN_LIMIT_PATCH):
+            # Every turn used, no answer. Failing is the default: finishing
+            # "succeeded" with nothing to show is how a looping crew used to
+            # pass for a working one.
+            if crew.on_max_iterations == "fail":
+                message = (
+                    f"Stopped at the {crew.max_iterations}-turn limit for one run"
+                    " before the crew answered."
+                )
+                raise ApplicationError(
+                    message, RunError.of("workflow.turn_limit", message), non_retryable=True
+                )
+            answer = last_said or None
         if answer:
             # P7.1 async guardrail tier (WS4): judge the final answer off the
             # hot path — it already streamed to the user during the segment.

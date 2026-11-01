@@ -79,10 +79,12 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
         "agent_id",
         "members",
         "max_iterations",
+        "on_max_iterations",
         "max_cost_usd",
         "output_schema",
         "segment_max_turns",
         "human_input_timeout_s",
+        "on_human_timeout",
         "timeout_default",
     ]
     defaults = {field.name: field.default for field in manifest.params}
@@ -90,6 +92,9 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     assert defaults["max_iterations"] == 40
     assert defaults["segment_max_turns"] == 10
     assert defaults["human_input_timeout_s"] == 86_400.0
+    # The same defaults `CrewSpec` falls back to when a flow stores neither.
+    assert defaults["on_max_iterations"] == "fail"
+    assert defaults["on_human_timeout"] == "continue"
     assert defaults["timeout_default"] == (
         "No human reply arrived in time; continue with your best judgment."
     )

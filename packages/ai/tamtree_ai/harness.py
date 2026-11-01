@@ -1931,18 +1931,19 @@ class CrewSegmentRunner:
         result: dict[str, Any] = {"turns_used": turns_used}
         pipeline_call = self._pipeline_call_view(pending) if pending is not None else None
         code_call = code_run_view(pending) if pending is not None else None
+        # What the lead last said, for a segment that stops short of an
+        # answer — the run may end on it (a cost cap, or a turn limit whose
+        # author chose "Return the last answer").
+        last_said = next(
+            (
+                str(message.content)
+                for message in reversed(state.values.get("messages", []))
+                if isinstance(message, AIMessage) and message.content
+            ),
+            "",
+        )
         if cost_capped:
-            result |= {
-                "kind": "cost_cap",
-                "answer": next(
-                    (
-                        str(message.content)
-                        for message in reversed(state.values.get("messages", []))
-                        if isinstance(message, AIMessage) and message.content
-                    ),
-                    "",
-                ),
-            }
+            result |= {"kind": "cost_cap", "answer": last_said}
         elif pipeline_call is not None:
             # P4.10c: parked on a `run_pipeline` call — the workflow runs the
             # child pipeline and resumes this segment with its result.
@@ -1968,7 +1969,7 @@ class CrewSegmentRunner:
                 "pending_tool": pending_tool,
             }
         elif getattr(state, "next", ()):
-            result |= {"kind": "turn_budget"}
+            result |= {"kind": "turn_budget", "answer": last_said}
         else:
             messages = state.values.get("messages", [])
             structured = structured_answer(messages)

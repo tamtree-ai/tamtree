@@ -14,7 +14,6 @@
 
 import { expect, test } from '@playwright/test';
 
-import { saveFlow } from './editor-save';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -52,26 +51,27 @@ test('the Crew step offers a crew picker, not a UUID box', async ({ page }) => {
   await expect(crewNode).toBeVisible();
 
   await crewNode.click();
+  // Selecting a step no longer slides its panel in; "Configure step" does.
+  await page.getByRole('button', { name: 'Configure step' }).click();
   const picker = page.getByRole('combobox', { name: 'Crew' });
   await expect(picker).toBeVisible();
   // Shot before opening: a full-page capture resizes the viewport, which
   // dismisses the Radix popover.
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/crew-picker.png`, fullPage: true });
-  // Keyboard, not a click: in the e2e viewport the canvas pane sits over
-  // the step panel's trigger and takes the pointer (to check by eye).
-  await picker.focus();
-  await picker.press('Enter');
+  await picker.click();
 
-  // A published crew is selectable; the seed publishes its crew flows.
-  const options = page.getByRole('option');
-  await expect(options.first()).toBeVisible();
-  const chosen = (await options.first().textContent())!.trim();
-  expect(chosen).not.toMatch(/publish first/); // the first option is runnable
-  await options.first().click();
+  // A published crew is selectable; the seed publishes its crew flows. The
+  // list also holds drafts ("— publish first") and "＋ New crew…" (CE9).
+  const runnable = page
+    .getByRole('option')
+    .filter({ hasNotText: /publish first|New crew…/ })
+    .first();
+  await expect(runnable).toBeVisible();
+  await runnable.click();
 
   // The stored value is still the flow id under the same key — only the
   // control changed, so existing definitions are untouched.
-  await saveFlow(page);
+  // Autosave stores it; the poll below is the receipt.
   await expect
     .poll(async () => {
       const flow = await page.request.get(`/api/flows/${flowId}`).then((r) => r.json());

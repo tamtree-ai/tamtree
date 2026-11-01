@@ -88,7 +88,7 @@ test('a published pipeline composes into a crew, editor→editor, with a toast',
   await expect(page.locator('.react-flow__node', { hasText: 'Set Fields' })).toBeVisible();
 
   // Publish (no gates → immediate) so composition is allowed.
-  const publish = page.getByRole('button', { name: 'Publish' });
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
   await expect(publish).toBeEnabled();
   await publish.click();
   await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"

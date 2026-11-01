@@ -39,7 +39,8 @@ async function crewWithLead(page: Page) {
   // palette's Agent item is disabled — "this crew already has a lead").
   const lead = page.locator('.react-flow__node-tamtree').first();
   await expect(lead).toBeVisible();
-  await lead.click();
+  // A click selects; the panel opens on double-click (or the tile's pencil).
+  await lead.dblclick();
 
   // Point the lead at a workspace agent so the strip has something to read.
   const agentSelect = page.getByRole('combobox', { name: 'Based on agent' });

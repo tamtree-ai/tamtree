@@ -16,6 +16,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { runDraft } from './run-draft';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -31,11 +32,7 @@ async function login(page: Page) {
 
 test('crew step answer shape: the next step reads the crew’s fields', async ({ page }) => {
   await login(page);
-  await page.goto('/flows');
-  const card = page.getByRole('link', { name: PIPELINE, exact: true });
-  await expect(card).toBeVisible();
-  await card.click();
-  await page.waitForURL('**/flows/*/edit');
+  await openFlowByName(page, PIPELINE);
 
   await runDraft(page);
 

@@ -108,7 +108,7 @@ test('Support escalation crew: install, the crew canvas, and a streamed reply', 
   // The chat panel is hidden while a node is selected (FlowCanvas), so assert it
   // with nothing selected — before the read-through step below selects the lead.
   // §6.9 conversations route to the published version — publish once.
-  const publishButton = page.getByRole('button', { name: 'Publish' });
+  const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
     await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"

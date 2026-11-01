@@ -19,6 +19,7 @@
 import http from 'node:http';
 
 import { expect, test, type Page } from '@playwright/test';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -94,11 +95,7 @@ async function switchOnWebFetch(page: Page) {
 }
 
 async function openCrew(page: Page) {
-  await page.goto('/flows');
-  const card = page.getByRole('link', { name: CREW, exact: true });
-  await expect(card).toBeVisible();
-  await card.click();
-  await page.waitForURL('**/flows/*/edit');
+  await openFlowByName(page, CREW);
 
   const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {

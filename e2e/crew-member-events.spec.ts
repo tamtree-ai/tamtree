@@ -14,6 +14,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -29,11 +30,7 @@ async function login(page: Page) {
 }
 
 async function openCrew(page: Page) {
-  await page.goto('/flows');
-  // The workflows listing is a card grid; each card's title is a link.
-  const card = page.getByRole('link', { name: CREW, exact: true });
-  await expect(card).toBeVisible();
-  await card.click();
+  await openFlowByName(page, CREW);
   await page.waitForURL('**/flows/*/edit');
 
   const publishButton = page.getByRole('button', { name: 'Publish', exact: true });

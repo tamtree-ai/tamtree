@@ -19,6 +19,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { openFlowByName } from './open-flow';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -35,19 +36,17 @@ async function login(page: Page) {
 /** Open the HiL demo crew editor, publishing once (chats route to the published
  * version, §6.9), and return its "Try it" panel. */
 async function openParkedCrew(page: Page) {
-  await page.goto('/flows');
-  const row = page.locator('tr', { hasText: CREW });
-  await expect(row).toBeVisible();
-  await row.click();
-  await page.waitForURL('**/flows/*/edit');
+  await openFlowByName(page, CREW);
 
-  const publishButton = page.getByRole('button', { name: 'Publish' });
+  const publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   if (await publishButton.isEnabled()) {
     await publishButton.click();
     await page.getByRole('button', { name: 'Publish now' }).click(); // C1: the optional "What changed?"
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
+  // The chat lives on the dock's Try it tab; the header's "Try your crew" opens it.
+  await page.getByRole('button', { name: 'Try your crew' }).click();
   const panel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(panel).toBeVisible();
   return panel;

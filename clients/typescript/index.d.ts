@@ -2474,11 +2474,13 @@ export interface components {
              * @default false
              */
             allow_autonomous: boolean;
+            /** Approval */
+            approval?: ("always" | "after_untrusted_content" | "never") | null;
             /**
              * Id
              * @enum {string}
              */
-            id: "web_fetch" | "http_request" | "web_search" | "current_datetime";
+            id: "web_fetch" | "http_request" | "web_search" | "current_datetime" | "code_run";
         };
         /**
          * BuiltinToolStatus
@@ -10794,6 +10796,11 @@ export interface components {
         /** WorkspaceOut */
         WorkspaceOut: {
             /**
+             * Agents May Run Code
+             * @default false
+             */
+            agents_may_run_code: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -10814,6 +10821,8 @@ export interface components {
          *     instance default).
          */
         WorkspacePatch: {
+            /** Agents May Run Code */
+            agents_may_run_code?: boolean | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** Name */

@@ -69,6 +69,7 @@ from .budget_in import BudgetIn
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
 from .builtin_tool_entry import BuiltinToolEntry
+from .builtin_tool_entry_approval_type_0 import BuiltinToolEntryApprovalType0
 from .builtin_tool_entry_id import BuiltinToolEntryId
 from .builtin_tool_status import BuiltinToolStatus
 from .callback_in import CallbackIn
@@ -876,6 +877,7 @@ __all__ = (
     "BudgetOut",
     "BudgetPut",
     "BuiltinToolEntry",
+    "BuiltinToolEntryApprovalType0",
     "BuiltinToolEntryId",
     "BuiltinToolStatus",
     "CallbackIn",

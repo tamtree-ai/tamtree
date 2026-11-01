@@ -3039,12 +3039,29 @@
             "title": "Allow Autonomous",
             "type": "boolean"
           },
+          "approval": {
+            "anyOf": [
+              {
+                "enum": [
+                  "always",
+                  "after_untrusted_content",
+                  "never"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
+          },
           "id": {
             "enum": [
               "web_fetch",
               "http_request",
               "web_search",
-              "current_datetime"
+              "current_datetime",
+              "code_run"
             ],
             "title": "Id",
             "type": "string"
@@ -23945,6 +23962,11 @@
       },
       "WorkspaceOut": {
         "properties": {
+          "agents_may_run_code": {
+            "default": false,
+            "title": "Agents May Run Code",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -23986,6 +24008,17 @@
       "WorkspacePatch": {
         "description": "Partial update: only the fields present in the request body change\n(`max_concurrent_runs: null` explicitly clears the cap back to the\ninstance default).",
         "properties": {
+          "agents_may_run_code": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents May Run Code"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {

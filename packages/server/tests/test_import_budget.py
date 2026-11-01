@@ -7,12 +7,15 @@ must not load is one test. A module still expected there until a later task
 lands is `xfail(strict=True)` naming that task, so the row turns green when the
 work does, and fails if a later change brings the module back.
 
-`fastapi`/`starlette` are deliberately on no worker's list: litellm imports
-them itself (`litellm/integrations/custom_guardrail.py`), and the workers need
-litellm. Nor are `mcp.server`/`uvicorn`, a finding of MO7: the `mcp` package's
-own `__init__` imports `mcp.server` (and through FastMCP, uvicorn), so the MCP
-*client* the crew tools use brings them. That is ~10 MB over litellm, not
-worth deferring the client for. What MO7 removed is ours: `/v1` and auth.
+No worker loads litellm at boot (MO14): it loads on a worker's first model
+call, through `model_types.build_router`, and stays for the process's life.
+`fastapi`/`starlette` are still on no worker's list: litellm imports them
+itself (`litellm/integrations/custom_guardrail.py`), so a worker that has made
+a model call carries them anyway. Nor are `mcp.server`/`uvicorn`, a finding
+of MO7: the `mcp` package's own `__init__` imports `mcp.server` (and through
+FastMCP, uvicorn), so the MCP *client* the crew tools use brings them. That is
+~10 MB, not worth deferring the client for. What MO7 removed is ours: `/v1`
+and auth.
 """
 
 import functools
@@ -33,7 +36,7 @@ def _pending(task: str) -> pytest.MarkDecorator:
 
 
 _API = ["alembic", "mako", "boto3", "psycopg"]
-_WORKER = ["alembic", "mako", "boto3", "tamtree_server.v1", "tamtree_server.auth"]
+_WORKER = ["alembic", "mako", "boto3", "tamtree_server.v1", "tamtree_server.auth", "litellm"]
 
 #: (role, module that must not load, the task that removes it or None if gone).
 _BUDGET: list[tuple[str, str, str | None]] = [

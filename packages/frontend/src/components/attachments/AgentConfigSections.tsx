@@ -412,7 +412,7 @@ export function AgentConfigSections({
       >
         <div className={`flex flex-col gap-4 ${formPad}`}>
           <div id={AGENT_SECTION_ANCHORS.persona} className="flex scroll-mt-20 flex-col gap-1.5">
-            <Label htmlFor="persona">How it sounds</Label>
+            <Label htmlFor="persona">Persona — how it sounds</Label>
             <Select
               value={form.persona_id}
               onValueChange={(v) => {
@@ -423,7 +423,7 @@ export function AgentConfigSections({
                 set('persona_id', v);
               }}
             >
-              <SelectTrigger id="persona" aria-label="Persona">
+              <SelectTrigger id="persona">
                 <SelectValue placeholder="None" />
               </SelectTrigger>
               <SelectContent>

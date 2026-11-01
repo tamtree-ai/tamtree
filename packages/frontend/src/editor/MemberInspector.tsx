@@ -844,7 +844,7 @@ export function MemberInspector({
               id={MEMBER_FACET_ANCHORS.persona}
               className="flex scroll-mt-2 flex-col gap-1.5"
             >
-              <Label>How it sounds</Label>
+              <Label>Persona — how it sounds</Label>
               <Select
                 value={personaValue}
                 onValueChange={(next) => {

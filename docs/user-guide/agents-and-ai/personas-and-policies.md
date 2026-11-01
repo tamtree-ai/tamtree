@@ -12,7 +12,7 @@ A [persona](../../get-started/key-ideas.md#persona) is a voice and brand profile
 1. Open **Personas** in the left menu and click **Add persona**.
 2. Under *The voice*, give it a *Name*, such as *Support voice*, and write the *Persona text*: describe how the agent should sound, with examples, in Markdown.
 3. Click **Create persona**.
-4. On each agent that should use it, open *Voice & rules* and pick the persona under *How it sounds*.
+4. On each agent that should use it, open *Voice & rules* and pick the persona under *Persona — how it sounds*.
 
 A persona's page shows its *Version* and, under *Spoken by*, the agents that use it.
 

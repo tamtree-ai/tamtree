@@ -46,13 +46,6 @@ from tamtree_ai.model_types import (
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
-from tamtree_ai.structured_answer import (
-    ANSWER_TOOL,
-    answer_tool_description,
-    check_answer,
-    correction,
-    mismatch_error,
-)
 
 if TYPE_CHECKING:
     from litellm.router import Router
@@ -769,6 +762,15 @@ async def _run_tool_loop(
     stays on offer after the tool budget is spent. An answer that misses the
     schema, or one given as prose, gets one corrective turn; a second fails
     the step (`structured_answer`)."""
+    # Here, not at module scope: `structured_answer` carries langgraph, and
+    # discovery imports this module on roles that run no Agent step (MO11).
+    from tamtree_ai.structured_answer import (
+        ANSWER_TOOL,
+        answer_tool_description,
+        correction,
+        mismatch_error,
+    )
+
     by_id = {spec.id: spec for spec in tools}
     advertised = [_advertise(spec) for spec in tools]
     answer_offer = (
@@ -866,6 +868,8 @@ def _assistant_turn(reply: _Reply) -> dict[str, Any]:
 def _answer_errors(schema: dict[str, Any], answers: list[dict[str, str]]) -> list[str]:
     """Why these `final_answer` calls are not an answer; empty when exactly
     one was made and it fits `schema`."""
+    from tamtree_ai.structured_answer import ANSWER_TOOL, check_answer
+
     if not answers:
         return [f"the answer was given as text, not as a {ANSWER_TOOL} call"]
     if len(answers) > 1:

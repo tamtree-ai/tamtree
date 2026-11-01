@@ -719,7 +719,7 @@ export function FlowEditorPage() {
      leaving the editor to take it would lose the draft. */
   const [publishOpen, setPublishOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
+  /* "Try your crew" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
   /* …and it is a toggle: pressed while the Test panel is on screen, where a
@@ -1514,7 +1514,7 @@ export function FlowEditorPage() {
 
   const running = progress?.status === 'running';
   /* The header run control, decided by flow type: pipelines get "Run"
-     (fires the draft), crews get "Test chat" (opens the chat panel — a crew
+     (fires the draft), crews get "Try your crew" (opens the chat panel — a crew
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
@@ -2167,7 +2167,7 @@ export function FlowEditorPage() {
             chatHideSignal={chatHideSignal}
             onTestChatShownChange={setTestChatShown}
             /* CF3.2: the member panel's "Test this member" asks for the same
-               bump the header's "Test chat" makes, so both routes into the Test
+               bump the header's "Try your crew" makes, so both routes into the Test
                tab are one counter and one behaviour. */
             onTestChat={draftOnly(() => setChatFocusSignal((signal) => signal + 1))}
             onDefinitionChange={draftOnly(onDefinitionChange)}

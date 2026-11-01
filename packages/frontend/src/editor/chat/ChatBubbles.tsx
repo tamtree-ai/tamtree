@@ -500,7 +500,7 @@ export interface ChatInputBarProps {
   placeholder: string;
   onSend: (content: string) => void;
   pending?: boolean;
-  /** Incremented by the "Test chat" header control to focus this input
+  /** Incremented by the "Try your crew" header control to focus this input
    *  (Task 1.1) — a crew has no test run, so its run affordance opens the chat. */
   focusSignal?: number;
   /** §20.3: load text into the draft without sending it — the composer's empty

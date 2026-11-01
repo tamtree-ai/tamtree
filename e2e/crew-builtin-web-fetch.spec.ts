@@ -107,7 +107,7 @@ async function openCrew(page: Page) {
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
-  await page.getByRole('button', { name: 'Test chat' }).click();
+  await page.getByRole('button', { name: 'Try your crew' }).click();
   const panel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(panel).toBeVisible();
   return panel;

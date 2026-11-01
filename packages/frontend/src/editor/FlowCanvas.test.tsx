@@ -328,7 +328,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     expect(crewInput).toHaveValue('hello crew');
   });
 
-  it('the header "Test chat" control reaches the Test tab, not a hidden input', () => {
+  it('the header "Try your crew" control reaches the Test tab, not a hidden input', () => {
     stubChatApi();
     const { rerender } = renderDock({
       showCrewChat: true,
@@ -357,7 +357,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('"Test chat" opens a collapsed dock on the Test tab, and a second press collapses it', () => {
+  it('"Try your crew" opens a collapsed dock on the Test tab, and a second press collapses it', () => {
     stubChatApi();
     const shown = vi.fn();
     // The dock's open state is the canvas's; hold it here the same way.

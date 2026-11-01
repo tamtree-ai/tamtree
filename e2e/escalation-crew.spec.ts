@@ -6,7 +6,7 @@
  * What this spec owns (the browser/integration layer):
  *   1. Gallery install — the flagship template installs as drafts, no bindings.
  *   2. The crew editor is visibly a crew (DoD-2/DoD-3): "Build your crew"
- *      palette, "AI crew" badge, "Test chat" and NO "Test run", the lead +
+ *      palette, "AI crew" badge, "Try your crew" and NO "Test run", the lead +
  *      both member nodes + "delegates to" edges, and the read-through strip.
  *   3. The crew chat streams a reply on the trusted editor channel (DoD-2) —
  *      proving conversation creation + the worker's CrewWorkflow + SSE for the
@@ -97,7 +97,7 @@ test('Support escalation crew: install, the crew canvas, and a streamed reply', 
   // crew badge + no always-failing "Test run" affordance (CV3/DoD-2)
   await expect(page.getByText('AI crew')).toBeVisible();
   await expect(runDraftButton(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Test chat' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try your crew' })).toBeVisible();
 
   // lead + both member nodes + two "delegates to" edges (DoD-3)
   await expect(page.locator('.react-flow__node', { hasText: 'Billing analyst' })).toBeVisible();

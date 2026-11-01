@@ -491,9 +491,9 @@ export interface EditorChatDockProps {
   flowType?: FlowDefinition['flow_type'];
   /** Persisted flow id — crew chat threads are keyed on this. */
   flowId: string;
-  /** Bumped by the header's "Test chat" control to focus the chat input. */
+  /** Bumped by the header's "Try your crew" control to focus the chat input. */
   chatFocusSignal?: number;
-  /** Bumped by the header's "Test chat" control when the Test panel is
+  /** Bumped by the header's "Try your crew" control when the Test panel is
    *  already showing: the control is a toggle, so a second press collapses. */
   chatHideSignal?: number;
   /** Whether the crew Test panel is on screen (dock open, Test tab active), so
@@ -1035,11 +1035,11 @@ export function EditorChatDock({
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
   /** The badge on T4.4's collapsed strip — Composer when that is what hides
-   *  behind the dock, generic panel chrome otherwise (crew Test chat). */
+   *  behind the dock, generic panel chrome otherwise (crew Try your crew). */
   const collapsedBrand =
     showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
 
-  // The header's "Test chat" control names the Test panel, so it has to reach
+  // The header's "Try your crew" control names the Test panel, so it has to reach
   // it: focusing an input inside a CSS-hidden tab — or a collapsed dock —
   // would otherwise do nothing visible and look like a dead button. The panel
   // gets its own focus bump, a render later than the page's: child effects run
@@ -1428,7 +1428,7 @@ export function EditorSidePanel({
       /* CF4.1 — crew-specific, and here is why, so the next reader does not
          file it as drift: "Run from here" is a partial *test run*, and a crew
          has no test run at all. Its executions are conversations (the header
-         gives a crew "Test chat" where a pipeline gets "Run", `run-affordance`),
+         gives a crew "Try your crew" where a pipeline gets "Run", `run-affordance`),
          and the run API 409s a crew. Suppressed rather than disabled because
          there is no state in which it becomes available. */
       onRunFrom={
@@ -1766,7 +1766,7 @@ export interface FlowCanvasProps {
   /** This workflow's name, used to name the flow "Move into a loop" creates
    *  (T3.1). Optional so non-page callers (tests, storyboards) can skip it. */
   flowName?: string;
-  /** Bumped by the header's "Test chat" control to focus the crew chat input. */
+  /** Bumped by the header's "Try your crew" control to focus the crew chat input. */
   chatFocusSignal?: number;
   /** Passed to `EditorChatDock` — see there. */
   chatHideSignal?: number;

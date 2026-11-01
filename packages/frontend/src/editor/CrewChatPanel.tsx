@@ -34,7 +34,7 @@ import {
 
 export interface CrewChatPanelProps {
   flowId: string;
-  /** Bumped by the header's "Test chat" control to focus the input (Task 1.1). */
+  /** Bumped by the header's "Try your crew" control to focus the input (Task 1.1). */
   focusSignal?: number;
   /** CF3.2 — a crew member the author just pressed **Test this member** on.
    *  It names that member in the placeholder and **does nothing else**: a crew

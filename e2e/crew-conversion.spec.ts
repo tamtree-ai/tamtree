@@ -49,7 +49,7 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
   await expect(page.locator('.react-flow__node', { hasText: 'Manual Trigger' })).toBeVisible();
-  // A pipeline offers Run, not a crew's Test chat.
+  // A pipeline offers Run, not a crew's Try your crew.
   await expect(runDraftButton(page)).toBeVisible();
 
   // Two clicks: Settings → Change to AI crew.
@@ -62,7 +62,7 @@ test('a wrong empty choice is fixed in ≤2 clicks: switch a pipeline to a crew'
   await expect(page.getByText('AI crew').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible();
   await expect(runDraftButton(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /Test chat/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /try your crew/i })).toBeVisible();
 
   // Now trivial the other way: switch back to a pipeline.
   await page.getByRole('button', { name: 'Settings' }).click();

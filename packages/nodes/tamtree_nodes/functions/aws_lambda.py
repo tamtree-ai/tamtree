@@ -27,17 +27,8 @@ import base64
 import json
 import re
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-import boto3  # type: ignore[import-untyped]
-from botocore.config import Config  # type: ignore[import-untyped]
-from botocore.exceptions import (  # type: ignore[import-untyped]
-    BotoCoreError,
-    ClientError,
-    ConnectTimeoutError,
-    EndpointConnectionError,
-    ReadTimeoutError,
-)
 from tamtree_plugin_sdk import (
     Accepted,
     AwsCredentials,
@@ -59,6 +50,11 @@ from tamtree_plugin_sdk import (
     ProviderLimits,
 )
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
+
+from tamtree_nodes.aws_regions import available_regions
+
+if TYPE_CHECKING:
+    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 __all__ = ["LAMBDA_REGIONS", "AwsLambdaProvider", "LambdaClientFactory"]
 
@@ -83,10 +79,9 @@ _THROTTLES = frozenset(
 _DENIED = frozenset({"AccessDeniedException", "AccessDenied", "UnrecognizedClientException"})
 
 #: The commercial regions botocore knows Lambda in — data shipped with botocore,
-#: never a user string. Read once.
-LAMBDA_REGIONS: tuple[str, ...] = tuple(
-    sorted(boto3.session.Session().get_available_regions("lambda"))
-)
+#: never a user string. Read once, without importing boto3 (MO6): the node's
+#: manifest lists these, so every role builds it, and only a call needs boto3.
+LAMBDA_REGIONS: tuple[str, ...] = tuple(sorted(available_regions("lambda")))
 
 #: `(credentials, region, read_timeout_s, invoke) -> a boto3 Lambda client`.
 LambdaClientFactory = Callable[[AwsCredentials, str, float, bool], Any]
@@ -95,6 +90,9 @@ LambdaClientFactory = Callable[[AwsCredentials, str, float, bool], Any]
 def _boto_client(
     credentials: AwsCredentials, region: str, read_timeout_s: float, invoke: bool
 ) -> Any:
+    import boto3  # type: ignore[import-untyped]
+    from botocore.config import Config  # type: ignore[import-untyped]
+
     config = Config(
         region_name=region,
         read_timeout=read_timeout_s,
@@ -235,6 +233,8 @@ class AwsLambdaProvider:
         three times. Looked at once per function per worker, after the call
         has gone: it is advice, so a failed look (keys without
         `lambda:GetFunctionEventInvokeConfig`, a blip) says nothing."""
+        from botocore.exceptions import ClientError
+
         key = (region, self._name(ref), ref.qualifier)
         if key in self._retries_checked:
             return None
@@ -284,6 +284,14 @@ class AwsLambdaProvider:
         return self._client_factory(credentials, region, read_timeout_s, invoke)
 
     async def _call(self, method: Callable[..., Any], region: str, what: str, **kwargs: Any) -> Any:
+        from botocore.exceptions import (
+            BotoCoreError,
+            ClientError,
+            ConnectTimeoutError,
+            EndpointConnectionError,
+            ReadTimeoutError,
+        )
+
         try:
             return await asyncio.to_thread(method, **kwargs)
         except ClientError as error:
@@ -296,7 +304,7 @@ class AwsLambdaProvider:
             raise FunctionUnreachable(f"Calling {what} failed: {type(error).__name__}.") from error
 
 
-def _classify(error: ClientError, what: str, region: str) -> FunctionError:
+def _classify(error: "ClientError", what: str, region: str) -> FunctionError:
     details = error.response.get("Error", {})
     code = details.get("Code", "")
     message = details.get("Message", "")

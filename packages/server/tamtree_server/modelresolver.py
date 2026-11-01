@@ -11,10 +11,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_ai.aws_role_credentials import AwsRoleReference, register_aws_role_source
 
-# `tamtree_ai.models` is the litellm-only Router layer (no langchain), so
-# importing it here does not drag the harness stack into the server import
-# graph (§20.2 rule 3) — the same layer `models_api` already imports.
-from tamtree_ai.models import ModelProfile, test_connection
+# The profile shape only: `tamtree_ai.models` (litellm) loads on the first
+# probe or model call, not when a worker boots (MO14). A worker that never
+# calls a model never loads litellm.
+from tamtree_ai.model_types import ModelProfile
 from tamtree_plugin_sdk import AwsCredentials, NodeConfigurationError, StepExecutionError
 
 from tamtree_server.credential_types import aws_credential_params
@@ -235,6 +235,8 @@ class PostgresModelResolver:
             # reason that names nothing the user did wrong.
             modality=str(row.modality or "chat"),
         )
+        from tamtree_ai.models import test_connection
+
         return (await test_connection(profile)).model_dump()
 
     async def resolve_route(

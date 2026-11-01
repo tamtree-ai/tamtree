@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check gates test lint ci coverage license-audit ci-smoke kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check deploy deploy-rollback deploy-docs journey docs docs-build docs-lint docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -88,6 +88,16 @@ migration: ## new migration: make migration m="short_slug"
 	@test -n "$(m)" || { echo 'usage: make migration m="short_slug"'; exit 1; }
 	cd packages/server && uv run alembic revision \
 		--rev-id "$$(date +%s)" -m "$(m)"
+	$(MAKE) --no-print-directory migration-heads
+
+# MO5: the boot preflight reads the packaged heads from a generated constant so
+# no role imports alembic. `make migration` regenerates it; run this after a
+# rebase that re-points a revision.
+migration-heads: ## regenerate tamtree_server/db/_heads.py from the migration scripts
+	uv run python scripts/gen_migration_heads.py
+
+migration-heads-check: migration-heads ## fail if the committed db/_heads.py is stale
+	git diff --exit-code packages/server/tamtree_server/db/_heads.py
 
 infra: ## start Postgres+pgvector, Redis, Temporal (+UI), MailPit
 	$(COMPOSE) up -d --wait postgres redis temporal temporal-ui mailpit
@@ -268,6 +278,7 @@ ci: ## every CI gate that needs no Docker: lint, per-package coverage, JS build,
 	$(MAKE) --no-print-directory public-wheels-check
 	$(MAKE) --no-print-directory clients-check
 	$(MAKE) --no-print-directory schemas-check
+	$(MAKE) --no-print-directory migration-heads-check
 	$(MAKE) --no-print-directory docs-check
 	$(MAKE) --no-print-directory docs-build
 	$(MAKE) --no-print-directory docs-lint

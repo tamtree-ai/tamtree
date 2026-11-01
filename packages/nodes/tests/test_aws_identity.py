@@ -200,9 +200,7 @@ async def test_the_principal_is_reported_as_the_role_not_the_session(
         def get_caller_identity(self) -> dict[str, Any]:
             return {"Arn": "arn:aws:sts::123456789012:assumed-role/tamtree-worker/i-0abc"}
 
-    monkeypatch.setattr(
-        "tamtree_nodes.functions.aws_identity.boto3.client", lambda service, **kw: FakeSts()
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kw: FakeSts())
     assert await aws_identity.caller_principal_arn() == (
         "arn:aws:iam::123456789012:role/tamtree-worker"
     )
@@ -222,9 +220,7 @@ def _sts_as(monkeypatch: pytest.MonkeyPatch, caller: str) -> None:
         def assume_role(self, **kwargs: Any) -> dict[str, Any]:
             raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "AssumeRole")
 
-    monkeypatch.setattr(
-        "tamtree_nodes.functions.aws_identity.boto3.client", lambda service, **kw: FakeSts()
-    )
+    monkeypatch.setattr("boto3.client", lambda service, **kw: FakeSts())
 
 
 async def test_a_lightsail_instance_role_is_never_shown_as_the_principal(

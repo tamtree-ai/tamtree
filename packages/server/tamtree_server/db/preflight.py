@@ -26,10 +26,10 @@ import logging
 import os
 from pathlib import Path
 
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tamtree_server.db._heads import HEADS
 
 __all__ = [
     "SKIP_ENV_VAR",
@@ -61,7 +61,14 @@ def packaged_heads(migrations_dir: Path | None = None) -> tuple[str, ...] | None
     developer can fix in one line, while None is "cannot conclude anything".
     The preflight treats both as reasons to stand down; `tamtree db upgrade`
     treats the first as an error worth naming (T3).
+
+    alembic is imported here, not at module level: this reads the scripts, and
+    only `tamtree db upgrade`, the heads generator and the tests need that. A
+    booting role reads the generated `_heads.HEADS` instead (MO5).
     """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
     config = Config()
     config.set_main_option("script_location", str(migrations_dir or _MIGRATIONS_DIR))
     try:
@@ -77,8 +84,14 @@ def head_revision(migrations_dir: Path | None = None) -> str | None:
     Unreadable means "cannot conclude drift", which must never be grounds for
     refusing to boot — a preflight that fails closed on its own bug is worse
     than the drift it guards against.
+
+    With no `migrations_dir` this is the generated `_heads.HEADS`, so a booting
+    role never loads alembic (MO5). A directory, given explicitly, is read.
     """
-    heads = packaged_heads(migrations_dir)
+    if migrations_dir is None:
+        heads: tuple[str, ...] | None = HEADS
+    else:
+        heads = packaged_heads(migrations_dir)
     if heads is None:
         return None
     if len(heads) != 1:

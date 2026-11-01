@@ -232,7 +232,7 @@ There is no scheduler process. Tamtree creates two kinds of Temporal Schedule.
 | `binary-gc-sweep` | `BinaryGcWorkflow` | day |
 | `kb-sync-sweep` | `KbSyncSweepWorkflow` | 30 minutes |
 | `app-runtime-reconcile` | `WorkspaceRuntimeSweepWorkflow` | `TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S` (60 seconds) |
-| `app-build-sweep` | `AppBuildSweepWorkflow` | `TAMTREE_APP_BUILD_INTERVAL_S` (30 seconds) |
+| `app-build-sweep` | `AppBuildSweepWorkflow` | `TAMTREE_APP_BUILD_INTERVAL_S` (120 seconds; a backstop, since each publish starts a sweep itself) |
 | `app-image-gc` | `AppImageGcWorkflow` | `TAMTREE_APP_IMAGE_GC_INTERVAL_S` (1 hour) |
 
 The three App schedules run on every installation, hosted or not; with nothing to do, a tick costs one query.

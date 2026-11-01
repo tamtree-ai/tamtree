@@ -53,11 +53,12 @@ from tamtree_plugin_sdk.standard_webhooks import WebhookVerificationError, verif
 from tamtree_plugin_sdk.suspension import ResumeEvent
 from temporalio.service import RPCError, RPCStatusCode
 
+from tamtree_server.api_errors import ApiError
 from tamtree_server.audit import record_audit
+from tamtree_server.deps import IngressDepsDep, V1Deps
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.resume_tokens import token_hash
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["RESUME_RATE_PER_MIN", "resume_router"]
 
@@ -95,7 +96,7 @@ class _Token:
 
 
 @resume_router.post("/webhook/resume/{token}")
-async def resume_suspended_step(token: str, request: Request, deps: DepsDep) -> Response:
+async def resume_suspended_step(token: str, request: Request, deps: IngressDepsDep) -> Response:
     if deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     if deps.temporal is None:

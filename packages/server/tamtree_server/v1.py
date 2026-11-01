@@ -22,7 +22,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -43,7 +43,6 @@ from tamtree_engine import (
     FlowValidationError,
     HumanDecision,
     HumanMessage,
-    ObjectStore,
     PipelineWorkflow,
     RunInput,
     ValidationIssue,
@@ -60,24 +59,28 @@ from tamtree_kernel.events import HumanMessageEvent
 from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.manifest import NodeManifest
-from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from tamtree_server.admission import budget_exceeded_conn, check_budget, check_concurrency
+from tamtree_server.api_errors import ApiError
 from tamtree_server.app_runtime import APP_RUNTIME_FEATURE, LiftDecision, evaluate_lift
 from tamtree_server.apps import STATUS_FAILED as APP_VERSION_FAILED
 from tamtree_server.audit import KEY_AUDIT_EXTRAS, current_surface, record_audit
-from tamtree_server.budget_gate import budget_block
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
-from tamtree_server.concurrency import (
-    CONCURRENCY_LIMIT_CODE,
-    CONCURRENCY_LIMIT_MESSAGE,
-    concurrency_exceeded,
-)
-from tamtree_server.crypto import EnvelopeCrypto
-from tamtree_server.events import TERMINAL_EVENTS, RunEventStream, run_sse_frames
+from tamtree_server.deps import V1Deps, base_deps
+from tamtree_server.events import TERMINAL_EVENTS, run_sse_frames
 from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
 from tamtree_server.run_plan import RunPlanError, resolve_run_options
+from tamtree_server.run_views import (
+    _RUN_SELECT,
+    APPROVAL_SELECT,
+    ApprovalOut,
+    RunOut,
+    _approval_out,
+    _park_detail,
+    _run_out,
+)
 
 _McpEndpoint = Callable[..., Awaitable[None]]
 _mcp_http_endpoint: _McpEndpoint | None = None
@@ -88,10 +91,20 @@ try:
 except ModuleNotFoundError:  # kernel-only boot (§20.1) — no `mcp` SDK installed
     pass
 
+# Kept for the modules that import the old private name (D7, MO7).
+_base_deps = base_deps
+
 __all__ = [
+    "APPROVAL_SELECT",
     "ApiError",
+    "ApprovalOut",
     "FlowValidationApiError",
+    "RunOut",
     "V1Deps",
+    "_run_out",
+    "budget_exceeded_conn",
+    "check_budget",
+    "check_concurrency",
     "route_conversation_message",
     "router",
     "validate_definition_for_workspace",
@@ -111,23 +124,6 @@ if _mcp_http_endpoint is not None:
 
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200
-
-
-class ApiError(Exception):
-    """§11.1 error envelope: {"error": {code, message, detail}}."""
-
-    def __init__(self, status: int, code: str, message: str, detail: Any = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.detail = detail
-
-    def response(self) -> JSONResponse:
-        return JSONResponse(
-            {"error": {"code": self.code, "message": self.message, "detail": self.detail}},
-            status_code=self.status,
-        )
 
 
 class FlowValidationApiError(ApiError):
@@ -171,37 +167,6 @@ class FlowValidationApiError(ApiError):
             },
             status_code=self.status,
         )
-
-
-@dataclass
-class V1Deps:
-    """Composed at boot (lifespan) or injected by tests. `db` must connect
-    as a role holding the §10.1 grants these routes need (flows/runs)."""
-
-    db: AsyncEngine
-    registry: PluginRegistry
-    workspace_id: str
-    temporal: TemporalClient | None = None
-    # The §6.10 shape, not the Redis class: OB-T1's `PersistentRunEventSink`
-    # wraps the transport to also persist, and drops in here unchanged.
-    events: RunEventStream | None = None
-    object_store: ObjectStore | None = None  # draft-run snapshots + output reads (P2.6)
-    crypto: EnvelopeCrypto | None = None  # credential envelope crypto (P4.1, §7)
-    temporal_system: TemporalClient | None = None  # tamtree-system ns (KB ingest, P6.1)
-    # D-E8 (T3.2b): the owner connection, and *only* when the deployment set
-    # `TAMTREE_SHOW_ERROR_DETAILS` — the one path by which a request can reach
-    # an `error_reports` traceback. `db` never can (no runtime role holds SELECT
-    # on that table), so with the flag off this stays `None` and "the API
-    # cannot serve a traceback" is a property of the wiring rather than of
-    # every route remembering not to.
-    error_details_db: AsyncEngine | None = None
-
-
-def _base_deps(request: Request) -> V1Deps:
-    deps = getattr(request.app.state, "v1", None)
-    if not isinstance(deps, V1Deps):
-        raise ApiError(500, "internal", "v1 API dependencies are not initialized")
-    return deps
 
 
 # The SEC-A5 scope catalog (§11): `admin` is a superset of every other scope.
@@ -283,7 +248,7 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise ApiError(401, "unauthorized", "missing Authorization: Bearer API key")
-    auth = await api_key_context(_base_deps(request).db, token.strip())
+    auth = await api_key_context(base_deps(request).db, token.strip())
     if auth is None:
         raise ApiError(401, "unauthorized", "unknown or revoked API key")
     limiter: KeyRateLimiter | None = getattr(request.app.state, "rate_limiter", None)
@@ -347,7 +312,7 @@ def scope(required: str) -> Any:
 
 
 def _deps(request: Request, context: V1AuthDep) -> V1Deps:
-    deps = _base_deps(request)
+    deps = base_deps(request)
     if context is None:
         return deps
     return replace(deps, workspace_id=context.workspace_id)
@@ -452,46 +417,6 @@ class NodeTypesOut(BaseModel):
 
     api_version: str
     items: list[NodeTypeOut]
-
-
-class RunOut(BaseModel):
-    id: str
-    flow_id: str
-    flow_version: int
-    status: str
-    error: dict[str, Any] | None
-    created_at: datetime
-    started_at: datetime | None
-    completed_at: datetime | None
-    # Engine API A1 (ADR "/v1 is append-only"): the run's usage rollup and
-    # output pointer. Additive and defaulted, so a client written against the
-    # pre-A1 shape parses unchanged. The rollup is written by
-    # `record_run_status` on the terminal transition and reads **zero until the
-    # run ends** — a partial number presented as a total is worse than a zero;
-    # a live total is the sum of `GET …/steps`.
-    tokens_in: int = 0
-    tokens_out: int = 0
-    total_cost_usd: float = 0.0
-    #: How the run started — the `trigger_kind` enum (api, webhook, schedule,
-    #: chat, manual, error, eval, …). Always set on a served run.
-    trigger_type: str | None = None
-    #: The run's assembled output (`GET …/output` reads it); null until a
-    #: terminal transition wrote one, and on a run that produced none.
-    output_ref: str | None = None
-    #: Why `total_cost_usd` is what it is (metered-spend contract; on `/v1`
-    #: since engine API batch B). A zero with `pinned_steps` replayed work paid
-    #: for elsewhere; a zero with no `metered_steps` ran nothing that reports
-    #: usage; `unpriced_steps` made calls nobody could price, so the total is a
-    #: floor, not the bill. Unlike the rollup these count live.
-    pinned_steps: int = 0
-    metered_steps: int = 0
-    unpriced_steps: int = 0
-    #: Engine API B2: the caller's own correlation keys, exactly as given at
-    #: `POST /v1/flows/{id}/run` (null on a run started any other way).
-    metadata: dict[str, str] | None = None
-    #: Engine API B2: the `end_users` row the run was started for — from an
-    #: API caller's `end_user_ref`, or a chat run's conversation.
-    end_user_id: str | None = None
 
 
 class RunPage(BaseModel):
@@ -643,44 +568,6 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
         if isinstance(raw, list):
             pinned.extend(str(value) for value in raw if value)
     return pinned
-
-
-async def budget_exceeded_conn(conn: AsyncConnection, workspace_id: str) -> bool:
-    """P4.9 kill-switch predicate shared by every admission surface: True once
-    the workspace's enabled budget refuses the run — month-to-date spend has
-    reached the cap, or decision 1's unpriced allowance is used up. Runs in the
-    caller's workspace-scoped transaction (unlike the
-    `PostgresRunStore.budget_exceeded` method, which opens its own) so an
-    admission can gate inside the same transaction as its `runs` INSERT.
-
-    Callers that report *why* should use `budget_gate.budget_block` directly —
-    the two refusals send the operator to different places."""
-    return await budget_block(conn, workspace_id) is not None
-
-
-async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
-    """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
-    reaches the workspace's enabled budget, new runs are rejected with 402
-    `budget_exceeded` — or with 402 `unpriced_spend_blocked` when the month's
-    unpriced calls have used up the workspace's allowance (decision 1: spend
-    that cannot be measured cannot be capped). Runs inside the caller's
-    workspace-scoped transaction. In-flight runs are cancelled by the
-    workflow-side kill-switch instead."""
-    block = await budget_block(conn, workspace_id)
-    if block is not None:
-        raise ApiError(402, block.code, block.message)
-
-
-async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
-    """P9.7 concurrent-run quota (§11.1): admission counts the workspace's
-    live (`queued`/`running`) runs under a per-workspace advisory lock and
-    rejects new runs at the cap with 429 `too_many_concurrent_runs`. Must run
-    inside the same transaction as the `runs` INSERT (the advisory lock is
-    transaction-scoped — that is what makes two admits at cap-1 serialize).
-    In-flight runs are untouched; a run reaching a terminal status frees its
-    slot (the terminal transition IS the decrement)."""
-    if await concurrency_exceeded(conn, workspace_id):
-        raise ApiError(429, CONCURRENCY_LIMIT_CODE, CONCURRENCY_LIMIT_MESSAGE)
 
 
 # CodeNode.manifest.name — the one node that executes on `SubprocessToolRuntime`,
@@ -1065,53 +952,10 @@ def _flow_out(row: Any) -> FlowOut:
     )
 
 
-def _run_out(row: Any) -> RunOut:
-    return RunOut(
-        id=str(row.id),
-        flow_id=str(row.flow_id),
-        flow_version=row.flow_version,
-        status=row.status,
-        error=row.error,
-        created_at=row.created_at,
-        started_at=row.started_at,
-        completed_at=row.completed_at,
-        tokens_in=int(row.tokens_in or 0),
-        tokens_out=int(row.tokens_out or 0),
-        total_cost_usd=float(row.total_cost_usd or 0),
-        trigger_type=row.trigger_type,
-        output_ref=str(row.output_ref) if row.output_ref else None,
-        pinned_steps=row.pinned_steps,
-        metered_steps=row.metered_steps,
-        unpriced_steps=row.unpriced_steps,
-        metadata=row.metadata,
-        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
-    )
-
-
 _FLOW_SELECT = (
     "SELECT f.id, f.name, f.flow_type, f.task_queue, f.created_at, f.updated_at,"
     " COALESCE(v.version, 0) AS version"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
-)
-
-_RUN_SELECT = (
-    "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at,"
-    " tokens_in, tokens_out, total_cost_usd, trigger_type, output_ref,"
-    " sc.pinned_steps, sc.metered_steps, sc.unpriced_steps,"
-    " runs.metadata,"
-    # A chat run's end user still hangs off its conversation; an API run
-    # carries its own (engine API B1).
-    " COALESCE(runs.end_user_id,"
-    " (SELECT c.end_user_id FROM conversations c WHERE c.id = runs.conversation_id))"
-    " AS end_user_id"
-    " FROM runs"
-    # The studio's one-pass step counts (`_STUDIO_RUN_SELECT`), minus its
-    # chrome: why a zero cost is zero.
-    " CROSS JOIN LATERAL (SELECT"
-    " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
-    " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
-    " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
-    " FROM run_steps s WHERE s.run_id = runs.id) sc"
 )
 
 
@@ -2536,15 +2380,6 @@ class RunDecisionIn(BaseModel):
     message: str = ""
 
 
-def _park_detail(stored: dict[str, Any]) -> dict[str, Any]:
-    """The park's own detail from a persisted `awaiting_human` row. The row
-    holds the whole event (`kind`, `prompt`, `ts`, …), so what the park said —
-    `node_id`, `workflow_id`, `subject`, `pending_tool`, its deadline — is
-    under `payload`. A flat dict is accepted too, for rows seeded that way."""
-    detail = stored.get("payload")
-    return detail if isinstance(detail, dict) else stored
-
-
 def _approval_evidence(payload: dict[str, Any]) -> dict[str, Any]:
     """The subject and attachment ids an approval gate put in front of its
     reviewer, from the `awaiting_human` event's payload (V4.3). Empty for a
@@ -2704,97 +2539,9 @@ async def post_run_decision(
     return MessageAccepted(run_id=run_id)
 
 
-class ApprovalOut(BaseModel):
-    """One run waiting on a person (engine API C1): what it asks, where it
-    asks it, and what silence will do. Read from the run's latest
-    `awaiting_human` park. There is no approvals table, so the queue cannot
-    drift from the runs it describes."""
-
-    run_id: str
-    flow_id: str
-    flow_name: str
-    #: The gate's node: what a decision names (`POST …/human` `node_id`).
-    node_id: str | None
-    #: `approval` (approve / reject) or `input` (a free-text reply).
-    human_kind: str | None
-    headline: str | None
-    context: str | None
-    #: V4.3: what is being approved, in the reviewer's own words (a digest,
-    #: an amount); the decision's audit row records it.
-    subject: str | None
-    #: The tool call awaiting sign-off, when an agent's gate parked the run.
-    pending_tool: dict[str, Any] | None
-    parked_at: datetime | None
-    #: When silence decides. Null with `on_timeout` set: the gate waits
-    #: forever. Both null: the park did not say (a crew gate, or one parked
-    #: before the engine recorded its deadline).
-    expires_at: datetime | None
-    #: What silence will do: `approve` or `reject`. An inbox that hides which
-    #: way silence falls is misleading, since a timeout is a decision.
-    on_timeout: str | None
-    metadata: dict[str, str] | None
-    end_user_id: str | None
-    #: Set on a chat run: its park is answered on the conversation
-    #: (`POST /v1/conversations/{id}/message`), not on `…/human`.
-    conversation_id: str | None
-
-
 class ApprovalPage(BaseModel):
     items: list[ApprovalOut]
     next_cursor: str | None
-
-
-def _park_str(detail: dict[str, Any], key: str) -> str | None:
-    value = detail.get(key)
-    return value if isinstance(value, str) and value else None
-
-
-def _approval_out(row: Any) -> ApprovalOut:
-    stored = row.park if isinstance(row.park, dict) else {}
-    detail = _park_detail(stored) if stored else {}
-    timeout_s = detail.get("timeout_s")
-    on_timeout = _park_str(detail, "on_timeout")
-    expires_at = (
-        row.parked_at + timedelta(seconds=float(timeout_s))
-        if isinstance(timeout_s, int | float) and timeout_s > 0 and row.parked_at is not None
-        else None
-    )
-    pending_tool = detail.get("pending_tool")
-    return ApprovalOut(
-        run_id=str(row.id),
-        flow_id=str(row.flow_id),
-        flow_name=row.flow_name,
-        node_id=_park_str(detail, "node_id"),
-        human_kind=_park_str(stored, "kind"),
-        headline=_park_str(stored, "prompt"),
-        context=_park_str(detail, "message"),
-        subject=_park_str(detail, "subject"),
-        pending_tool=pending_tool if isinstance(pending_tool, dict) else None,
-        parked_at=row.parked_at,
-        expires_at=expires_at,
-        on_timeout=on_timeout,
-        metadata=row.metadata,
-        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
-        conversation_id=str(row.conversation_id) if row.conversation_id is not None else None,
-    )
-
-
-# The run plus its latest park. Shared by the inbox and the E3 callback, so a
-# receiver gets exactly the item `GET /v1/approvals` lists.
-APPROVAL_SELECT = (
-    "SELECT runs.id, runs.flow_id, f.name AS flow_name, runs.metadata,"
-    " runs.conversation_id,"
-    " COALESCE(runs.end_user_id,"
-    " (SELECT c.end_user_id FROM conversations c"
-    "  WHERE c.id = runs.conversation_id)) AS end_user_id,"
-    " park.payload AS park, park.created_at AS parked_at"
-    " FROM runs JOIN flows f ON f.id = runs.flow_id"
-    # LEFT, so a parked run whose event is missing still shows: the queue must
-    # be the same set `?status=awaiting_human` lists, never a subset of it.
-    " LEFT JOIN LATERAL (SELECT e.payload, e.created_at FROM run_events e"
-    "  WHERE e.run_id = runs.id AND e.event = 'awaiting_human'"
-    "  ORDER BY e.seq DESC LIMIT 1) park ON true"
-)
 
 
 @router.get("/approvals", dependencies=[scope("read:runs")])

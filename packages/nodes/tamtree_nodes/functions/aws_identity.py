@@ -23,9 +23,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-import boto3  # type: ignore[import-untyped]
-from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
 from tamtree_plugin_sdk import AwsCredentials, FunctionTrustError, IdentityUnavailable
+
+from tamtree_nodes.aws_regions import available_regions
 
 __all__ = [
     "assume_role",
@@ -86,8 +86,9 @@ async def assume_role(
 
 
 #: The regions botocore knows STS in — data shipped with botocore, never a user
-#: string. Read once.
-STS_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("sts"))
+#: string. Read once, without importing boto3 (MO6): boto3 and botocore load on
+#: the first call that needs AWS, inside the function that makes it.
+STS_REGIONS: frozenset[str] = frozenset(available_regions("sts"))
 
 
 def _sts(region: str, keys: AwsCredentials | None = None) -> Any:
@@ -97,6 +98,8 @@ def _sts(region: str, keys: AwsCredentials | None = None) -> Any:
     the connection's free-text default region. Unchecked, `attacker.example/`
     would make the endpoint `https://sts.attacker.example/…`, and Tamtree would
     send a request signed with its own AWS identity to a host the editor chose."""
+    import boto3  # type: ignore[import-untyped]
+
     if region not in STS_REGIONS:
         raise IdentityUnavailable(f"{region!r} is not an AWS region")
     signing = (
@@ -120,6 +123,8 @@ def _assume_response(
     session_name: str,
     duration_s: int = _SESSION_S,
 ) -> dict[str, Any]:
+    from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+
     sts = _sts(region)
     try:
         return dict(
@@ -247,6 +252,8 @@ async def probe_keys(fields: Mapping[str, str], *, region: str) -> tuple[bool, s
 
 
 def _caller_arn(keys: AwsCredentials, region: str) -> str:
+    from botocore.exceptions import BotoCoreError, ClientError
+
     sts = _sts(region, keys)
     try:
         return str(sts.get_caller_identity()["Arn"])
@@ -302,6 +309,8 @@ async def probe_buckets(
     whatever its key prefix, so a role held to `jobs/` still answers. It proves
     the bucket is in the role's policy and exists, not that a given key can be
     read."""
+    from botocore.exceptions import BotoCoreError, ClientError
+
     if not buckets:
         return True, (
             "the role works; list its buckets on the connection so Test can check that "
@@ -343,6 +352,8 @@ async def probe_buckets(
 
 
 def _locate_bucket(keys: AwsCredentials, region: str, bucket: str) -> None:
+    import boto3
+
     s3 = boto3.client(
         "s3",
         region_name=region,
@@ -354,6 +365,8 @@ def _locate_bucket(keys: AwsCredentials, region: str, bucket: str) -> None:
 
 
 def _assume_without_external_id(role_arn: str, region: str) -> None:
+    from botocore.exceptions import BotoCoreError, ClientError
+
     sts = _sts(region)
     try:
         sts.assume_role(
@@ -442,6 +455,9 @@ def _is_provider_role(arn: str) -> bool:
 
 def _provider_identity() -> str | None:
     """The ARN this process runs as when that is a provider-managed role."""
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
     try:
         arn = str(boto3.client("sts").get_caller_identity()["Arn"])
     except (ClientError, BotoCoreError):
@@ -456,6 +472,9 @@ async def caller_principal_arn() -> str | None:
     better than one no customer should trust."""
 
     def _who() -> str | None:
+        import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
+
         try:
             arn = boto3.client("sts").get_caller_identity()["Arn"]
         except (ClientError, BotoCoreError):

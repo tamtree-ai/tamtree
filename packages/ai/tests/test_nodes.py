@@ -74,10 +74,12 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
     manifest = AgentNode.manifest
     param_names = [field.name for field in manifest.params]
     # P-AGENTS: the lead's config lives on the referenced agent (agent_id);
-    # only crew composition (members) + loop knobs stay on the node.
+    # crew composition (members), this crew's changes to the agent (CE16
+    # `overrides`) and the loop knobs stay on the node.
     assert param_names == [
         "agent_id",
         "members",
+        "overrides",
         "max_iterations",
         "on_max_iterations",
         "max_cost_usd",

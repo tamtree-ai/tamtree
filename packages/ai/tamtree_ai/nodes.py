@@ -375,6 +375,20 @@ class AgentNode:
                 ),
             },
             {
+                # CE16: member-shaped, read by the member's rules
+                # (`_apply_lead_overrides`); the editor's agent cards write it.
+                "name": "overrides",
+                "label": "Changes in this crew",
+                "type": "json",
+                "description": (
+                    "What this crew changes about its lead agent, leaving the agent itself"
+                    " as it is: instructions, model_profile/model_tier, tool_ids (or"
+                    " tools: [] for none), builtin_tools, skills, persona_id, and"
+                    " policy_ids, which add to the agent's policies. A field left out"
+                    " follows the agent."
+                ),
+            },
+            {
                 "name": "max_iterations",
                 "label": "Max turns per run",
                 "type": "number",

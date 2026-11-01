@@ -474,6 +474,11 @@ async def crew_config_from_flow(
             config = _crew_config(data)
         else:
             config = _crew_config(node.params)
+        # CE16: the lead's own changes go first, because every member's
+        # policies are merged with the lead's below.
+        await _apply_lead_overrides(
+            config, node.params.get("overrides"), agents=agents, workspace_id=workspace_id
+        )
         # Order matters: a referenced agent supplies a member's baseline first,
         # then the member's own `tool_ids` are resolved over it, then prompt
         # slots are composed from whatever survived.
@@ -498,6 +503,103 @@ _AGENT_INHERITED_FIELDS = (
     "tools",
     "builtin_tools",
 )
+
+
+def _inherit_from(target: BaseModel, base: dict[str, Any], explicit: set[str]) -> None:
+    """Copy each `_AGENT_INHERITED_FIELDS` value from `base` onto `target`
+    unless `explicit` names it. Shared by members and the lead (CE16)."""
+    for field in _AGENT_INHERITED_FIELDS:
+        if field in explicit or field not in base:
+            continue
+        value = base[field]
+        if field == "tools":
+            value = [ToolSpec.model_validate(spec) for spec in value]
+        elif field == "builtin_tools":
+            value = [BuiltinToolEntry.model_validate(entry) for entry in value]
+        setattr(target, field, value)
+
+
+async def _apply_lead_overrides(
+    config: CrewConfig,
+    raw: object,
+    *,
+    agents: "AgentSource | None",
+    workspace_id: str | None,
+) -> None:
+    """CE16: the lead's `overrides` param — what this crew changes about its
+    lead agent. Mutates in place.
+
+    It is a member-shaped record read by the member's rules exactly, so one
+    editor writes both:
+    - each `_AGENT_INHERITED_FIELDS` key that is present wins, a blank included;
+    - a non-empty `tool_ids` replaces the tools from the catalog
+      (`tools: []` is "none");
+    - a non-empty `persona_id` replaces the voice;
+    - `policy_ids` only ever add to the agent's policies, never replace them
+      (`POLICIES_ARE_ADDITIVE` in the editor).
+
+    `policies` itself is never taken from here. `allow_general_subagents`,
+    `memory_mode` and knowledge stay the agent's. One param rather than flat
+    keys, because a flow from before the agent reference can still carry
+    inline `instructions`/`tools` keys on this node that were never meant to
+    apply beside an `agent_id`."""
+    if not isinstance(raw, dict) or not raw:
+        return
+    own = MemberConfig.model_validate({**raw, "name": "lead"})
+    explicit = own.model_fields_set - {"policies"}
+    for field in _AGENT_INHERITED_FIELDS:
+        if field in explicit:
+            setattr(config, field, getattr(own, field))
+
+    if not (own.tool_ids or own.persona_id or own.policy_ids):
+        return
+    if agents is None or workspace_id is None:
+        raise ValueError("crew lead overrides reference ids but no AgentSource is wired")
+
+    if own.tool_ids:
+        resolved = await agents.resolve_tools(workspace_id, list(dict.fromkeys(own.tool_ids)))
+        config.tools = _specs_in_order(own.tool_ids, resolved, who="crew lead")
+
+    if own.persona_id or own.policy_ids:
+        parts = await agents.resolve_prompt_parts(
+            workspace_id,
+            [str(own.persona_id)] if own.persona_id else [],
+            list(dict.fromkeys(own.policy_ids)),
+        )
+        if own.persona_id:
+            content = (parts.get("personas") or {}).get(str(own.persona_id))
+            if content:
+                config.persona = content
+            else:
+                _log.warning(
+                    "crew lead references a persona that no longer exists (skipped): %s",
+                    own.persona_id,
+                )
+        found = parts.get("policies") or {}
+        added = [found[str(pid)] for pid in own.policy_ids if found.get(str(pid))]
+        config.policies = _merge_policies(config.policies, added)
+
+
+def _specs_in_order(
+    tool_ids: list[str], resolved: list[dict[str, Any]], *, who: str
+) -> list[ToolSpec]:
+    """`tool_ids` as `ToolSpec`s in authoring order from a `resolve_tools`
+    answer: case-insensitive match, one spec per tool, missing ids dropped
+    with a warning naming `who`."""
+    by_id = {spec["id"].casefold(): ToolSpec.model_validate(spec) for spec in resolved}
+    specs: list[ToolSpec] = []
+    missing: list[str] = []
+    for tid in tool_ids:
+        spec = by_id.get(str(tid).casefold())
+        if spec is None:
+            missing.append(tid)
+        elif spec not in specs:  # a duplicated id binds the tool once
+            specs.append(spec)
+    if missing:
+        _log.warning(
+            "%s references tools not in the catalog (skipped): %s", who, ", ".join(missing)
+        )
+    return specs
 
 
 async def _resolve_member_agents(
@@ -539,17 +641,7 @@ async def _resolve_member_agents(
         resolved[agent_id] = found
 
     for member in needs:
-        base = resolved[str(member.agent_id)]
-        explicit = member.model_fields_set
-        for field in _AGENT_INHERITED_FIELDS:
-            if field in explicit or field not in base:
-                continue
-            value = base[field]
-            if field == "tools":
-                value = [ToolSpec.model_validate(spec) for spec in value]
-            elif field == "builtin_tools":
-                value = [BuiltinToolEntry.model_validate(entry) for entry in value]
-            setattr(member, field, value)
+        _inherit_from(member, resolved[str(member.agent_id)], member.model_fields_set)
 
 
 async def _resolve_member_prompt_parts(
@@ -659,26 +751,13 @@ async def _resolve_member_tool_ids(
 
     wanted = list(dict.fromkeys(tid for member in needs for tid in member.tool_ids))
     resolved = await agents.resolve_tools(workspace_id, wanted)
-    # Keyed case-insensitively: the resolver canonicalizes ids, so a member
-    # whose JSON stores the same id upper-cased must still match its spec (and
-    # must not be reported missing below).
-    by_id = {spec["id"].casefold(): ToolSpec.model_validate(spec) for spec in resolved}
-
+    # Matched case-insensitively (`_specs_in_order`): the resolver canonicalizes
+    # ids, so a member whose JSON stores the same id upper-cased must still
+    # match its spec and must not be reported missing.
     for member in needs:
-        specs, missing = [], []
-        for tid in member.tool_ids:
-            spec = by_id.get(str(tid).casefold())
-            if spec is None:
-                missing.append(tid)
-            elif spec not in specs:  # a duplicated id binds the tool once
-                specs.append(spec)
-        if missing:
-            _log.warning(
-                "crew member %r references tools not in the catalog (skipped): %s",
-                member.name,
-                ", ".join(missing),
-            )
-        member.tools = specs
+        member.tools = _specs_in_order(
+            member.tool_ids, resolved, who=f"crew member {member.name!r}"
+        )
 
 
 def _without_always_gated(specs: list[ToolSpec], gate: object | None) -> list[ToolSpec]:

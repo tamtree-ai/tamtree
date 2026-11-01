@@ -20,7 +20,7 @@ from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
-from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
+from tamtree_ai.harness import CrewConfig, CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
@@ -3169,6 +3169,103 @@ async def test_member_agent_id_without_a_source_fails_loud() -> None:
         await crew_config_from_flow(
             crew_flow(members=[{"name": "Billing", "agent_id": "billing"}]), _registry()
         )
+
+
+# -- CE16: the lead's own changes over its agent -------------------------------
+
+_LEAD_AGENT = {
+    "instructions": "You lead research.",
+    "model_profile": "agent profile",
+    "model_tier": "deep",
+    "persona": "Agent persona.",
+    "policies": ["Agent policy."],
+    "skills": ["agent-skill"],
+    "tools": [_LOOKUP],
+    "builtin_tools": [{"id": "web_fetch", "allow_autonomous": False}],
+}
+
+
+async def _lead_config(overrides: Any, **source: Any) -> CrewConfig:
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)}, **source)
+    return await crew_config_from_flow(
+        crew_flow(agent_id="lead", overrides=overrides),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+
+
+async def test_lead_without_overrides_is_its_agent() -> None:
+    config = await _lead_config(None)
+    assert config.instructions == "You lead research."
+    assert config.model_profile == "agent profile"
+    assert [tool.id for tool in config.tools] == [_LOOKUP_ID]
+    assert config.skills == ["agent-skill"]
+
+
+async def test_lead_overrides_win_field_by_field() -> None:
+    config = await _lead_config(
+        {"instructions": "Crew brief.", "model_profile": "crew profile", "skills": []}
+    )
+    assert config.instructions == "Crew brief."
+    assert config.model_profile == "crew profile"
+    assert config.model_tier == "deep"  # not named, so the agent's
+    assert config.skills == []  # an explicit empty list is "none"
+    assert [tool.id for tool in config.tools] == [_LOOKUP_ID]
+    assert [entry.id for entry in config.builtin_tools] == ["web_fetch"]
+
+
+async def test_lead_override_blank_does_not_re_inherit() -> None:
+    config = await _lead_config({"instructions": "", "persona": ""})
+    assert config.instructions == ""
+    assert config.persona == ""
+
+
+async def test_lead_tool_ids_replace_the_agents_tools() -> None:
+    config = await _lead_config({"tool_ids": [_REFUND_ID]}, catalog={_REFUND_ID: dict(_REFUND)})
+    assert [tool.id for tool in config.tools] == [_REFUND_ID]
+
+
+async def test_lead_empty_tool_ids_keep_the_agents_tools_and_tools_empty_is_none() -> None:
+    """The member rule: `tool_ids: []` hands the field back; `tools: []` refuses it."""
+    kept = await _lead_config({"tool_ids": []})
+    assert [tool.id for tool in kept.tools] == [_LOOKUP_ID]
+    none = await _lead_config({"tool_ids": [], "tools": []})
+    assert none.tools == []
+
+
+async def test_lead_persona_id_replaces_and_policy_ids_add() -> None:
+    config = await _lead_config(
+        {"persona_id": _PERSONA_ID, "policy_ids": [_POLICY_ID], "policies": []},
+        personas={_PERSONA_ID: "Crew persona."},
+        policies={_POLICY_ID: "Crew policy."},
+    )
+    assert config.persona == "Crew persona."
+    # Additive, and a `policies` key cannot drop the agent's.
+    assert config.policies == ["Agent policy.", "Crew policy."]
+
+
+async def test_lead_override_policies_reach_members() -> None:
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)}, policies={_POLICY_ID: "Crew policy."})
+    config = await crew_config_from_flow(
+        crew_flow(agent_id="lead", overrides={"policy_ids": [_POLICY_ID]}, members=[{"name": "M"}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert "Crew policy." in config.members[0].policies
+
+
+async def test_stale_inline_keys_beside_an_agent_id_still_do_nothing() -> None:
+    """Why the lead's changes live under one `overrides` param."""
+    agents = StaticAgents(agents={"lead": dict(_LEAD_AGENT)})
+    config = await crew_config_from_flow(
+        crew_flow(agent_id="lead", instructions="Old inline brief."),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    assert config.instructions == "You lead research."
 
 
 async def test_member_behavior_follows_publishes_not_drafts() -> None:

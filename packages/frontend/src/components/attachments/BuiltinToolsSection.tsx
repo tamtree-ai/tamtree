@@ -9,16 +9,37 @@
  * switch is off and disabled, with a link that sets one up — unless it is
  * already on, which stays switchable off. `http_request` is the one tool that
  * acts, so switching it on reveals the same "without asking" opt-out a
- * side-effecting attached tool has.
+ * side-effecting attached tool has. `code_run` (CE15) needs an admin to allow
+ * running code in the workspace first, and switching it on reveals its own
+ * approval mode rather than that opt-out.
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { Blocks } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 
-import { listBuiltinToolStatus, type BuiltinToolStatus } from '../../lib/agents';
-import { BUILTIN_TOOLS } from '../../lib/builtin-tools';
-import { IconChip, Row, RowList, Section, Switch } from '../ui';
+import {
+  listBuiltinToolStatus,
+  type BuiltinToolStatus,
+  type CodeRunApproval,
+} from '../../lib/agents';
+import {
+  BUILTIN_TOOLS,
+  CODE_RUN_APPROVALS,
+  DEFAULT_CODE_RUN_APPROVAL,
+} from '../../lib/builtin-tools';
+import {
+  IconChip,
+  Row,
+  RowList,
+  Section,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '../ui';
 
 export interface BuiltinToolRowsProps {
   /** The switched-on ids. */
@@ -27,6 +48,9 @@ export interface BuiltinToolRowsProps {
   allowAutonomous: Record<string, boolean>;
   onToggle: (id: string) => void;
   onAllowAutonomous: (id: string, allowed: boolean) => void;
+  /** CE15: `code_run`'s approval mode. */
+  codeRunApproval?: CodeRunApproval;
+  onCodeRunApproval?: (approval: CodeRunApproval) => void;
   disabled?: boolean;
 }
 
@@ -65,6 +89,8 @@ export function BuiltinToolRows({
   allowAutonomous,
   onToggle,
   onAllowAutonomous,
+  codeRunApproval = DEFAULT_CODE_RUN_APPROVAL,
+  onCodeRunApproval,
   disabled = false,
 }: BuiltinToolRowsProps) {
   const location = useLocation();
@@ -77,9 +103,15 @@ export function BuiltinToolRows({
   // and the server's save-time check as the backstop.
   const rows: BuiltinToolStatus[] = Array.isArray(status.data) ? status.data : [];
   const byId = new Map<string, BuiltinToolStatus>(rows.map((row) => [row.id, row]));
-  const setupHref = `/credentials/new?type=tavily&name=Tavily&return_to=${encodeURIComponent(
-    location.pathname,
-  )}`;
+  const setup: Record<string, { href: string; label: string }> = {
+    web_search: {
+      href: `/credentials/new?type=tavily&name=Tavily&return_to=${encodeURIComponent(
+        location.pathname,
+      )}`,
+      label: 'Set up web search',
+    },
+    code_run: { href: '/settings/code', label: 'Open settings' },
+  };
 
   return (
     <RowList>
@@ -99,9 +131,14 @@ export function BuiltinToolRows({
                 blocked ? (
                   <span>
                     {row?.hint ?? 'Not available here.'}{' '}
-                    <Link to={setupHref} className="font-semibold text-brand hover:underline">
-                      Set up web search
-                    </Link>
+                    {setup[tool.id] && (
+                      <Link
+                        to={setup[tool.id].href}
+                        className="font-semibold text-brand hover:underline"
+                      >
+                        {setup[tool.id].label}
+                      </Link>
+                    )}
                   </span>
                 ) : (
                   tool.description
@@ -129,6 +166,31 @@ export function BuiltinToolRows({
                     aria-label={`Let this agent use ${tool.id} without asking`}
                     title="Applies when you save"
                   />
+                }
+              />
+            )}
+            {tool.id === 'code_run' && on && (
+              <Row
+                className="pl-[62px]"
+                title={<span className="text-sm font-normal text-ink-2">Ask first</span>}
+                meta="Before running code, wait for your approval: after the agent reads the web (it may be acting on what it read), every time, or never."
+                actions={
+                  <Select
+                    value={codeRunApproval}
+                    disabled={disabled || !onCodeRunApproval}
+                    onValueChange={(value) => onCodeRunApproval?.(value as CodeRunApproval)}
+                  >
+                    <SelectTrigger aria-label="When code_run asks first" className="w-52">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CODE_RUN_APPROVALS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 }
               />
             )}

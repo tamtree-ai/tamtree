@@ -4,9 +4,9 @@
  * (`GET /api/agents/builtin-tools`); this is only how the picker names them.
  */
 
-import { Clock, Globe, Search, Send, type LucideIcon } from 'lucide-react';
+import { Clock, Code2, Globe, Search, Send, type LucideIcon } from 'lucide-react';
 
-import type { BuiltinToolEntry, BuiltinToolId } from './agents';
+import type { BuiltinToolEntry, BuiltinToolId, CodeRunApproval } from './agents';
 
 export interface BuiltinToolCopy {
   id: BuiltinToolId;
@@ -47,7 +47,27 @@ export const BUILTIN_TOOLS: BuiltinToolCopy[] = [
     icon: Send,
     sideEffecting: true,
   },
+  {
+    id: 'code_run',
+    label: 'Run code',
+    description:
+      'Writes and runs short Python programs for exact sums and reshaping data. No internet access.',
+    icon: Code2,
+    // Asks per its own approval mode (CE15), not the "Without asking" switch.
+    sideEffecting: false,
+  },
 ];
+
+/** CE15 (D7): `code_run`'s approval modes, as the picker offers them. */
+export const CODE_RUN_APPROVALS: { value: CodeRunApproval; label: string }[] = [
+  { value: 'after_untrusted_content', label: 'After it reads the web' },
+  { value: 'always', label: 'Every time' },
+  { value: 'never', label: 'Never' },
+];
+
+export const DEFAULT_CODE_RUN_APPROVAL: CodeRunApproval = 'after_untrusted_content';
+
+const APPROVALS = new Set<string>(CODE_RUN_APPROVALS.map((option) => option.value));
 
 /** D5 (CE8): what a new agent starts with — the read-only pair. Matches the
  *  server's `AgentCreate` default. */
@@ -57,11 +77,18 @@ export const DEFAULT_BUILTIN_TOOLS: BuiltinToolId[] = ['web_fetch', 'current_dat
 export function builtinEntries(
   ids: string[],
   allowAutonomous: Record<string, boolean>,
+  codeRunApproval: CodeRunApproval = DEFAULT_CODE_RUN_APPROVAL,
 ): BuiltinToolEntry[] {
-  return ids.map((id) => ({
-    id: id as BuiltinToolId,
-    allow_autonomous: allowAutonomous[id] ?? false,
-  }));
+  return ids.map((id) =>
+    id === 'code_run'
+      ? { id, allow_autonomous: false, approval: codeRunApproval }
+      : { id: id as BuiltinToolId, allow_autonomous: allowAutonomous[id] ?? false },
+  );
+}
+
+/** The `code_run` entry's approval mode, or the default. */
+export function codeRunApprovalOf(entries: BuiltinToolEntry[]): CodeRunApproval {
+  return entries.find((entry) => entry.id === 'code_run')?.approval ?? DEFAULT_CODE_RUN_APPROVAL;
 }
 
 const KNOWN = new Set<string>(BUILTIN_TOOLS.map((tool) => tool.id));
@@ -76,6 +103,9 @@ export function memberBuiltinEntries(value: unknown): BuiltinToolEntry[] {
           {
             id: String((entry as { id: unknown }).id) as BuiltinToolId,
             allow_autonomous: Boolean((entry as { allow_autonomous?: unknown }).allow_autonomous),
+            ...(APPROVALS.has(String((entry as { approval?: unknown }).approval))
+              ? { approval: (entry as { approval: CodeRunApproval }).approval }
+              : {}),
           },
         ]
       : [],
@@ -96,4 +126,12 @@ export function setBuiltinAutonomy(
   allowed: boolean,
 ): BuiltinToolEntry[] {
   return entries.map((entry) => (entry.id === id ? { ...entry, allow_autonomous: allowed } : entry));
+}
+
+/** Set `code_run`'s approval mode in an entry list (CE15). */
+export function setCodeRunApproval(
+  entries: BuiltinToolEntry[],
+  approval: CodeRunApproval,
+): BuiltinToolEntry[] {
+  return entries.map((entry) => (entry.id === 'code_run' ? { ...entry, approval } : entry));
 }

@@ -36,7 +36,7 @@ flowchart LR
 |---|---|
 | Model | The model the agent thinks with. Leave it on *Workspace default*, pick a profile, or choose **＋ New model profile…** to add one. |
 | Instructions (System Prompt) | The agent's *Name* and its instructions: what it reads before every reply. Describe its job, how it should work, and what it must not do. |
-| Built-in tools | Tools that come with Tamtree and need nothing connected: *Read web pages*, *Search the web*, *Check the date and time* and *Send HTTP requests*. Turn each on or off with its switch. A new agent starts with *Read web pages* and *Check the date and time* on. See [Built-in tools](tools-and-mcp.md#built-in-tools). |
+| Built-in tools | Tools that come with Tamtree and need nothing connected: *Read web pages*, *Search the web*, *Check the date and time*, *Send HTTP requests* and *Run code*. Turn each on or off with its switch. A new agent starts with *Read web pages* and *Check the date and time* on. See [Built-in tools](tools-and-mcp.md#built-in-tools). |
 | Tools | What the agent is allowed to do. Click **Add tool**. With no tools, the agent can only read and write text. Each tool has a switch, *Let this agent use {tool} without asking*. It starts off, and while it is off every call waits for a person to approve it. Tools come from [MCP servers](tools-and-mcp.md) your admin connected, or are built in. |
 | Skills | Written know-how it follows. Click **Add skill**. The agent keeps the version of the skill you attached. To use a newer version, remove the skill and add it again; see [Skills](skills.md). |
 | Knowledge | Documents it can search before answering. Click **Add knowledge**; see [Knowledge bases](knowledge-bases.md). |

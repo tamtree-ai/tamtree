@@ -319,6 +319,8 @@ export function AgentConfigSections({
           else delete next[id];
           set('builtin_allow_autonomous', next);
         }}
+        codeRunApproval={form.code_run_approval}
+        onCodeRunApproval={(approval) => set('code_run_approval', approval)}
         density={density}
       />
 

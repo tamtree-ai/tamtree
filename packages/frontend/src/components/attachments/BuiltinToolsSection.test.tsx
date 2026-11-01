@@ -5,8 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { BuiltinToolStatus } from '../../lib/agents';
 import {
+  builtinEntries,
+  codeRunApprovalOf,
   memberBuiltinEntries,
   setBuiltinAutonomy,
+  setCodeRunApproval,
   toggleBuiltinEntry,
 } from '../../lib/builtin-tools';
 import { BuiltinToolsSection } from './BuiltinToolsSection';
@@ -20,6 +23,11 @@ const status: BuiltinToolStatus[] = [
     hint: 'Set up web search: add a Tavily API key under Credentials.',
   },
   { id: 'web_fetch', available: true, hint: null },
+  {
+    id: 'code_run',
+    available: false,
+    hint: 'Running code is switched off for this workspace.',
+  },
 ];
 
 vi.mock('../../lib/agents', async (importOriginal) => ({
@@ -110,5 +118,45 @@ describe('member built-in entries', () => {
     expect(toggleBuiltinEntry(allowed, 'http_request')).toEqual([
       { id: 'web_fetch', allow_autonomous: false },
     ]);
+  });
+
+  it('holds Run code off until an admin allows it, with a link to the setting', async () => {
+    renderSection([]);
+    const link = await screen.findByRole('link', { name: 'Open settings' });
+    expect(link).toHaveAttribute('href', '/settings/code');
+    expect(screen.getByRole('switch', { name: /Run code/ })).toBeDisabled();
+  });
+
+  it('shows Run code’s approval mode once it is on', async () => {
+    renderSection(['code_run']);
+    expect(await screen.findByRole('combobox', { name: 'When code_run asks first' })).toHaveTextContent(
+      'After it reads the web',
+    );
+    expect(screen.queryByRole('switch', { name: /code_run without asking/ })).toBeNull();
+  });
+});
+
+describe('code_run entries', () => {
+  it('carries the approval mode on the code_run entry only', () => {
+    expect(builtinEntries(['web_fetch', 'code_run'], {}, 'always')).toEqual([
+      { id: 'web_fetch', allow_autonomous: false },
+      { id: 'code_run', allow_autonomous: false, approval: 'always' },
+    ]);
+  });
+
+  it('reads and sets the mode, defaulting when absent', () => {
+    const entries = memberBuiltinEntries([{ id: 'code_run' }, { id: 'web_fetch', approval: 'x' }]);
+    expect(entries).toEqual([
+      { id: 'code_run', allow_autonomous: false },
+      { id: 'web_fetch', allow_autonomous: false },
+    ]);
+    expect(codeRunApprovalOf(entries)).toBe('after_untrusted_content');
+    const set = setCodeRunApproval(entries, 'never');
+    expect(codeRunApprovalOf(set)).toBe('never');
+    expect(memberBuiltinEntries(set)[0]).toEqual({
+      id: 'code_run',
+      allow_autonomous: false,
+      approval: 'never',
+    });
   });
 });

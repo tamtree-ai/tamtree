@@ -10,9 +10,15 @@ import type {
   AgentCreate,
   AgentUpdate,
   AgentVersionDetail,
+  CodeRunApproval,
   ToolAttachOption,
 } from '../../lib/agents';
-import { builtinEntries, DEFAULT_BUILTIN_TOOLS } from '../../lib/builtin-tools';
+import {
+  builtinEntries,
+  codeRunApprovalOf,
+  DEFAULT_BUILTIN_TOOLS,
+  DEFAULT_CODE_RUN_APPROVAL,
+} from '../../lib/builtin-tools';
 import type { MemoryMode } from '../../lib/memories';
 
 /** Radix Select has no empty-string value, so the UI needs an "unset" sentinel. */
@@ -51,6 +57,9 @@ export interface AgentFormState {
   /** The built-ins' approval opt-out, sparse-truthy like
    *  `tool_allow_autonomous` (only `http_request` can need one). */
   builtin_allow_autonomous: Record<string, boolean>;
+  /** CE15: when `code_run` asks first. Kept while it is switched off, so
+   *  switching it back on restores the choice; only sent with it on. */
+  code_run_approval: CodeRunApproval;
 }
 
 /**
@@ -84,6 +93,7 @@ export function emptyAgentForm(): AgentFormState {
     // D5: the server starts a new agent with the read-only pair switched on.
     builtin_tools: [...DEFAULT_BUILTIN_TOOLS],
     builtin_allow_autonomous: {},
+    code_run_approval: DEFAULT_CODE_RUN_APPROVAL,
   };
 }
 
@@ -112,6 +122,7 @@ export function toForm(agent: Agent): AgentFormState {
     tool_allow_autonomous: toolAllowAutonomousMap(agent.tools),
     builtin_tools: (agent.builtin_tools ?? []).map((entry) => entry.id),
     builtin_allow_autonomous: toolAllowAutonomousMap(agent.builtin_tools ?? []),
+    code_run_approval: codeRunApprovalOf(agent.builtin_tools ?? []),
   };
 }
 
@@ -144,7 +155,11 @@ export function toUpdate(form: AgentFormState): AgentUpdate {
     tool_options: toolOptionsFromForm(form),
     knowledge_base_ids: form.knowledge_base_ids,
     // Always sent: a full replace, like `tool_ids`.
-    builtin_tools: builtinEntries(form.builtin_tools, form.builtin_allow_autonomous),
+    builtin_tools: builtinEntries(
+      form.builtin_tools,
+      form.builtin_allow_autonomous,
+      form.code_run_approval,
+    ),
     allow_general_subagents: form.allow_general_subagents,
     memory_mode: form.memory_mode,
     // null turns routing off on the server; NONE is the UI's empty sentinel.
@@ -184,7 +199,11 @@ export function formToCreate(form: AgentFormState, name: string): AgentCreate {
     // A duplicate keeps the grants, same reasoning as `toUpdate` above.
     tool_options: toolOptionsFromForm(form),
     knowledge_base_ids: form.knowledge_base_ids,
-    builtin_tools: builtinEntries(form.builtin_tools, form.builtin_allow_autonomous),
+    builtin_tools: builtinEntries(
+      form.builtin_tools,
+      form.builtin_allow_autonomous,
+      form.code_run_approval,
+    ),
   };
 }
 

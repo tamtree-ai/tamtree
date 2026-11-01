@@ -215,6 +215,18 @@ describe('built-in tools (crew-essentials CE7/CE8)', () => {
     expect(toUpdate(form).builtin_tools).toEqual(WITH_BUILTINS.builtin_tools);
   });
 
+  it('round-trips code_run’s approval mode, and a mode change is a change', () => {
+    const agent: Agent = {
+      ...AGENT,
+      builtin_tools: [{ id: 'code_run', allow_autonomous: false, approval: 'always' }],
+    };
+    const form = toForm(agent);
+    expect(form.code_run_approval).toBe('always');
+    expect(toUpdate(form).builtin_tools).toEqual(agent.builtin_tools);
+    expect(isAgentFormDirty(form, agent)).toBe(false);
+    expect(isAgentFormDirty({ ...form, code_run_approval: 'never' }, agent)).toBe(true);
+  });
+
   it('reads an agent saved before built-ins as having none', () => {
     expect(toForm(AGENT).builtin_tools).toEqual([]);
     expect(toUpdate(toForm(AGENT)).builtin_tools).toEqual([]);

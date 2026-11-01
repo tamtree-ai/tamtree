@@ -54,9 +54,20 @@ export interface ToolAttachOption {
 export interface BuiltinToolEntry {
   id: BuiltinToolId;
   allow_autonomous: boolean;
+  /** `code_run` only (CE15): when it asks first. Absent reads as the default,
+   *  `after_untrusted_content`. */
+  approval?: CodeRunApproval;
 }
 
-export type BuiltinToolId = 'web_fetch' | 'web_search' | 'http_request' | 'current_datetime';
+export type BuiltinToolId =
+  | 'web_fetch'
+  | 'web_search'
+  | 'http_request'
+  | 'current_datetime'
+  | 'code_run';
+
+/** CE15 (D7): `code_run`'s approval modes. */
+export type CodeRunApproval = 'always' | 'after_untrusted_content' | 'never';
 
 /** `GET /api/agents/builtin-tools`: whether each built-in can be switched on in
  *  this workspace, and if not, the sentence saying how to set it up. */

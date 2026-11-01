@@ -29,12 +29,38 @@ Some tools come with Tamtree and need no server. Turn them on for an agent under
 | *Search the web* | Finds pages for a question. It needs a Tavily API key in the workspace: add a credential of the type *Tavily API key* under **Credentials**. Tavily's free plan covers 1,000 searches a month. | No |
 | *Check the date and time* | Knows today's date and the time in any timezone. | No |
 | *Send HTTP requests* | Calls any web API. It sends no stored credential. | Yes, unless you turn on *Without asking* under it |
+| *Run code* | Writes and runs a short Python program, for exact sums, reshaping data or reading a file the agent saved. It is off until an admin allows it (see [Run code](#run-code)). | You choose, under *Ask first* |
 
 A new agent starts with *Read web pages* and *Check the date and time* on. Agents created before built-in tools existed have none on until you turn them on.
 
 A web page or search result can carry text written to mislead an agent. So once an agent has read one, every later call to a tool that changes something waits for a person to approve it, even in a test chat. The approval card says the agent read content from the web. A tool you allowed to run without asking still runs.
 
 On a production Tamtree, built-in tools cannot reach private network addresses, the same rule MCP servers follow.
+
+### Run code
+
+*Run code* lets an agent work things out exactly instead of in its head: add up a column, reshape a CSV, parse a file. An admin must first allow it for the workspace: **Settings** › **Code security** › *Agents may run code*. Then turn it on for an agent like any built-in tool.
+
+*Ask first* sets when a person approves the code before it runs. The approval card shows the code.
+
+| *Ask first* | Waits for approval |
+|---|---|
+| *After it reads the web* (the default) | Once the agent has read a web page or search result in the run, since it may be acting on what it read. |
+| *Every time* | Before every program. |
+| *Never* | Never. |
+
+On a chat or webhook run, *Run code* always asks unless it is set to *Never*.
+
+What the code can do is fixed by Tamtree, not by the agent or its author:
+
+- It runs on a Tamtree worker in a sandbox, never beside the agent's model keys, with no internet access, no stored credentials or secrets, and no way to install packages.
+- It can import only standard Python modules for data work, such as `json`, `csv`, `math`, `statistics`, `decimal`, `datetime` and `re`.
+- Each program runs for at most 30 seconds with 256 MB of memory, and an agent can run at most 20 programs before a person replies again.
+- Files the agent saved can be passed in, and files the code writes to `./out/` are saved back for the agent to read.
+
+Tamtree checks each program before running it, and refuses imports and tricks it does not allow, with a reason the agent can act on. Python cannot be made safe by checking it, though: those checks only make refusals readable. What keeps the code contained is the sandbox and the fixed limits.
+
+Every program is recorded on the run as a *Run code* step, with the code, what it returned and how long it took, including programs that were refused. Turning *Agents may run code* off stops agents that already have *Run code* at their next program. Hosted Tamtree does not offer *Run code* yet.
 
 ## Connect a server
 

@@ -124,8 +124,10 @@ import {
   SelectValue,
 } from '../components/ui';
 import {
+  codeRunApprovalOf,
   memberBuiltinEntries,
   setBuiltinAutonomy,
+  setCodeRunApproval,
   toggleBuiltinEntry,
 } from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
@@ -684,6 +686,10 @@ export function MemberInspector({
                 }
                 onAllowAutonomous={(id, allowed) =>
                   commit({ builtin_tools: setBuiltinAutonomy(builtinEntries, id, allowed) })
+                }
+                codeRunApproval={codeRunApprovalOf(builtinEntries)}
+                onCodeRunApproval={(approval) =>
+                  commit({ builtin_tools: setCodeRunApproval(builtinEntries, approval) })
                 }
               />
               <p className="text-xs text-ink-3">{BUILTIN_TOOLS_FOOTNOTE}</p>

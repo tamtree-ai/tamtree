@@ -23,6 +23,7 @@ const FORM: AgentFormState = {
   tool_allow_autonomous: {},
   builtin_tools: [],
   builtin_allow_autonomous: {},
+  code_run_approval: 'after_untrusted_content',
 };
 
 function body(payload: unknown, status = 200) {

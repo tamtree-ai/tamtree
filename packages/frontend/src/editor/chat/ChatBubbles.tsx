@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../../components/ui';
 import { cn } from '../../lib/utils';
+import { CodeEditor } from '../CodeEditor';
 import type {
   AwaitingHumanState,
   ChatItem,
@@ -289,15 +290,31 @@ export function ApprovalCard({
 }: ApprovalCardProps) {
   const [argsText, setArgsText] = useState(formatToolArgs(pendingTool));
   const [rejectNote, setRejectNote] = useState('');
+  // CE15: `code_run` is approved by reading the program, not a JSON string of it.
+  const code =
+    pendingTool.name === 'code_run' && typeof pendingTool.args?.code === 'string'
+      ? pendingTool.args.code
+      : null;
 
   return (
     <div className="rounded-md border border-line bg-surface-2 p-3 text-sm">
       <p className="font-semibold text-ink">
         Approve <span className="font-mono text-sm">{pendingTool.name}</span>?
       </p>
-      <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
-        {argsText}
-      </pre>
+      {code !== null ? (
+        <CodeEditor
+          className="mt-2 h-48"
+          language="python"
+          value={code}
+          onChange={() => {}}
+          readOnly
+          wrap
+        />
+      ) : (
+        <pre className="mt-2 max-h-28 overflow-auto rounded bg-surface p-2 font-mono text-xs text-ink-2">
+          {argsText}
+        </pre>
+      )}
       <label className="mt-2 block text-sm font-medium text-ink-3">Edit arguments</label>
       <textarea
         className="mt-1 w-full rounded-btn border border-line-2 bg-surface px-2 py-1.5 font-mono text-xs text-ink"

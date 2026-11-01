@@ -45,7 +45,7 @@ async function openCrew(page: Page) {
 
   // The chat lives on the side panel's Test tab; the header's "Test chat" opens it.
   await page.getByRole('button', { name: 'Test chat' }).click();
-  const panel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  const panel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -56,7 +56,7 @@ test('crew member events: the member’s tool call streams under its delegation'
   await login(page);
   const panel = await openCrew(page);
 
-  await panel.getByRole('button', { name: 'Send a test message' }).click();
+  await panel.getByRole('button', { name: 'Say hello' }).click();
   await expect(panel.getByText(/order #4021 is on its way/i)).toBeVisible({ timeout: 30_000 });
   // The live line is gone once the member returned.
   await expect(panel.getByText(/is calling|is working…/)).toHaveCount(0);
@@ -72,7 +72,7 @@ test('crew member events: the member’s tool call streams under its delegation'
 test('crew member events: the run page nests the member’s steps, collapsed', async ({ page }) => {
   await login(page);
   const panel = await openCrew(page);
-  await panel.getByRole('button', { name: 'Send a test message' }).click();
+  await panel.getByRole('button', { name: 'Say hello' }).click();
   await expect(panel.getByText(/order #4021 is on its way/i)).toBeVisible({ timeout: 30_000 });
 
   await page.goto('/runs');

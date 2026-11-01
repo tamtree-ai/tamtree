@@ -108,7 +108,7 @@ async function openCrew(page: Page) {
   }
 
   await page.getByRole('button', { name: 'Test chat' }).click();
-  const panel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  const panel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -119,7 +119,7 @@ test('built-in web_fetch: switched on in the editor, then read by the crew', asy
 
   const panel = await openCrew(page);
   hits = 0;
-  await panel.getByRole('button', { name: 'Send a test message' }).click();
+  await panel.getByRole('button', { name: 'Say hello' }).click();
   await expect(panel.getByText(/version 4\.2 adds dark mode/i)).toBeVisible({ timeout: 30_000 });
   expect(hits, 'the worker fetched the fixture page').toBeGreaterThanOrEqual(1);
 

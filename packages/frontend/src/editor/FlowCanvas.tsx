@@ -29,6 +29,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import {
   ChevronLeft,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -63,7 +64,7 @@ import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { runProgress } from '../components/runs/run-hero';
 import { listRunTraceLinks } from '../lib/observability';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
-import { Button, useToast } from '../components/ui';
+import { Button, SegmentedTabs, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   createFlow,
@@ -481,11 +482,11 @@ export { isEditableTarget };
  * tab order and for a screen reader — the left-hand panel read last.
  */
 export interface EditorChatDockProps {
-  /** Crew editor: the dock carries a **Build | Test** tab strip, Test being the
-   *  crew chat. A pipeline has only the Composer and no strip. */
+  /** Crew editor: the dock carries a **Configure | Try it** strip, Try it being
+   *  the crew chat. A pipeline has only the Composer and no strip. */
   showCrewChat: boolean;
   /** §20.3: the Composer holds the dock. Off by default so non-canvas callers
-   *  (and the crew-chat-only tests) get the Test panel alone. */
+   *  (and the crew-chat-only tests) get the Try it panel alone. */
   showComposer?: boolean;
   flowType?: FlowDefinition['flow_type'];
   /** Persisted flow id — crew chat threads are keyed on this. */
@@ -877,32 +878,6 @@ function CollapsedDockButton({
   );
 }
 
-/** The Build | Test strip's buttons — the `CodeRunSection` tab idiom. */
-function PanelTabButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={cn(
-        'rounded-sm px-2.5 py-[3px] text-sm font-semibold',
-        active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 /**
  * C7 — how wide the reader has made the step panel, and the drag that sets it.
  *
@@ -992,9 +967,30 @@ function useInspectorWidth(onChange?: (width: number | null) => void) {
   return { width, resizing, startResize, reset };
 }
 
+const CREW_PANEL_TABS = [
+  {
+    value: 'build',
+    label: (
+      <span className="inline-flex items-center gap-1.5">
+        <SlidersHorizontal className="size-4" aria-hidden />
+        Configure
+      </span>
+    ),
+  },
+  {
+    value: 'test',
+    label: (
+      <span className="inline-flex items-center gap-1.5">
+        <MessageSquare className="size-4" aria-hidden />
+        Try it
+      </span>
+    ),
+  },
+] as const;
+
 /**
  * E7 — the editor's **first** column: the Composer, and on a crew the
- * **Build | Test** tab strip that puts the crew chat behind it.
+ * **Configure | Try it** strip that puts the crew chat behind it.
  *
  * It used to be the third column, taking turns with the node inspector for one
  * cell on the right. Turn-taking was the defect: the Composer's whole job is to
@@ -1103,17 +1099,16 @@ export function EditorChatDock({
      one place for T4.4's collapse affordance rather than three. */
   const chatCell = tabbed ? (
     <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
-      <div
-        role="tablist"
-        aria-label="Crew editor"
-        className="flex items-center gap-1 border-b border-r border-line bg-surface px-2.5 py-1.5"
-      >
-        <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
-          Build
-        </PanelTabButton>
-        <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
-          Test
-        </PanelTabButton>
+      {/* Configure / Try it rather than Build / Test: the first tab is where
+          the crew is set up, the second is a conversation — "Test" read as CI. */}
+      <div className="border-b border-r border-line bg-surface px-3 py-2.5">
+        <SegmentedTabs
+          aria-label="Crew editor"
+          className="grid w-full grid-cols-2"
+          value={panelTab}
+          onChange={setPanelTab}
+          options={CREW_PANEL_TABS}
+        />
       </div>
       {/* Both panels keep their row; only `display` moves, so neither
           unmounts on a tab switch. */}

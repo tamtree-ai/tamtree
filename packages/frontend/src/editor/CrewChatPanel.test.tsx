@@ -108,7 +108,7 @@ describe('CrewChatPanel', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
-    fireEvent.click(await screen.findByText('Send a test message'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(
@@ -129,13 +129,13 @@ describe('CrewChatPanel', () => {
     );
   });
 
-  it('creates an untrusted-channel thread when "As customer" is on', async () => {
+  it('creates an untrusted-channel thread when "Chat as a customer" is on', async () => {
     const fetchMock = stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
-    fireEvent.click(screen.getByLabelText('Test as customer'));
-    fireEvent.click(await screen.findByText('Send a test message'));
+    fireEvent.click(screen.getByRole('switch', { name: 'Chat as a customer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() => {
       const bodies = fetchMock.mock.calls
@@ -158,7 +158,7 @@ describe('CrewChatPanel', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
-    fireEvent.click(await screen.findByText('Send a test message'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     const input = await screen.findByPlaceholderText('Waiting for the agent…');
     expect((input as HTMLInputElement).disabled).toBe(true);
@@ -185,7 +185,7 @@ describe('CrewChatPanel', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
-    fireEvent.click(await screen.findByText('Send a test message'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() =>
       expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),
@@ -207,7 +207,7 @@ describe('CrewChatPanel', () => {
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     render(<CrewChatPanel flowId="flow-1" />);
-    fireEvent.click(await screen.findByText('Send a test message'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Say hello' }));
 
     await waitFor(() =>
       expect(FakeEventSource.instances.some((s) => s.url.includes('run-1'))).toBe(true),

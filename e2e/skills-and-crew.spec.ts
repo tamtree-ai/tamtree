@@ -96,9 +96,9 @@ test('Crew chat: a test message on the seeded Support Assistant gets a reply', a
     await expect(page.getByRole('button', { name: 'Publishing…' })).toHaveCount(0);
   }
 
-  const chatPanel = page.getByRole('complementary').filter({ hasText: 'Test your crew' });
+  const chatPanel = page.getByRole('complementary', { name: 'Try your crew' });
   await expect(chatPanel).toBeVisible();
-  await chatPanel.getByRole('button', { name: 'Send a test message' }).click();
+  await chatPanel.getByRole('button', { name: 'Say hello' }).click();
 
   // The optimistic user bubble, then the worker's real reply over SSE.
   await expect(chatPanel.getByText('Hello')).toBeVisible();

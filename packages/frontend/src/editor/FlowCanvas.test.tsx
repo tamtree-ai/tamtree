@@ -155,7 +155,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
   it('crew with no selection shows the chat panel', () => {
     stubChatApi();
     renderDock({ showCrewChat: true });
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' })).toBeInTheDocument();
   });
 
   it('stays open through a selection — the whole point of the move', () => {
@@ -189,7 +189,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     expect(dock).not.toHaveAttribute('data-open');
     expect(dock.className).toContain('hidden');
     // Still in the tree, just not shown.
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' })).toBeInTheDocument();
   });
 
   it('offers a way back in from the collapsed strip', () => {
@@ -296,11 +296,11 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     stubChatApi();
     renderDock({ showCrewChat: true, showComposer: true });
 
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'false');
     // Composing is the default, but the crew chat is mounted behind it.
     expect(screen.getByText('Composer').closest('div.hidden')).toBeNull();
-    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Try your crew' }).closest('div.hidden')).not.toBeNull();
   });
 
   it('a tab switch hides a panel, never unmounts it (P5.3)', async () => {
@@ -314,12 +314,12 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     const crewInput = screen.getByPlaceholderText('Send a message…');
     fireEvent.change(crewInput, { target: { value: 'hello crew' } });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Test your crew').closest('div.hidden')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('complementary', { name: 'Try your crew' }).closest('div.hidden')).toBeNull();
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
     // The same DOM nodes, still holding their values — neither panel was torn
     // down and rebuilt.
     expect(screen.getByPlaceholderText('Describe a change…')).toBe(composerInput);
@@ -335,7 +335,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
       showComposer: true,
       chatFocusSignal: 0,
     });
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
 
     // The page bumps the counter to focus the crew chat input; focusing one
     // inside a hidden tab would look like a dead button, so the strip follows.
@@ -354,7 +354,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('"Test chat" opens a collapsed dock on the Test tab, and a second press collapses it', () => {
@@ -391,7 +391,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByTestId('editor-dock')).toHaveAttribute('data-open');
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Try it' })).toHaveAttribute('aria-pressed', 'true');
     expect(shown).toHaveBeenLastCalledWith(true);
 
     rerender(
@@ -411,7 +411,7 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
     stubChatApi();
     renderDock({ showCrewChat: false, showComposer: true });
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Try your crew' })).not.toBeInTheDocument();
   });
 });
 
@@ -1777,7 +1777,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     const { container } = mountCrewCanvas(drafts);
 
     // Build is the default tab, so the input is reachable without a click.
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-pressed', 'true');
     const undoButton = screen.getByRole('button', { name: 'Undo' });
     expect(undoButton).toBeDisabled();
 
@@ -1851,7 +1851,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     mountCrewCanvas(drafts);
 
     const stream = await startTurn('give the crew a model');
-    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
 
     // The turn is still live behind the hidden tab: its result reaches the
@@ -1866,7 +1866,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
     await screen.findByTestId('propose-bar');
-    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure' }));
     await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });

@@ -244,6 +244,7 @@ import {
   sidePanelOccupant,
 } from './inspector-layout';
 import { MemberInspector } from './MemberInspector';
+import { MemberWorkbench } from './MemberWorkbench';
 import { MemberGhostNode, MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
@@ -642,6 +643,8 @@ export interface EditorSidePanelProps {
   /** CF3.1 — shut the member inspector while keeping the member selected on the
    *  canvas, mirroring the step panel's close. */
   onMemberClose?: () => void;
+  /** The crew's published version, for the member drawer's test chat badge. */
+  publishedVersion?: number;
   /** A member capability tile was clicked — focus that facet in the inspector
    *  (Task 3.3). */
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
@@ -1225,6 +1228,7 @@ export function EditorSidePanel({
   onMemberRemove,
   onMemberTest,
   onMemberClose,
+  publishedVersion,
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
@@ -1305,6 +1309,8 @@ export function EditorSidePanel({
      member used to open on selection alone, which made every pass over the crew
      canvas throw the dock open under every click. */
   const [memberPanelOpen, setMemberPanelOpen] = useState(false);
+  /* Test this member, in the drawer: focus the chat pane beside the form. */
+  const [memberChatFocus, setMemberChatFocus] = useState(0);
   /* resume-plan R7c: the run panel takes the right edge; the step drawer
      shuts under it rather than covering the canvas the plan points at. */
   const planOpen = Boolean(runPlan);
@@ -1462,18 +1468,51 @@ export function EditorSidePanel({
         />
       )}
       {!configFacet && selectedMember && memberPanelOpen && (
-        <MemberInspector
-          member={selectedMember.data.member}
-          onInput={onMemberInput ?? (() => {})}
-          onChange={onMemberModelChange ?? (() => {})}
-          onCommit={onParamCommit ?? (() => {})}
-          onCommitPatch={onMemberCommitPatch}
-          onRemove={onMemberRemove ?? (() => {})}
-          onTest={onMemberTest}
-          onClose={onMemberClose}
-          focusFacet={memberFocus}
-          readOnly={composerBusy}
-        />
+        /* A member opens the way its lead does: in a workbench drawer that
+           slides over the canvas at the step workbench's width, not in a grid
+           track beside it (`hasRightDock`). Above the focus-mode pills, as the
+           step drawer is. */
+        <div
+          data-testid="member-drawer"
+          className={cn(
+            'pointer-events-none absolute inset-y-0 right-0 z-50 flex min-h-0 overflow-hidden',
+            'animate-[slideInRight_var(--motion-duration-short)_var(--motion-easing-standard)]',
+            WORKBENCH_WIDTH_CLASS,
+            WORKBENCH_TRAY_CLASS,
+          )}
+        >
+          <div className={cn('pointer-events-auto h-full w-full shrink-0', FLOAT_INSET_CLASS)}>
+            <MemberWorkbench
+              memberName={selectedMember.data.member.name || 'Unnamed member'}
+              flowName={belongsToFlow ?? flowName}
+              onClose={onMemberClose}
+              chat={
+                showCrewChat &&
+                flowId && (
+                  <CrewChatPanel
+                    flowId={flowId}
+                    focusSignal={memberChatFocus}
+                    testMember={selectedMember.data.member.name || 'this member'}
+                    publishedVersion={publishedVersion}
+                  />
+                )
+              }
+            >
+              <MemberInspector
+                member={selectedMember.data.member}
+                onInput={onMemberInput ?? (() => {})}
+                onChange={onMemberModelChange ?? (() => {})}
+                onCommit={onParamCommit ?? (() => {})}
+                onCommitPatch={onMemberCommitPatch}
+                onRemove={onMemberRemove ?? (() => {})}
+                onTest={onMemberTest ? () => setMemberChatFocus((n) => n + 1) : undefined}
+                focusFacet={memberFocus}
+                readOnly={composerBusy}
+                inWorkbench
+              />
+            </MemberWorkbench>
+          </div>
+        </div>
       )}
       {!configFacet && selectedMember && !memberPanelOpen && (
         <button
@@ -7728,6 +7767,7 @@ function FlowCanvasInner({
         closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
         onMemberPanelOpenChange={setMemberPanelOpen}
+        publishedVersion={publishedVersion}
         onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>

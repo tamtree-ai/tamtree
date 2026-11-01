@@ -932,9 +932,16 @@ describe('EditorSidePanel', () => {
       </QueryClientProvider>,
     );
 
+    // It opens the way its lead does: a workbench drawer over the canvas, the
+    // bar naming where you are, the settings beside a Test this member pane.
+    const drawer = within(screen.getByTestId('member-drawer'));
+    expect(drawer.getByTestId('step-breadcrumb')).toHaveTextContent('Researcher');
+    expect(drawer.getByTestId('member-test-pane')).toBeInTheDocument();
     // CF3.1: what the panel *is* moved from a heading at the top of the scroll
     // into the identity band, which names the member and cannot scroll away.
-    expect(screen.getByText('Researcher')).toBeInTheDocument();
+    expect(
+      within(drawer.getByRole('region', { name: 'Settings' })).getAllByText('Researcher')[0],
+    ).toBeInTheDocument();
     expect(
       screen.getByText('Crew member · a delegate the lead can hand work to'),
     ).toBeInTheDocument();

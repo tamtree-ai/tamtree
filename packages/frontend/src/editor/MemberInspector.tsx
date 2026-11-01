@@ -198,6 +198,10 @@ export interface MemberInspectorProps {
   /** Soft freeze (§20.3): a Composer turn is in flight, so hold the user's
    *  edits — the same treatment `ParamPanel` gives the node inspector. */
   readOnly?: boolean;
+  /** In the member workbench (the drawer a member opens in, like a step's):
+   *  the drawer gives the inset and its bar carries the ✕, and Test this
+   *  member focuses the chat pane beside the form rather than the dock. */
+  inWorkbench?: boolean;
 }
 
 /* Radix Select has no empty-string value, so both "nothing" answers need a
@@ -406,6 +410,7 @@ export function MemberInspector({
   onClose,
   focusFacet,
   readOnly,
+  inWorkbench = false,
 }: MemberInspectorProps) {
   const record = member.member;
   const [confirming, setConfirming] = useState(false);
@@ -522,7 +527,7 @@ export function MemberInspector({
        them: a grid item defaults to `min-width:auto` and will not shrink under
        its content, so a panel in a track narrower than its widest row overflows
        the `overflow-hidden` editor instead of scrolling itself. */
-    <div className={cn('flex h-full min-h-0 min-w-0 flex-col', FLOAT_INSET_CLASS)}>
+    <div className={cn('flex h-full min-h-0 min-w-0 flex-col', !inWorkbench && FLOAT_INSET_CLASS)}>
       <StepPanelShell>
         <PanelIdentityBand
           tile={MEMBER_TILE}
@@ -545,7 +550,7 @@ export function MemberInspector({
             </p>
           }
           aside={
-            onClose && (
+            onClose && !inWorkbench && (
               <Button
                 variant="icon"
                 onClick={onClose}
@@ -1002,7 +1007,11 @@ export function MemberInspector({
                      chat with the member named in it. A button that claimed to
                      run one agent and quietly ran the whole crew would be the
                      worse half of that trade. */
-                  title={`Opens the crew's test chat with ${name} named in it.`}
+                  title={
+                    inWorkbench
+                      ? `Focuses the test chat beside this panel, with ${name} named in it.`
+                      : `Opens the crew's test chat with ${name} named in it.`
+                  }
                   className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
                 >
                   Test this member

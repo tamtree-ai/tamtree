@@ -76,10 +76,11 @@ describe('isStepInspector', () => {
 });
 
 describe('hasRightDock', () => {
-  it('is the crew pair, and only the crew pair', () => {
+  it('is the lead config facet, and only that', () => {
     // The step panel floats; a reserved band down the right is what made it
-    // read as a section of the app rather than a card on the workflow.
-    expect(hasRightDock('member')).toBe(true);
+    // read as a section of the app rather than a card on the workflow. A
+    // member now opens in a workbench drawer over the canvas, as its lead does.
+    expect(hasRightDock('member')).toBe(false);
     expect(hasRightDock('config')).toBe(true);
     expect(hasRightDock('node')).toBe(false);
     expect(hasRightDock('none')).toBe(false);

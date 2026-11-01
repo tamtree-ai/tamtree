@@ -271,10 +271,12 @@ export function isStepInspector(occupant: SidePanelOccupant): boolean {
 }
 
 /** True when the occupant wants a real grid track down the right edge. The
- *  step panel does not — it floats (see `isStepInspector`) — so this is the
- *  crew-only pair, and on a pipeline it is always false. */
+ *  step panel does not — it floats (see `isStepInspector`) — and neither does a
+ *  member any more: it opens in a workbench drawer over the canvas, the way its
+ *  lead does. That leaves the lead's config facet, and on a pipeline it is
+ *  always false. */
 export function hasRightDock(occupant: SidePanelOccupant): boolean {
-  return occupant === 'config' || occupant === 'member';
+  return occupant === 'config';
 }
 
 /** The Composer's own track (E7). Narrower than the crew dock below because a

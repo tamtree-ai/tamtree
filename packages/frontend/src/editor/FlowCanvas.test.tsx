@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -355,6 +355,56 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('"Test chat" opens a collapsed dock on the Test tab, and a second press collapses it', () => {
+    stubChatApi();
+    const shown = vi.fn();
+    // The dock's open state is the canvas's; hold it here the same way.
+    function Harness({ focus, hide }: { focus: number; hide: number }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <EditorChatDock
+          showCrewChat
+          showComposer
+          flowId="flow-1"
+          selectedId={null}
+          chatFocusSignal={focus}
+          chatHideSignal={hide}
+          onTestChatShownChange={shown}
+          dockOpen={open}
+          onToggleDock={() => setOpen((value) => !value)}
+        />
+      );
+    }
+    const { rerender } = withProviders(<Harness focus={0} hide={0} />);
+    expect(screen.getByTestId('editor-dock')).not.toHaveAttribute('data-open');
+    expect(shown).toHaveBeenLastCalledWith(false);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <Harness focus={1} hide={0} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('editor-dock')).toHaveAttribute('data-open');
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(shown).toHaveBeenLastCalledWith(true);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <Harness focus={1} hide={1} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('editor-dock')).not.toHaveAttribute('data-open');
+    expect(shown).toHaveBeenLastCalledWith(false);
   });
 
   it('pipeline has no tab strip — the Composer owns the dock alone', () => {

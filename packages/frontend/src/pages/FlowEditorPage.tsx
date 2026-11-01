@@ -722,6 +722,11 @@ export function FlowEditorPage() {
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
+  /* …and it is a toggle: pressed while the Test panel is on screen, where a
+     second press collapses the dock (the dock owns that state, so it reports
+     up and takes the request back down as a counter, the same way). */
+  const [chatHideSignal, setChatHideSignal] = useState(0);
+  const [testChatShown, setTestChatShown] = useState(false);
   /* The trigger payload is no longer state here. It is the **trigger's own
      fixture** (`pinned_data[triggerId]`), read off the draft at run time — so
      it survives a reload, versions with the flow, and cannot disagree with what
@@ -1839,13 +1844,15 @@ export function FlowEditorPage() {
             variant={affordance.kind === 'test_run' && runPanel ? 'run' : undefined}
             onClick={() =>
               affordance.kind === 'test_chat'
-                ? setChatFocusSignal((signal) => signal + 1)
+                ? testChatShown
+                  ? setChatHideSignal((signal) => signal + 1)
+                  : setChatFocusSignal((signal) => signal + 1)
                 : runPanel?.entry === 'run'
                   ? setRunPanel(null)
                   : openRunPanel('run')
             }
             disabled={!affordance.enabled || lockedOut}
-            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : undefined}
+            aria-pressed={affordance.kind === 'test_run' ? runPanel?.entry === 'run' : testChatShown}
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
@@ -2157,6 +2164,8 @@ export function FlowEditorPage() {
             onDeclareVariable={draftOnly(onDeclareVariable)}
             manifests={manifests}
             chatFocusSignal={chatFocusSignal}
+            chatHideSignal={chatHideSignal}
+            onTestChatShownChange={setTestChatShown}
             /* CF3.2: the member panel's "Test this member" asks for the same
                bump the header's "Test chat" makes, so both routes into the Test
                tab are one counter and one behaviour. */

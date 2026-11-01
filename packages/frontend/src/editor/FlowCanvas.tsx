@@ -492,6 +492,12 @@ export interface EditorChatDockProps {
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
   chatFocusSignal?: number;
+  /** Bumped by the header's "Test chat" control when the Test panel is
+   *  already showing: the control is a toggle, so a second press collapses. */
+  chatHideSignal?: number;
+  /** Whether the crew Test panel is on screen (dock open, Test tab active), so
+   *  the header control can show itself pressed. */
+  onTestChatShownChange?: (shown: boolean) => void;
   /** CF3.2 — the member the panel's **Test this member** was last pressed for,
    *  named in the composer's placeholder. Not a scope: see `CrewChatPanel`. */
   testMember?: string | null;
@@ -1008,6 +1014,8 @@ export function EditorChatDock({
   flowType = 'pipeline',
   flowId,
   chatFocusSignal,
+  chatHideSignal,
+  onTestChatShownChange,
   testMember,
   publishedVersion,
   selectedId,
@@ -1036,14 +1044,30 @@ export function EditorChatDock({
     showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
 
   // The header's "Test chat" control names the Test panel, so it has to reach
-  // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
-  // visible and look like a dead button.
+  // it: focusing an input inside a CSS-hidden tab — or a collapsed dock —
+  // would otherwise do nothing visible and look like a dead button. The panel
+  // gets its own focus bump, a render later than the page's: child effects run
+  // before this one, so passing the page's straight through focused the input
+  // while it was still `display:none`.
+  const [crewFocusSignal, setCrewFocusSignal] = useState(0);
   const lastFocusSignal = useRef(chatFocusSignal);
   useEffect(() => {
     if (chatFocusSignal === lastFocusSignal.current) return;
     lastFocusSignal.current = chatFocusSignal;
     setPanelTab('test');
-  }, [chatFocusSignal]);
+    if (!dockOpen) onToggleDock?.();
+    setCrewFocusSignal((signal) => signal + 1);
+  }, [chatFocusSignal, dockOpen, onToggleDock]);
+  const lastHideSignal = useRef(chatHideSignal);
+  useEffect(() => {
+    if (chatHideSignal === lastHideSignal.current) return;
+    lastHideSignal.current = chatHideSignal;
+    if (dockOpen) onToggleDock?.();
+  }, [chatHideSignal, dockOpen, onToggleDock]);
+  const testChatShown = Boolean(showCrewChat) && dockOpen && (!tabbed || panelTab === 'test');
+  useEffect(() => {
+    onTestChatShownChange?.(testChatShown);
+  }, [testChatShown, onTestChatShownChange]);
 
   const composer = showComposer && (
     <ComposerChatPanel
@@ -1068,7 +1092,7 @@ export function EditorChatDock({
   const crewChat = showCrewChat && (
     <CrewChatPanel
       flowId={flowId}
-      focusSignal={chatFocusSignal}
+      focusSignal={crewFocusSignal}
       testMember={testMember}
       publishedVersion={publishedVersion}
     />
@@ -1749,6 +1773,9 @@ export interface FlowCanvasProps {
   flowName?: string;
   /** Bumped by the header's "Test chat" control to focus the crew chat input. */
   chatFocusSignal?: number;
+  /** Passed to `EditorChatDock` — see there. */
+  chatHideSignal?: number;
+  onTestChatShownChange?: (shown: boolean) => void;
   /** Ask for that same bump from inside the canvas (CF3.2's **Test this
    *  member**). The counter is the page's — it owns the header control that
    *  also bumps it — so the canvas asks rather than keeping a second one and
@@ -1874,6 +1901,8 @@ function FlowCanvasInner({
   flowId,
   flowName,
   chatFocusSignal,
+  chatHideSignal,
+  onTestChatShownChange,
   onTestChat,
   onDefinitionChange,
   onChildDraftsChange,
@@ -6985,6 +7014,8 @@ function FlowCanvasInner({
         flowType={definition.flow_type}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
+        chatHideSignal={chatHideSignal}
+        onTestChatShownChange={onTestChatShownChange}
         testMember={testMember}
         publishedVersion={publishedVersion}
         selectedId={selectedId}

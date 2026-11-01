@@ -831,7 +831,7 @@ describe('display_options gating', () => {
       const { onChange } = open();
       const wait = screen.getByRole('spinbutton', { name: 'Wait up to' });
       expect(wait).toHaveValue(1);
-      expect(screen.getByRole('combobox', { name: 'Wait up to unit' })).toHaveValue('days');
+      expect(screen.getByRole('combobox', { name: 'Wait up to unit' })).toHaveTextContent('days');
       fireEvent.change(wait, { target: { value: '2' } });
       expect(onChange).toHaveBeenCalledWith('human_input_timeout_s', 172800);
     });

@@ -16,10 +16,20 @@ import { useQuery } from '@tanstack/react-query';
 import { Users } from 'lucide-react';
 import { useState } from 'react';
 
-import { IconChip } from '../components/ui/icon-chip';
-import { Row, RowAddButton, RowList } from '../components/ui/row-list';
-import { SegmentedTabs } from '../components/ui/segmented-tabs';
-import { TagList } from '../components/ui/tag';
+import {
+  IconChip,
+  Input,
+  Row,
+  RowAddButton,
+  RowList,
+  SegmentedTabs,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  TagList,
+} from '../components/ui';
 import { getAgent } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl } from './AgentReferenceControl';
@@ -27,8 +37,7 @@ import { memberNodeId, projectMembers } from './members-projection';
 import { SchemaBuilder } from './SchemaBuilder';
 import type { NodeInstance } from './types';
 
-const NUMBER_CLASS =
-  'h-[34px] rounded-btn border border-line-2 bg-surface px-2 text-right text-sm font-bold text-ink focus:border-brand focus:outline-none';
+const NUMBER_CLASS = 'h-[34px] px-2 py-0 text-right text-sm font-bold';
 
 /** What the picked agent brings, in one line of chips. */
 function AgentSummary({ agentId }: { agentId: string }) {
@@ -210,7 +219,7 @@ export function DurationInput({
   const amount = value == null || value === '' ? '' : String(+(seconds / factor).toFixed(2));
   return (
     <div className="flex items-center gap-1.5">
-      <input
+      <Input
         type="number"
         min={0}
         step="any"
@@ -221,18 +230,18 @@ export function DurationInput({
           onChange(event.target.value === '' ? null : Number(event.target.value) * factor)
         }
       />
-      <select
-        aria-label={`${label} unit`}
-        className="h-[34px] rounded-btn border border-line-2 bg-surface px-2 text-sm text-ink"
-        value={unit}
-        onChange={(event) => setUnit(event.target.value as Unit)}
-      >
-        {UNITS.map((entry) => (
-          <option key={entry.value} value={entry.value}>
-            {entry.label}
-          </option>
-        ))}
-      </select>
+      <Select value={unit} onValueChange={(next) => setUnit(next as Unit)}>
+        <SelectTrigger aria-label={`${label} unit`} className="h-[34px] w-[104px] py-0 text-sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {UNITS.map((entry) => (
+            <SelectItem key={entry.value} value={entry.value}>
+              {entry.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -252,13 +261,13 @@ export function MoneyInput({
       <span className="flex h-full items-center border-r border-line bg-surface-2 px-2 text-sm text-ink-3">
         $
       </span>
-      <input
+      <Input
         type="number"
         min={0}
         step="0.01"
         aria-label={label}
         placeholder="No limit"
-        className="h-full min-w-0 flex-1 bg-transparent px-2 text-right text-sm font-bold text-ink placeholder:font-normal placeholder:text-ink-3 focus:outline-none"
+        className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 py-0 text-right text-sm font-bold shadow-none placeholder:font-normal focus:shadow-none"
         value={value == null ? '' : String(value)}
         onChange={(event) =>
           onChange(event.target.value === '' ? null : Number(event.target.value))

@@ -17,6 +17,9 @@ import {
 } from './types';
 
 interface PanelOptions {
+  /** Workspace agents by id: each one answers `GET /api/agents/{id}`, and all
+   *  of them the `GET /api/agents` list (CE17's lead cards). */
+  agents?: Record<string, Record<string, unknown>>;
   /** Manifest-level credential slots (§17.2 `NodeManifest.credentials`). */
   slots?: CredentialRequirement[];
   /** Existing `NodeInstance.credentials` bindings (slot type -> id). */
@@ -99,6 +102,11 @@ function panel(
       }
       if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
       if (url.endsWith('/api/app-runtime')) return json(options.appRuntime ?? { items: [] });
+      const agentMatch = url.match(/\/api\/agents\/([^/?]+)$/);
+      if (agentMatch && options.agents?.[agentMatch[1]!]) {
+        return json(options.agents[agentMatch[1]!]);
+      }
+      if (url.endsWith('/api/agents')) return json({ items: Object.values(options.agents ?? {}) });
       if (url.endsWith('/api/knowledge-bases')) {
         if (options.knowledgeBases === 'error') {
           return Promise.resolve(new Response('nope', { status: 500 }));
@@ -728,7 +736,7 @@ describe('display_options gating', () => {
 
     it('leaves out the members JSON on a crew canvas, where they are tiles', () => {
       panel(lead, {}, [], { name: 'tamtree.agent', props: { membersOnCanvas: true } });
-      expect(screen.getByText('Agent')).toBeInTheDocument();
+      expect(screen.getByText('Lead agent')).toBeInTheDocument();
       // The list that names the tiles, not the JSON field behind them.
       expect(screen.getByTestId('crew-lead-members')).toBeInTheDocument();
       expect(screen.getAllByText('Members')).toHaveLength(1);
@@ -752,6 +760,19 @@ describe('display_options gating', () => {
       expect(within(list).getByText('Researcher')).toBeInTheDocument();
       fireEvent.click(within(list).getAllByRole('button', { name: 'Open' })[1]!);
       expect(onSelectStep).toHaveBeenCalledWith('member:demo_1:1');
+    });
+
+    /* CE17: what a member works with, not "No tools of its own" for one whose
+       tools all come from its base agent. */
+    it('says what each member works with', () => {
+      panel(
+        lead,
+        { members: [{ name: 'Writer', tool_ids: ['t-1', 't-2'], skills: ['sv-1'] }] },
+        [],
+        { name: 'tamtree.agent', props: { membersOnCanvas: true } },
+      );
+      const list = screen.getByTestId('crew-lead-members');
+      expect(within(list).getByText('2 tools · 1 skill')).toBeInTheDocument();
     });
 
     it('adds a member through the canvas catalogue', () => {
@@ -879,6 +900,68 @@ describe('display_options gating', () => {
       expect(screen.getByRole('button', { name: '+ Add field' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Edit as JSON' }));
       expect(screen.getByRole('button', { name: 'Edit as fields' })).toBeInTheDocument();
+    });
+
+    describe("the lead's agent cards (CE17)", () => {
+      const AGENT = {
+        id: 'ag-1',
+        name: 'Research Lead',
+        version: 2,
+        instructions: 'You lead research.',
+        model_profile_name: 'prod sonnet',
+        model_tier: null,
+        persona_name: null,
+        tool_ids: ['t-1'],
+        skill_version_ids: [],
+        builtin_tools: [],
+        tools: [
+          {
+            id: 't-1',
+            name: 'Order lookup',
+            description: 'Look up an order.',
+            kind: 'native',
+            review_status: 'approved',
+            side_effecting: false,
+          },
+        ],
+        skills: [],
+      };
+      const withAgent = (values: Record<string, unknown> = {}) =>
+        panel([...lead, { name: 'overrides', label: 'Changes', type: 'json' }], values, [], {
+          name: 'tamtree.agent',
+          agents: { 'ag-1': AGENT },
+          props: { membersOnCanvas: true, onSettingsChange: vi.fn() },
+        });
+
+      it('waits for an agent to be picked', () => {
+        open();
+        expect(screen.queryByText('Instructions')).not.toBeInTheDocument();
+      });
+
+      it("shows what the agent brings, and never the raw overrides JSON", async () => {
+        withAgent({ agent_id: 'ag-1' });
+        expect(await screen.findByText('You lead research.')).toBeInTheDocument();
+        expect(await screen.findByText('1 from Research Lead')).toBeInTheDocument();
+        expect(screen.queryByText('Changes')).not.toBeInTheDocument();
+      });
+
+      it('writes a change to `overrides`, never to the agent', async () => {
+        const { onChange } = withAgent({ agent_id: 'ag-1' });
+        await screen.findByText('You lead research.');
+        fireEvent.click(screen.getByRole('button', { name: 'Change it in this crew' }));
+        expect(onChange).toHaveBeenCalledWith('overrides', { instructions: 'You lead research.' });
+      });
+
+      it('adds to the changes already made, one patch at a time', async () => {
+        const { onChange } = withAgent({ agent_id: 'ag-1', overrides: { instructions: 'Mine.' } });
+        await screen.findByText('1 from Research Lead');
+        fireEvent.click(screen.getByRole('button', { name: 'Give the lead no tools' }));
+        expect(onChange).toHaveBeenCalledWith('overrides', {
+          instructions: 'Mine.',
+          tool_ids: [],
+          tools: [],
+        });
+      });
     });
 
     it('sends failures to Flow settings instead of per-step retries', () => {

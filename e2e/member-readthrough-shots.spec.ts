@@ -34,7 +34,7 @@ async function crewWithLead(page: Page) {
   const lead = page.locator('.react-flow__node-tamtree').first();
   await expect(lead).toBeVisible();
   await lead.click();
-  await page.getByRole('combobox', { name: 'Agent' }).click();
+  await page.getByRole('combobox', { name: 'Based on agent' }).click();
   await page.getByRole('option').first().click();
   await lead.click();
 }

@@ -437,7 +437,7 @@ describe('EditorSidePanel', () => {
     });
 
     // The agent_reference picker (label "Agent") is reachable now.
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
   });
 
   it('opens the inspector without closing the Composer (E7)', () => {
@@ -448,7 +448,7 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderBoth({ selected: agentNode(), selectedId: 'agent_1' });
 
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
     const dock = screen.getByTestId('editor-dock');
     expect(dock.className).not.toContain('hidden');
     expect(within(dock).getByText('Composer')).toBeInTheDocument();
@@ -673,7 +673,7 @@ describe('EditorSidePanel', () => {
     expect(panel.className).toContain('w-0');
     expect(panel.className).not.toContain(INSPECTOR_WIDTH_CLASS);
     expect(panel).toHaveAttribute('inert');
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
   });
 
   it('offers a way back in once the panel is closed', () => {
@@ -838,7 +838,7 @@ describe('EditorSidePanel', () => {
     expect(screen.getByText(/your changes are paused/i)).toBeInTheDocument();
     // Read-only, not `inert`: the settings stay readable (groups open, views
     // switch) while `useReadOnlyGuard` refuses the edits (steppanel/read-only).
-    const agent = screen.getByRole('combobox', { name: 'Agent' });
+    const agent = screen.getByRole('combobox', { name: 'Based on agent' });
     expect(agent.closest('[data-read-only]')).not.toBeNull();
     expect(agent.closest('[inert]')).toBeNull();
   });
@@ -990,7 +990,9 @@ describe('EditorSidePanel', () => {
     // CF3.1: what the panel *is* moved from a heading at the top of the scroll
     // into the identity band, which names the member and cannot scroll away.
     expect(
-      within(drawer.getByRole('region', { name: 'Settings' })).getAllByText('Researcher')[0],
+      within(drawer.getByRole('region', { name: 'Settings' })).getAllByText(
+        'Member · Researcher',
+      )[0],
     ).toBeInTheDocument();
     expect(
       screen.getByText('Crew member · a delegate the lead can hand work to'),

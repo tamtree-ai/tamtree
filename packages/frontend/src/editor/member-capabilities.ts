@@ -288,8 +288,71 @@ export function memberFacetOrigin(
   member: MemberRecord,
   facet: InheritableFacet,
 ): MemberFacetOrigin {
-  if (!memberAgentId(member)) return 'standalone';
-  return facetIsOwn(member, facet) ? 'own' : 'base';
+  return facetOrigin(member, facet, memberAgentId(member) !== null);
+}
+
+/**
+ * `memberFacetOrigin` for a record whose base agent is named elsewhere — the
+ * crew lead's `overrides` (CE16), whose base is the lead node's own
+ * `agent_id`. `_apply_lead_overrides` reads the record by the member's rules,
+ * so the answer is the same function of the same keys.
+ */
+export function facetOrigin(
+  record: MemberRecord,
+  facet: InheritableFacet,
+  hasBase: boolean,
+): MemberFacetOrigin {
+  if (!hasBase) return 'standalone';
+  return facetIsOwn(record, facet) ? 'own' : 'base';
+}
+
+/** Built-ins inherit like the other `_AGENT_INHERITED_FIELDS`: the key's
+ *  presence is the whole question (CE17). */
+export function builtinsOrigin(record: MemberRecord, hasBase: boolean): MemberFacetOrigin {
+  if (!hasBase) return 'standalone';
+  return 'builtin_tools' in record ? 'own' : 'base';
+}
+
+/**
+ * Remove one tool from the list a record is *using* — its own, or the base
+ * agent's it inherits — as the record's own list (CE17). Ending at none must
+ * say none: an empty `tool_ids` alone hands the field back to the agent.
+ */
+export function withoutToolPatch(using: readonly string[], toolId: string): Partial<MemberRecord> {
+  const next = using.filter((id) => id !== toolId);
+  return next.length ? { tool_ids: next, tools: undefined } : noToolsPatch();
+}
+
+/** Add tools to the list a record is using, so adding one under a base agent
+ *  keeps the agent's and adds to them rather than replacing them (CE17). */
+export function withToolsPatch(
+  using: readonly string[],
+  toolIds: readonly string[],
+): Partial<MemberRecord> {
+  return { tool_ids: [...using, ...toolIds.filter((id) => !using.includes(id))], tools: undefined };
+}
+
+/** The skills counterparts. `skills: []` is already an explicit "none". */
+export function withoutSkillPatch(using: readonly string[], skillId: string): Partial<MemberRecord> {
+  return { skills: using.filter((id) => id !== skillId) };
+}
+
+export function withSkillsPatch(
+  using: readonly string[],
+  skillIds: readonly string[],
+): Partial<MemberRecord> {
+  return { skills: [...using, ...skillIds.filter((id) => !using.includes(id))] };
+}
+
+/** Apply a member-shaped patch to a record: an `undefined` value deletes the
+ *  key, which is what hands a field back to the base agent. The rule
+ *  `applyMemberEdit` applies to a member, for the lead's `overrides`. */
+export function patchRecord(record: MemberRecord, patch: Partial<MemberRecord>): MemberRecord {
+  const next: MemberRecord = { ...record, ...patch };
+  for (const key of Object.keys(patch)) {
+    if (patch[key] === undefined) delete next[key];
+  }
+  return next;
 }
 
 function facetIsOwn(member: MemberRecord, facet: InheritableFacet): boolean {

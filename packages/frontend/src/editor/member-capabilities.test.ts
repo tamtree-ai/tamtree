@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  builtinsOrigin,
+  facetOrigin,
+  patchRecord,
+  withoutSkillPatch,
+  withoutToolPatch,
+  withSkillsPatch,
+  withToolsPatch,
   attachPoliciesPatch,
   attachSkillsPatch,
   attachToolsPatch,
@@ -386,6 +393,44 @@ describe('batch attach patches', () => {
   it('appends policies the same way', () => {
     expect(attachPoliciesPatch({ policy_ids: ['po-1'] }, ['po-1', 'po-2'])).toEqual({
       policy_ids: ['po-1', 'po-2'],
+    });
+  });
+});
+
+// -- CE17: editing from the list in use, and the lead's `overrides` ----------
+
+describe('editing the list a record is using (CE17)', () => {
+  it('adds to the inherited tools instead of replacing them', () => {
+    expect(withToolsPatch(['t-1'], ['t-2', 't-1'])).toEqual({
+      tool_ids: ['t-1', 't-2'],
+      tools: undefined,
+    });
+  });
+
+  it('removing the last tool says none in both keys', () => {
+    expect(withoutToolPatch(['t-1', 't-2'], 't-1')).toEqual({ tool_ids: ['t-2'], tools: undefined });
+    expect(withoutToolPatch(['t-1'], 't-1')).toEqual({ tool_ids: [], tools: [] });
+  });
+
+  it('does the same for skills, where an empty list is already none', () => {
+    expect(withSkillsPatch(['sv-1'], ['sv-2'])).toEqual({ skills: ['sv-1', 'sv-2'] });
+    expect(withoutSkillPatch(['sv-1'], 'sv-1')).toEqual({ skills: [] });
+  });
+});
+
+describe("the lead's overrides record (CE16/CE17)", () => {
+  it('reads origins against a base named elsewhere', () => {
+    expect(facetOrigin({}, 'instructions', true)).toBe('base');
+    expect(facetOrigin({ instructions: '' }, 'instructions', true)).toBe('own');
+    expect(facetOrigin({ instructions: 'x' }, 'instructions', false)).toBe('standalone');
+    expect(builtinsOrigin({}, true)).toBe('base');
+    expect(builtinsOrigin({ builtin_tools: [] }, true)).toBe('own');
+  });
+
+  it('applies a patch, deleting the keys it sets to undefined', () => {
+    expect(patchRecord({ instructions: 'x', skills: [] }, { skills: undefined, model_tier: 'deep' })).toEqual({
+      instructions: 'x',
+      model_tier: 'deep',
     });
   });
 });

@@ -42,7 +42,7 @@ async function crewWithLead(page: Page) {
   await lead.click();
 
   // Point the lead at a workspace agent so the strip has something to read.
-  const agentSelect = page.getByRole('combobox', { name: 'Agent' });
+  const agentSelect = page.getByRole('combobox', { name: 'Based on agent' });
   await agentSelect.click();
   await page.getByRole('option').first().click();
   await lead.click();

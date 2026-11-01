@@ -2,10 +2,10 @@
  * The crew lead's own controls — the ones the generic field renderer cannot
  * draw from a manifest alone (crew-lead panel review, 2026-11-01):
  *
- * - **Agent + members.** The picker says *which* agent; the line under it says
- *   what that agent brings (model, tools, built-ins), and the members list says
- *   who it can hand work to. Members live on the canvas as tiles, so this list
- *   only names them and selects the tile — it never edits a member itself.
+ * - **Based on, agent cards, members.** The picker says *which* agent; the
+ *   agent cards (shared with the member panel, CE17) show what it brings and
+ *   edit what this crew changes; the members list says who it can hand work
+ *   to, and opens their panels — it never edits a member itself.
  * - **Answer as.** Most crews answer in a paragraph, so the field builder only
  *   opens once the author asks for structured fields.
  * - **Durations and money.** A wait is stored in seconds but read in hours; a
@@ -14,11 +14,12 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Users } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import {
   IconChip,
   Input,
+  Label,
   Row,
   RowAddButton,
   RowList,
@@ -28,99 +29,193 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  TagList,
 } from '../components/ui';
 import { getAgent } from '../lib/agents';
+import { memberBuiltinEntries } from '../lib/builtin-tools';
 import { cn } from '../lib/utils';
-import { AgentReferenceControl } from './AgentReferenceControl';
-import { memberNodeId, projectMembers } from './members-projection';
+import { AgentFacetCards } from './AgentFacetCards';
+import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
+import { MEMBER_FACET_ANCHORS } from './inspector-focus';
+import {
+  builtinsOrigin,
+  memberAgentId,
+  memberFacetOrigin,
+  memberSkillCount,
+  memberToolCount,
+  patchRecord,
+} from './member-capabilities';
+import { memberNodeId, projectMembers, type MemberRecord } from './members-projection';
 import { SchemaBuilder } from './SchemaBuilder';
 import type { NodeInstance } from './types';
 
 const NUMBER_CLASS = 'h-[34px] px-2 py-0 text-right text-sm font-bold';
 
-/** What the picked agent brings, in one line of chips. */
-function AgentSummary({ agentId }: { agentId: string }) {
-  const agent = useQuery({ queryKey: ['agent', agentId], queryFn: () => getAgent(agentId) });
-  if (!agent.data) return null;
-  const builtins = (agent.data.builtin_tools ?? []).map((entry) => entry.id);
-  const toolCount = agent.data.tools.length;
-  const tags = [
-    agent.data.model_profile_name ?? 'Workspace default model',
-    `${toolCount} tool${toolCount === 1 ? '' : 's'}`,
-    ...(builtins.length ? [builtins.join(' · ')] : []),
-    `v${agent.data.version}`,
-  ];
-  return <TagList tags={tags} max={tags.length} />;
-}
-
-/** The Agent card: the picker, what it brings, and who it can delegate to. */
+/** The lead's agent card: which agent it is based on. What that agent brings,
+ *  and what this crew changes, are the agent cards below (CE17). */
 export function CrewLeadAgentField({
-  instance,
   value,
   onChange,
   description,
-  membersOnCanvas,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+  description?: string | null;
+}) {
+  const agentId = value == null || value === '' ? null : String(value);
+  const name = useAgentName(agentId) ?? 'the base agent';
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>Based on</Label>
+      <AgentReferenceControl
+        value={value}
+        label="Based on agent"
+        onChange={onChange}
+        description={description}
+      />
+      <p className="text-sm text-ink-3">
+        {agentId ? (
+          <>
+            <span className="font-medium text-ink-2">Same as base</span> settings come from{' '}
+            <span className="font-medium text-ink-2">{name}</span>; changes below apply only in
+            this crew.
+          </>
+        ) : (
+          'Pick the agent that leads this crew.'
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** The lead's `overrides` record, read defensively (flow JSON is editable). */
+function leadOverrides(value: unknown): MemberRecord {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as MemberRecord)
+    : {};
+}
+
+/**
+ * CE17: the member's agent cards, for the lead. They edit the lead's
+ * `overrides` param, which `_apply_lead_overrides` reads by the member's rules.
+ *
+ * Every patch is applied to the *latest* record, not the rendered one: the
+ * model picker sets its two keys one after the other, before a re-render, and
+ * the second would otherwise undo the first.
+ */
+export function CrewLeadFacetCards({
+  agentId,
+  value,
+  onInput,
+  onChange,
+  onCommit,
+  readOnly,
+}: {
+  agentId: unknown;
+  value: unknown;
+  onInput: (value: unknown) => void;
+  onChange: (value: unknown) => void;
+  onCommit: () => void;
+  readOnly?: boolean;
+}) {
+  const latest = useRef<MemberRecord>(leadOverrides(value));
+  latest.current = leadOverrides(value);
+  const baseId = agentId == null || agentId === '' ? null : String(agentId);
+  if (!baseId) return null;
+  const apply = (patch: Partial<MemberRecord>, send: (value: unknown) => void) => {
+    latest.current = patchRecord(latest.current, patch);
+    send(latest.current);
+  };
+  return (
+    <AgentFacetCards
+      record={latest.current}
+      baseId={baseId}
+      subject="the lead"
+      onInput={(patch) => apply(patch, onInput)}
+      onCommit={onCommit}
+      commit={(patch) => apply(patch, onChange)}
+      onModelChange={(name, next) => apply({ [name]: next }, onChange)}
+      /* The member's anchors: only one of the two panels is ever open, and
+         the lead's canvas strip is the member strip (CE17). */
+      anchors={MEMBER_FACET_ANCHORS}
+      readOnly={readOnly}
+    />
+  );
+}
+
+/** What a member actually works with, in one line — inherited counts included,
+ *  so a member based on an agent never reads as having nothing. */
+function MemberMeta({ member }: { member: MemberRecord }) {
+  const baseId = memberAgentId(member);
+  const base = useQuery({
+    queryKey: ['agent', baseId],
+    queryFn: () => getAgent(baseId!),
+    enabled: baseId !== null,
+  }).data;
+  const baseName = useAgentName(baseId);
+  const hasBase = baseId !== null;
+  const tools =
+    (memberFacetOrigin(member, 'tools') === 'base'
+      ? (base?.tool_ids?.length ?? 0)
+      : memberToolCount(member)) +
+    (builtinsOrigin(member, hasBase) === 'base'
+      ? (base?.builtin_tools?.length ?? 0)
+      : memberBuiltinEntries(member.builtin_tools).length);
+  const skills =
+    memberFacetOrigin(member, 'skills') === 'base'
+      ? (base?.skill_version_ids?.length ?? 0)
+      : memberSkillCount(member);
+  const parts = [
+    `${tools} tool${tools === 1 ? '' : 's'}`,
+    ...(skills ? [`${skills} skill${skills === 1 ? '' : 's'}`] : []),
+    ...(hasBase ? [`based on ${baseName ?? '…'}`] : []),
+  ];
+  return <>{parts.join(' · ')}</>;
+}
+
+/** The Members card: who the lead can hand work to. Members live on the
+ *  canvas as tiles, so this only names them and opens their panels. */
+export function CrewMembersField({
+  instance,
   onSelectStep,
   onAddMember,
 }: {
   instance: NodeInstance;
-  value: unknown;
-  onChange: (value: unknown) => void;
-  description?: string | null;
-  /** Members are drawn as tiles only on a crew canvas; elsewhere there is no
-   *  tile to select, so the list is left out. */
-  membersOnCanvas: boolean;
   onSelectStep?: (id: string) => void;
   onAddMember?: () => void;
 }) {
-  const agentId = value == null || value === '' ? null : String(value);
-  const members = membersOnCanvas ? projectMembers(instance).memberNodes : [];
+  const members = projectMembers(instance).memberNodes;
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2">
-        <AgentReferenceControl value={value} onChange={onChange} description={description} />
-        {agentId && <AgentSummary agentId={agentId} />}
-      </div>
-      {membersOnCanvas && (
-        <div className="flex flex-col gap-1.5" data-testid="crew-lead-members">
-          <span className="text-sm font-bold text-ink">Members</span>
-          {members.length > 0 && (
-            <RowList className="overflow-hidden rounded-md border border-line">
-              {members.map((member) => (
-                <Row
-                  key={member.id}
-                  className="px-3 py-2"
-                  icon={<IconChip icon={Users} size={28} tone="neutral" />}
-                  title={member.name || 'Unnamed member'}
-                  meta={
-                    member.toolCount
-                      ? `${member.toolCount} tool${member.toolCount === 1 ? '' : 's'}`
-                      : 'No tools of its own'
-                  }
-                  actions={
-                    onSelectStep && (
-                      <button
-                        type="button"
-                        className="touch-target rounded-btn px-2 py-1 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-                        onClick={() => onSelectStep(memberNodeId(instance.id, member.index))}
-                      >
-                        Open
-                      </button>
-                    )
-                  }
-                />
-              ))}
-            </RowList>
-          )}
-          {onAddMember && <RowAddButton label="Add member" onClick={onAddMember} />}
-          <p className="text-xs leading-snug text-ink-3">
-            {members.length
-              ? 'Each member is a tile beside the lead on the canvas.'
-              : 'No members yet — the lead works alone until you add one.'}
-          </p>
-        </div>
+    <div className="flex flex-col gap-1.5" data-testid="crew-lead-members">
+      {members.length > 0 && (
+        <RowList className="overflow-hidden rounded-md border border-line">
+          {members.map((member) => (
+            <Row
+              key={member.id}
+              className="px-3 py-2"
+              icon={<IconChip icon={Users} size={28} tone="neutral" />}
+              title={member.name || 'Unnamed member'}
+              meta={<MemberMeta member={member.member} />}
+              actions={
+                onSelectStep && (
+                  <button
+                    type="button"
+                    className="touch-target rounded-btn px-2 py-1 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+                    onClick={() => onSelectStep(memberNodeId(instance.id, member.index))}
+                  >
+                    Open
+                  </button>
+                )
+              }
+            />
+          ))}
+        </RowList>
       )}
+      {onAddMember && <RowAddButton label="Add member" onClick={onAddMember} />}
+      <p className="text-xs leading-snug text-ink-3">
+        {members.length
+          ? 'Each member is a tile beside the lead on the canvas.'
+          : 'No members yet — the lead works alone until you add one.'}
+      </p>
     </div>
   );
 }

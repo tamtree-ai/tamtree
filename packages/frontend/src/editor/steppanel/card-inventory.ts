@@ -51,6 +51,7 @@ import {
   SlidersHorizontal,
   Timer,
   CalendarClock,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -61,7 +62,14 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs' | 'records-preview' | 'next-runs';
+export type CardExtra =
+  | 'branches'
+  | 'merge-inputs'
+  | 'records-preview'
+  | 'next-runs'
+  // CE17: the crew lead's agent cards (several `StepCard`s) and its members.
+  | 'agent-facets'
+  | 'crew-members';
 
 export interface CardSpec {
   title: string;
@@ -426,7 +434,10 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
      `on_human_timeout` are named ahead of the engine params they render, so
      each lands in its card the day the manifest grows it. */
   'tamtree.agent': [
-    { title: 'Agent', icon: Bot, fields: ['agent_id'] },
+    { title: 'Lead agent', icon: Bot, fields: ['agent_id'] },
+    // CE17: the member panel's cards, over the lead's `overrides` param.
+    { title: 'Agent settings', icon: Bot, extra: 'agent-facets' },
+    { title: 'Members', icon: Users, extra: 'crew-members' },
     { title: 'Answer', icon: Braces, fields: ['output_schema'] },
     {
       title: 'Limits',

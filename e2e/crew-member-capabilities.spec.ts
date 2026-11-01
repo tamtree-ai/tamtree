@@ -154,7 +154,7 @@ test('a member offers persona and policy attachment', async ({ page }) => {
   await page.locator('.react-flow__node-member').first().click();
 
   const inspector = inspectorOf(page);
-  await expect(inspector.getByRole('combobox', { name: 'Member persona' })).toBeVisible();
+  await expect(inspector.getByRole('combobox', { name: 'Persona for this member' })).toBeVisible();
   await expect(inspector.getByText('Policies', { exact: true })).toBeVisible();
   // The crew's own policies bind the member too, so the list is not exhaustive.
   await expect(inspector.getByText("This member also follows the crew's policies.")).toBeVisible();

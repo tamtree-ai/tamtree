@@ -101,6 +101,8 @@ export interface StepCardProps {
   className?: string;
   /** Padding-free body, for a card whose content is its own frame (a table). */
   flush?: boolean;
+  /** An anchor the canvas can scroll to (a capability tile's facet). */
+  id?: string;
   children: ReactNode;
 }
 
@@ -163,6 +165,7 @@ export function StepCard({
   headless,
   className,
   flush,
+  id,
   children,
 }: StepCardProps) {
   const scale = usePanelScale();
@@ -201,6 +204,7 @@ export function StepCard({
         collapsible={collapsible}
         defaultOpen={defaultOpen}
         className={className}
+        id={id}
       >
         {children}
       </FlatSection>
@@ -234,7 +238,7 @@ export function StepCard({
   }
 
   return (
-    <section className={cn(frame, className)}>
+    <section id={id} className={cn(frame, className)}>
       <div className={cn(HEAD_CLASS, 'border-b border-line')}>
         <CardHead title={title} icon={icon} description={description} accessory={accessory} />
       </div>
@@ -297,10 +301,11 @@ function FlatSection({
   collapsible,
   defaultOpen,
   className,
+  id,
   children,
 }: Pick<
   StepCardProps,
-  'title' | 'description' | 'accessory' | 'collapsible' | 'defaultOpen' | 'className' | 'children'
+  'title' | 'description' | 'accessory' | 'collapsible' | 'defaultOpen' | 'className' | 'id' | 'children'
 >) {
   const frame = 'border-t border-line pt-5 first:border-t-0 first:pt-0';
   const head = (
@@ -334,7 +339,7 @@ function FlatSection({
     );
   }
   return (
-    <section className={cn(frame, className)}>
+    <section id={id} className={cn(frame, className)}>
       <div className="mb-4 flex items-center gap-2">{head}</div>
       <div className={BODY_CLASS}>{children}</div>
     </section>

@@ -226,11 +226,14 @@ import {
   addMember,
   applyMemberEdit,
   isSyntheticMemberId,
+  LEAD_OVERRIDES_PARAM,
   removeMember,
   type MemberRecord,
 } from './members-projection';
+import { focusMemberFacet } from './inspector-focus';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
+import { AgentEditContext } from './AgentReferenceControl';
 import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
@@ -626,7 +629,7 @@ export interface EditorSidePanelProps {
    *  `selectedMember` does — an in-column swap rather than `AgentConfigDrawer`'s
    *  old `SlidePanel` overlay, which covered the test-chat panel instead of
    *  coexisting with it. */
-  configFacet?: { agentId: string; facet: AgentFacet } | null;
+  configFacet?: { agentId: string; facet: AgentFacet | null } | null;
   onCloseConfigFacet?: () => void;
   upstreamNames: string[];
   upstreamSteps: UpstreamRef[];
@@ -2010,8 +2013,15 @@ function FlowCanvasInner({
   /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
      agent to configure and the facet whose section to scroll to — null when the
      drawer is closed, so the editor route (and the crew chat) never unmounts. */
-  const [configFacet, setConfigFacet] = useState<{ agentId: string; facet: AgentFacet } | null>(
-    null,
+  const [configFacet, setConfigFacet] = useState<{
+    agentId: string;
+    facet: AgentFacet | null;
+  } | null>(null);
+  /* CE18: the pencil beside an agent picker. No facet: the drawer opens at
+     the top, and closing it gives the cell back to the panel it came from. */
+  const editAgentInPlace = useCallback(
+    (agentId: string) => setConfigFacet({ agentId, facet: null }),
+    [],
   );
   /* Task 3.3: the member facet a strip tile asked the inspector to focus. The
      nonce (not the facet) is the effect key, so clicking the same tile twice
@@ -5699,6 +5709,21 @@ function FlowCanvasInner({
     return typeof id === 'string' && id.trim() ? id : null;
   }, [definition.flow_type, selected]);
 
+  /* CE16/CE17: the crew lead as a member-shaped record — its `overrides` with
+     its own `agent_id` as the base — for the member strip. Null for a lead
+     with no agent yet and for a pipeline Agent step. */
+  const leadReadthrough = useMemo<MemberRecord | null>(() => {
+    if (!selected || !readthroughAgentId) return null;
+    if (!(definition.flow_type === 'crew' && CREW_LEAD_TYPES.has(selected.data.instance.type)))
+      return null;
+    const overrides = selected.data.instance.params[LEAD_OVERRIDES_PARAM];
+    const own =
+      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
+        ? (overrides as MemberRecord)
+        : {};
+    return { ...own, agent_id: readthroughAgentId };
+  }, [definition.flow_type, selected, readthroughAgentId]);
+
   /* The capability strip centres between the canvas toolbar cluster and
      `CanvasFurniture`'s zoom/minimap cluster, not across the full canvas
      width — see `ReadthroughStrip.tsx`'s `StripShell` doc. The toolbar only
@@ -7572,7 +7597,23 @@ function FlowCanvasInner({
             W3's collision with the read-through strip by removing one of the
             two things that were competing for this corner — the strip keeps it
             outright, and the output has a home of its own. */}
-        {readthroughAgentId !== undefined && (
+        {/* CE17: a crew lead based on an agent reads as a member does — its
+            base agent with this crew's changes over it — so the strip and the
+            panel's cards cannot disagree. An own tile scrolls the lead's
+            panel; an inherited one opens the agent drawer. */}
+        {leadReadthrough && selected && (
+          <MemberReadthrough
+            member={leadReadthrough}
+            onFocusFacet={(tile) => {
+              openNodePanel(selected.id);
+              window.setTimeout(() => focusMemberFacet(tile.kind), 0);
+            }}
+            onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
+            leftInset={readthroughLeftInset}
+            rightInset={readthroughRightInset}
+          />
+        )}
+        {readthroughAgentId !== undefined && !leadReadthrough && (
           <AgentReadthrough
             agentId={readthroughAgentId}
             onOpenFacet={
@@ -7694,6 +7735,8 @@ function FlowCanvasInner({
         stepId={selectedId ?? undefined}
         getViewport={getViewport}
       >
+      {/* CE18: every agent picker in the side panels edits in the agent drawer. */}
+      <AgentEditContext.Provider value={editAgentInPlace}>
       <EditorSidePanel
         overlayHost={overlayHost}
         inboundSources={inboundSources}
@@ -7832,6 +7875,7 @@ function FlowCanvasInner({
         publishedVersion={publishedVersion}
         onInspectorWidthChange={setInspectorWidth}
       />
+      </AgentEditContext.Provider>
       </DrillInProvider>
     </div>
   );

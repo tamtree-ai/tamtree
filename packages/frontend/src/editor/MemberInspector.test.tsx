@@ -39,6 +39,41 @@ const POLICIES = [
   { id: 'po-2', name: 'PII handling', enforcement: 'mandatory' },
 ];
 const AGENTS = [{ id: 'ag-1', name: 'Billing Specialist' }];
+/* The base agent itself (`GET /api/agents/ag-1`), so inherited cards can show
+   what they inherit rather than describe it (CE17). */
+const BASE_AGENT = {
+  id: 'ag-1',
+  name: 'Billing Specialist',
+  description: null,
+  version: 3,
+  instructions: 'You handle billing.',
+  model_profile_id: 'mp-1',
+  model_profile_name: 'prod sonnet',
+  persona_id: null,
+  persona_name: null,
+  policy_ids: [],
+  allow_general_subagents: false,
+  memory_mode: 'none',
+  model_tier: null,
+  skill_version_ids: [],
+  tool_ids: ['t-alpha'],
+  knowledge_base_ids: [],
+  builtin_tools: [{ id: 'web_fetch', allow_autonomous: false }],
+  tools: [TOOLS[0]],
+  skills: [],
+  knowledge: [],
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+
+/** The card titled `title` — `StepCard` titles are spans, not headings. */
+function card(title: string): HTMLElement {
+  const label = screen
+    .getAllByText(title)
+    .find((element) => element.tagName === 'SPAN' && element.closest('section'));
+  if (!label) throw new Error(`no card titled ${title}`);
+  return label.closest('section')!;
+}
 
 function memberNode(member: MemberRecord): SyntheticMemberNode {
   return {
@@ -79,6 +114,7 @@ function setup(
       if (url.includes('/api/skills')) return json({ items: SKILLS });
       if (url.includes('/api/personas')) return json({ items: PERSONAS });
       if (url.includes('/api/policies')) return json({ items: POLICIES });
+      if (url.includes('/api/agents/ag-1')) return json(BASE_AGENT);
       if (url.includes('/api/agents')) return json({ items: AGENTS });
       return json({ items: [] });
   });
@@ -166,11 +202,13 @@ describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha', 't-beta'] });
   });
 
+  /* Removing the last one says "none" in the keys the runtime reads as none:
+     an empty `tool_ids` alone would hand the field back (CE17). */
   it('removing a row removes the id', async () => {
     const { onCommitPatch } = setup({ name: 'Researcher', tool_ids: ['t-alpha'] });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Order lookup' }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [] });
+    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
   });
 
   it('commits a skill pick as one patch, appended to what is there', async () => {
@@ -210,7 +248,7 @@ describe('MemberInspector legacy tools', () => {
   it('shows the JSON-managed note and offers no editing rather than migrating', async () => {
     setup(LEGACY);
 
-    expect(await screen.findByText("This member's tools are managed as JSON.")).toBeInTheDocument();
+    expect(await screen.findByText('These tools are managed as JSON.')).toBeInTheDocument();
     // The row is there — it shows what the member actually has — but read-only:
     // no remove control and no way to add, since the JSON is the source of truth
     // until the user explicitly switches.
@@ -249,7 +287,7 @@ describe('MemberInspector legacy tools', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Remove Order lookup' })).toBeEnabled(),
     );
-    expect(screen.queryByText("This member's tools are managed as JSON.")).not.toBeInTheDocument();
+    expect(screen.queryByText('These tools are managed as JSON.')).not.toBeInTheDocument();
   });
 });
 
@@ -266,9 +304,9 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
      copy has to make the blast radius of an edit obvious. */
   it('names the agent it is based on and scopes edits to this crew', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    // The name appears in the select trigger and again in the note under it.
-    await waitFor(() => expect(screen.getAllByText('Billing Specialist').length).toBe(2));
-    expect(screen.getByText(/edits apply only here/)).toBeInTheDocument();
+    const note = await screen.findByText(/changes apply only/);
+    await waitFor(() => expect(note.textContent).toContain('Billing Specialist'));
+    expect(note.textContent).toContain('in this crew');
   });
 });
 
@@ -312,7 +350,9 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
 
   it('offers the persona catalog with an explicit no-persona option', async () => {
     setup({ name: 'Researcher' });
-    expect(await screen.findByRole('combobox', { name: 'Member persona' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('combobox', { name: 'Persona for this member' }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -378,7 +418,7 @@ describe('MemberInspector panel frame (CF3.1)', () => {
 
     // The band is a header, not the first row of the body: it says what you
     // are looking at whether or not the tools list has been scrolled past.
-    const band = screen.getByText('Researcher').closest('header');
+    const band = screen.getByText('Member · Researcher').closest('header');
     expect(band).not.toBeNull();
     expect(
       within(band!).getByText('Crew member · a delegate the lead can hand work to'),
@@ -389,7 +429,7 @@ describe('MemberInspector panel frame (CF3.1)', () => {
     setup({ name: '' });
     // The same string `MemberNode` prints under an unnamed tile, so the panel
     // and the thing that was clicked agree.
-    expect(await screen.findByText('Unnamed member')).toBeInTheDocument();
+    expect(await screen.findByText('Member · Unnamed member')).toBeInTheDocument();
   });
 
   it('closes only where the caller can give the track back', async () => {
@@ -463,7 +503,7 @@ describe('MemberInspector inheritance (CF6)', () => {
     setup({ name: 'Solo' });
     await screen.findByRole('button', { name: 'Add tool' });
     expect(screen.queryByText('Same as base')).not.toBeInTheDocument();
-    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Changed here')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset to base agent' })).not.toBeInTheDocument();
   });
 
@@ -473,20 +513,27 @@ describe('MemberInspector inheritance (CF6)', () => {
     /* Scoped per card rather than counted: Role's note quotes the chip's own
        words back ("everything below that says Same as base comes from …"), so a
        global count would be asserting the prose as well as the state. */
-    for (const heading of ['Instructions', 'Model', 'Tools', 'Skills', 'Voice & rules']) {
-      const card = screen.getByRole('heading', { name: heading }).closest('section')!;
-      expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    for (const title of [
+      'Instructions',
+      'Model',
+      'Built-in tools',
+      'Tools',
+      'Skills',
+      'Voice & rules',
+    ]) {
+      expect(within(card(title)).getByText('Same as base')).toBeInTheDocument();
     }
-    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
+    expect(screen.queryByText('Changed here')).not.toBeInTheDocument();
   });
 
   /* `_resolve_member_tool_ids` skips a member whose `tool_ids` is EMPTY, so the
      inherited tools survive. "Nothing attached" over that was wrong about what
      the run would bind — the lie this task was opened for. */
-  it('does not call an inherited tool list "nothing attached"', async () => {
+  it('shows the inherited tools, never "nothing attached"', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(await screen.findByText(/Uses Billing Specialist's tools/)).toBeInTheDocument();
-    const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!;
+    expect(await screen.findByText('1 from Billing Specialist')).toBeInTheDocument();
+    const tools = card('Tools');
+    expect(within(tools).getByText('Order lookup')).toBeInTheDocument();
     expect(within(tools).queryByText('Nothing attached')).not.toBeInTheDocument();
     // Policies keep it, and correctly: that list really can be empty.
     expect(screen.getByText('Nothing attached')).toBeInTheDocument();
@@ -500,18 +547,49 @@ describe('MemberInspector inheritance (CF6)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
   });
 
-  /* The residue, asserted so it stays a known shape rather than drifting: the
-     Model card says where the model comes from in its chip and its note, but
-     the select TRIGGER still reads "Workspace default", because an empty pair
-     decodes to that option and `ModelChoice` has no "inherit" kind. See the
-     comment beside this control for why relabelling the option is not the fix. */
-  it('says which agent the model follows, in the card if not yet in the trigger', async () => {
+  /* The picker stays shut under a base agent: an empty pair decodes to
+     *Workspace default*, which is not what runs. The card names the model. */
+  it('names the model it follows, and opens the picker only when asked', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(
-      await screen.findByText(/Following Billing Specialist's model/),
-    ).toBeInTheDocument();
-    const card = screen.getByRole('heading', { name: 'Model' }).closest('section')!;
-    expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    await screen.findByText('prod sonnet');
+    const model = card('Model');
+    expect(model.textContent).toContain('from Billing Specialist');
+    expect(within(model).getByText('Same as base')).toBeInTheDocument();
+    expect(within(model).queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(within(model).getByRole('button', { name: 'Choose another' }));
+    expect(within(model).getAllByRole('combobox').length).toBeGreaterThan(0);
+  });
+
+  it("shows the base agent's brief, and starts a crew brief from it", async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    expect(await screen.findByText('You handle billing.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Change it in this crew' }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ instructions: 'You handle billing.' });
+  });
+
+  /* Adding one tool used to replace the whole inherited set with it. */
+  it('adds to the inherited tools rather than replacing them', async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByText('1 from Billing Specialist');
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    const picker = await screen.findByRole('dialog', { name: 'Add tools' });
+    fireEvent.click(await within(picker).findByRole('button', { name: /Built-in/ }));
+    fireEvent.click(await within(picker).findByRole('checkbox', { name: /Issue refund/ }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Add 1 tool' }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha', 't-beta'] });
+  });
+
+  it('gives a member with a base agent its built-ins, starting from the agent’s', async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByText('1 from Billing Specialist');
+    expect(within(card('Built-in tools')).getByText('Same as base')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('switch', { name: /Check the date and time/ }));
+    expect(onCommitPatch).toHaveBeenCalledWith({
+      builtin_tools: [
+        { id: 'web_fetch', allow_autonomous: false },
+        { id: 'current_datetime', allow_autonomous: false },
+      ],
+    });
   });
 
   it('flips to overridden, and hands the facet back on reset', async () => {
@@ -520,7 +598,7 @@ describe('MemberInspector inheritance (CF6)', () => {
       agent_id: 'ag-1',
       instructions: 'Only handle refunds.',
     });
-    expect(await screen.findByText('Overridden here')).toBeInTheDocument();
+    expect(await screen.findByText('Changed here')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset to base agent' }));
     // `undefined` is a DELETE (see `applyMemberEdit`): the runtime decides

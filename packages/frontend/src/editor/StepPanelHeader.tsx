@@ -230,6 +230,9 @@ export interface StepPanelHeaderProps {
    *  manifest's own description isn't the one to show — Code's "Runs your
    *  Python in a sandbox". */
   description?: string;
+  /** The workbench title, when the manifest's isn't the one to show — a crew
+   *  lead reads "Lead · <its agent>", as a member reads "Member · <name>". */
+  heading?: string;
   /** UX1 H5: the workbench's ⋯ step menu. Each item is shown only when its
    *  callback is; read-only drops both, leaving Copy step id. */
   onDuplicate?: () => void;
@@ -335,6 +338,7 @@ export function StepPanelHeader({
   readOnly,
   subtitle,
   description,
+  heading,
   onDuplicate,
   onDelete,
   hideIdleStatus = false,
@@ -392,7 +396,7 @@ export function StepPanelHeader({
         icon={<NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />}
         title={
           <h2 className="text-lg font-semibold leading-snug text-ink" data-testid="step-action-title">
-            {actionTitle(manifest)}
+            {heading ?? actionTitle(manifest)}
           </h2>
         }
         subtitle={about && <p className="mt-0.5 text-sm leading-snug text-ink-3">{about}</p>}

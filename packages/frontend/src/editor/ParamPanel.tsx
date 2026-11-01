@@ -45,11 +45,13 @@ import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
-import { AgentReferenceControl } from './AgentReferenceControl';
+import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
 import {
   AnswerShapeField,
   CrewLeadAgentField,
+  CrewLeadFacetCards,
+  CrewMembersField,
   DurationInput,
   MoneyInput,
   TurnsInput,
@@ -144,7 +146,7 @@ import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
 import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
-import { MEMBERS_PARAM } from './members-projection';
+import { LEAD_OVERRIDES_PARAM, MEMBERS_PARAM } from './members-projection';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
 import type {
@@ -2211,6 +2213,10 @@ export function ParamPanel({
   // Stage E: the panel body, for "Open the failing …" to find its field in.
   const bodyRef = useRef<HTMLDivElement | null>(null);
   useReadOnlyGuard(bodyRef, !!readOnly);
+  // CE17: a crew lead's workbench title names its agent ("Lead · Researcher").
+  const leadAgentName = useAgentName(
+    manifest && CREW_LEAD_TYPES.has(manifest.name) ? instance?.params.agent_id : null,
+  );
 
   if (!instance || !manifest) {
     return (
@@ -2275,7 +2281,9 @@ export function ParamPanel({
     )
     // How often the engine checkpoints a crew (§6.4) — nothing an author can
     // see change, and 0 would stall the run, so it is not offered here.
-    .filter((field) => !(isCrewLead && field.name === 'segment_max_turns'));
+    .filter((field) => !(isCrewLead && field.name === 'segment_max_turns'))
+    // CE16: the agent cards edit the lead's `overrides`; no raw JSON field.
+    .filter((field) => !(isCrewLead && field.name === LEAD_OVERRIDES_PARAM));
   /* Stage E: the parameter `run_failed` blamed, when it is one this panel
      shows. One that isn't on screen gets no link at all — a link that lands
      nowhere is worse than none (`StepRunBanner`). */
@@ -2391,13 +2399,9 @@ export function ParamPanel({
             isCrewLead && field.name === 'agent_id' ? (
               <CrewLeadAgentField
                 key={`${instance.id}:${field.name}`}
-                instance={instance}
                 value={values.agent_id ?? null}
                 onChange={(next) => onChange('agent_id', next)}
                 description={shortFieldHint(field)}
-                membersOnCanvas={membersOnCanvas}
-                onSelectStep={onSelectStep}
-                onAddMember={readOnly ? undefined : onAddMember}
               />
             ) : isCrewLead && field.name === 'output_schema' ? (
               <AnswerShapeField
@@ -2789,6 +2793,7 @@ export function ParamPanel({
             ? `Runs your ${values.language === 'javascript' ? 'JavaScript' : 'Python'} in a sandbox`
             : undefined
         }
+        heading={isCrewLead && leadAgentName ? `Lead · ${leadAgentName}` : undefined}
         onDuplicate={inWorkbench ? onDuplicate : undefined}
         onDelete={inWorkbench ? onDelete : undefined}
       />
@@ -2953,6 +2958,33 @@ export function ParamPanel({
               belongs. */}
           {(() => {
           const renderCard = ({ spec, fields }: (typeof plan.cards)[number]) => {
+            if (spec.extra === 'agent-facets') {
+              // CE17: several cards, the member panel's, over `overrides`.
+              return (
+                <CrewLeadFacetCards
+                  key={`${instance.id}:agent-facets`}
+                  agentId={values.agent_id ?? null}
+                  value={values[LEAD_OVERRIDES_PARAM]}
+                  onInput={(next) => (onInput ?? onChange)(LEAD_OVERRIDES_PARAM, next)}
+                  onChange={(next) => onChange(LEAD_OVERRIDES_PARAM, next)}
+                  onCommit={onCommit ?? (() => {})}
+                  readOnly={readOnly}
+                />
+              );
+            }
+            if (spec.extra === 'crew-members') {
+              // Members are tiles only on a crew canvas; elsewhere, no card.
+              if (!membersOnCanvas) return null;
+              return (
+                <StepCard key={`${instance.id}:crew-members`} title={spec.title} icon={spec.icon}>
+                  <CrewMembersField
+                    instance={instance}
+                    onSelectStep={onSelectStep}
+                    onAddMember={readOnly ? undefined : onAddMember}
+                  />
+                </StepCard>
+              );
+            }
             if (spec.extra === 'branches') {
               return (
                 <BranchesCard

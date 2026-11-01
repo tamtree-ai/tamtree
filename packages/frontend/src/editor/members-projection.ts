@@ -77,6 +77,9 @@ export interface MembersProjection {
 }
 
 export const MEMBERS_PARAM = 'members';
+/** CE16: the lead's member-shaped record of what this crew changes about its
+ *  agent (`_apply_lead_overrides`). */
+export const LEAD_OVERRIDES_PARAM = 'overrides';
 export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
 
 /**

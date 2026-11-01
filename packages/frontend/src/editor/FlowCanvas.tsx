@@ -2282,21 +2282,6 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
-  /* The panel's "go to this step" — including a crew member, which lives only
-     in the display graph (IC1) and so is never in `nodes`; selecting it is the
-     same two writes a click on its tile makes (`onSelectionChange`). */
-  const selectFromPanel = useCallback(
-    (nodeId: string) => {
-      if (!isSyntheticMemberId(nodeId)) {
-        selectNodeById(nodeId);
-        return;
-      }
-      setSelectedId(nodeId);
-      setSelectedIds([nodeId]);
-    },
-    [selectNodeById],
-  );
-
   /**
    * The step the panel shows, and the step every panel action writes to: the
    * canvas selection.
@@ -2394,6 +2379,17 @@ function FlowCanvasInner({
       setInspectorReopen((n) => n + 1);
     },
     [selectNodeById, setNodes],
+  );
+
+  /* The panel's "go to this step". A crew member lives only in the display
+     graph (IC1), and selecting it is not enough: its panel opens on the
+     reopen signal, the way the tile's pencil and double-click open it. */
+  const selectFromPanel = useCallback(
+    (nodeId: string) => {
+      if (isSyntheticMemberId(nodeId)) openNodePanel(nodeId);
+      else selectNodeById(nodeId);
+    },
+    [openNodePanel, selectNodeById],
   );
 
   /* E6's `selection` escape layer: deselect, which closes the inspector with

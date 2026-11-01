@@ -3,7 +3,7 @@
  * a paragraph.
  *
  * The seeded "Order Status Report (answer shape demo)" pipeline is Manual
- * Trigger → Crew step → Set Fields. The Crew step runs the published "Order
+ * Trigger → Set Fields (the `message`, CE10) → Crew step → Set Fields. The Crew step runs the published "Order
  * Status (crew, answer shape demo)" with an `output_schema` of `order` and
  * `status`; the crew's scripted lead answers with `final_answer`. Set Fields
  * writes `Order {{ $json['order'] }} is {{ $json['status'] }}`, which only

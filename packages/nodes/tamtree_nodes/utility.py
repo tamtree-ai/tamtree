@@ -654,8 +654,11 @@ class CrewNode:
                 # working untouched.
                 "type": "crew_reference",
                 "required": True,
+                # CE10: the step has no message param of its own, so say where
+                # the crew's opening message comes from.
                 "description": (
-                    "The published crew to run at this step — publish a crew to see it here."
+                    "The published crew to run at this step. It reads its message from the"
+                    " items it receives: a `message`, `text` or `prompt` field."
                 ),
             },
             {

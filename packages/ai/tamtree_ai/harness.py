@@ -84,7 +84,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import WithJsonSchema
 from tamtree_kernel import FlowDefinition, PluginRegistry
-from tamtree_kernel.errors import unresolvable_agent
+from tamtree_kernel.errors import TamtreeRunError, unresolvable_agent
 from tamtree_kernel.guardrails import (
     GuardrailDecision,
     GuardrailEventRecord,
@@ -156,6 +156,25 @@ _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
 # `tamtree_engine.stores.nested_trigger_input_key` — duplicated rather than
 # imported because §20.2 rule 3 keeps this package and the engine apart.
 _NESTED_TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/nested/{step_prefix}trigger.json"
+
+_NO_MESSAGE = (
+    "This crew got no message: its input was empty. Give the step before it a"
+    " `message` field (a Set Fields step works), or start the run with one."
+)
+
+
+def _has_content(payload: dict[str, Any]) -> bool:
+    """Whether a trigger item carries anything for the crew to work on.
+    Blank strings, None and empty containers don't; `0` and `False` do."""
+    for value in payload.values():
+        if value is None or value == [] or value == {}:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return True
+    return False
+
+
 # P7.4 simulate mode: where the run's recorded tool calls accumulate
 # (mirrors `tamtree_engine.stores.tool_calls_key` — the eval gateway reads it).
 _TOOL_CALLS_KEY = "ws/{workspace_id}/runs/{run_id}/toolcalls.json"
@@ -1644,6 +1663,14 @@ class CrewSegmentRunner:
                     payload = item.get("json") if isinstance(item, dict) else None
                     if isinstance(payload, dict):
                         payloads.append(payload)
+            # CE10: every ingress writes this doc, and a Crew step stages its
+            # upstream items here, so an all-blank doc is a crew wired to
+            # nothing — a bare Manual trigger's `{}`. Answering that with a
+            # model's guess spent money on a reply nobody could use; fail
+            # before the first call instead. (No doc at all keeps the
+            # fallback below: nothing in production starts a crew that way.)
+            if not any(_has_content(payload) for payload in payloads):
+                raise TamtreeRunError.of("workflow.crew_no_message", _NO_MESSAGE)
             # A crew node is fed a whole port, and dropping every item but the
             # first would lose data silently. Only the nested path fans out:
             # the top-level trigger keeps its long-standing first-item rule.

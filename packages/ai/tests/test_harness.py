@@ -3833,3 +3833,70 @@ async def test_structured_schema_outside_the_dialect_is_an_authoring_error() -> 
     with pytest.raises(TamtreeRunError) as raised:
         await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert raised.value.error.code == "workflow.invalid_definition"
+
+
+# -- CE10: a crew handed no message fails before any model call --------------
+
+
+async def _seed_trigger(
+    store: MemoryObjectStore, items: list[dict[str, Any]], prefix: str = ""
+) -> None:
+    key = (
+        f"ws/ws-1/runs/run-1/nested/{prefix}trigger.json"
+        if prefix
+        else "ws/ws-1/runs/run-1/trigger.json"
+    )
+    await store.put_json(key, {"main": [{"json": item} for item in items]})
+
+
+def _nested_segment(prefix: str) -> dict[str, Any]:
+    seg = _segment()
+    seg["run"]["step_prefix"] = prefix
+    return seg
+
+
+async def test_no_message_empty_trigger_item_fails_classified_before_the_model() -> None:
+    model = FakeModel(responses=[AIMessage(content="A guess.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{}])  # a bare Manual trigger
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.crew_no_message"
+    assert raised.value.error.category == ErrorCategory.WORKFLOW
+    assert "Set Fields" in raised.value.error.message
+    assert model.calls == []  # no spend
+
+
+async def test_no_message_blank_items_on_a_crew_step_fail_too() -> None:
+    model = FakeModel(responses=[AIMessage(content="A guess.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"message": "  "}, {"notes": None, "tags": []}], prefix="ask.")
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_nested_segment("ask."), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.crew_no_message"
+    assert model.calls == []
+
+
+async def test_no_message_guard_lets_a_message_and_falsy_data_through() -> None:
+    model = FakeModel(responses=[AIMessage(content="On its way.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"message": "Where is order 4021?"}])
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert "Where is order 4021?" in str(model.calls[0][-1].content)
+
+    # `0` is data, not blankness: the item goes to the crew as JSON.
+    model = FakeModel(responses=[AIMessage(content="Zero it is.")])
+    runner, store = _runner(model, crew_flow())
+    await _seed_trigger(store, [{"count": 0}])
+    await runner.run_segment(_segment(run_id="run-1"), heartbeat=_noop_heartbeat)
+    assert '"count": 0' in str(model.calls[0][-1].content)
+
+
+async def test_no_message_guard_leaves_a_run_without_a_trigger_doc_alone() -> None:
+    # Nothing in production starts a crew without the doc; the fallback stays.
+    model = FakeModel(responses=[AIMessage(content="Started.")])
+    runner, _ = _runner(model, crew_flow())
+    await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert "Begin the task." in str(model.calls[0][-1].content)

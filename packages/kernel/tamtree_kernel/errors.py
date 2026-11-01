@@ -79,6 +79,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # CE14: an agent's answer still missed the step's `output_schema` after its
     # one corrective turn — the author's shape, so theirs to read
     "workflow.output_schema_mismatch": ErrorCategory.WORKFLOW,
+    # CE10: a crew's input held no message at all — the author's wiring, and
+    # failed before any model call rather than answered with a guess
+    "workflow.crew_no_message": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

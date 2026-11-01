@@ -606,7 +606,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step — publish a crew to see it here. |
+| `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step. It reads its message from the items it receives: a `message`, `text` or `prompt` field. |
 | `max_cost_usd` | `number` | no | — | Stop the crew once this step has spent this much. Replaces the crew's own limit here; leave empty to keep it. |
 | `output_schema` | `json` | no | — | Fields the crew answers with; they become this step's output, so later steps can read them. Replaces the crew's own answer shape here; leave empty to keep it. |
 

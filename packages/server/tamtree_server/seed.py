@@ -707,9 +707,17 @@ async def _ensure_structured_answer_demo(
                 "nodes": [
                     {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
                     {
+                        # CE10: a crew handed a bare Manual trigger's empty item
+                        # fails before any model call, so give it a message.
+                        "id": "question",
+                        "type": "tamtree.set",
+                        "position": [240.0, 0.0],
+                        "params": {"fields": {"message": "Where is order 4021?"}},
+                    },
+                    {
                         "id": "ask",
                         "type": "tamtree.crew",
-                        "position": [240.0, 0.0],
+                        "position": [480.0, 0.0],
                         "params": {
                             "crew_flow_id": crew_id,
                             "output_schema": STRUCTURED_ANSWER_SCHEMA,
@@ -718,7 +726,7 @@ async def _ensure_structured_answer_demo(
                     {
                         "id": "report",
                         "type": "tamtree.set",
-                        "position": [480.0, 0.0],
+                        "position": [720.0, 0.0],
                         "params": {
                             "fields": {
                                 "status_line": (
@@ -729,10 +737,11 @@ async def _ensure_structured_answer_demo(
                     },
                 ],
                 "connections": [
-                    {"from_node": "start", "to_node": "ask"},
+                    {"from_node": "start", "to_node": "question"},
+                    {"from_node": "question", "to_node": "ask"},
                     {"from_node": "ask", "to_node": "report"},
                 ],
-                "nodes_in_order": ["start", "ask", "report"],
+                "nodes_in_order": ["start", "question", "ask", "report"],
             }
         )
         _validate_definition(pipeline, registry)

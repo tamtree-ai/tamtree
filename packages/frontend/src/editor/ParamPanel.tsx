@@ -47,7 +47,13 @@ import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
-import { AnswerShapeField, CrewLeadAgentField, DurationInput, MoneyInput } from './CrewLeadFields';
+import {
+  AnswerShapeField,
+  CrewLeadAgentField,
+  DurationInput,
+  MoneyInput,
+  TurnsInput,
+} from './CrewLeadFields';
 import { CrewReferenceControl } from './CrewReferenceControl';
 import { LoopBodyReferenceControl } from './LoopBodyReferenceControl';
 import { CONTROL_CLASS, toText } from './controls';
@@ -74,6 +80,8 @@ import { StepPanelHeader, type StepHistoryControls } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import {
   CREW_LEAD_TYPES,
+  crewLeadLimitProblems,
+  type CrewLeadLimitField,
   VARIABLE_ASSIGNMENTS_PARAM,
   VARIABLE_WRITER_TYPES,
   WEBHOOK_TRIGGER_TYPES,
@@ -1526,14 +1534,17 @@ function PreviewLine({ preview }: { preview?: FieldPreview }) {
   );
 }
 
-/** One row inside a compact settings card. */
-function SettingFieldRow(props: FieldControlProps) {
-  const { field, value, onChange } = props;
+/** One row inside a compact settings card. `error` tints the row and names
+ *  what is wrong (the crew lead's limits, `crewLeadLimitProblems`). */
+function SettingFieldRow(props: FieldControlProps & { error?: string | null }) {
+  const { field, value, onChange, error } = props;
   const compactSelect = field.type === 'options';
   const isApprovalWait = field.name === 'timeout_s' && field.label === 'Wait for';
   const help = useFieldHelp(field);
+  const errorId = useId();
+  const invalid = { invalid: Boolean(error), describedBy: errorId };
   return (
-    <CompactSettingRow label={field.label} hint={help}>
+    <CompactSettingRow label={field.label} hint={help} error={error} errorId={errorId}>
       <div
         onBlur={props.onCommit}
         data-param-field={field.name}
@@ -1546,9 +1557,11 @@ function SettingFieldRow(props: FieldControlProps) {
         }
       >
         {field.name === 'human_input_timeout_s' ? (
-          <DurationInput value={value} onChange={onChange} label={field.label} />
+          <DurationInput value={value} onChange={onChange} label={field.label} {...invalid} />
         ) : field.name === 'max_cost_usd' ? (
-          <MoneyInput value={value} onChange={onChange} label={field.label} />
+          <MoneyInput value={value} onChange={onChange} label={field.label} {...invalid} />
+        ) : field.name === 'max_iterations' ? (
+          <TurnsInput value={value} onChange={onChange} label={field.label} {...invalid} />
         ) : isApprovalWait ? (
           <div className="flex items-center gap-1.5">
             <input
@@ -2228,6 +2241,8 @@ export function ParamPanel({
      you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
   const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
+  // The same bounds the engine refuses at load, shown at the field.
+  const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
   const triggerSchemaField = isTrigger
@@ -2714,6 +2729,7 @@ export function ParamPanel({
     <SettingFieldRow
       key={`${instance.id}:${field.name}`}
       field={field}
+      error={limitProblems[field.name as CrewLeadLimitField]}
       value={values[field.name] ?? field.default ?? null}
       upstreamNames={upstreamNames}
       nodeNames={nodeNames}

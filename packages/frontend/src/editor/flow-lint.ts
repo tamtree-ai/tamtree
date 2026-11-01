@@ -572,6 +572,58 @@ export function crewLeadAgentLint(
   return issues;
 }
 
+/** What a crew lead's limits must hold — the same bounds `CrewSpec` refuses
+ *  at load (`ge=1` turns, `gt=0` wait, a positive cost cap), said here so the
+ *  author sees them at the field instead of in a failed run. */
+export const CREW_LEAD_LIMIT_COPY = {
+  max_iterations: "Use a whole number of turns, at least 1 — with fewer the crew can't answer.",
+  max_cost_usd: 'Enter an amount above $0, or clear it for no limit.',
+  human_input_timeout_s: 'Wait longer than 0, or the crew gives up the moment it asks.',
+} as const;
+
+export type CrewLeadLimitField = keyof typeof CREW_LEAD_LIMIT_COPY;
+
+/** The lead's limits that cannot work, by param. Empty is the usual answer;
+ *  an empty box is never a problem (each falls back to its default, or — for
+ *  the cost cap — to no limit). */
+export function crewLeadLimitProblems(
+  params: Record<string, unknown> | undefined,
+): Partial<Record<CrewLeadLimitField, string>> {
+  const problems: Partial<Record<CrewLeadLimitField, string>> = {};
+  const read = (name: CrewLeadLimitField): number | null => {
+    const raw = params?.[name];
+    if (raw === null || raw === undefined || raw === '') return null;
+    return typeof raw === 'number' ? raw : Number(raw);
+  };
+  const turns = read('max_iterations');
+  if (turns !== null && !(Number.isInteger(turns) && turns >= 1)) {
+    problems.max_iterations = CREW_LEAD_LIMIT_COPY.max_iterations;
+  }
+  const cost = read('max_cost_usd');
+  if (cost !== null && !(cost > 0)) problems.max_cost_usd = CREW_LEAD_LIMIT_COPY.max_cost_usd;
+  const wait = read('human_input_timeout_s');
+  if (wait !== null && !(wait > 0)) {
+    problems.human_input_timeout_s = CREW_LEAD_LIMIT_COPY.human_input_timeout_s;
+  }
+  return problems;
+}
+
+/** One blocking issue per bad limit on a crew lead, for the tile chip and
+ *  Publish — the engine would refuse the run anyway. */
+export function crewLeadLimitLint(
+  nodes: LintNode[],
+  leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
+): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'ai_root' || !leadTypes.has(node.type)) continue;
+    for (const message of Object.values(crewLeadLimitProblems(node.params))) {
+      issues.push({ nodeId: node.id, message });
+    }
+  }
+  return issues;
+}
+
 /** Convenience over a full definition + manifest map (parity tests, and any
  *  caller holding a FlowDefinition rather than live canvas nodes). */
 export function crewLintDefinition(

@@ -175,7 +175,7 @@ export function AnswerShapeField({
           value={value}
           onChange={onChange}
           sample={ANSWER_SAMPLE}
-          compactEmpty
+          framed
         />
       )}
     </div>
@@ -203,16 +203,25 @@ function unitFor(seconds: number): Unit {
   return 'minutes';
 }
 
+/** A control's error wiring: `aria-invalid` paints the house error border
+ *  (the house `Input`), `aria-describedby` reads the row's message. */
+export interface InvalidProps {
+  invalid?: boolean;
+  describedBy?: string;
+}
+
 /** A wait, read in minutes/hours/days and stored in seconds. */
 export function DurationInput({
   value,
   onChange,
   label,
+  invalid,
+  describedBy,
 }: {
   value: unknown;
   onChange: (seconds: number | null) => void;
   label: string;
-}) {
+} & InvalidProps) {
   const seconds = typeof value === 'number' ? value : Number(value) || 0;
   const [unit, setUnit] = useState<Unit>(() => unitFor(seconds));
   const factor = UNITS.find((entry) => entry.value === unit)!.seconds;
@@ -224,6 +233,8 @@ export function DurationInput({
         min={0}
         step="any"
         aria-label={label}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? describedBy : undefined}
         className={cn(NUMBER_CLASS, 'w-[72px]')}
         value={amount}
         onChange={(event) =>
@@ -246,18 +257,54 @@ export function DurationInput({
   );
 }
 
+/** A whole number of turns, at least one. */
+export function TurnsInput({
+  value,
+  onChange,
+  label,
+  invalid,
+  describedBy,
+}: {
+  value: unknown;
+  onChange: (turns: number | null) => void;
+  label: string;
+} & InvalidProps) {
+  return (
+    <Input
+      type="number"
+      min={1}
+      step={1}
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      aria-describedby={invalid ? describedBy : undefined}
+      className={cn(NUMBER_CLASS, 'w-[80px]')}
+      value={value == null ? '' : String(value)}
+      onChange={(event) =>
+        onChange(event.target.value === '' ? null : Number(event.target.value))
+      }
+    />
+  );
+}
+
 /** A dollar amount; empty means no limit. */
 export function MoneyInput({
   value,
   onChange,
   label,
+  invalid,
+  describedBy,
 }: {
   value: unknown;
   onChange: (amount: number | null) => void;
   label: string;
-}) {
+} & InvalidProps) {
   return (
-    <div className="flex h-[34px] w-[120px] items-center overflow-hidden rounded-btn border border-line-2 bg-surface focus-within:border-brand">
+    <div
+      className={cn(
+        'flex h-[34px] w-[120px] items-center overflow-hidden rounded-btn border bg-surface',
+        invalid ? 'border-danger' : 'border-line-2 focus-within:border-brand',
+      )}
+    >
       <span className="flex h-full items-center border-r border-line bg-surface-2 px-2 text-sm text-ink-3">
         $
       </span>
@@ -267,6 +314,8 @@ export function MoneyInput({
         step="0.01"
         aria-label={label}
         placeholder="No limit"
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? describedBy : undefined}
         className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 py-0 text-right text-sm font-bold shadow-none placeholder:font-normal focus:shadow-none"
         value={value == null ? '' : String(value)}
         onChange={(event) =>

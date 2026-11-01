@@ -79,9 +79,12 @@ export interface SchemaBuilderProps {
    *  a crew's answer is something you want back, not something a sender
    *  sends. Omitted, the trigger wording stays. */
   sample?: SampleCopy;
-  /** Empty state as two buttons rather than an open paste box — for an
-   *  optional schema whose card should stay short until asked. */
-  compactEmpty?: boolean;
+  /** The answer layout: no label row of its own (the card above names it),
+   *  the description first, the rows in a frame whose footer holds Add field,
+   *  the paste-a-sample action and the JSON switch, and a dashed "No fields
+   *  yet" in place of an open paste box — for an optional schema whose card
+   *  should stay short until asked. */
+  framed?: boolean;
 }
 
 export interface SampleCopy {
@@ -106,7 +109,7 @@ export function SchemaBuilder({
   required = false,
   fixtureValues,
   sample = TRIGGER_SAMPLE,
-  compactEmpty = false,
+  framed = false,
 }: SchemaBuilderProps) {
   const [mode, setMode] = useState<Mode>('fields');
   const [rows, setRows] = useState<SchemaRow[]>(() => rowsFromSchema(value));
@@ -142,6 +145,108 @@ export function SchemaBuilder({
     setPendingImport(null);
   };
 
+  if (framed) {
+    const addField = () => commit([...rows, emptyRow()]);
+    const sampleToggle = (
+      <button
+        type="button"
+        className="touch-target rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+        onClick={() => (sampleOpen ? closeSample() : setSampleOpen(true))}
+      >
+        {sampleOpen ? 'Cancel' : sample.action}
+      </button>
+    );
+    const addButton = (
+      <button
+        type="button"
+        className="touch-target rounded-btn border border-line-2 bg-surface px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+        onClick={addField}
+      >
+        + Add field
+      </button>
+    );
+    const sampleBox =
+      sampleOpen &&
+      (pendingImport ? (
+        <ImportReview
+          existing={rows}
+          incoming={pendingImport}
+          onReplace={() => {
+            commit(pendingImport);
+            closeSample();
+          }}
+          onMerge={() => {
+            commit(mergeImported(rows, pendingImport));
+            closeSample();
+          }}
+          onBack={() => setPendingImport(null)}
+        />
+      ) : (
+        <SampleImport
+          copy={sample}
+          onCancel={closeSample}
+          onUseFields={(generated) => {
+            if (rows.length === 0) {
+              commit(generated);
+              closeSample();
+            } else {
+              setPendingImport(generated);
+            }
+          }}
+        />
+      ));
+    return (
+      <div className="flex flex-col gap-2.5">
+        {description && <p className="text-sm leading-relaxed text-ink-2">{description}</p>}
+        {mode === 'json' ? (
+          <>
+            <JsonView value={value} onChange={onChange} />
+            <button
+              type="button"
+              className="touch-target self-start rounded-btn px-2 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              onClick={() => setMode('fields')}
+            >
+              Edit as fields
+            </button>
+          </>
+        ) : rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-2.5 rounded-md border border-dashed border-line-2 bg-surface-2 p-4">
+            <p className="text-sm text-ink-2">No fields yet.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {addButton}
+              {sampleToggle}
+            </div>
+            {sampleBox && <div className="w-full">{sampleBox}</div>}
+          </div>
+        ) : (
+          <div className="flex flex-col overflow-hidden rounded-md border border-line">
+            <div className="p-2.5">
+              <RowList
+                rows={rows}
+                onChange={commit}
+                depth={0}
+                path=""
+                fixtureValues={fixtureValues}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-2 px-2.5 py-2">
+              {addButton}
+              {sampleToggle}
+              <button
+                type="button"
+                className="touch-target ml-auto rounded-btn px-2 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface"
+                onClick={() => setMode('json')}
+              >
+                Edit as JSON
+              </button>
+            </div>
+            {sampleBox && <div className="border-t border-line p-2.5">{sampleBox}</div>}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -173,36 +278,7 @@ export function SchemaBuilder({
 
       {mode === 'fields' ? (
         <div className="flex flex-col gap-2">
-          {rows.length === 0 && compactEmpty ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="touch-target rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
-                  onClick={() => commit([...rows, emptyRow()])}
-                >
-                  + Add field
-                </button>
-                <button
-                  type="button"
-                  className="touch-target rounded-btn px-2 py-1.5 text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-                  onClick={() => (sampleOpen ? closeSample() : setSampleOpen(true))}
-                >
-                  {sampleOpen ? 'Cancel' : sample.action}
-                </button>
-              </div>
-              {sampleOpen && (
-                <SampleImport
-                  copy={sample}
-                  onCancel={closeSample}
-                  onUseFields={(generated) => {
-                    commit(generated);
-                    closeSample();
-                  }}
-                />
-              )}
-            </div>
-          ) : rows.length === 0 ? (
+          {rows.length === 0 ? (
             <EmptySampleImport
               copy={sample}
               onUseFields={(generated) => commit(generated)}

@@ -187,6 +187,7 @@ import {
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
+  crewLeadLimitLint,
   type FlowLintIssue,
 } from './flow-lint';
 import {
@@ -221,7 +222,13 @@ import type { StepHistoryControls } from './StepPanelHeader';
 import { useCrewLayout } from './crew-layout';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
-import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
+import {
+  addMember,
+  applyMemberEdit,
+  isSyntheticMemberId,
+  removeMember,
+  type MemberRecord,
+} from './members-projection';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
@@ -1442,7 +1449,16 @@ export function EditorSidePanel({
          frame is never runnable from here at all. */
       belongsToFlow={belongsToFlow}
       membersOnCanvas={showCrewChat}
-      onAddMember={onAddMember}
+      onAddMember={
+        onAddMember
+          ? () => {
+              /* The catalogue opens on the canvas; the step workbench covers
+                 it (both sit at z-50), as with Add trigger above. */
+              setInspectorOpen(false);
+              onAddMember();
+            }
+          : undefined
+      }
       runFromDisabled={runPending || Boolean(runFromDisabledReason)}
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
@@ -2264,6 +2280,21 @@ function FlowCanvasInner({
       setSelectedIds([nodeId]);
     },
     [nodes, setNodes],
+  );
+
+  /* The panel's "go to this step" — including a crew member, which lives only
+     in the display graph (IC1) and so is never in `nodes`; selecting it is the
+     same two writes a click on its tile makes (`onSelectionChange`). */
+  const selectFromPanel = useCallback(
+    (nodeId: string) => {
+      if (!isSyntheticMemberId(nodeId)) {
+        selectNodeById(nodeId);
+        return;
+      }
+      setSelectedId(nodeId);
+      setSelectedIds([nodeId]);
+    },
+    [selectNodeById],
   );
 
   /**
@@ -3849,6 +3880,7 @@ function FlowCanvasInner({
      written for the specific param (a Crew step's unset `crew_flow_id`) keeps
      the chip and this generic one does not displace it. */
   const requiredParamIssues = useMemo(() => requiredParamLint(lintNodes), [lintNodes]);
+  const crewLeadLimitIssues = useMemo(() => crewLeadLimitLint(lintNodes), [lintNodes]);
 
   const lintIssues = useMemo(
     () => [
@@ -3866,6 +3898,7 @@ function FlowCanvasInner({
       ...portRefIssues,
       ...codeInputIssues,
       ...requiredParamIssues,
+      ...crewLeadLimitIssues,
     ],
     [
       topologyIssues,
@@ -3882,6 +3915,7 @@ function FlowCanvasInner({
       portRefIssues,
       codeInputIssues,
       requiredParamIssues,
+      crewLeadLimitIssues,
     ],
   );
 
@@ -7729,7 +7763,7 @@ function FlowCanvasInner({
         stepOrderIds={stepOrderIds}
         flowName={flowName}
         flowBarHidden={focusMode}
-        onSelectStep={selectNodeById}
+        onSelectStep={selectFromPanel}
         onAddMember={isCrew ? () => openAddCatalogue() : undefined}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}

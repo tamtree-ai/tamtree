@@ -852,6 +852,35 @@ describe('display_options gating', () => {
       expect(screen.queryByRole('switch', { name: /expression/i })).not.toBeInTheDocument();
     });
 
+    it('marks a turn limit below 1 on its row, as the engine would refuse it', () => {
+      open({ max_iterations: -3 });
+      const turns = screen.getByRole('spinbutton', { name: 'Max turns per run' });
+      expect(turns).toHaveAttribute('aria-invalid', 'true');
+      expect(turns).toHaveAttribute('min', '1');
+      expect(turns).toHaveAccessibleDescription(/at least 1/);
+    });
+
+    it('marks a cost limit of $0 and leaves a valid one alone', () => {
+      open({ max_cost_usd: 0, max_iterations: 40 });
+      expect(screen.getByRole('spinbutton', { name: 'Cost limit per run (USD)' })).toHaveAttribute(
+        'aria-invalid',
+        'true',
+      );
+      expect(screen.getByText(/amount above \$0/)).toBeInTheDocument();
+      expect(screen.getByRole('spinbutton', { name: 'Max turns per run' })).not.toHaveAttribute(
+        'aria-invalid',
+      );
+    });
+
+    it('frames the answer fields with their actions below, not a second header', () => {
+      const schema = { type: 'object', properties: { summary: { type: 'string' } } };
+      open({ output_schema: schema });
+      expect(screen.queryByRole('group', { name: 'Schema view' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '+ Add field' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit as JSON' }));
+      expect(screen.getByRole('button', { name: 'Edit as fields' })).toBeInTheDocument();
+    });
+
     it('sends failures to Flow settings instead of per-step retries', () => {
       const onEditVariables = vi.fn();
       open({}, { onEditVariables });

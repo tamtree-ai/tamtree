@@ -59,7 +59,7 @@ The agent's page shows its current version (such as `v4`) and a *Version history
 
 In a crew, an agent is the lead or a member, and can do everything: call tools in a loop, hand work to members, remember, search knowledge and stop to ask a person. In the crew editor, **Add member** adds one. A member can be *Based on* an existing agent. Fields marked *Same as base* come from that agent, and anything you change applies to that member only.
 
-In a pipeline, the Agent step makes one call and gets one reply. The agent's instructions, persona, policies, skills and model shape that call. Leave the step's *Input* empty and it works on whatever the step before it handed over, for example to summarise it and pass the summary on. The Agent step has no tools, memory, conversation history or approvals yet. Use a crew when the job needs any of those.
+In a pipeline, the Agent step makes one call and gets one reply. The agent's instructions, persona, policies, skills and model shape that call. Leave the step's *Input* empty and it works on whatever the step before it handed over, for example to summarise it and pass the summary on. Fill in its **Answer shape** when the next step needs fields rather than a paragraph; see [Crew as a step](../workflows/workflows-together.md#crew-as-a-step). The Agent step has no tools, memory, conversation history or approvals yet. Use a crew when the job needs any of those.
 
 To have an agent answer customers, make it the lead of a crew and put the crew behind a [chat widget](../workspace/widget.md) or a chat trigger.
 

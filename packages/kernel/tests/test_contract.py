@@ -16,8 +16,10 @@ from tamtree_kernel.contract import (
     infer_schema,
     infer_schema_from_items,
     merge_schemas,
+    output_schema,
     type_label,
 )
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import PortSpec
 from tamtree_plugin_sdk.contract import MAX_DEPTH, validate_schema
 
@@ -265,3 +267,32 @@ def test_refs_are_refused() -> None:
 def test_properties_have_to_be_schemas() -> None:
     with pytest.raises(ValueError, match="properties"):
         validate_schema({"type": "object", "properties": ["a"]}, where="output_schema")
+
+
+# -- CE14: an Agent or Crew step's `output_schema` --------------------------------
+
+
+def test_output_schema_unset_is_none() -> None:
+    assert output_schema(None) is None
+    assert output_schema("") is None
+    assert output_schema({}) is None
+
+
+def test_output_schema_reads_json_text_and_defaults_to_an_object() -> None:
+    schema = output_schema('{"properties": {"eta": {"type": "string"}}}')
+    assert schema == {"type": "object", "properties": {"eta": {"type": "string"}}}
+
+
+@pytest.mark.parametrize(
+    ("raw", "says"),
+    [
+        ("{not json", "not valid JSON"),
+        ({"type": "array", "items": {"type": "string"}}, "has to describe an object"),
+        ({"anyOf": [{"type": "string"}]}, "'anyOf' is not supported"),
+    ],
+)
+def test_output_schema_refuses_what_it_cannot_ask_for(raw: Any, says: str) -> None:
+    with pytest.raises(TamtreeRunError) as raised:
+        output_schema(raw)
+    assert raised.value.error.code == "workflow.invalid_definition"
+    assert says in raised.value.error.message

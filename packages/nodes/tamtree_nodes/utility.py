@@ -667,6 +667,18 @@ class CrewNode:
                     " own limit here; leave empty to keep it."
                 ),
             },
+            {
+                # CE14: named like the Code step's, so later steps can offer
+                # these fields before the step has run.
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the crew answers with; they become this step's output, so"
+                    " later steps can read them. Replaces the crew's own answer shape"
+                    " here; leave empty to keep it."
+                ),
+            },
         ],
     )
 

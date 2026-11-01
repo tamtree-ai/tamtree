@@ -23,6 +23,7 @@ from tamtree_server.seed import (
     HIL_CREW_NAME,
     HIL_SCRIPTED_PROFILE,
     HIL_TOOL_NAME,
+    STRUCTURED_CREW_NAME,
     default_examples_dir,
     seed_dev,
 )
@@ -81,8 +82,9 @@ async def test_seed_twice_creates_no_duplicates(
     # The seed installs the corpus plus two fixtures beyond it: the P10.11/CW6
     # crew-HiL demo crew (its own flow + scripted model profile) and the CE3
     # member-events demo crew (its flow + a lead and a member profile), and the
-    # CE7 web-fetch demo crew (its flow + one profile).
-    total_flows = corpus + 3
+    # CE7 web-fetch demo crew (its flow + one profile), and the CE14 answer-shape
+    # demo (a crew and the pipeline that runs it + one profile).
+    total_flows = corpus + 5
     assert second.workspace_id == first.workspace_id
     assert second.user_id == first.user_id
     assert first.flows_created + first.flows_existing == total_flows
@@ -90,11 +92,11 @@ async def test_seed_twice_creates_no_duplicates(
     assert second.flows_existing == total_flows
     assert second.profiles_created == 0
     # FakeModel + Ollama + Scripted HiL + Scripted delegation + Scripted member
-    # + Scripted web fetch
-    assert second.profiles_existing == 6
+    # + Scripted web fetch + Scripted answer shape
+    assert second.profiles_existing == 7
 
     users, memberships, flows, profiles = await _dev_rows(admin_engine, first.workspace_id)
-    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 6)
+    assert (users, memberships, flows, profiles) == (1, 1, total_flows, 7)
 
 
 @pytest.mark.parametrize(
@@ -271,7 +273,10 @@ async def test_seeded_corpus_is_published_so_child_flow_steps_can_reference_it(
 
     published = {row.name: (row.version, row.status) for row in rows}
     corpus = len(list(default_examples_dir().glob("*.flow.json")))
-    assert len(published) == corpus  # every example; the HiL crew is not one
+    # Every example, plus the CE14 crew a seeded Crew step runs; the other
+    # demo crews stay drafts.
+    assert len(published) == corpus + 1
+    assert published[STRUCTURED_CREW_NAME] == (1, "published")
     assert published["Loop body"] == (1, "published")
     assert published["Support Assistant (crew)"] == (1, "published")
 

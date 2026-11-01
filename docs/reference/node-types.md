@@ -33,6 +33,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
 | `max_iterations` | `number` | no | `40` |  |
 | `max_cost_usd` | `number` | no | — | Stop a run once it has spent this much, counting every member and any pipeline the crew runs as a tool. Leave empty for no limit. |
+| `output_schema` | `json` | no | — | Fields the crew answers with, instead of a paragraph. When this crew runs as a Crew step, these fields are the step's output. Leave empty for a text answer. |
 | `segment_max_turns` | `number` | no | `10` |  |
 | `human_input_timeout_s` | `number` | no | `86400.0` |  |
 | `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` |  |
@@ -49,6 +50,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
 | `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
 | `max_tool_calls` | `number` | no | `8` | How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work. |
+| `output_schema` | `json` | no | — | Fields the agent answers with, instead of a paragraph; they become this step's output. It gets one try to fix an answer that does not fit, then the step fails. Leave empty for a text answer. |
 | `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 
 ### `tamtree.classify`
@@ -606,6 +608,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 |---|---|---|---|---|
 | `crew_flow_id` | `crew_reference` | yes | — | The published crew to run at this step — publish a crew to see it here. |
 | `max_cost_usd` | `number` | no | — | Stop the crew once this step has spent this much. Replaces the crew's own limit here; leave empty to keep it. |
+| `output_schema` | `json` | no | — | Fields the crew answers with; they become this step's output, so later steps can read them. Replaces the crew's own answer shape here; leave empty to keep it. |
 
 ### `tamtree.http_request`
 

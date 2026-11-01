@@ -117,6 +117,11 @@ from tamtree_ai.models import ModelProfile
 from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_system_prompt
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import skill_bodies
+from tamtree_ai.structured_answer import (
+    StructuredAnswerMiddleware,
+    output_schema,
+    structured_answer,
+)
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
 from tamtree_ai.untrusted import UntrustedContentMiddleware, UntrustedLedger, untrusted_gate
 from tamtree_ai.usage_middleware import MemberUsageMiddleware
@@ -406,6 +411,9 @@ class CrewConfig(BaseModel):
     # gate) — long-term memory is on for "summary"/"long_term" only.
     memory_mode: str = "long_term"
     context_budgeter: ContextBudgeter | None = None
+    # CE14: the Agent root's `output_schema` — the lead answers with an object
+    # of this shape (`structured_answer`). A Crew step's own schema wins.
+    output_schema: dict[str, Any] | str | None = None
 
 
 async def crew_config_from_flow(
@@ -435,6 +443,8 @@ async def crew_config_from_flow(
                 raise unresolvable_agent(str(agent_id), node_id=node.id)
             data = dict(resolved)
             data["members"] = node.params.get("members", [])  # per-flow (decision 1)
+            # CE14: the answer's shape is the flow's, like its members.
+            data["output_schema"] = node.params.get("output_schema")
             config = _crew_config(data)
         else:
             config = _crew_config(node.params)
@@ -876,6 +886,8 @@ class _SegmentRun(BaseModel):
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
     start_turns: int = 0
     resume_value: str | dict[str, Any] | None = None
+    # CE14: a Crew step's own `output_schema`, which wins over the crew's.
+    output_schema: dict[str, Any] | None = None
 
 
 class _SegmentInput(BaseModel):
@@ -1483,6 +1495,11 @@ class CrewSegmentRunner:
             taint_gate = untrusted_gate(lead_specs)
             if taint_gate is not None:
                 middleware.append(taint_gate)
+        # CE14: last, so its `after_model` runs first and an accepted answer
+        # ends the turn before any other hook sees it.
+        schema = output_schema(run.output_schema or config.output_schema)
+        if schema is not None:
+            middleware.append(StructuredAnswerMiddleware(schema))
         system_prompt = assemble_system_prompt(
             PromptAssemblyInput(
                 policies=config.policies,
@@ -1888,15 +1905,24 @@ class CrewSegmentRunner:
         elif getattr(state, "next", ()):
             result |= {"kind": "turn_budget"}
         else:
-            answer = next(
-                (
-                    str(message.content)
-                    for message in reversed(state.values.get("messages", []))
-                    if isinstance(message, AIMessage) and message.content
-                ),
-                "",
-            )
-            result |= {"kind": "final_answer", "answer": answer}
+            messages = state.values.get("messages", [])
+            structured = structured_answer(messages)
+            if structured is not None:
+                # CE14: the object is the step's output; the chat still gets
+                # text — what the lead said with it, or the object itself.
+                said = messages[-2].text.strip()
+                answer = said or json.dumps(structured, indent=2, ensure_ascii=False)
+                result |= {"kind": "final_answer", "answer": answer, "structured": structured}
+            else:
+                answer = next(
+                    (
+                        str(message.content)
+                        for message in reversed(messages)
+                        if isinstance(message, AIMessage) and message.content
+                    ),
+                    "",
+                )
+                result |= {"kind": "final_answer", "answer": answer}
         if binary_sink:
             # P14 T6/F1: refs only (§6.2). Attach on EVERY segment kind — a
             # segment that produced binary then parked (awaiting_human,

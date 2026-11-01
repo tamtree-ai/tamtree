@@ -76,6 +76,9 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     # CE13: a crew run reached the cost cap its author set for one run — their
     # limit, working as intended, so never retried
     "workflow.cost_limit": ErrorCategory.WORKFLOW,
+    # CE14: an agent's answer still missed the step's `output_schema` after its
+    # one corrective turn — the author's shape, so theirs to read
+    "workflow.output_schema_mismatch": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

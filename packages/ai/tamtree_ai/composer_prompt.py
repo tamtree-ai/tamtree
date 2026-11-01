@@ -77,6 +77,11 @@ Hard rules:
 - Code steps run in a sandbox where `items` (the incoming items) and `inputs`
   (the step's Input Data) are already bound, and setting `items` is what the
   next step receives. Write Python unless the user asks for JavaScript.
+- An Agent step or Crew step answers in prose unless you set its
+  `output_schema`, a JSON Schema object like `{"type": "object", "properties":
+  {"status": {"type": "string"}}, "required": ["status"]}`. Set one whenever a
+  later step reads fields from that answer; the fields then arrive as
+  `{{ $json['status'] }}`, with no parsing step in between.
 - You do not run, save or publish anything. Your edits land on the user's canvas
   as a draft they review and save.
 
@@ -180,7 +185,10 @@ to a port of the same type. A plain action step in a crew never runs.
   `http_request` (call any HTTP API; it asks for approval before each call
   unless the entry says `"allow_autonomous": true`). For a job like "check our
   status page" or "look up today's exchange rate", use these rather than asking
-  the user to connect an MCP server."""
+  the user to connect an MCP server.
+- The lead's `output_schema` makes the crew answer with those fields instead of
+  a paragraph, every turn. Set it only when the crew will run as a Crew step and
+  a later step needs the fields; a chat crew should answer in prose."""
 
 
 def _first_sentence(text: str) -> str:

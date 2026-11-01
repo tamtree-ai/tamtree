@@ -81,6 +81,18 @@ WEB_FETCH_CREW_NAME = "Release Notes Reader (crew, web fetch demo)"
 WEB_FETCH_PROFILE = "Scripted web fetch (dev)"
 WEB_FETCH_FIXTURE_URL = "http://127.0.0.1:4599/release-notes.html"
 
+# CE14: a pipeline whose Crew step carries an `output_schema`, and the crew it
+# runs. The crew's scripted lead answers with `final_answer`, so the Set Fields
+# step after it reads `$json['status']` straight off the step's item.
+STRUCTURED_CREW_NAME = "Order Status (crew, answer shape demo)"
+STRUCTURED_PIPELINE_NAME = "Order Status Report (answer shape demo)"
+STRUCTURED_PROFILE = "Scripted answer shape (dev)"
+STRUCTURED_ANSWER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
+
 # Plain-language gallery titles for the golden-file corpus (fallback: the
 # file stem, de-hyphenated).
 FLOW_NAMES = {
@@ -639,6 +651,122 @@ async def _ensure_web_fetch_demo_crew(
     return True, profile_created
 
 
+async def _ensure_structured_answer_demo(
+    conn: AsyncConnection, workspace_id: str, registry: PluginRegistry
+) -> tuple[int, bool]:
+    """Install the CE14 answer-shape fixture: a published crew and a pipeline
+    that runs it as a Crew step. Returns (flows created, profile created)."""
+    profile_id, profile_created = await _ensure_scripted_profile(
+        conn,
+        workspace_id,
+        STRUCTURED_PROFILE,
+        {
+            "tool_name": "final_answer",
+            "tool_args": {"order": 4021, "status": "shipped"},
+            "prelude": "Order 4021 has shipped.",
+        },
+    )
+    agent_id = await _ensure_scripted_agent(
+        conn,
+        workspace_id,
+        f"{STRUCTURED_CREW_NAME} lead",
+        "Look up the order and report its status.",
+        profile_id,
+    )
+    created = 0
+    crew_id = await _lookup_id(conn, "flows", workspace_id, STRUCTURED_CREW_NAME)
+    if crew_id is None:
+        crew_id = str(uuid7())
+        crew = FlowDefinition.model_validate(
+            {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [80.0, 160.0],
+                        "params": {"agent_id": agent_id, "members": []},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            }
+        )
+        _validate_definition(crew, registry)
+        await _insert_flow(conn, workspace_id, crew_id, STRUCTURED_CREW_NAME, crew, TQ_CREW)
+        created += 1
+    # The Crew step resolves the published crew at plan time.
+    await _publish_seeded(conn, workspace_id, [crew_id])
+
+    if await _lookup_id(conn, "flows", workspace_id, STRUCTURED_PIPELINE_NAME) is None:
+        pipeline = FlowDefinition.model_validate(
+            {
+                "api_version": "tamtree.dev/v1",
+                "flow_type": "pipeline",
+                "nodes": [
+                    {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+                    {
+                        "id": "ask",
+                        "type": "tamtree.crew",
+                        "position": [240.0, 0.0],
+                        "params": {
+                            "crew_flow_id": crew_id,
+                            "output_schema": STRUCTURED_ANSWER_SCHEMA,
+                        },
+                    },
+                    {
+                        "id": "report",
+                        "type": "tamtree.set",
+                        "position": [480.0, 0.0],
+                        "params": {
+                            "fields": {
+                                "status_line": (
+                                    "Order {{ $json['order'] }} is {{ $json['status'] }}"
+                                )
+                            }
+                        },
+                    },
+                ],
+                "connections": [
+                    {"from_node": "start", "to_node": "ask"},
+                    {"from_node": "ask", "to_node": "report"},
+                ],
+                "nodes_in_order": ["start", "ask", "report"],
+            }
+        )
+        _validate_definition(pipeline, registry)
+        await _insert_flow(
+            conn, workspace_id, str(uuid7()), STRUCTURED_PIPELINE_NAME, pipeline, TQ_DEFAULT
+        )
+        created += 1
+    return created, profile_created
+
+
+async def _insert_flow(
+    conn: AsyncConnection,
+    workspace_id: str,
+    flow_id: str,
+    name: str,
+    definition: FlowDefinition,
+    task_queue: str,
+) -> None:
+    await conn.execute(
+        text(
+            "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue, draft_definition)"
+            " VALUES (:id, :ws, :name, :flow_type, :task_queue, CAST(:definition AS jsonb))"
+        ),
+        {
+            "id": flow_id,
+            "ws": workspace_id,
+            "name": name,
+            "flow_type": definition.flow_type,
+            "task_queue": task_queue,
+            "definition": json.dumps(definition.model_dump(mode="json", by_alias=True)),
+        },
+    )
+
+
 #: Params that name another flow by id. Both are resolved statically when the
 #: run's plan is built (`build_plan`), against published flows only — which is
 #: why the seeder has to rewrite the corpus slugs and publish what they point at.
@@ -872,6 +1000,13 @@ async def seed_dev(
         flows_existing += not fetch_flow
         profiles_created += fetch_profile
         profiles_existing += not fetch_profile
+        shape_flows, shape_profile = await _ensure_structured_answer_demo(
+            conn, workspace_id, registry
+        )
+        flows_created += shape_flows
+        flows_existing += 2 - shape_flows
+        profiles_created += shape_profile
+        profiles_existing += not shape_profile
 
         # A ready-to-use /v1 key (SEC-A5). The plaintext is recoverable only
         # at creation, so idempotency here means: print it on the first run,

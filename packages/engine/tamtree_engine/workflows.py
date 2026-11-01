@@ -1093,6 +1093,7 @@ class PipelineWorkflow:
                         node_id=node.id,
                         answer=child.answer or "",
                         binary=child.binary,
+                        structured=child.structured,
                     ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
@@ -1477,6 +1478,7 @@ class PipelineWorkflow:
                     # the nested crew's checkpoints never touch a real thread.
                     conversation_id=f"{inp.run_id}:{prefix}",
                     max_cost_usd=node.crew_max_cost_usd,  # CE13: the step's cap wins
+                    output_schema=node.crew_output_schema,  # CE14: so does its shape
                 ),
                 id=f"run-{inp.run_id}-{prefix}",
                 task_queue=node.crew_task_queue or plan.task_queue,
@@ -1943,6 +1945,7 @@ class CrewWorkflow:
         cancel_reason: str | None = None,
         answer: str | None = None,
         binary: dict[str, BinaryRef] | None = None,
+        structured: dict[str, Any] | None = None,
     ) -> RunOutput:
         """Terminal path (§6.4). A nested crew-as-node (P4.10b) shares the
         parent run row and has a synthetic thread, so it records no terminal
@@ -1960,6 +1963,7 @@ class CrewWorkflow:
                 error=cancel_reason,
                 answer=answer,
                 binary=binary or {},
+                structured=structured,
             )
         output = await self._finalize(
             FinalizeRunInput(run=run, status=status, cancel_reason=cancel_reason),
@@ -2097,6 +2101,7 @@ class CrewWorkflow:
         )
         turns, resume = inp.start_turns, inp.resume_value  # set on Continue-As-New
         answer: str | None = None
+        structured: dict[str, Any] | None = None  # CE14
         # P14 T6/F1: refs accumulate across every segment (a tool may emit
         # binary in a segment that then parks or rolls the turn budget) and
         # across Continue-As-New (via `carried_binary`), so the crew node's
@@ -2152,6 +2157,7 @@ class CrewWorkflow:
                 )
             if seg.kind == "final_answer":
                 answer = seg.answer
+                structured = seg.structured
                 break
             if seg.kind == "pipeline_call":
                 # P4.10c: the lead agent called `run_pipeline`. Run the child
@@ -2214,7 +2220,9 @@ class CrewWorkflow:
             # wired. Inline-tier checks ran per model call in the harness
             # middleware.
             await _run_async_guardrails(AsyncGuardrailInput(run=run, text=answer))
-        return await self._finish(inp, run, "succeeded", answer=answer, binary=binary)
+        return await self._finish(
+            inp, run, "succeeded", answer=answer, binary=binary, structured=structured
+        )
 
     async def _pipeline_call_resume(
         self, inp: CrewRunInput, run: RunInput, seg: SegmentResult, ordinal: int

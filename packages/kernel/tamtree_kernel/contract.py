@@ -44,7 +44,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
-from tamtree_plugin_sdk.contract import MAX_DEPTH
+from tamtree_plugin_sdk.contract import MAX_DEPTH, validate_schema
+
+from tamtree_kernel.errors import TamtreeRunError
 
 SchemaProvenance = Literal["declared", "authored", "inferred", "observed"]
 
@@ -524,3 +526,33 @@ def _types_compatible(expected: Any, observed: Any) -> bool:
     if "integer" in right:
         right.add("number")
     return bool(left & right)
+
+
+def output_schema(raw: Any, *, where: str = "output_schema") -> dict[str, Any] | None:
+    """CE14: an Agent or Crew step's `output_schema` param as a schema, or
+    None when it is unset.
+
+    A value outside the editor's dialect (`tamtree_plugin_sdk.contract`) is
+    refused as an authoring error, not read as "no schema": an author who set
+    a shape meant to get one. A schema with no `type` is taken as an object,
+    since the agent answers with tool-call arguments, which are one."""
+    if raw in (None, "", {}):
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition", f"{where} is not valid JSON: {error.msg}"
+            ) from error
+    try:
+        schema = validate_schema(raw, where=where)
+    except ValueError as error:
+        raise TamtreeRunError.of("workflow.invalid_definition", str(error)) from error
+    kind = schema.get("type", "object")
+    if kind != "object":
+        raise TamtreeRunError.of(
+            "workflow.invalid_definition",
+            f"{where} has to describe an object (named fields), not {kind!r}",
+        )
+    return {"type": "object", **schema}

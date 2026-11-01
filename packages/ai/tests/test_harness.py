@@ -284,6 +284,7 @@ def _segment(
     start_turns: int = 0,
     untrusted: bool = False,
     simulate: bool = False,
+    output_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "run": {
@@ -296,6 +297,7 @@ def _segment(
             "simulate": simulate,
             "start_turns": start_turns,
             "resume_value": None,
+            "output_schema": output_schema,
         },
         "thread_id": "conv-1",
         "resume_value": resume_value,
@@ -3673,3 +3675,161 @@ async def test_cost_cap_counts_members_against_the_budget() -> None:
     await emitter.on_member_usage("researcher", 400, 200)  # $0.60, all the member's
     assert emitter.cost_usd == 0
     assert emitter.over_cost_budget
+
+
+# -- CE14: structured output ----------------------------------------------------
+
+_ORDER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"order": {"type": "integer"}, "status": {"type": "string"}},
+    "required": ["order", "status"],
+}
+
+
+def _answer(args: dict[str, Any], *, call_id: str = "call-answer", text: str = "") -> AIMessage:
+    return AIMessage(
+        content=text, tool_calls=[{"name": "final_answer", "args": args, "id": call_id}]
+    )
+
+
+async def test_structured_answer_becomes_the_segment_object() -> None:
+    model = FakeModel(responses=[_answer({"order": 4021, "status": "shipped"}, text="Found it.")])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["kind"] == "final_answer"
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    assert result["answer"] == "Found it."  # what the lead said, for the chat
+
+
+async def test_structured_answer_without_text_shows_the_object_in_chat() -> None:
+    model = FakeModel(responses=[_answer({"order": 4021, "status": "shipped"})])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert '"status": "shipped"' in result["answer"]
+
+
+async def test_structured_mismatch_gets_one_corrective_turn() -> None:
+    model = FakeModel(
+        responses=[
+            _answer({"order": "4021"}, call_id="call-1"),
+            _answer({"order": 4021, "status": "shipped"}, call_id="call-2"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    told = model.calls[1][-1]
+    assert isinstance(told, ToolMessage)
+    assert "did not match" in str(told.content)
+    assert "order: '4021' is not of type 'integer'" in str(told.content)
+
+
+async def test_structured_second_mismatch_fails_classified() -> None:
+    model = FakeModel(
+        responses=[
+            _answer({"order": "4021"}, call_id="call-1"),
+            _answer({"status": "shipped"}, call_id="call-2"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.output_schema_mismatch"
+    assert raised.value.error.category == ErrorCategory.WORKFLOW
+    assert "'order' is a required property" in raised.value.error.message
+
+
+async def test_structured_prose_answer_is_corrected_once() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(content="Order 4021 has shipped."),
+            _answer({"order": 4021, "status": "shipped"}),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    assert "final_answer" in str(model.calls[1][-1].content)
+
+
+async def test_structured_answer_after_a_delegation() -> None:
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Asking.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Look it up.", "subagent_type": "lookup"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Order 4021 shipped yesterday."),
+            _answer({"order": 4021, "status": "shipped"}),
+        ]
+    )
+    flow = crew_flow(
+        output_schema=_ORDER_SCHEMA,
+        members=[{"name": "lookup", "description": "Looks orders up.", "instructions": "x"}],
+    )
+    runner, _ = _runner(model, flow)
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["structured"] == {"order": 4021, "status": "shipped"}
+    # The member answered in prose: only the lead is held to the shape.
+    assert [s["node_type"] for s in result["steps"]].count("crew.delegate") == 1
+
+
+async def test_structured_step_schema_wins_over_the_crews() -> None:
+    step_schema = {"type": "object", "properties": {"eta": {"type": "string"}}, "required": ["eta"]}
+    model = FakeModel(responses=[_answer({"eta": "Friday"})])
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    result = await runner.run_segment(
+        _segment(output_schema=step_schema), heartbeat=_noop_heartbeat
+    )
+    assert result["structured"] == {"eta": "Friday"}
+
+
+async def test_structured_answer_is_per_turn() -> None:
+    """The next chat turn starts fresh: the last turn's accepted answer does
+    not end it early, and its correction budget is its own."""
+    model = FakeModel(
+        responses=[
+            _answer({"order": 4021, "status": "shipped"}, call_id="call-1"),
+            _answer({"order": "x"}, call_id="call-2"),
+            _answer({"order": 4022, "status": "packed"}, call_id="call-3"),
+        ]
+    )
+    runner, _ = _runner(model, crew_flow(output_schema=_ORDER_SCHEMA))
+
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert first["structured"]["order"] == 4021
+    second = await runner.run_segment(
+        _segment(run_id="run-2", resume_value="And order 4022?"), heartbeat=_noop_heartbeat
+    )
+    assert second["structured"] == {"order": 4022, "status": "packed"}
+
+
+async def test_no_schema_keeps_the_text_answer() -> None:
+    model = FakeModel(responses=[AIMessage(content="All done.")])
+    runner, _ = _runner(model, crew_flow())
+
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert result["answer"] == "All done."
+    assert "structured" not in result
+
+
+async def test_structured_schema_outside_the_dialect_is_an_authoring_error() -> None:
+    model = FakeModel(responses=[AIMessage(content="unused")])
+    runner, _ = _runner(model, crew_flow(output_schema={"oneOf": [{"type": "string"}]}))
+
+    with pytest.raises(TamtreeRunError) as raised:
+        await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert raised.value.error.code == "workflow.invalid_definition"

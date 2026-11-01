@@ -38,6 +38,8 @@ Use this when most of the job follows a fixed order and one step needs judgement
 
 Your workflow is a pipeline. It fetches, branches, writes and notifies in an order you chose and can check. At the step that needs judgement, add a Crew step. It runs a whole crew as one step. The crew's final answer becomes the step's output, and the steps after it read that output like any other. The agent's tool calls, retries and reasoning all happen inside the step. On the canvas it is one box with one input and one output.
 
+By default the answer is a paragraph, in a field called `answer`. When the next step needs fields instead, such as a team name and a priority, fill in the Crew step's **Answer shape**. Add the fields by hand, or paste an example answer and choose **Generate from sample**. The crew then answers with exactly those fields, and the steps after it can pick them from **Insert data** before anything has run, for example `{{ $json['team'] }}`. If an answer doesn't fit the shape, the crew gets one chance to fix it, and then the step fails and says which field was wrong. The Agent step has the same setting.
+
 ## Pipeline as a tool
 
 Use this when the work is open-ended but each action must be exact.

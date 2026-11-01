@@ -465,6 +465,9 @@ class CrewRunInput(RunInput):
     # the crew's (`CrewSpec.max_cost_usd`). Carried across Continue-As-New by
     # `model_copy`; what the run has spent is read from its ledger, never carried.
     max_cost_usd: float | None = None
+    # CE14: a Crew step's own `output_schema`, which wins over the crew's Agent
+    # root. Carried across Continue-As-New like the cap.
+    output_schema: dict[str, Any] | None = None
 
     def next_segment(
         self, turns: int, resume: ResumeValue, binary: dict[str, BinaryRef] | None = None
@@ -605,6 +608,9 @@ class SegmentResult(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced this
     # segment, keyed by tool-call — carried to the crew node's output item.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: the object a `final_answer` carried when the crew has an
+    # `output_schema`; `answer` then holds the chat's text for it.
+    structured: dict[str, Any] | None = None
 
 
 class SuspensionInfo(BaseModel):
@@ -671,6 +677,9 @@ class RunOutput(BaseModel):
     # P14 T6: refs (never bytes, §6.2) for binary a tool produced — persisted
     # onto the crew node's output item alongside `answer`.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: a nested crew's structured answer, which becomes the crew node's
+    # output item in place of `{"answer": …}`.
+    structured: dict[str, Any] | None = None
 
 
 class NodeStepInput(BaseModel):
@@ -834,6 +843,8 @@ class PersistCrewNodeOutputInput(BaseModel):
     # written onto the node's "main" output item so a downstream Save Asset
     # persists them.
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
+    # CE14: the crew's structured answer; when set it *is* the item's json.
+    structured: dict[str, Any] | None = None
 
 
 class StageCrewInput(BaseModel):
@@ -1460,6 +1471,9 @@ class PlanNode(BaseModel):
     # CE13: the Crew step's own cost cap (its `max_cost_usd` param), handed to
     # the child as `CrewRunInput.max_cost_usd`.
     crew_max_cost_usd: float | None = None
+    # CE14: the Crew step's own `output_schema` (validated at plan time),
+    # handed to the child as `CrewRunInput.output_schema`.
+    crew_output_schema: dict[str, Any] | None = None
     # P9.2 Execute Sub-workflow: the referenced pipeline flow, pinned the
     # same way — the workflow stages the input contract and starts the child
     # `PipelineWorkflow` from these.

@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 
 import jsonschema
 from litellm.router import Router
+from tamtree_kernel.contract import output_schema
 from tamtree_kernel.events import ActEvent, ObserveEvent, TokenEvent
 from tamtree_kernel.run_context import RunContext, as_run_context
 from tamtree_plugin_sdk import (
@@ -44,6 +45,13 @@ from tamtree_ai.models import (
 from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
+from tamtree_ai.structured_answer import (
+    ANSWER_TOOL,
+    answer_tool_description,
+    check_answer,
+    correction,
+    mismatch_error,
+)
 
 __all__ = [
     "AI_NODES",
@@ -385,6 +393,18 @@ class AgentNode:
                 ),
             },
             {
+                # CE14: the same param name as the Code step's, so the editor's
+                # schema rows and the downstream data picker read it as is.
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the crew answers with, instead of a paragraph. When this crew"
+                    " runs as a Crew step, these fields are the step's output. Leave empty"
+                    " for a text answer."
+                ),
+            },
+            {
                 "name": "segment_max_turns",
                 "label": "Segment max turns",
                 "type": "number",
@@ -599,6 +619,16 @@ class AgentStepNode:
                     " without that, use a Crew for approval-gated work."
                 ),
             },
+            {
+                "name": "output_schema",
+                "label": "Answer shape",
+                "type": "json",
+                "description": (
+                    "Fields the agent answers with, instead of a paragraph; they become"
+                    " this step's output. It gets one try to fix an answer that does not"
+                    " fit, then the step fails. Leave empty for a text answer."
+                ),
+            },
             _TIER_PARAM,
         ],
     )
@@ -670,15 +700,21 @@ class AgentStepNode:
                 {"role": "user", "content": wrap_untrusted(user_text, source="pipeline")},
             ]
 
-            reply, tokens_in, tokens_out = await _run_tool_loop(
+            schema = output_schema(ctx.param("output_schema", item=item))
+            reply, tokens_in, tokens_out, structured = await _run_tool_loop(
                 as_run_context(ctx),
                 routers,
                 route,
                 messages,
                 tools=tools,
                 budget=_tool_budget(ctx, item),
+                schema=schema,
             )
             sent.add(_llm_sent(reply.profile, messages))
+            if structured is not None:
+                # CE14: the answer's fields are the item, for `$json["field"]`.
+                outputs.append(Item.model_validate({"json": structured}))
+                continue
             outputs.append(
                 Item.model_validate(
                     {
@@ -708,7 +744,8 @@ async def _run_tool_loop(
     *,
     tools: list[ToolSpec],
     budget: int,
-) -> tuple[_Reply, int, int]:
+    schema: dict[str, Any] | None = None,
+) -> tuple[_Reply, int, int, dict[str, Any] | None]:
     """The bounded function-calling loop (D2). Offer the agent's permitted
     tools, execute whatever the model asks for through `ctx.run_tool`, feed the
     results back, and repeat until it answers in prose.
@@ -722,15 +759,35 @@ async def _run_tool_loop(
 
     Usage accumulates across every turn: each is real spend, and the caller
     reports it to the ledger per turn while the returned totals go on the
-    step's output item."""
+    step's output item.
+
+    With a `schema` (CE14) the model answers by calling `final_answer`, which
+    stays on offer after the tool budget is spent. An answer that misses the
+    schema, or one given as prose, gets one corrective turn; a second fails
+    the step (`structured_answer`)."""
     by_id = {spec.id: spec for spec in tools}
     advertised = [_advertise(spec) for spec in tools]
+    answer_offer = (
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": ANSWER_TOOL,
+                    "description": answer_tool_description(),
+                    "parameters": schema,
+                },
+            }
+        ]
+        if schema is not None
+        else []
+    )
+    corrected = False
     spent = 0
     turn = 0
     tokens_in = tokens_out = 0
     while True:
         turn += 1
-        offer = advertised if spent < budget else []
+        offer = (advertised if spent < budget else []) + answer_offer
         reply = await _stream_turn(ctx, routers, route, messages, offer)
         ctx.report_usage(
             tokens_in=reply.tokens_in,
@@ -741,24 +798,42 @@ async def _run_tool_loop(
         )
         tokens_in += reply.tokens_in
         tokens_out += reply.tokens_out
+        answers = [call for call in reply.tool_calls if call["name"] == ANSWER_TOOL]
+        if schema is not None and len(answers) == len(reply.tool_calls):
+            # Only an answer, or prose where an answer was due.
+            errors = _answer_errors(schema, answers)
+            if not errors:
+                return reply, tokens_in, tokens_out, json.loads(answers[0]["args"] or "{}")
+            if corrected:
+                raise mismatch_error(errors)
+            corrected = True
+            if answers:
+                messages.append(_assistant_turn(reply))
+                messages.extend(
+                    {"role": "tool", "tool_call_id": call["id"], "content": correction(errors)}
+                    for call in answers
+                )
+            else:
+                messages.append({"role": "assistant", "content": reply.text})
+                messages.append({"role": "user", "content": correction(errors)})
+            continue
         if not reply.tool_calls:
-            return reply, tokens_in, tokens_out
+            return reply, tokens_in, tokens_out, None
 
-        messages.append(
-            {
-                "role": "assistant",
-                "content": reply.text or None,
-                "tool_calls": [
-                    {
-                        "id": call["id"],
-                        "type": "function",
-                        "function": {"name": call["name"], "arguments": call["args"]},
-                    }
-                    for call in reply.tool_calls
-                ],
-            }
-        )
+        messages.append(_assistant_turn(reply))
+        for call in answers:
+            # An answer alongside other calls: run those, then ask again.
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": f"Call {ANSWER_TOOL} on its own, once your other tool"
+                    " calls have returned.",
+                }
+            )
         for call in reply.tool_calls:
+            if call["name"] == ANSWER_TOOL:
+                continue
             messages.append(
                 {
                     "role": "tool",
@@ -767,6 +842,35 @@ async def _run_tool_loop(
                 }
             )
             spent += 1
+
+
+def _assistant_turn(reply: _Reply) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": reply.text or None,
+        "tool_calls": [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {"name": call["name"], "arguments": call["args"]},
+            }
+            for call in reply.tool_calls
+        ],
+    }
+
+
+def _answer_errors(schema: dict[str, Any], answers: list[dict[str, str]]) -> list[str]:
+    """Why these `final_answer` calls are not an answer; empty when exactly
+    one was made and it fits `schema`."""
+    if not answers:
+        return [f"the answer was given as text, not as a {ANSWER_TOOL} call"]
+    if len(answers) > 1:
+        return [f"{ANSWER_TOOL} was called more than once"]
+    try:
+        value = json.loads(answers[0]["args"] or "{}")
+    except json.JSONDecodeError as error:
+        return [f"the answer is not valid JSON: {error.msg}"]
+    return check_answer(schema, value)
 
 
 async def _call_tool(

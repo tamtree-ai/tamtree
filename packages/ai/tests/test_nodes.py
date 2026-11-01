@@ -80,6 +80,7 @@ def test_agent_manifest_matches_crew_config_and_spec() -> None:
         "members",
         "max_iterations",
         "max_cost_usd",
+        "output_schema",
         "segment_max_turns",
         "human_input_timeout_s",
         "timeout_default",
@@ -446,6 +447,7 @@ def test_agent_step_manifest_is_an_ai_root_with_the_agent_picker() -> None:
         "prompt",
         "dry_run",
         "max_tool_calls",
+        "output_schema",
         "model_tier",
     ]
     agent_param = manifest.params[0]

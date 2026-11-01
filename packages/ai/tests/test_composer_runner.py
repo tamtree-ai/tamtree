@@ -951,6 +951,14 @@ def test_a_crew_prompt_adds_the_crew_rules() -> None:
     assert "exactly one lead Agent" not in _prompt()
 
 
+def test_the_prompt_teaches_output_schema_for_fields_downstream() -> None:
+    """CE14: without the param an Agent or Crew step hands the next step a
+    paragraph, and the model reaches for a Code step to parse it."""
+    assert "`output_schema`" in _prompt()
+    crew = _prompt(draft=ComposerDraft(empty_flow("crew"), catalog()))
+    assert "a chat crew should answer in prose" in crew
+
+
 def test_the_context_section_names_one_step_and_its_neighbours() -> None:
     draft = ComposerDraft(empty_flow(), catalog())
     draft.add_node(HTTP, {"url": "https://a"})

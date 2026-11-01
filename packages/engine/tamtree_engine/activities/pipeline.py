@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
 import httpx
 import jsonschema
 from tamtree_kernel import AuditEntry, FlowDefinition, NodeInstance
+from tamtree_kernel.contract import output_schema
 from tamtree_kernel.errors import RunError, TamtreeRunError
 from tamtree_kernel.events import (
     AwaitingHumanEvent,
@@ -1628,6 +1629,7 @@ class PipelineActivities:
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         crew_max_cost_usd: float | None = None
+        crew_output_schema: dict[str, Any] | None = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
@@ -1637,6 +1639,7 @@ class PipelineActivities:
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
             crew_max_cost_usd = _optional_usd(node.params.get("max_cost_usd"))
+            crew_output_schema = output_schema(node.params.get("output_schema"))
         if role == "subflow":
             subflow_flow_id, published = await self._resolve_child_flow(
                 run, node, "flow_id", "sub-workflow node", "flow"
@@ -1674,6 +1677,7 @@ class PipelineActivities:
             crew_flow_version=crew_flow_version,
             crew_task_queue=crew_task_queue,
             crew_max_cost_usd=crew_max_cost_usd,
+            crew_output_schema=crew_output_schema,
             subflow_flow_id=subflow_flow_id,
             subflow_flow_version=subflow_flow_version,
             subflow_task_queue=subflow_task_queue,
@@ -3185,7 +3189,10 @@ class PipelineActivities:
             if inp.binary
             else None
         )
-        item = {"json": {"answer": inp.answer}, "binary": binary}
+        # CE14: a crew with an `output_schema` answered with an object, and
+        # its fields are the item — what `$json["field"]` downstream reads.
+        payload = inp.structured if inp.structured is not None else {"answer": inp.answer}
+        item = {"json": payload, "binary": binary}
         await self._store().put_json(ref, {"main": [item]})
         definition = await self._definition(inp.run)
         await self._record_step(

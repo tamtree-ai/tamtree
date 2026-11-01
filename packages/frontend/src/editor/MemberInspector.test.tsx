@@ -607,3 +607,60 @@ describe('MemberInspector inheritance (CF6)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ instructions: undefined });
   });
 });
+
+/* CE21: the member drawer's header carries the step panel's controls. */
+describe('MemberInspector header controls (CE21)', () => {
+  function renderWith(history?: {
+    canUndo: boolean;
+    canRedo: boolean;
+    onUndo: () => void;
+    onRedo: () => void;
+  }) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <MemberInspector
+            member={memberNode({ name: 'Researcher' })}
+            onInput={vi.fn()}
+            onChange={vi.fn()}
+            onCommit={vi.fn()}
+            onRemove={vi.fn()}
+            history={history}
+            inWorkbench
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('undoes and redoes through the canvas history', () => {
+    const onUndo = vi.fn();
+    renderWith({ canUndo: true, canRedo: false, onUndo, onRedo: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Undo change' }));
+    expect(onUndo).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Redo change' })).toBeDisabled();
+  });
+
+  it('links to the docs and keeps Remove behind the footer confirm', async () => {
+    renderWith();
+    expect(screen.getByRole('link', { name: 'Read about crew members' })).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for this member' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: /Copy member name/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Remove member/ }));
+    expect(await screen.findByText('Remove this member from the crew?')).toBeInTheDocument();
+  });
+});

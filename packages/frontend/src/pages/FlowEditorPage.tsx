@@ -131,7 +131,9 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getAgentDrift,
   getFlowVersion,
+  type AgentDrift,
   getNodeOutput,
   getRun,
   getRunDefinition,
@@ -262,6 +264,7 @@ function CodeManagedChip() {
 /** Stable identity for "arrived directly", so the trail is not a new array on
  *  every render of a page that does not remount between flows. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+const EMPTY_DRIFT: readonly AgentDrift[] = [];
 
 
 export function FlowEditorPage() {
@@ -680,6 +683,15 @@ export function FlowEditorPage() {
     enabled: !viewing && liveVersionNumber > 0,
     staleTime: Infinity,
   });
+  /* CE20: the agents the live version pinned that have a newer version — each
+     is a change the next Publish makes, though the draft never moved. Keyed on
+     the live version, so a publish refetches it. */
+  const agentDrift = useQuery({
+    queryKey: ['agent-drift', id, liveVersionNumber],
+    queryFn: () => getAgentDrift(id),
+    enabled: !viewing && liveVersionNumber > 0,
+  });
+  const driftItems = agentDrift.data?.items ?? EMPTY_DRIFT;
   /* B4: on a run's data, what that run executed — so the strip can say how far
      the draft has moved from it. The same key the view mode reads, so flipping
      between the two faces of a run is one fetch. */
@@ -1632,7 +1644,8 @@ export function FlowEditorPage() {
     draft.current && draftFlowId.current === id ? draft.current : flowQuery.data?.definition;
   const changeCount =
     liveVersion.data?.definition && draftForCount
-      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount))
+      ? draftChangeCount(diffDefinitions(liveVersion.data.definition, draftForCount)) +
+        driftItems.length
       : null;
 
   /* B4: on a run's data, how far the draft has moved from what the run
@@ -2127,6 +2140,7 @@ export function FlowEditorPage() {
                into a child flow was a new tab. A remount is also the right reset
                for everything else that is per-flow: undo history, selection, and
                the inspector. */
+            agentDrift={driftItems}
             key={
               viewing
                 ? `view:${editorRun.runId}`

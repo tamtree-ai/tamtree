@@ -13,6 +13,7 @@ import { useQuery } from '@tanstack/react-query';
 import { SquarePen } from 'lucide-react';
 
 import { listAgents } from '../lib/agents';
+import type { AgentDrift } from '../lib/flows';
 import { buttonClass, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
 
@@ -24,6 +25,27 @@ import { cn } from '../lib/utils';
  * field renderer between.
  */
 export const AgentEditContext = createContext<((agentId: string) => void) | null>(null);
+
+/**
+ * CE20: the agents the live version pinned that have a newer version, from the
+ * editor page. A picker naming one says so under itself: the draft (and Try
+ * it) already uses the newer version, and the live workflow will once it is
+ * published.
+ */
+export const AgentDriftContext = createContext<readonly AgentDrift[]>([]);
+
+/** The note under a picker whose agent the live workflow runs an older
+ *  version of. */
+function DriftNote({ agentId }: { agentId: string }) {
+  const drift = useContext(AgentDriftContext).find((item) => item.agent_id === agentId);
+  if (!drift) return null;
+  return (
+    <p className="text-sm text-warn-ink" role="status">
+      {drift.agent_name} has a newer version (v{drift.current_version}). The live workflow runs
+      v{drift.pinned_version} until you publish.
+    </p>
+  );
+}
 
 const EDIT_CLASS = buttonClass(
   { variant: 'secondary' },
@@ -57,6 +79,7 @@ export function AgentReferenceControl({
   const selectedId = value == null ? '' : String(value);
 
   return (
+    <div className="flex flex-col gap-1.5">
     <div className="flex items-center gap-2">
       {description && (
         <span id={descriptionId} className="sr-only">
@@ -109,6 +132,8 @@ export function AgentReferenceControl({
             <SquarePen className="size-[18px]" aria-hidden />
           </a>
         ))}
+    </div>
+      {selectedId && <DriftNote agentId={selectedId} />}
     </div>
   );
 }

@@ -83,7 +83,7 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
           <h2 className="truncate text-lg font-semibold text-ink">{agent?.name ?? 'Agent'}</h2>
           {agent && (
             <p className="mt-1 text-sm text-ink-3">
-              Version {agent.version} · saving changes it at once in every crew and workflow that uses it ·{' '}
+              Version {agent.version} · saving changes it in every draft that uses it; published workflows pick it up when they're next published ·{' '}
               <Link to={`/agents/${agentId}`} className="text-brand hover:underline">
                 Open full editor
               </Link>

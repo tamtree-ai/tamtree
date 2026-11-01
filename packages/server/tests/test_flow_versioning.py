@@ -379,11 +379,25 @@ async def test_publish_pins_agent_versions_and_the_draft_never_holds_them(
     draft = (await api.get(f"/api/flows/{flow_id}")).json()["definition"]
     assert _pin(draft) is None
 
+    assert (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"] == []
     second = await _seed_agent_version(admin_engine, ws, agent_id, 2, "Second.")
-    # Saving the agent changes nothing that is live.
+    # Saving the agent changes nothing that is live — and the editor is told.
     assert _pin((await api.get(f"/api/flows/{flow_id}/versions/1")).json()["definition"]) == first
+    drift = (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"]
+    assert drift == [
+        {
+            "place": "ask",
+            "node_id": "ask",
+            "member_index": None,
+            "agent_id": agent_id,
+            "agent_name": "Pinned",
+            "pinned_version": 1,
+            "current_version": 2,
+        }
+    ]
 
     await _publish(api, flow_id)  # v2 picks the new agent version up
+    assert (await api.get(f"/api/flows/{flow_id}/agent-drift")).json()["items"] == []
     assert _pin((await api.get(f"/api/flows/{flow_id}/versions/2")).json()["definition"]) == second
 
     restored = await api.post(f"/api/flows/{flow_id}/versions/1/restore", json={}, headers=CSRF)

@@ -85,6 +85,7 @@ import { Trash2, UserRound, X, MessagesSquare } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button, Input, Label } from '../components/ui';
+import { docsUrl } from '../lib/docs';
 import { cn } from '../lib/utils';
 import { AgentFacetCards, FacetCard, Note } from './AgentFacetCards';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
@@ -97,6 +98,12 @@ import { MemberIcon } from './node-icons';
 import { PanelIdentityBand } from './panel-identity';
 import { PanelScaleContext } from './steppanel/panel-scale';
 import { StepPanelShell } from './StepPanelShell';
+import {
+  DocsLink,
+  HistoryControls,
+  PanelMenu,
+  type StepHistoryControls,
+} from './StepPanelHeader';
 import { MEMBER_TILE, PANEL_TILE_ICON_SIZE } from './tiles';
 
 export interface MemberInspectorProps {
@@ -119,6 +126,8 @@ export interface MemberInspectorProps {
   /** Give the track back while keeping the member selected on the canvas — the
    *  same contract as the step panel's close. */
   onClose?: () => void;
+  /** CE21: the canvas's undo / redo, as the step panel's header shows it. */
+  history?: StepHistoryControls;
   /** A capability tile was clicked on the canvas: scroll to that facet's control
    *  and flash it. The `nonce` is what makes a *repeat* click on the same tile
    *  re-focus — the facet alone would be an unchanged prop. */
@@ -150,6 +159,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 /** What a crew member *is*, in the header's subtitle slot. */
 const MEMBER_SUBTITLE = 'Crew member · a delegate the lead can hand work to';
 
+/** ⓘ: where crew members are explained. */
+const MEMBER_DOCS = docsUrl('user-guide/agents-and-ai/agents');
+
 export function MemberInspector({
   member,
   onInput,
@@ -159,6 +171,7 @@ export function MemberInspector({
   onRemove,
   onTest,
   onClose,
+  history,
   focusFacet,
   readOnly,
   inWorkbench = false,
@@ -202,16 +215,30 @@ export function MemberInspector({
               {MEMBER_SUBTITLE}
             </p>
           }
+          /* CE21: the step panel's header controls, in its order — one canvas
+             history, the docs for what this edits, and the ⋯ verbs. Remove
+             asks in the footer, as the footer's own button does. */
           aside={
-            onClose && !inWorkbench && (
-              <Button
-                variant="icon"
-                onClick={onClose}
-                aria-label="Close the member panel"
-                className="size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
-                icon={<X className="size-[19px]" aria-hidden />}
+            <>
+              {history && !readOnly && <HistoryControls history={history} />}
+              <DocsLink href={MEMBER_DOCS} label="Read about crew members" />
+              <PanelMenu
+                noun="member"
+                copy={{ label: 'Copy member name', text: name }}
+                onDelete={() => setConfirming(true)}
+                deleteLabel="Remove member"
+                readOnly={readOnly}
               />
-            )
+              {onClose && !inWorkbench && (
+                <Button
+                  variant="icon"
+                  onClick={onClose}
+                  aria-label="Close the member panel"
+                  className="size-[30px] shrink-0 rounded-btn pointer-coarse:size-11"
+                  icon={<X className="size-[19px]" aria-hidden />}
+                />
+              )}
+            </>
           }
         />
 

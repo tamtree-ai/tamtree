@@ -233,7 +233,10 @@ import {
 import { focusMemberFacet } from './inspector-focus';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
-import { AgentEditContext } from './AgentReferenceControl';
+import { AgentDriftContext, AgentEditContext } from './AgentReferenceControl';
+import type { AgentDrift } from '../lib/flows';
+
+const NO_DRIFT: readonly AgentDrift[] = [];
 import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
@@ -1551,6 +1554,7 @@ export function EditorSidePanel({
                 onTest={onMemberTest ? () => setMemberChatFocus((n) => n + 1) : undefined}
                 focusFacet={memberFocus}
                 readOnly={composerBusy}
+                history={stepHistory}
                 inWorkbench
               />
             </MemberWorkbench>
@@ -1774,6 +1778,8 @@ export type RunPlanDock = Omit<RunPlanPanelProps, 'onSelectRow' | 'selectedNodeI
 };
 
 export interface FlowCanvasProps {
+  /** CE20: the agents the live version pinned that have a newer version. */
+  agentDrift?: readonly AgentDrift[];
   /** resume-plan R7c: the run panel, while it is open. */
   runPlan?: RunPlanDock | null;
   /** The run drawer's mode to open in, when the page remounts the canvas
@@ -1913,6 +1919,7 @@ export interface FlowCanvasProps {
 }
 
 function FlowCanvasInner({
+  agentDrift = NO_DRIFT,
   initialDrawerMode,
   onDrawerModeChange,
   definition,
@@ -7737,6 +7744,7 @@ function FlowCanvasInner({
       >
       {/* CE18: every agent picker in the side panels edits in the agent drawer. */}
       <AgentEditContext.Provider value={editAgentInPlace}>
+      <AgentDriftContext.Provider value={agentDrift}>
       <EditorSidePanel
         overlayHost={overlayHost}
         inboundSources={inboundSources}
@@ -7875,6 +7883,7 @@ function FlowCanvasInner({
         publishedVersion={publishedVersion}
         onInspectorWidthChange={setInspectorWidth}
       />
+      </AgentDriftContext.Provider>
       </AgentEditContext.Provider>
       </DrillInProvider>
     </div>

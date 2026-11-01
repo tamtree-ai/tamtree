@@ -1538,6 +1538,31 @@ export interface components {
             /** Verdict */
             verdict: string;
         };
+        /** AgentDriftListOut */
+        AgentDriftListOut: {
+            /** Items */
+            items: components["schemas"]["AgentDriftOut"][];
+        };
+        /**
+         * AgentDriftOut
+         * @description CE20: one agent the live version pinned that has moved on since.
+         */
+        AgentDriftOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name: string;
+            /** Current Version */
+            current_version: number;
+            /** Member Index */
+            member_index: number | null;
+            /** Node Id */
+            node_id: string;
+            /** Pinned Version */
+            pinned_version: number;
+            /** Place */
+            place: string;
+        };
         /** AgentInsights */
         AgentInsights: {
             /** Avg Cost Per Run Usd */

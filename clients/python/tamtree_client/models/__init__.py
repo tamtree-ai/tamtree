@@ -4,6 +4,8 @@ from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_delta_out import AgentDeltaOut
+from .agent_drift_list_out import AgentDriftListOut
+from .agent_drift_out import AgentDriftOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -812,6 +814,8 @@ __all__ = (
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
     "AgentDeltaOut",
+    "AgentDriftListOut",
+    "AgentDriftOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",

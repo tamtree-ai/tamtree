@@ -6,9 +6,16 @@ What each tool *is* — its description, schema and policy flags — is
 `tamtree_ai.builtin_tools.BUILTIN_TOOLS`, which must name exactly these ids.
 """
 
-from typing import Final, Literal, get_args
+from typing import Any, Final, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 __all__ = [
     "BUILTIN_TOOL_IDS",
@@ -47,8 +54,22 @@ class BuiltinToolEntry(BaseModel):
     @model_validator(mode="after")
     def _approval_is_code_run_only(self) -> "BuiltinToolEntry":
         if self.approval is not None and self.id != "code_run":
-            raise ValueError(f"approval applies to code_run only, not {self.id}")
+            # Not a ValueError: the exception object would ride the 422 body's
+            # `ctx`, which the API's error envelope cannot serialize.
+            raise PydanticCustomError(
+                "approval_code_run_only",
+                "approval applies to code_run only, not {tool}",
+                {"tool": self.id},
+            )
         return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_approval(self, handler: SerializerFunctionWrapHandler) -> Any:
+        # Every other tool's entry, stored and served, keeps its CE4 shape.
+        data = handler(self)
+        if self.approval is None and isinstance(data, dict):
+            data.pop("approval", None)
+        return data
 
     @property
     def code_run_approval(self) -> CodeRunApproval:

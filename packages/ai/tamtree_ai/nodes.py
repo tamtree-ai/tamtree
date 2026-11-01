@@ -347,7 +347,7 @@ class AgentNode:
         name="tamtree.agent",
         display_name="Agent",
         description=(
-            "Lead agent for a crew — pick a reusable agent; configure members and loop limits here."
+            "The agent that leads this crew. Members are the tiles beside it on the canvas."
         ),
         params=[
             {
@@ -376,17 +376,21 @@ class AgentNode:
             },
             {
                 "name": "max_iterations",
-                "label": "Max iterations",
+                "label": "Max turns per run",
                 "type": "number",
                 "default": 40,
+                "description": (
+                    "One turn is the lead thinking once and acting, including handing work"
+                    " to a member."
+                ),
             },
             {
                 "name": "max_cost_usd",
                 "label": "Cost limit per run (USD)",
                 "type": "number",
                 "description": (
-                    "Stop a run once it has spent this much, counting every member and any"
-                    " pipeline the crew runs as a tool. Leave empty for no limit."
+                    "Counts every member and any pipeline the crew runs. A Crew step's own"
+                    " limit overrides this one. Leave empty for no limit."
                 ),
             },
             {
@@ -402,6 +406,8 @@ class AgentNode:
                 ),
             },
             {
+                # How many turns one engine activity runs before it checkpoints
+                # (§6.4) — an engine knob, so the editor does not show it.
                 "name": "segment_max_turns",
                 "label": "Segment max turns",
                 "type": "number",
@@ -409,15 +415,25 @@ class AgentNode:
             },
             {
                 "name": "human_input_timeout_s",
-                "label": "Human input timeout (seconds)",
+                "label": "Wait up to",
                 "type": "number",
                 "default": 86_400.0,
+                "description": (
+                    "How long the crew pauses for a reply or an approval. It uses no"
+                    " compute while it waits."
+                ),
             },
             {
+                # Read as is by `load_crew` — never evaluated, so no ƒx toggle.
                 "name": "timeout_default",
-                "label": "Timeout default message",
+                "label": "Then tell the agent",
                 "type": "string",
+                "literal_only": True,
                 "default": "No human reply arrived in time; continue with your best judgment.",
+                "description": (
+                    "An approval that times out is never approved. It is rejected, with"
+                    " this message as the reason."
+                ),
             },
         ],
     )

@@ -27,7 +27,10 @@
  */
 
 import {
+  Bot,
   Braces,
+  Gauge,
+  Hourglass,
   Clock,
   Cloud,
   Eye,
@@ -86,6 +89,10 @@ export interface CardSpec {
    *  one that returns `null`, keeps today's behaviour: `description` (or
    *  nothing) plus `CardBadge`'s count. */
   summary?: (values: Record<string, unknown>) => string | null;
+  /** Draw the card's compact settings rows above its full-width fields, for a
+   *  card whose wide field reads as the follow-on to a setting ("Wait up to",
+   *  then what to tell the agent when that runs out). */
+  settingsFirst?: boolean;
 }
 
 /** A package row, as `PackagesControl` (`ParamPanel.tsx`) itself normalizes
@@ -413,6 +420,25 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   'tamtree.gmail_send': [
     { title: 'Config', icon: Mail, fields: ['to', 'subject'] },
     { title: 'Body', icon: FileText, fields: ['body'] },
+  ],
+  /* Crew lead: who leads, what the crew answers with, how far a run may go,
+     and what happens while it waits on a person. `on_max_iterations` and
+     `on_human_timeout` are named ahead of the engine params they render, so
+     each lands in its card the day the manifest grows it. */
+  'tamtree.agent': [
+    { title: 'Agent', icon: Bot, fields: ['agent_id'] },
+    { title: 'Answer', icon: Braces, fields: ['output_schema'] },
+    {
+      title: 'Limits',
+      icon: Gauge,
+      fields: ['max_iterations', 'on_max_iterations', 'max_cost_usd'],
+    },
+    {
+      title: 'When waiting for a person',
+      icon: Hourglass,
+      fields: ['human_input_timeout_s', 'on_human_timeout', 'timeout_default'],
+      settingsFirst: true,
+    },
   ],
 };
 

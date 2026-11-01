@@ -684,6 +684,8 @@ export interface EditorSidePanelProps {
   flowBarHidden?: boolean;
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
+  /** The crew lead panel's "Add member" — opens the canvas's member catalogue. */
+  onAddMember?: () => void;
   /** C8: the step a run is executing, when it is not the selected one. */
   otherRunningStep?: string | null;
   /** C8: stop the run in flight and run from the selected step instead. */
@@ -1261,6 +1263,7 @@ export function EditorSidePanel({
   flowName,
   flowBarHidden,
   onSelectStep,
+  onAddMember,
   otherRunningStep,
   onStopAndRun,
   downstreamCount,
@@ -1439,6 +1442,7 @@ export function EditorSidePanel({
          frame is never runnable from here at all. */
       belongsToFlow={belongsToFlow}
       membersOnCanvas={showCrewChat}
+      onAddMember={onAddMember}
       runFromDisabled={runPending || Boolean(runFromDisabledReason)}
       runFromDisabledReason={
         runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
@@ -7726,6 +7730,7 @@ function FlowCanvasInner({
         flowName={flowName}
         flowBarHidden={focusMode}
         onSelectStep={selectNodeById}
+        onAddMember={isCrew ? () => openAddCatalogue() : undefined}
         getDefinition={getDefinition}
         onContinueFrom={selectedChild ? undefined : onContinueFrom}
         onResumeFrom={selectedChild ? undefined : onResumeFrom}

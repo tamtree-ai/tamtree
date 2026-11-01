@@ -23,7 +23,7 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 
 ### `tamtree.agent`
 
-**Agent** — Lead agent for a crew — pick a reusable agent; configure members and loop limits here.
+**Agent** — The agent that leads this crew. Members are the tiles beside it on the canvas.
 
 `kind: ai_root` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
@@ -31,12 +31,12 @@ Every node type a stock Tamtree instance ships with, generated from each type's 
 |---|---|---|---|---|
 | `agent_id` | `agent_reference` | no | — | Reference a reusable agent; its instructions, model, persona, policies, skills, tools, and knowledge define the lead. |
 | `members` | `json` | no | `[]` | Named crew members; each becomes a delegate subagent that can carry its own tools and skills (a side-effecting member tool parks on approval on an untrusted channel, like the lead's). Pick a member's tools in the panel — they are stored as ids and read from the tool catalog on every run, so a tool that later starts needing approval gets it here too. A member's `builtin_tools` switches on first-party tools that need no setup: web_fetch, web_search, current_datetime, http_request. |
-| `max_iterations` | `number` | no | `40` |  |
-| `max_cost_usd` | `number` | no | — | Stop a run once it has spent this much, counting every member and any pipeline the crew runs as a tool. Leave empty for no limit. |
+| `max_iterations` | `number` | no | `40` | One turn is the lead thinking once and acting, including handing work to a member. |
+| `max_cost_usd` | `number` | no | — | Counts every member and any pipeline the crew runs. A Crew step's own limit overrides this one. Leave empty for no limit. |
 | `output_schema` | `json` | no | — | Fields the crew answers with, instead of a paragraph. When this crew runs as a Crew step, these fields are the step's output. Leave empty for a text answer. |
 | `segment_max_turns` | `number` | no | `10` |  |
-| `human_input_timeout_s` | `number` | no | `86400.0` |  |
-| `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` |  |
+| `human_input_timeout_s` | `number` | no | `86400.0` | How long the crew pauses for a reply or an approval. It uses no compute while it waits. |
+| `timeout_default` | `string` | no | `No human reply arrived in time; continue with your best judgment.` | An approval that times out is never approved. It is rejected, with this message as the reason. |
 
 ### `tamtree.agent_step`
 

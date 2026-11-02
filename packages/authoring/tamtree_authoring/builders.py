@@ -149,9 +149,37 @@ class Crew(_FlowBuilder):
     def agent(self, agent_id: str, *, name: str | None = None, **params: Any) -> NodeRef:
         """Add the crew's lead agent (a `tamtree.agent` node referencing a
         standalone Agent by id)."""
-        return self.add(node("tamtree.agent", name=name or "lead", agent_id=agent_id, **params))
+        return self.add(Agent(agent_id, name=name, **params))
+
+
+def Member(name: str, agent_id: str, *, description: str = "", **overrides: Any) -> dict[str, Any]:
+    """One crew member: a named seat based on a workspace agent. `overrides`
+    are what this crew changes about the agent (`instructions`, `tool_ids`,
+    …), read by the harness's member rules."""
+    if not agent_id:
+        raise AuthoringError(f"crew member {name!r} needs an agent_id")
+    return {"name": name, "description": description, "agent_id": agent_id, **overrides}
+
+
+def _check_members(members: object) -> None:
+    """Every agent in a crew is a workspace agent (lead agent authoring): a
+    member entry written as a plain dict still has to name one."""
+    if members is None:
+        return
+    if not isinstance(members, list):
+        raise AuthoringError("members must be a list of Member(...) entries")
+    for entry in members:
+        if not isinstance(entry, dict) or not entry.get("agent_id"):
+            label = entry.get("name") if isinstance(entry, dict) else entry
+            raise AuthoringError(
+                f"crew member {label!r} needs an agent_id — use Member(name, agent_id)"
+            )
 
 
 def Agent(agent_id: str, *, name: str | None = None, **params: Any) -> NodeSpec:
-    """A lead-agent node spec, for `crew.add(Agent("support-agent"))`-style use."""
+    """A lead-agent node spec, for `crew.add(Agent("support-agent"))`-style use.
+    Its `members` must each name an agent (`Member(...)`)."""
+    if not agent_id:
+        raise AuthoringError("the crew lead needs an agent_id")
+    _check_members(params.get("members"))
     return node("tamtree.agent", name=name or "lead", agent_id=agent_id, **params)

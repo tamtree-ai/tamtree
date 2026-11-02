@@ -36,6 +36,7 @@ from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import generate_api_key
+from tamtree_server.crew_member_agents import materialize_blank_members
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT
 from tamtree_server.v1 import _validate_definition
 
@@ -545,35 +546,35 @@ async def _ensure_member_events_demo_crew(
     if await _lookup_id(conn, "flows", workspace_id, MEMBER_EVENTS_CREW_NAME) is not None:
         return False, profiles
 
-    definition = FlowDefinition.model_validate(
-        {
-            "api_version": "tamtree.dev/v1",
-            "flow_type": "crew",
-            "nodes": [
-                {
-                    "id": "lead",
-                    "type": "tamtree.agent",
-                    "position": [80.0, 160.0],
-                    "params": {
-                        "agent_id": agent_id,
-                        "members": [
-                            {
-                                "name": MEMBER_EVENTS_MEMBER,
-                                "description": "Looks orders up in the order system.",
-                                "instructions": "Use your tool to look the order up.",
-                                "model_profile": MEMBER_EVENTS_MEMBER_PROFILE,
-                                "tools": [
-                                    {"id": tool_id, "kind": "native", "side_effecting": True}
-                                ],
-                            }
-                        ],
-                    },
-                }
-            ],
-            "connections": [],
-            "nodes_in_order": ["lead"],
-        }
-    )
+    raw: dict[str, Any] = {
+        "api_version": "tamtree.dev/v1",
+        "flow_type": "crew",
+        "nodes": [
+            {
+                "id": "lead",
+                "type": "tamtree.agent",
+                "position": [80.0, 160.0],
+                "params": {
+                    "agent_id": agent_id,
+                    "members": [
+                        {
+                            "name": MEMBER_EVENTS_MEMBER,
+                            "description": "Looks orders up in the order system.",
+                            "instructions": "Use your tool to look the order up.",
+                            "model_profile": MEMBER_EVENTS_MEMBER_PROFILE,
+                            "tools": [{"id": tool_id, "kind": "native", "side_effecting": True}],
+                        }
+                    ],
+                },
+            }
+        ],
+        "connections": [],
+        "nodes_in_order": ["lead"],
+    }
+    # Every member is based on a workspace agent (lead agent authoring): the
+    # member's fields become its agent, the way the LA1 migration converts one.
+    await materialize_blank_members(conn, workspace_id, raw, MEMBER_EVENTS_CREW_NAME)
+    definition = FlowDefinition.model_validate(raw)
     _validate_definition(definition, registry)
     await conn.execute(
         text(

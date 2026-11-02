@@ -20,9 +20,11 @@ entry is repointed to it with every override key removed, so it ends on
 - **Older snapshots are left alone.** Rollback and restore can bring one back;
   they convert it on the way (LA2, D10), not this migration.
 - Resolved `persona`/`policies` text (the inline path, no id) becomes
-  persona/policy rows, as 0015 did for the lead. A `model_profile` name with no
-  matching profile stays on the member as an override: dropping it would move
-  the member to the workspace default model.
+  persona/policy rows, as 0015 did for the lead. Two things stay on the member
+  as overrides, because no agent field can hold them: a `model_profile` name
+  with no matching profile (dropping it would move the member to the workspace
+  default model), and legacy `tools` specs with no catalog row behind them
+  (native tools materialized by entrypoint, such as `memory.write`).
 
 Portability and idempotency as 0015: per workspace with `app.workspace_id` set,
 a member that already has `agent_id` is skipped. Helpers are copied from 0015,
@@ -231,11 +233,37 @@ class _Caches:
         self.policy: dict[tuple[str, str], str] = {}
 
 
+def _unresolved_legacy_tools(bind: Connection, member: dict[str, Any]) -> bool:
+    """Whether the member's legacy `tools` dicts hold a spec with no catalog
+    row behind it — a native tool materialized by entrypoint (`memory.write`).
+    An agent can't hold one, so the member keeps its `tools` as an override."""
+    if [tid for tid in (member.get("tool_ids") or []) if tid]:
+        return False
+    raw = [
+        str(tool["id"])
+        for tool in (member.get("tools") or [])
+        if isinstance(tool, dict) and tool.get("id")
+    ]
+    if not raw:
+        return False
+    valid = _uuids(raw)
+    if len(valid) != len(raw):
+        return True
+    found = {
+        str(row.id)
+        for row in bind.execute(
+            text("SELECT id FROM tools WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": valid}
+        ).all()
+    }
+    return not set(valid) <= found
+
+
 def _create_agent(
     bind: Connection, ws: str, name: str, member: dict[str, Any], caches: _Caches
-) -> tuple[str, str, bool]:
-    """Insert the agent for one member; returns (agent id, version id, whether
-    the member's `model_profile` name resolved)."""
+) -> tuple[str, str, dict[str, Any]]:
+    """Insert the agent for one member; returns (agent id, version id, the
+    keys the member keeps as overrides because no agent field can hold them)."""
+    kept: dict[str, Any] = {}
     model_profile_id = None
     mp_name = member.get("model_profile")
     if mp_name:
@@ -243,7 +271,10 @@ def _create_agent(
             text("SELECT id FROM model_profiles WHERE workspace_id = :ws AND name = :n"),
             {"ws": ws, "n": mp_name},
         ).scalar()
-    profile_resolved = not mp_name or model_profile_id is not None
+    if mp_name and model_profile_id is None:
+        kept["model_profile"] = mp_name
+    if _unresolved_legacy_tools(bind, member):
+        kept["tools"] = member["tools"]
 
     # A non-empty `persona_id` wins over resolved text, as in the harness.
     persona_ids = _uuids([member["persona_id"]]) if member.get("persona_id") else []
@@ -316,7 +347,7 @@ def _create_agent(
         text("UPDATE agents SET active_version_id = :vid WHERE id = :id"),
         {"vid": version_id, "id": agent_id},
     )
-    return str(agent_id), str(version_id), profile_resolved
+    return str(agent_id), str(version_id), kept
 
 
 def _facet(member: dict[str, Any], facet: str) -> object:
@@ -437,19 +468,19 @@ def _convert_flow(
         )
         source = pmember if _is_blank(pmember) else dmember
         assert source is not None
+        kept: dict[str, Any] = {}
         if existing is not None:
-            agent_id, version_id, profile_ok = existing, None, True
+            agent_id, version_id = existing, None
         else:
-            agent_id, version_id, profile_ok = _create_agent(
+            agent_id, version_id, kept = _create_agent(
                 bind, ws, f"{flow_name} · {name}", source, caches
             )
-        unresolved_profile = {} if profile_ok else {"model_profile": source["model_profile"]}
-        if not profile_ok:
+        if kept:
             _log.warning(
-                "crew %r member %r: model profile %r not found; kept as an override",
+                "crew %r member %r: %s kept as an override (no agent field holds it)",
                 flow_name,
                 name,
-                source["model_profile"],
+                ", ".join(sorted(kept)),
             )
 
         # Compare the draft with the source before either side is repointed:
@@ -458,12 +489,14 @@ def _convert_flow(
         if _is_blank(dmember) and dmember is not source:
             assert dmember is not None
             draft_keep = _divergent_overrides(dmember, source)
-        if "model_profile" not in draft_keep:
-            draft_keep.update(unresolved_profile)
+        for key, value in kept.items():
+            # The draft changed that facet itself: its own value is the override.
+            if key not in draft_keep and not (key == "tools" and "tool_ids" in draft_keep):
+                draft_keep[key] = value
 
         if _is_blank(pmember):
             assert pmember is not None
-            _repoint(pmember, agent_id, dict(unresolved_profile), version_id)
+            _repoint(pmember, agent_id, dict(kept), version_id)
             pub_changed = True
         if _is_blank(dmember):
             assert dmember is not None

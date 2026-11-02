@@ -160,7 +160,13 @@ def _seed(engine: Engine) -> dict[str, Any]:
             "model_profile": "no-such-profile",
         }
         billing = {"name": "Billing", "description": "Bills", "agent_id": based_on}
-        published: list[dict[str, Any]] = [researcher, writer, billing]
+        # A native tool materialized by entrypoint: no catalog row behind it.
+        notary = {
+            "name": "Notary",
+            "instructions": "Record decisions.",
+            "tools": [{"id": "memory.write", "kind": "native", "entrypoint": "memory.write"}],
+        }
+        published: list[dict[str, Any]] = [researcher, writer, billing, notary]
         # The draft: Researcher edited (instructions, tools); Writer unchanged;
         # a new draft-only member.
         draft = json.loads(json.dumps(published))
@@ -324,6 +330,15 @@ def test_blank_members_become_agents(sync_engine: Engine) -> None:
         assert _version(conn, drafty["agent_id"]).instructions == "Hi."
         assert "Drafty" not in live
 
+        # Notary: its native tool has no catalog row an agent could hold, so
+        # the member keeps its `tools` as an override, on both sides.
+        for member in (live["Notary"], draft["Notary"]):
+            assert set(member) & _OVERRIDE_KEYS == {"tools"}
+            assert member["tools"][0]["entrypoint"] == "memory.write"
+        n = _version(conn, live["Notary"]["agent_id"])
+        assert n.instructions == "Record decisions."
+        assert _tools(conn, str(n.id)) == []
+
         # The lead is not touched.
         assert new.definition["nodes"][0]["params"]["agent_id"] == seed["lead"]
 
@@ -379,5 +394,5 @@ def test_migration_is_idempotent(sync_engine: Engine) -> None:
             {"id": seed["flow_id"]},
         ).scalar_one()
     assert (after, versions_after) == (before, versions_before)
-    # 3 seeded agents + Researcher, Writer, Drafty.
-    assert before == 6
+    # 3 seeded agents + Researcher, Writer, Notary, Drafty.
+    assert before == 7

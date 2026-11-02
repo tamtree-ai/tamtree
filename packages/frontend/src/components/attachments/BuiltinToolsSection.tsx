@@ -4,9 +4,9 @@
  * attached Tools by `AgentConfigSections` and in the crew member panel, so both
  * surfaces read the same.
  *
- * A toggle pill (a `switch`), not a picker row: there is nothing to attach,
- * only a capability to allow. Pills, not full rows, so five tools take two
- * lines of panel, not five rows; each one's description is its tooltip. `web_search` needs a search key in the workspace; until one exists its
+ * A switch, not a picker row: there is nothing to attach, only a capability to
+ * allow. One compact line per tool (icon, name, switch); each one's
+ * description is its tooltip. `web_search` needs a search key in the workspace; until one exists its
  * switch is off and disabled, with a link that sets one up — unless it is
  * already on, which stays switchable off. `http_request` is the one tool that
  * acts, so switching it on reveals the same "without asking" opt-out a
@@ -16,7 +16,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Blocks, Check } from 'lucide-react';
+import { Blocks } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 
 import {
@@ -80,7 +80,7 @@ export function BuiltinToolsSection({
       density={density}
       footnote={<span>{BUILTIN_TOOLS_FOOTNOTE}</span>}
     >
-      <BuiltinToolRows {...rows} className="p-4" />
+      <BuiltinToolRows {...rows} className="px-4 py-1" />
     </Section>
   );
 }
@@ -116,82 +116,63 @@ export function BuiltinToolRows({
     code_run: { href: '/settings/code', label: 'Open settings' },
   };
 
-  const blockedTools = BUILTIN_TOOLS.filter((tool) => {
-    const row = byId.get(tool.id);
-    return !(row?.available ?? true) && !enabled.includes(tool.id);
-  });
-  const httpOn = BUILTIN_TOOLS.some((tool) => tool.sideEffecting && enabled.includes(tool.id));
-  const codeRunOn = enabled.includes('code_run');
-
   return (
-    <div className={cn('flex flex-col gap-3', className)}>
-      {/* One wrapping line of toggle pills: the section used to spend a full
-          row per tool, and five tools is a lot of panel for five switches.
-          What a tool does is its tooltip; what it needs is said below. */}
-      <div className="flex flex-wrap gap-2">
-        {BUILTIN_TOOLS.map((tool) => {
-          const on = enabled.includes(tool.id);
-          // Unknown until the status loads: assume available rather than
-          // flash every pill disabled.
-          const blocked = !(byId.get(tool.id)?.available ?? true) && !on;
-          const Icon = tool.icon;
-          return (
-            <button
-              key={tool.id}
-              type="button"
-              role="switch"
-              aria-checked={on}
-              aria-label={`${tool.label}: let this agent use ${tool.id}`}
-              title={tool.description}
-              disabled={disabled || blocked}
-              onClick={() => onToggle(tool.id)}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-[520] transition-[background-color,border-color,color]',
-                'focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
-                'disabled:cursor-not-allowed disabled:opacity-50',
-                on
-                  ? 'border-brand bg-brand-soft text-brand-ink'
-                  : 'border-line-2 bg-surface text-ink-2 enabled:hover:border-line-strong enabled:hover:text-ink',
-              )}
-            >
-              {on ? (
-                <Check aria-hidden size={14} strokeWidth={2.5} />
-              ) : (
-                <Icon aria-hidden size={14} strokeWidth={2} />
-              )}
-              {tool.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {blockedTools.length > 0 && (
-        <ul className="flex flex-col gap-1 text-xs text-ink-3">
-          {blockedTools.map((tool) => (
-            <li key={tool.id}>
-              <span className="font-medium text-ink-2">{tool.label}:</span>{' '}
-              {byId.get(tool.id)?.hint ?? 'Not available here.'}{' '}
-              {setup[tool.id] && (
-                <Link to={setup[tool.id].href} className="font-semibold text-brand hover:underline">
-                  {setup[tool.id].label}
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* A tool's own options appear only while it is on. */}
-      {(httpOn || codeRunOn) && (
-        <div className="flex flex-col divide-y divide-line rounded-btn border border-line">
-          {BUILTIN_TOOLS.filter((tool) => tool.sideEffecting && enabled.includes(tool.id)).map(
-            (tool) => (
-              <div key={tool.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span className="text-sm text-ink-2">
-                  {tool.label}: <span className="text-ink">without asking</span>
-                  <span className="block text-xs text-ink-3">
-                    Sends requests without stopping for your approval on chat and webhook runs.
+    <div className={cn('flex flex-col divide-y divide-line', className)}>
+      {/* One tight line per tool — icon, name, switch. The section used to
+          spend a full two-line row with an icon tile on each; what a tool does
+          is now its tooltip, and only what it *needs* (a setup link) stays
+          on the line. */}
+      {BUILTIN_TOOLS.map((tool) => {
+        const on = enabled.includes(tool.id);
+        const row = byId.get(tool.id);
+        // Unknown until the status loads: assume available rather than
+        // flash every switch disabled.
+        const blocked = !(row?.available ?? true) && !on;
+        const Icon = tool.icon;
+        return (
+          <div key={tool.id}>
+            <div className="flex min-h-10 items-center gap-2.5 py-1.5" title={tool.description}>
+              <Icon
+                aria-hidden
+                size={16}
+                strokeWidth={2}
+                className={cn('shrink-0', on ? 'text-brand' : 'text-ink-3')}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm">
+                <span className={cn('font-medium', blocked ? 'text-ink-3' : 'text-ink')}>
+                  {tool.label}
+                </span>
+                {blocked && (
+                  <span className="text-xs text-ink-3">
+                    {' '}
+                    <span className="sr-only">{row?.hint ?? 'Not available here.'}</span>
+                    {setup[tool.id] && (
+                      <Link
+                        to={setup[tool.id].href}
+                        title={row?.hint ?? undefined}
+                        className="ml-1 font-semibold text-brand hover:underline"
+                      >
+                        {setup[tool.id].label}
+                      </Link>
+                    )}
                   </span>
+                )}
+              </span>
+              <Switch
+                checked={on}
+                disabled={disabled || blocked}
+                onCheckedChange={() => onToggle(tool.id)}
+                aria-label={`${tool.label}: let this agent use ${tool.id}`}
+              />
+            </div>
+            {/* A tool's own option sits under it, only while it is on. */}
+            {tool.sideEffecting && on && (
+              <div className="flex min-h-9 items-center gap-2.5 pb-1.5 pl-[26px]">
+                <span
+                  className="min-w-0 flex-1 truncate text-xs text-ink-2"
+                  title="Sends requests without stopping for your approval on chat and webhook runs."
+                >
+                  Without asking
                 </span>
                 <Switch
                   checked={Boolean(allowAutonomous[tool.id])}
@@ -201,36 +182,36 @@ export function BuiltinToolRows({
                   title="Applies when you save"
                 />
               </div>
-            ),
-          )}
-          {codeRunOn && (
-            <div className="flex items-center justify-between gap-3 px-3 py-2">
-              <span className="text-sm text-ink-2">
-                Run code: <span className="text-ink">ask first</span>
-                <span className="block text-xs text-ink-3">
-                  After the agent reads the web, every time, or never.
+            )}
+            {tool.id === 'code_run' && on && (
+              <div className="flex min-h-9 items-center gap-2.5 pb-1.5 pl-[26px]">
+                <span
+                  className="min-w-0 flex-1 truncate text-xs text-ink-2"
+                  title="Before running code, wait for your approval: after the agent reads the web, every time, or never."
+                >
+                  Ask first
                 </span>
-              </span>
-              <Select
-                value={codeRunApproval}
-                disabled={disabled || !onCodeRunApproval}
-                onValueChange={(value) => onCodeRunApproval?.(value as CodeRunApproval)}
-              >
-                <SelectTrigger aria-label="When code_run asks first" className="w-52">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {CODE_RUN_APPROVALS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-        </div>
-      )}
+                <Select
+                  value={codeRunApproval}
+                  disabled={disabled || !onCodeRunApproval}
+                  onValueChange={(value) => onCodeRunApproval?.(value as CodeRunApproval)}
+                >
+                  <SelectTrigger aria-label="When code_run asks first" className="h-8 w-52">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CODE_RUN_APPROVALS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

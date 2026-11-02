@@ -1501,7 +1501,7 @@ export function EditorSidePanel({
       {runPlan && (
         /* Below the focus-mode pills, not over them: the panel floats at its own
            width (RUN_PLAN_WIDTH_CLASS), and laid over the run pill it hid the
-           pressed Run draft… that closes it. The workbench drawer covers the
+           pressed Plan run that closes it. The workbench drawer covers the
            pills on purpose; this card is meant to leave the editor in view. */
         <div
           className={cn(
@@ -4354,7 +4354,7 @@ function FlowCanvasInner({
       actions.push({
         id: 'test-run',
         group: 'Actions',
-        label: 'Run draft',
+        label: 'Plan run',
         disabledReason: runPending ? 'a run is already in flight' : null,
         run: onTestRun,
       });

@@ -125,7 +125,7 @@ function planStep(
 
 /** R9: the toolbar's Run… opens the run panel; its own button runs. */
 async function runDraft() {
-  fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Plan run$/ }));
   const go = await screen.findByTestId('run-plan-run');
   await waitFor(() => expect(go).toBeEnabled());
   fireEvent.click(go);
@@ -328,7 +328,7 @@ describe('FlowEditorPage focus mode', () => {
   it('lands in focus mode, with the toolbar floating instead of docked', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(dockedBar()).toBeNull();
   });
 
@@ -339,7 +339,7 @@ describe('FlowEditorPage focus mode', () => {
     stubApi(flow('pipeline'));
     renderEditor();
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Run draft…$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Plan run$/ })).toBeInTheDocument();
     expect(screen.getByTestId('save-status')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Workflows/ })).toBeInTheDocument();
   });
@@ -347,7 +347,7 @@ describe('FlowEditorPage focus mode', () => {
   it('restores the docked toolbar from the overflow menu, and remembers it', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
@@ -360,14 +360,14 @@ describe('FlowEditorPage focus mode', () => {
     unmount();
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(dockedBar()).not.toBeNull();
   });
 
   it('remembers the choice per flow, not for the whole editor', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
       button: 0,
       pointerType: 'mouse',
@@ -390,7 +390,7 @@ describe('FlowEditorPage focus mode', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(dockedBar()).toBeNull();
   });
 });
@@ -399,7 +399,7 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
   it('a pipeline offers Run', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    expect(await screen.findByRole('button', { name: /^Run draft…$/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Plan run$/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /try your crew/i })).not.toBeInTheDocument();
   });
 
@@ -407,7 +407,7 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     stubApi(flow('crew'));
     renderEditor();
     expect(await screen.findByRole('button', { name: /try your crew/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Run draft…$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Plan run$/ })).not.toBeInTheDocument();
   });
 
   it('Try your crew focuses the crew chat input', async () => {
@@ -537,7 +537,7 @@ describe('FlowEditorPage edit lock (C2b)', () => {
     // Not stale, and this viewer isn't an admin: nothing to take over yet.
     expect(screen.getByRole('button', { name: 'Take over editing' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Run draft…$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Plan run$/ })).toBeDisabled();
     // Every draft write from this tab carries its session, so the server can tell.
     const acquire = vi
       .mocked(fetch)
@@ -662,7 +662,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
   it('opens in build mode, showing no run at all', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit');
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     // No substitute run: the flow's most recent execution is not silently
     // adopted, so there is nothing here claiming to be what you are looking at.
     expect(search()).toBe('');
@@ -870,8 +870,16 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     renderAt('/flows/flow-1/edit?run=run-1');
     await screen.findByText('Read-only');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit with this data' }));
+    // TB6: run view is read-only — the mode chip, no live chip, no ⋯.
+    expect(await screen.findByTestId('mode-chip')).toHaveTextContent(/Run #\w+ · .*read-only/);
+    expect(screen.queryByTestId('live-status-chip')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+    // Its primary is Edit with this data, beside the band's switch.
+    fireEvent.click(await screen.findByTestId('toolbar-edit-with-data'));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
+    // Run-data: its own chip, and the run control plans a re-run.
+    expect(await screen.findByTestId('mode-chip')).toHaveAttribute('data-mode', 'run-data');
+    expect(await screen.findByRole('button', { name: /^Plan re-run$/ })).toBeInTheDocument();
     expect(await screen.findByTestId('save-status')).toBeInTheDocument();
     expect(screen.queryByText('Read-only')).toBeNull();
     // W2: the run is named once, as the data — no separate "using data from" label.
@@ -910,14 +918,15 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
   it('shuts the run panel when the run is viewed as it ran, and leaves it shut', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
-    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Plan re-run$/ }));
     expect(await screen.findByTestId('run-plan-panel')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'As it ran' }));
     await waitFor(() => expect(search()).toBe('?run=run-1'));
     await waitFor(() => expect(screen.queryByTestId('run-plan-panel')).toBeNull());
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit with this data' }));
+    // TB6: the toolbar's primary in run view, beside the band's switch.
+    fireEvent.click(await screen.findByTestId('toolbar-edit-with-data'));
     await waitFor(() => expect(search()).toBe('?run=run-1&mode=edit'));
     expect(screen.queryByTestId('run-plan-panel')).toBeNull();
   });
@@ -935,7 +944,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     } as unknown as FlowDefinition;
     stubApi(withStep);
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
-    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Plan re-run$/ }));
     const panel = await screen.findByTestId('run-plan-panel');
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     await waitFor(() =>
@@ -947,7 +956,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
     );
     expect(within(panel).getByRole('heading')).toHaveTextContent('Run from step_1');
     /* D15: the open panel's run button is the only filled one. */
-    const toolbarRun = screen.getByRole('button', { name: /^Run draft…$/ });
+    const toolbarRun = screen.getByRole('button', { name: /^Plan re-run$/ });
     expect(toolbarRun).toHaveAttribute('aria-pressed', 'true');
     expect(toolbarRun).not.toHaveClass('bg-brand-solid');
     fireEvent.click(within(panel).getByRole('combobox', { name: 'Start at' }));
@@ -986,7 +995,7 @@ describe('FlowEditorPage run view modes (V1–V4, W1–W2)', () => {
         : base(input, init),
     );
     renderAt('/flows/flow-1/edit?run=run-1&mode=edit');
-    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Plan re-run$/ }));
     const panel = await screen.findByTestId('run-plan-panel');
     await waitFor(() => expect(within(panel).getByTestId('run-plan-run')).toBeEnabled());
     fireEvent.click(within(panel).getByRole('combobox', { name: 'Start at' }));
@@ -1068,7 +1077,8 @@ describe('FlowEditorPage stopping a pinned run', () => {
   it('offers no Stop for a run that has already finished', async () => {
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: 'More actions' });
+    // TB6: run view has no ⋯; its primary is Edit with this data.
+    await screen.findByTestId('toolbar-edit-with-data');
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
@@ -1133,7 +1143,8 @@ describe('FlowEditorPage run failure banner', () => {
     // cancel's reason is not a classified fault. Neither earns a banner.
     stubApi(flow('pipeline'));
     renderAt('/flows/flow-1/edit?run=run-done-1');
-    await screen.findByRole('button', { name: 'More actions' });
+    // TB6: run view has no ⋯; its primary is Edit with this data.
+    await screen.findByTestId('toolbar-edit-with-data');
     expect(screen.queryByTestId('run-failure-banner')).toBeNull();
   });
 });
@@ -1296,7 +1307,7 @@ describe('FlowEditorPage test data', () => {
     withPlan([planStep('voice', { name: 'HTTP Request', target: 'POST openrouter.ai' }, ['preview', 'send'])]);
     renderEditor();
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Plan run$/ }));
     const panel = await screen.findByTestId('run-plan-panel');
     expect(testRunBody()).toBeUndefined();
     expect(await within(panel).findByTestId('run-plan-totals')).toHaveTextContent('No live sends');
@@ -1315,7 +1326,7 @@ describe('FlowEditorPage test data', () => {
     withPlan([planStep('voice', { name: 'HTTP Request', target: 'POST openrouter.ai' }, ['preview', 'send'])]);
     renderEditor();
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Run draft…$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Plan run$/ }));
     const panel = await screen.findByTestId('run-plan-panel');
     expect(within(panel).getByTestId('run-plan-start')).toHaveTextContent('The trigger');
     expect(within(panel).queryByRole('combobox', { name: 'Start at' })).toBeNull();
@@ -1324,7 +1335,7 @@ describe('FlowEditorPage test data', () => {
   it('toggles the run panel from the toolbar', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    const toggle = await screen.findByRole('button', { name: /^Run draft…$/ });
+    const toggle = await screen.findByRole('button', { name: /^Plan run$/ });
     fireEvent.click(toggle);
     expect(await screen.findByTestId('run-plan-panel')).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -1347,26 +1358,63 @@ describe('FlowEditorPage test data', () => {
     expect(testRunBody()).toEqual({ dry_run: true });
   });
 
-  /* One test control on the toolbar: Tests ▾ took over Test with's picker. With
-     nothing picked it names no case, Default case or not. */
-  it('has one test control, naming no case when none is picked, Default case or not', async () => {
+  /* TB5: Tests leave the draft toolbar for ⋯ → Tests…; with nothing picked
+     nothing names a case, Default case or not. */
+  it('has no test control in the draft toolbar, and offers Tests… in ⋯', async () => {
     stubApi(flow('pipeline'));
     withDefaultCase({ topic: 'erosion' });
     renderEditor();
 
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(screen.queryByTestId('test-with-trigger')).not.toBeInTheDocument();
-    const tests = await screen.findByTestId('tests-menu');
-    expect(tests).not.toHaveTextContent('Default');
+    expect(screen.queryByTestId('tests-menu')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tests-menu-picked')).not.toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tests…' }));
+    expect(await screen.findByTestId('case-strip')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
+  });
+
+  /* TB5: in test case mode the bar's chip is the case, with the suite's
+     results beside it and Run all tests as the secondary; Publish is in ⋯. */
+  it('shows the case chip, its results and Run all tests in test case mode', async () => {
+    stubApi(flow('pipeline'));
+    withDefaultCase({ topic: 'default' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/flows/flow-1/edit?case=case-default']}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('tests-menu-picked')).toHaveTextContent('Case: Default');
+    expect(screen.getByTestId('tests-passed')).toHaveTextContent('0 / 1 passed');
+    expect(screen.getByRole('button', { name: 'Run all tests' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Plan run$/ })).toBeInTheDocument();
+    expect(screen.queryByTestId('live-status-chip')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    expect(screen.getByRole('menuitem', { name: 'Publish…' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Manage tests' })).toBeInTheDocument();
   });
 
   it('says nothing on the run control when no fixture is set', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
   });
 
@@ -1376,7 +1424,7 @@ describe('FlowEditorPage test data', () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     expect(screen.queryByRole('button', { name: 'Run options' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Test data/ })).not.toBeInTheDocument();
   });
@@ -1733,7 +1781,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('debounce-autosaves an edit, and the receipt says so', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     addStep('Set fields');
     expect(putCalls()).toHaveLength(0); // not yet — still inside the debounce
@@ -1750,7 +1798,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('edits inside the debounce window coalesce into one save', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     addStep('Set fields');
     addStep('Set fields');
@@ -1769,7 +1817,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('a code-managed flow never autosaves — Save is the only path in', async () => {
     stubApi(codeManaged('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     addStep('Set fields');
     await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_DEBOUNCE_MS + 500));
@@ -1784,7 +1832,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
     stubApi(flow('pipeline'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderEditorWithFlowsRoute();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     addStep('Set fields');
     const backLink = () => screen.getByRole('link', { name: /Workflows/ });
@@ -1803,7 +1851,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
     stubApi(flow('pipeline'));
     const confirm = vi.spyOn(window, 'confirm');
     renderEditorWithFlowsRoute();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
 
     fireEvent.click(screen.getByRole('link', { name: /Workflows/ }));
     await waitFor(() => expect(screen.getByText('Workflows list')).toBeTruthy());
@@ -1814,7 +1862,7 @@ describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
   it('warns on tab close only while there is unsaved work', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
-    await screen.findByRole('button', { name: /^Run draft…$/ });
+    await screen.findByRole('button', { name: /^Plan run$/ });
     const addSpy = vi.spyOn(window, 'addEventListener');
     const removeSpy = vi.spyOn(window, 'removeEventListener');
 

@@ -8,7 +8,7 @@
  * the draft one step on, and checks each surface names both halves:
  *
  *   - the chip: `Draft · 1 change · v1 live`;
- *   - the run control: **Run draft**;
+ *   - the run control: **Plan run** (it was Run draft; toolbar-modes TB4);
  *   - the drawer's list and `/runs`: a `Version` column — `v1` for the `/v1`
  *     run, `Draft` for the test run;
  *   - the draft on the v1 run's data: `Editing the draft · run used v1`.
@@ -250,7 +250,9 @@ test('a second tab is read-only while the first edits, and takes over when it le
   await pageB.goto(`/flows/${flowId}/edit`);
   const band = pageB.getByTestId('edit-lock-band');
   await expect(band).toContainText('is editing · read-only');
-  await expect(pageB.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+  // TB2: the draft matches v1, so there is no Publish to disable; the run is.
+  await expect(pageB.getByRole('button', { name: 'Publish', exact: true })).toHaveCount(0);
+  await expect(pageB.getByTestId('toolbar-run')).toBeDisabled();
 
   // A's last change lands (over the API here), then A leaves.
   await pageA.request.put(`/api/flows/${flowId}`, {
@@ -309,7 +311,7 @@ test('a save over a draft someone else changed asks first, then overwrites', asy
 
 /* D2b: View vN puts a published version on the canvas, read-only. It never
    writes the draft and takes no edit lock; the deep link opens it, Escape and
-   Back to draft leave it, and Restore to draft from its band asks first. */
+   Back to draft leave it, and Restore to draft… from the toolbar asks first. */
 test('a version opens read-only on the canvas and leaves the draft alone', async ({ page }) => {
   await login(page);
   const created = await page.request.post('/api/flows', {
@@ -344,14 +346,15 @@ test('a version opens read-only on the canvas and leaves the draft alone', async
   await expect(strip).toHaveCount(0);
   expect(new URL(page.url()).searchParams.get('version')).toBeNull();
 
-  // -- Version history → View, then Restore to draft from the band ------------
+  // -- Version history → View, then Restore to draft from the toolbar ---------
   await page.getByRole('button', { name: /Open live status/ }).click();
   await page.getByRole('menuitem', { name: 'Version history…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Version history' });
   await dialog.getByRole('button', { name: /^v1/ }).click();
   await dialog.getByTestId('version-detail').getByRole('button', { name: 'View', exact: true }).click();
   await expect(strip).toHaveAttribute('data-mode', 'version-view');
-  await strip.getByRole('button', { name: 'Restore to draft' }).click();
+  // D3 (toolbar-modes): Restore to draft… is the toolbar's primary now.
+  await page.getByRole('button', { name: 'Restore to draft…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restore to draft' }).click();
   await expect(strip).toHaveCount(0);
   await expect.poll(greeting).toBe('hello');

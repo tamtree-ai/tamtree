@@ -46,10 +46,6 @@ export interface CanvasModeActions {
   onShowDifferences?: () => void;
   /** B4: replace the draft with the version the run used, staying on its data. */
   onStartFromVersion?: () => void;
-  /** D2b: put the viewed version into the draft (asks first). */
-  onRestoreToDraft?: () => void;
-  /** D2b: run the flow's own test cases on the viewed version. */
-  onRunTestsOnVersion?: () => void;
   /** resume-plan R8: the pinned run failed or was stopped — open the run
    *  panel on the step it ended at (`resumeFrom`), with the run as its data. */
   onResume?: () => void;
@@ -221,28 +217,9 @@ export function CanvasModeStrip({ mode, ...actions }: { mode: CanvasMode } & Can
           Resume from {actions.resumeFrom}
         </button>
       )}
-      {mode.kind === 'version-view' && (actions.onRunTestsOnVersion || actions.onRestoreToDraft) && (
-        <div className="flex shrink-0 items-center gap-1 text-xs font-[650]">
-          {actions.onRunTestsOnVersion && (
-            <button
-              type="button"
-              onClick={actions.onRunTestsOnVersion}
-              className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
-            >
-              Run tests on v{mode.version}
-            </button>
-          )}
-          {actions.onRestoreToDraft && (
-            <button
-              type="button"
-              onClick={actions.onRestoreToDraft}
-              className={cn('touch-target h-6 rounded-sm px-1.5 underline-offset-2 hover:underline', tone.exit)}
-            >
-              Restore to draft
-            </button>
-          )}
-        </div>
-      )}
+      {/* D2b's Run tests on vN and Restore to draft moved to the editor
+          toolbar (toolbar-modes D3): the band says where you are and keeps
+          only the way back, so no action appears twice. */}
       {views.length > 0 && (
         <div
           className={cn('flex shrink-0 gap-0.5 rounded-btn border p-0.5', tone.group)}

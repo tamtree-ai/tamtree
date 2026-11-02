@@ -114,7 +114,7 @@ test('continue gating: a start that needs an unrecorded step is blocked, and sta
   await page.goto(`/flows/${flowId}/edit`);
 
   // The first run fails at Render, so Script and Upload never run.
-  await page.getByRole('button', { name: 'Run draft…', exact: true }).click();
+  await page.getByTestId('toolbar-run').click();
   const panel = page.getByTestId('run-plan-panel');
   await expect(panel).toBeVisible();
   await page.getByTestId('run-plan-run').click();
@@ -166,7 +166,7 @@ async function createFlow(page: Page, name: string, definition: unknown): Promis
 
 async function runWholeDraft(page: Page, flowId: string, expectText: string): Promise<string> {
   await page.goto(`/flows/${flowId}/edit`);
-  await page.getByRole('button', { name: 'Run draft…', exact: true }).click();
+  await page.getByTestId('toolbar-run').click();
   await expect(page.getByTestId('run-plan-panel')).toBeVisible();
   await page.getByTestId('run-plan-run').click();
   await expect(page.getByTestId('run-plan-result')).toContainText(expectText, { timeout: 90_000 });

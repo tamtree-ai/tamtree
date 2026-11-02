@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  agentFacetValue,
+  clearBaseVersionPatch,
+  stampBaseVersionPatch,
   builtinsOrigin,
   facetOrigin,
   patchRecord,
@@ -432,5 +435,38 @@ describe("the lead's overrides record (CE16/CE17)", () => {
       instructions: 'x',
       model_tier: 'deep',
     });
+  });
+});
+
+describe('override starting versions (CE24)', () => {
+  it('stamps, clears, and drops the key once empty', () => {
+    const stamped = stampBaseVersionPatch({}, 'tools', 4);
+    expect(stamped).toEqual({ override_base_versions: { tools: 4 } });
+    const record = { override_base_versions: { tools: 4, skills: 2 } };
+    expect(clearBaseVersionPatch(record, 'tools')).toEqual({
+      override_base_versions: { skills: 2 },
+    });
+    expect(clearBaseVersionPatch({ override_base_versions: { tools: 4 } }, 'tools')).toEqual({
+      override_base_versions: undefined,
+    });
+    // No version loaded yet: record nothing rather than a wrong number.
+    expect(stampBaseVersionPatch({}, 'tools', undefined)).toEqual({});
+  });
+
+  it('compares one section, ignoring list order', () => {
+    const agent = {
+      instructions: 'x',
+      model_profile_name: 'p',
+      model_tier: null,
+      persona_id: null,
+      skill_version_ids: [],
+      tool_ids: ['b', 'a'],
+    };
+    expect(agentFacetValue(agent, 'tools')).toBe(
+      agentFacetValue({ ...agent, tool_ids: ['a', 'b'] }, 'tools'),
+    );
+    expect(agentFacetValue(agent, 'instructions')).not.toBe(
+      agentFacetValue({ ...agent, instructions: 'y' }, 'instructions'),
+    );
   });
 });

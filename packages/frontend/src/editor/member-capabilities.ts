@@ -408,3 +408,114 @@ export function noToolsPatch(): Partial<MemberRecord> {
 export function noSkillsPatch(): Partial<MemberRecord> {
   return { skills: [] };
 }
+
+/** Every section a crew record can override, as the panel's switches name
+ *  them: the inheritable facets plus built-in tools (whose key is the whole
+ *  question — see `builtinsOrigin`). */
+export type CrewFacet = InheritableFacet | 'builtin_tools';
+
+export const CREW_FACETS: readonly CrewFacet[] = [
+  'instructions',
+  'model',
+  'builtin_tools',
+  'tools',
+  'skills',
+  'persona',
+];
+
+/**
+ * CE24. Which version of the base agent each overridden section started from,
+ * so the panel can say when the agent has changed that section since. An
+ * editor-only key: `MemberConfig` ignores keys it does not declare, so the
+ * harness never reads it (pinned by `test_harness`).
+ */
+export const OVERRIDE_BASE_VERSIONS = 'override_base_versions';
+
+export function overrideBaseVersions(record: MemberRecord): Partial<Record<CrewFacet, number>> {
+  const raw = record[OVERRIDE_BASE_VERSIONS];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Partial<Record<CrewFacet, number>> = {};
+  for (const facet of CREW_FACETS) {
+    const value = (raw as Record<string, unknown>)[facet];
+    if (typeof value === 'number') out[facet] = value;
+  }
+  return out;
+}
+
+/** Record that `facet` was overridden starting from base version `version`.
+ *  No version (the agent has not loaded) records nothing: no note, never a
+ *  wrong one. */
+export function stampBaseVersionPatch(
+  record: MemberRecord,
+  facet: CrewFacet,
+  version: number | undefined,
+): Partial<MemberRecord> {
+  if (version === undefined) return {};
+  return { [OVERRIDE_BASE_VERSIONS]: { ...overrideBaseVersions(record), [facet]: version } };
+}
+
+/** Forget `facet`'s starting version — with its reset. The key goes once
+ *  nothing is left in it, so a record with no overrides carries no residue. */
+export function clearBaseVersionPatch(
+  record: MemberRecord,
+  facet: CrewFacet,
+): Partial<MemberRecord> {
+  const rest = overrideBaseVersions(record);
+  delete rest[facet];
+  return { [OVERRIDE_BASE_VERSIONS]: Object.keys(rest).length ? rest : undefined };
+}
+
+/** Hand one section back to the base agent, starting version and all. */
+export function followBasePatch(record: MemberRecord, facet: CrewFacet): Partial<MemberRecord> {
+  const reset = facet === 'builtin_tools' ? { builtin_tools: undefined } : resetFacetPatch(facet);
+  return { ...reset, ...clearBaseVersionPatch(record, facet) };
+}
+
+/** *Use base* for the whole agent: every section back at once, as one patch
+ *  so it is one undo step (CE23). Policies are untouched — they only add. */
+export function followBaseForAllPatch(): Partial<MemberRecord> {
+  return {
+    ...resetFacetPatch('instructions'),
+    ...resetFacetPatch('model'),
+    ...resetFacetPatch('tools'),
+    ...resetFacetPatch('skills'),
+    ...resetFacetPatch('persona'),
+    builtin_tools: undefined,
+    [OVERRIDE_BASE_VERSIONS]: undefined,
+  };
+}
+
+/** The fields of an agent version a section reads, enough to tell whether the
+ *  agent changed *that section* between two versions. */
+export interface AgentFacetSource {
+  instructions: string;
+  model_profile_name: string | null;
+  model_tier: string | null;
+  persona_id: string | null;
+  skill_version_ids: string[];
+  tool_ids: string[];
+  builtin_tools?: { id: string; allow_autonomous?: boolean }[];
+}
+
+/** One section's value in an agent version, as a comparable string. Lists are
+ *  sorted: reordering is not a change anyone needs telling about. */
+export function agentFacetValue(agent: AgentFacetSource, facet: CrewFacet): string {
+  switch (facet) {
+    case 'instructions':
+      return agent.instructions;
+    case 'model':
+      return JSON.stringify([agent.model_profile_name, agent.model_tier]);
+    case 'tools':
+      return JSON.stringify([...agent.tool_ids].sort());
+    case 'skills':
+      return JSON.stringify([...agent.skill_version_ids].sort());
+    case 'persona':
+      return agent.persona_id ?? '';
+    case 'builtin_tools':
+      return JSON.stringify(
+        [...(agent.builtin_tools ?? [])]
+          .map((entry) => [entry.id, entry.allow_autonomous ?? false])
+          .sort(),
+      );
+  }
+}

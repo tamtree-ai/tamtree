@@ -3259,6 +3259,29 @@ async def test_lead_overrides_win_field_by_field() -> None:
     assert [entry.id for entry in config.builtin_tools] == ["web_fetch"]
 
 
+async def test_override_base_versions_is_editor_only() -> None:
+    """CE24: the editor records which agent version each overridden section
+    started from (`override_base_versions`) in the same record as the
+    overrides. The run must never read it — not as an override, and not as a
+    reason to stop inheriting — for the lead or a member."""
+    stamp = {"override_base_versions": {"instructions": 4, "tools": 4}}
+    lead = await _lead_config({"instructions": "Crew brief.", **stamp})
+    assert lead.instructions == "Crew brief."
+    assert lead.model_profile == "agent profile"
+    assert [tool.id for tool in lead.tools] == [_LOOKUP_ID]
+
+    agents = StaticAgents({"billing": {"instructions": "You handle billing.", "tools": [_LOOKUP]}})
+    config = await crew_config_from_flow(
+        crew_flow(members=[{"name": "M", "agent_id": "billing", **stamp}]),
+        _registry(),
+        agents=agents,
+        workspace_id="ws-1",
+    )
+    (member,) = config.members
+    assert member.instructions == "You handle billing."
+    assert [tool.id for tool in member.tools] == [_LOOKUP_ID]
+
+
 async def test_lead_override_blank_does_not_re_inherit() -> None:
     config = await _lead_config({"instructions": "", "persona": ""})
     assert config.instructions == ""

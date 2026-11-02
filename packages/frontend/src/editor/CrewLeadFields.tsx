@@ -62,7 +62,6 @@ export function CrewLeadAgentField({
   description?: string | null;
 }) {
   const agentId = value == null || value === '' ? null : String(value);
-  const name = useAgentName(agentId) ?? 'the base agent';
   return (
     <div className="flex flex-col gap-1.5">
       <Label>Based on</Label>
@@ -72,17 +71,9 @@ export function CrewLeadAgentField({
         onChange={onChange}
         description={description}
       />
-      <p className="text-sm text-ink-3">
-        {agentId ? (
-          <>
-            Each setting below can <span className="font-medium text-ink-2">Use base</span>{' '}
-            (follow <span className="font-medium text-ink-2">{name}</span>) or{' '}
-            <span className="font-medium text-ink-2">Override</span> it for this crew only.
-          </>
-        ) : (
-          'Pick the agent that leads this crew.'
-        )}
-      </p>
+      {/* With an agent picked, the Settings card below says how it is used
+          (Use base or Override, CE23). */}
+      {!agentId && <p className="text-sm text-ink-3">Pick the agent that leads this crew.</p>}
     </div>
   );
 }

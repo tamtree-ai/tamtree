@@ -948,12 +948,18 @@ describe('display_options gating', () => {
       it('writes a change to `overrides`, never to the agent', async () => {
         const { onChange } = withAgent({ agent_id: 'ag-1' });
         await screen.findByText('You lead research.');
+        // Use base first: nothing to edit until the whole agent is on Override.
+        expect(screen.queryByRole('group', { name: /^Instructions:/ })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('radio', { name: /^Override/ }));
         fireEvent.click(
           within(screen.getByRole('group', { name: /^Instructions:/ })).getByRole('button', {
             name: 'Override',
           }),
         );
-        expect(onChange).toHaveBeenCalledWith('overrides', { instructions: 'You lead research.' });
+        expect(onChange).toHaveBeenCalledWith('overrides', {
+          instructions: 'You lead research.',
+          override_base_versions: { instructions: 2 },
+        });
       });
 
       it('adds to the changes already made, one patch at a time', async () => {
@@ -967,6 +973,7 @@ describe('display_options gating', () => {
         expect(onChange).toHaveBeenCalledWith('overrides', {
           instructions: 'Mine.',
           tool_ids: ['t-1'],
+          override_base_versions: { tools: 2 },
         });
       });
     });

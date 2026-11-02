@@ -30,8 +30,18 @@
  * the narrow inspector.
  */
 
-import { useQuery } from '@tanstack/react-query';
-import { Blocks, BookOpen, Cpu, FileText, Mic2, Plus, ScrollText, Wrench } from 'lucide-react';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import {
+  Blocks,
+  BookOpen,
+  Cpu,
+  FileText,
+  Mic2,
+  Plus,
+  ScrollText,
+  SlidersHorizontal,
+  Wrench,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import { AttachmentRow } from '../components/attachments/AttachmentRow';
@@ -59,6 +69,8 @@ import {
   Button,
   IconChip,
   Label,
+  Notice,
+  RadioGroup,
   SegmentedTabs,
   Select,
   SelectContent,
@@ -67,7 +79,7 @@ import {
   SelectValue,
   Textarea,
 } from '../components/ui';
-import { getAgent, type Agent } from '../lib/agents';
+import { getAgent, getAgentVersion, type Agent } from '../lib/agents';
 import {
   codeRunApprovalOf,
   memberBuiltinEntries,
@@ -76,12 +88,19 @@ import {
   toggleBuiltinEntry,
 } from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
+import { cn } from '../lib/utils';
 import { useAgentName } from './AgentReferenceControl';
 import {
+  agentFacetValue,
   attachPoliciesPatch,
   builtinsOrigin,
   clearPersonaPatch,
+  CREW_FACETS,
   facetOrigin,
+  followBaseForAllPatch,
+  followBasePatch,
+  overrideBaseVersions,
+  stampBaseVersionPatch,
   hasLegacyTools,
   hasUnreadableSkills,
   legacyToolIdsInCatalog,
@@ -91,7 +110,6 @@ import {
   memberSkillIds,
   memberToolIds,
   noToolsPatch,
-  resetFacetPatch,
   setPersonaPatch,
   switchToPickerTools,
   togglePolicyPatch,
@@ -99,6 +117,7 @@ import {
   withoutToolPatch,
   withSkillsPatch,
   withToolsPatch,
+  type CrewFacet,
   type InheritableFacet,
   type MemberFacetOrigin,
 } from './member-capabilities';
@@ -132,6 +151,75 @@ export function Note({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-ink-3">{children}</p>;
 }
 
+/** An inline text action — brand ink, underline on hover, no button chrome.
+ *  For a verb that reads better as part of the sentence beside it than as a
+ *  boxed control (the "Setup guide" link's treatment). */
+function TextAction({
+  onClick,
+  className,
+  children,
+}: {
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('text-sm font-semibold text-brand hover:underline', className)}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The noun each section's value goes by, for the CE24 note. */
+const FACET_NOUN: Record<CrewFacet, string> = {
+  instructions: 'brief',
+  model: 'model',
+  builtin_tools: 'built-in tools',
+  tools: 'tools',
+  skills: 'skills',
+  persona: 'persona',
+};
+
+/**
+ * CE24: an overridden section whose value the base agent has changed since.
+ * Information, not a warning — nothing is broken; the crew runs what it says.
+ */
+function DriftNote({
+  agent,
+  facet,
+  from,
+  to,
+  onCompare,
+  onUseBase,
+  onKeep,
+}: {
+  agent: string;
+  facet: CrewFacet;
+  from: number;
+  to: number;
+  onCompare?: () => void;
+  onUseBase: () => void;
+  onKeep: () => void;
+}) {
+  return (
+    <Notice
+      tone="info"
+      title={`${agent}'s ${FACET_NOUN[facet]} changed after you overrode it (v${from} → v${to}).`}
+      actions={
+        <>
+          {onCompare && <TextAction onClick={onCompare}>Compare</TextAction>}
+          <TextAction onClick={onUseBase}>Use base instead</TextAction>
+          <TextAction onClick={onKeep}>Keep mine</TextAction>
+        </>
+      }
+    />
+  );
+}
+
 /** The two sides of a card's switch, in the header's words. */
 type FacetMode = 'base' | 'own';
 
@@ -154,6 +242,7 @@ export function FacetCard({
   onUseBase,
   onOverride,
   disabled,
+  showSwitch = true,
   children,
 }: {
   title: string;
@@ -168,9 +257,12 @@ export function FacetCard({
   onOverride?: () => void;
   /** Read-only, or the base agent has not loaded yet (nothing to start from). */
   disabled?: boolean;
+  /** False while the whole agent is on *Use base* (CE23): the sections have
+   *  nothing to choose until *Override* is picked above them. */
+  showSwitch?: boolean;
   children: React.ReactNode;
 }) {
-  const switchable = origin && origin !== 'standalone' && onUseBase && onOverride;
+  const switchable = showSwitch && origin && origin !== 'standalone' && onUseBase && onOverride;
   return (
     <StepCard
       title={title}
@@ -290,6 +382,12 @@ export function AgentFacetCards({
      start from — both keys absent IS "follow the agent" — so the picker is
      open here until a model is chosen. */
   const [overridingModel, setOverridingModel] = useState(false);
+  /* CE23: *Override* picked with nothing overridden yet changes no data, so it
+     lives here — keyed by the base, so choosing another agent starts over.
+     With any section overridden the record itself says Override (D10). */
+  const [overridingFor, setOverridingFor] = useState<string | null>(null);
+  const [confirmingBase, setConfirmingBase] = useState(false);
+  const [comparing, setComparing] = useState(false);
 
   const hasBase = baseId !== null;
   const base = useQuery({
@@ -303,7 +401,11 @@ export function AgentFacetCards({
   const baseLabel = baseName ?? 'the base agent';
 
   const origin = (facet: InheritableFacet) => facetOrigin(record, facet, hasBase);
-  const reset = (facet: InheritableFacet) => () => commit(resetFacetPatch(facet));
+  /* Every *Override* records the base version it started from (CE24), and
+     every *Use base* forgets it — so the two can never disagree. */
+  const overrideFacet = (facet: CrewFacet, patch: Partial<MemberRecord>) =>
+    commit({ ...patch, ...stampBaseVersionPatch(record, facet, base?.version) });
+  const followBase = (facet: CrewFacet) => commit(followBasePatch(record, facet));
   /* Nothing to start an override from until the base agent has loaded. */
   const switchDisabled = readOnly || (hasBase && !base);
 
@@ -395,17 +497,146 @@ export function AgentFacetCards({
   const instructionsOrigin = origin('instructions');
   const modelOrigin = overridingModel && origin('model') === 'base' ? 'own' : origin('model');
 
+  // -- the whole agent: Use base or Override (CE23) ---------------------------
+  const origins: Record<CrewFacet, MemberFacetOrigin> = {
+    instructions: instructionsOrigin,
+    model: modelOrigin,
+    builtin_tools: builtinOrigin,
+    tools: toolsOrigin,
+    skills: skillsOrigin,
+    persona: personaOrigin,
+  };
+  const overriddenCount = CREW_FACETS.filter((facet) => origins[facet] === 'own').length;
+  const overrideMode = hasBase && (overriddenCount > 0 || overridingFor === baseId);
+  const chooseMode = (mode: 'base' | 'own') => {
+    if (mode === 'own') {
+      setOverridingFor(baseId);
+      setConfirmingBase(false);
+    } else if (overriddenCount > 0) {
+      setConfirmingBase(true); // something would be lost: ask first
+    } else {
+      setOverridingFor(null);
+      setOverridingModel(false);
+    }
+  };
+  const confirmFollowBase = () => {
+    commit(followBaseForAllPatch());
+    setOverridingFor(null);
+    setOverridingModel(false);
+    setConfirmingBase(false);
+    setComparing(false);
+  };
+
+  // -- the base agent changed after a section was overridden (CE24) -----------
+  const startedFrom = overrideBaseVersions(record);
+  const staleVersions = base
+    ? [
+        ...new Set(
+          CREW_FACETS.filter((facet) => origins[facet] === 'own')
+            .map((facet) => startedFrom[facet])
+            .filter((version): version is number => version !== undefined && version !== base.version),
+        ),
+      ]
+    : [];
+  const earlier = useQueries({
+    queries: staleVersions.map((version) => ({
+      queryKey: ['agent-version', baseId, version],
+      queryFn: () => getAgentVersion(baseId!, version),
+    })),
+  });
+  const driftNote = (facet: CrewFacet, onCompare?: () => void) => {
+    const from = startedFrom[facet];
+    if (!base || from === undefined || origins[facet] !== 'own' || from === base.version) return null;
+    const then = earlier[staleVersions.indexOf(from)]?.data;
+    // Unchanged in *this* section (or not loaded yet): nothing to say.
+    if (!then || agentFacetValue(then, facet) === agentFacetValue(base, facet)) return null;
+    return (
+      <DriftNote
+        agent={baseLabel}
+        facet={facet}
+        from={from}
+        to={base.version}
+        onCompare={onCompare}
+        onUseBase={() => followBase(facet)}
+        onKeep={() => commit(stampBaseVersionPatch(record, facet, base.version))}
+      />
+    );
+  };
+
   return (
     <>
+      {hasBase && (
+        <StepCard
+          title="Settings"
+          icon={SlidersHorizontal}
+          description="Changes here apply to this crew only; the agent itself stays as it is."
+          className="scroll-mt-2"
+        >
+          <RadioGroup<'base' | 'own'>
+            legend={`How this crew uses ${baseLabel}`}
+            value={overrideMode ? 'own' : 'base'}
+            onChange={chooseMode}
+            options={[
+              {
+                value: 'base',
+                name: 'Use base',
+                description: `Run ${baseLabel} as it is. When the agent is updated, this crew gets the update. Read-only here.`,
+                disabled: readOnly,
+              },
+              {
+                value: 'own',
+                name: 'Override',
+                description:
+                  "Choose, section by section, what to change for this crew. Sections you don't change still follow the agent.",
+                disabled: readOnly,
+              },
+            ]}
+          />
+          {confirmingBase ? (
+            <Notice
+              tone="warn"
+              title={`Go back to ${baseLabel}?`}
+              actions={
+                <>
+                  <Button size="sm" onClick={confirmFollowBase}>
+                    Discard changes and use base
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmingBase(false)}>
+                    Keep changes
+                  </Button>
+                </>
+              }
+            >
+              This crew's changes to {overriddenCount}{' '}
+              {overriddenCount === 1 ? 'section' : 'sections'} will be discarded. You can undo this.
+            </Notice>
+          ) : overrideMode ? (
+            <Note>
+              <span className="font-medium text-ink-2">{CREW_FACETS.length - overriddenCount}</span>{' '}
+              follow {baseLabel} ·{' '}
+              <span className="font-medium text-ink-2">{overriddenCount}</span> overridden in this
+              crew. Pick Override on a section to change it.
+            </Note>
+          ) : (
+            <Note>To change it for every crew that uses it, use the pencil beside Based on.</Note>
+          )}
+        </StepCard>
+      )}
+
       <FacetCard
         title="Instructions"
         icon={FileText}
         hint={`The brief ${subject} reads before every reply.`}
         origin={instructionsOrigin}
         disabled={switchDisabled}
-        onUseBase={reset('instructions')}
-        onOverride={() => commit({ instructions: base?.instructions ?? '' })}
+        showSwitch={overrideMode}
+        onUseBase={() => {
+          setComparing(false);
+          followBase('instructions');
+        }}
+        onOverride={() => overrideFacet('instructions', { instructions: base?.instructions ?? '' })}
       >
+        {driftNote('instructions', () => setComparing(true))}
         {instructionsOrigin === 'base' ? (
           <p
             className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2"
@@ -423,6 +654,22 @@ export function AgentFacetCards({
             onBlur={onCommit}
           />
         )}
+        {instructionsOrigin === 'own' && hasBase && (
+          <>
+            <TextAction className="self-start" onClick={() => setComparing(!comparing)}>
+              {comparing ? `Hide ${baseLabel}'s brief` : `Compare with ${baseLabel}`}
+            </TextAction>
+            {comparing && (
+              <div
+                className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-3"
+                aria-label={`${baseLabel}'s brief`}
+              >
+                <p className="mb-1 font-semibold text-ink-2">{baseLabel}'s brief (not used here)</p>
+                {base ? base.instructions || 'No brief yet.' : '…'}
+              </div>
+            )}
+          </>
+        )}
       </FacetCard>
 
       <FacetCard
@@ -432,16 +679,19 @@ export function AgentFacetCards({
         anchorId={anchors.model}
         origin={modelOrigin}
         disabled={switchDisabled}
+        showSwitch={overrideMode}
         onUseBase={() => {
           setOverridingModel(false);
-          commit(resetFacetPatch('model'));
+          followBase('model');
         }}
         onOverride={() => {
-          if (base?.model_profile_name) commit({ model_profile: base.model_profile_name });
-          else if (base?.model_tier) commit({ model_tier: base.model_tier });
+          if (base?.model_profile_name)
+            overrideFacet('model', { model_profile: base.model_profile_name });
+          else if (base?.model_tier) overrideFacet('model', { model_tier: base.model_tier });
           else setOverridingModel(true);
         }}
       >
+        {driftNote('model')}
         {/* On *Use base* the picker is not shown: with both keys absent it
             would decode to *Workspace default* (it has no "inherit" choice),
             which is not what runs. The card names the model instead. */}
@@ -458,6 +708,12 @@ export function AgentFacetCards({
             onChange={onModelChange}
           />
         )}
+        {modelOrigin === 'own' && hasBase && (
+          <Note>
+            {baseLabel} uses{' '}
+            <span className="font-medium text-ink-2">{baseModelLabel(base)}</span>.
+          </Note>
+        )}
       </FacetCard>
 
       <FacetCard
@@ -466,11 +722,15 @@ export function AgentFacetCards({
         hint="Ready to use, with nothing to connect."
         origin={builtinOrigin}
         disabled={switchDisabled}
-        onUseBase={() => commit({ builtin_tools: undefined })}
+        showSwitch={overrideMode}
+        onUseBase={() => followBase('builtin_tools')}
         onOverride={() =>
-          commit({ builtin_tools: memberBuiltinEntries(base?.builtin_tools ?? []) })
+          overrideFacet('builtin_tools', {
+            builtin_tools: memberBuiltinEntries(base?.builtin_tools ?? []),
+          })
         }
       >
+        {driftNote('builtin_tools')}
         <BuiltinToolRows
           enabled={builtinEntries.map((entry) => entry.id)}
           allowAutonomous={Object.fromEntries(
@@ -496,12 +756,14 @@ export function AgentFacetCards({
         anchorId={anchors.tools}
         origin={toolsOrigin}
         disabled={switchDisabled}
-        onUseBase={reset('tools')}
+        showSwitch={overrideMode}
+        onUseBase={() => followBase('tools')}
         onOverride={() => {
           const ids = base?.tool_ids ?? [];
-          commit(ids.length ? withToolsPatch(ids, []) : noToolsPatch());
+          overrideFacet('tools', ids.length ? withToolsPatch(ids, []) : noToolsPatch());
         }}
       >
+        {driftNote('tools')}
         {legacyTools ? (
           <>
             <Note>These tools are managed as JSON.</Note>
@@ -568,9 +830,11 @@ export function AgentFacetCards({
         anchorId={anchors.skills}
         origin={skillsOrigin}
         disabled={switchDisabled}
-        onUseBase={reset('skills')}
-        onOverride={() => commit({ skills: base?.skill_version_ids ?? [] })}
+        showSwitch={overrideMode}
+        onUseBase={() => followBase('skills')}
+        onOverride={() => overrideFacet('skills', { skills: base?.skill_version_ids ?? [] })}
       >
+        {driftNote('skills')}
         {unreadableSkills ? (
           <>
             <Note>These skills are managed as JSON.</Note>
@@ -610,11 +874,16 @@ export function AgentFacetCards({
         anchorId={anchors.guardrails}
         origin={personaOrigin}
         disabled={switchDisabled}
-        onUseBase={reset('persona')}
+        showSwitch={overrideMode}
+        onUseBase={() => followBase('persona')}
         onOverride={() =>
-          commit(base?.persona_id ? setPersonaPatch(base.persona_id) : clearPersonaPatch())
+          overrideFacet(
+            'persona',
+            base?.persona_id ? setPersonaPatch(base.persona_id) : clearPersonaPatch(),
+          )
         }
       >
+        {driftNote('persona')}
         {/* The switch governs the persona only: policies never override (see
             the note under them), so they stay editable either way. */}
         <div id={anchors.persona} className="flex scroll-mt-2 flex-col gap-1.5">

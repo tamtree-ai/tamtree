@@ -88,7 +88,7 @@ import { Button, Input, Label } from '../components/ui';
 import { docsUrl } from '../lib/docs';
 import { cn } from '../lib/utils';
 import { AgentFacetCards, FacetCard, Note } from './AgentFacetCards';
-import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
+import { AgentReferenceControl } from './AgentReferenceControl';
 import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import { FLOAT_INSET_CLASS } from './inspector-layout';
 import type { MemberFacet } from './member-readthrough';
@@ -189,7 +189,6 @@ export function MemberInspector({
   }, [focusNonce, focusTarget]);
 
   const basedOnId = memberAgentId(record);
-  const baseLabel = useAgentName(basedOnId) ?? 'the base agent';
   const commit = (patch: Partial<MemberRecord>) => onCommitPatch?.(patch);
   const name = str(record.name) || 'Unnamed member';
 
@@ -261,16 +260,9 @@ export function MemberInspector({
                 label="Based on agent"
                 onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
               />
-              {basedOnId ? (
-                <Note>
-                  Each setting below can{' '}
-                  <span className="font-medium text-ink-2">Use base</span> (follow{' '}
-                  <span className="font-medium text-ink-2">{baseLabel}</span>) or{' '}
-                  <span className="font-medium text-ink-2">Override</span> it for this crew only.
-                </Note>
-              ) : (
-                <Note>Optional — reuse a published agent, or configure below.</Note>
-              )}
+              {/* With a base agent, the Settings card says how it is used
+                  (Use base or Override, CE23). */}
+              {!basedOnId && <Note>Optional — reuse a published agent, or configure below.</Note>}
             </Field>
 
             <Field label="Name">

@@ -46,9 +46,9 @@ describe('toolbarLayout', () => {
     expect(layout.secondary).toBe('publish');
   });
 
-  it('draft, inactive without triggers: the grey chip', () => {
+  it('draft, nothing that fires by itself: the grey chip with no on/off state', () => {
     const layout = toolbarLayout('draft', { ...pipeline, isActive: false, hasTriggers: false });
-    expect(layout.status).toEqual({ kind: 'live', status: 'inactive' });
+    expect(layout.status).toEqual({ kind: 'live', status: 'manual' });
     expect(layout.secondary).toBeNull();
   });
 
@@ -118,9 +118,18 @@ describe('liveStatus', () => {
   });
 
   it('warns only when an inactive live version has something to fire', () => {
-    expect(liveStatus(2, true, false)).toBe('active');
+    expect(liveStatus(2, true, true)).toBe('active');
     expect(liveStatus(2, false, true)).toBe('inactive-triggers');
-    expect(liveStatus(2, false, false)).toBe('inactive');
+  });
+
+  it('names no on/off state when nothing fires by itself, whatever the flag says', () => {
+    expect(liveStatus(2, true, false)).toBe('manual');
+    expect(liveStatus(2, false, false)).toBe('manual');
+  });
+
+  it('stays quiet, not manual, while the live version loads', () => {
+    expect(liveStatus(2, true, null)).toBe('active');
+    expect(liveStatus(2, false, null)).toBe('inactive');
   });
 });
 

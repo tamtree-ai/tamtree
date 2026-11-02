@@ -53,15 +53,25 @@ export function joinAnd(names: readonly string[]): string {
 /**
  * The line under the Active switch: what it is doing right now, in terms of
  * the triggers it governs. `publishedVersion` is 0 before the first publish,
- * when the switch cannot be used at all.
+ * when the switch cannot be used at all. `triggerNames` is `null` while the
+ * live version loads.
+ *
+ * With nothing that fires by itself the switch is disabled while off, so the
+ * line says what would enable it. It stays usable while on (a workflow
+ * switched on before its last trigger was removed), so it can be turned off.
  */
 export function activeLine(
   publishedVersion: number,
   isActive: boolean,
-  triggerNames: readonly string[],
+  triggerNames: readonly string[] | null,
 ): string {
   if (publishedVersion <= 0) return 'Publish first';
-  if (triggerNames.length === 0) return 'Add a trigger to run this automatically';
+  if (triggerNames === null) return isActive ? `Triggers run v${publishedVersion}` : 'Triggers are paused';
+  if (triggerNames.length === 0) {
+    return isActive
+      ? 'Nothing here fires by itself, so this has no effect'
+      : 'Runs by hand. Add a trigger like Schedule or Webhook to run it automatically';
+  }
   return isActive
     ? `Triggers run v${publishedVersion} · ${triggerNames.join(', ')}`
     : `Triggers are paused: ${triggerNames.join(', ')} won’t fire`;

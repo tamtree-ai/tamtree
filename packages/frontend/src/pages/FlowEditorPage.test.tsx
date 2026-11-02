@@ -440,7 +440,8 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     const current = published();
     stubApi(current, undefined, undefined, [], undefined, { 1: current.definition as FlowDefinition });
     renderEditor();
-    expect(await screen.findByRole('button', { name: /v1 live · Inactive/ })).toBeInTheDocument();
+    // Manual trigger only: the chip names no on/off state once the live version loads.
+    expect(await screen.findByRole('button', { name: 'v1 live. Open live status' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull());
     expect(screen.queryByTestId('publish-change-count')).toBeNull();
   });
@@ -471,7 +472,7 @@ describe('FlowEditorPage version clarity (A1/A2)', () => {
     stubApi(current, undefined, undefined, [], undefined, { 1: v1 });
     renderEditor();
     expect(await screen.findByTestId('publish-change-count')).toHaveTextContent('1');
-    fireEvent.pointerDown(screen.getByRole('button', { name: /v1 live · Inactive/ }), {
+    fireEvent.pointerDown(screen.getByRole('button', { name: /v1 live.*Open live status/ }), {
       button: 0,
       pointerType: 'mouse',
     });
@@ -1445,7 +1446,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByTestId('publish-confirm'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live.*Open live status/ })).toBeInTheDocument());
   });
 
   it('publishes immediately when the judge model is real', async () => {
@@ -1459,7 +1460,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
     expect(screen.queryByText(/Publish without a working AI reviewer/)).not.toBeInTheDocument();
     // C1: the last step before a publish is the optional "What changed?".
     fireEvent.click(await screen.findByTestId('publish-confirm'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live.*Open live status/ })).toBeInTheDocument());
   });
 
   it('confirms before publishing when a mandatory policy depends on an unusable judge', async () => {
@@ -1476,7 +1477,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish anyway' }));
     fireEvent.click(await screen.findByTestId('publish-confirm'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live · (Active|Inactive)/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /v1 live.*Open live status/ })).toBeInTheDocument());
   });
 
   it('asks what changed and keeps the answer on the version (C1)', async () => {

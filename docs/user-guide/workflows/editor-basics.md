@@ -35,6 +35,7 @@ The toolbar reads left to right: where you are, then what you can do. On the lef
 | The draft, never published | Saved · *Not published yet* | **Publish…**, **Plan run** |
 | The draft, with a live version | Saved · *v3 live · Active* | **Publish** with the number of changes (only when there are some), **Plan run** |
 | The draft, live but switched off, with triggers | Saved · amber *v3 live · Inactive* and **Activate** | the same |
+| The draft, live, only ever run by hand | Saved · *v3 live* | the same |
 | A test case's data | Saved · *Case: name* · *2 / 3 passed* | **Run all tests**, **Plan run** |
 | A run's data | Saved · *Run #id data · ran v3* · *N steps changed* | **Save as test case**, **Plan re-run** |
 | A run, read-only | the run | **Save as test case**, **Edit with this data** |
@@ -164,6 +165,8 @@ A draft does not run on its own. To let its trigger start runs:
 3. Click **Publish v13**. If the workflow has [evaluations](../../get-started/key-ideas.md#evaluation) attached, the button says **Gating…** while they run, and the version is only published if they pass. It is switched on only once it is published: if the evaluations fail, Tamtree tells you it was not activated.
 
 The chip on the left of the toolbar shows the live version and whether it is **Active**. Its menu holds the **Active** switch, with a line naming the triggers it runs or pauses. When a workflow with triggers is switched off, the chip turns amber and offers **Activate**, because its triggers won't fire until you do.
+
+**Active** only matters for triggers that start runs by themselves, such as Schedule, Webhook and polling triggers. If the live version has only a manual trigger, there is nothing to switch on: the chip just says *v3 live* and the switch is greyed out. Add such a trigger and publish, and **Activate after publishing** switches it on.
 
 You can keep editing the draft after you publish. Changes reach the running workflow only when you publish again.
 

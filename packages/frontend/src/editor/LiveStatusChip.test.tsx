@@ -50,12 +50,35 @@ describe('LiveStatusChip', () => {
     expect(props.onToggleActive).toHaveBeenCalledWith(true);
   });
 
-  it('inactive without triggers: grey, no Activate, and says what would make it run', () => {
+  it('nothing fires by itself: vN live with no on/off word, and the switch locked off', () => {
     mount({ isActive: false, triggerNames: [] });
+    expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'manual');
+    expect(screen.getByRole('button', { name: 'v3 live. Open live status' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+    openMenu();
+    expect(screen.getByRole('switch', { name: 'Active' })).toBeDisabled();
+    expect(
+      screen.getByText('Runs by hand. Add a trigger like Schedule or Webhook to run it automatically'),
+    ).toBeInTheDocument();
+  });
+
+  it('nothing fires by itself but switched on: no Active claim, and it can still be turned off', () => {
+    const props = mount({ triggerNames: [] });
+    expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'manual');
+    expect(screen.queryByRole('button', { name: /Active/ })).toBeNull();
+    openMenu();
+    const toggle = screen.getByRole('switch', { name: 'Active' });
+    expect(toggle).toBeEnabled();
+    fireEvent.click(toggle);
+    expect(props.onToggleActive).toHaveBeenCalledWith(false);
+  });
+
+  it('while the live version loads: grey Inactive, switch usable — not knowing is not having none', () => {
+    mount({ isActive: false, triggerNames: null });
     expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'inactive');
     expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
     openMenu();
-    expect(screen.getByText('Add a trigger to run this automatically')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Active' })).toBeEnabled();
   });
 
   it('toggles from the menu and the menu stays open', () => {

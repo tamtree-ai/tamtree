@@ -13,8 +13,13 @@
  * - **Active** — `vN live · Active ▾` with a green dot.
  * - **Inactive, with triggers** — amber, with an inline **Activate**. This is
  *   the state people got stuck in, so it is the one that asks to be fixed.
- * - **Inactive, nothing to fire** — `vN live · Inactive ▾`, grey. Off is the
- *   right state for a workflow only ever run by hand; no warning.
+ * - **Nothing fires by itself** — `vN live ▾`, grey, and no Active/Inactive
+ *   word: the live version has only a manual or sub-workflow trigger, which
+ *   `is_active` does not gate, so either word would claim something untrue.
+ *   The switch is disabled while off; while on (switched on before the last
+ *   trigger was removed) it stays usable, so it can be turned off.
+ * - **Inactive, still loading** — `vN live · Inactive ▾`, grey, until the live
+ *   version says whether it has triggers.
  *
  * Its menu holds the Active row with a line naming the triggers it runs or
  * pauses (rule 5, `live-triggers.ts`), then Version history and Discard draft.
@@ -32,8 +37,9 @@ import { liveStatus } from './toolbar-layout';
 export interface LiveStatusChipProps {
   publishedVersion: number;
   isActive: boolean;
-  /** Self-firing triggers in the live version (`liveTriggerNames`). */
-  triggerNames: readonly string[];
+  /** Self-firing triggers in the live version (`liveTriggerNames`); `null`
+   *  while the live version loads. */
+  triggerNames: readonly string[] | null;
   /** When the live version was published; `null` while unknown. */
   publishedAt?: string | null;
   /** Changed steps + connections since the live version; `null` while unknown. */
@@ -59,7 +65,7 @@ export function LiveStatusChip({
   onOpenHistory,
   onDiscardDraft,
 }: LiveStatusChipProps) {
-  const status = liveStatus(publishedVersion, isActive, triggerNames.length > 0);
+  const status = liveStatus(publishedVersion, isActive, triggerNames === null ? null : triggerNames.length > 0);
 
   if (status === 'unpublished') {
     return (
@@ -74,8 +80,13 @@ export function LiveStatusChip({
   }
 
   const live = `v${publishedVersion} live`;
+  const manual = status === 'manual';
   const word = isActive ? 'Active' : 'Inactive';
+  /* The chip's name: no on/off word when nothing would be switched. */
+  const title = manual ? live : `${live} · ${word}`;
   const amber = status === 'inactive-triggers';
+  /* Nothing to switch on; switching off stays possible. */
+  const switchLocked = manual && !isActive;
   /* Nothing to discard when the draft is the live version; an unknown count
      (still loading) still offers it — the confirm says what it does. */
   const canDiscard = Boolean(onDiscardDraft) && changeCount !== 0;
@@ -87,12 +98,14 @@ export function LiveStatusChip({
   return (
     <div className="flex shrink-0 items-center gap-1" data-testid="live-status-chip" data-status={status}>
       <Menu>
-        <Tooltip content={amber ? pausedTriggersTitle(triggerNames) : `${live} · ${word}`}>
+        <Tooltip
+          content={amber ? pausedTriggersTitle(triggerNames ?? []) : manual ? `${live} · runs by hand` : title}
+        >
           <MenuTrigger asChild>
             <Button
               variant="secondary"
               size="sm"
-              aria-label={`${live} · ${word}. Open live status`}
+              aria-label={`${title}. Open live status`}
               className={cn(
                 'rounded-full px-2.5 font-semibold',
                 amber && 'border-warn bg-warn-soft text-warn-ink hover:border-warn hover:bg-warn-soft',
@@ -101,11 +114,12 @@ export function LiveStatusChip({
               {amber ? (
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
               ) : (
-                <span aria-hidden className={cn('size-1.5 rounded-full', isActive ? 'bg-good' : 'bg-ink-3')} />
+                <span
+                  aria-hidden
+                  className={cn('size-1.5 rounded-full', isActive && !manual ? 'bg-good' : 'bg-ink-3')}
+                />
               )}
-              <span className="whitespace-nowrap">
-                {live} · {word}
-              </span>
+              <span className="whitespace-nowrap">{title}</span>
               <ChevronDown className={cn('h-3.5 w-3.5', amber ? 'text-warn-ink' : 'text-ink-3')} aria-hidden />
             </Button>
           </MenuTrigger>
@@ -124,7 +138,12 @@ export function LiveStatusChip({
           {/* Not a MenuItem: selecting a menu item closes the menu, and a
               toggle that dismisses its own container gives you no chance to
               see what it did. The row is a label wrapping the switch instead. */}
-          <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm font-medium text-ink hover:bg-hover">
+          <label
+            className={cn(
+              'flex items-center justify-between gap-3 px-4 py-2 text-sm font-medium',
+              switchLocked ? 'cursor-default text-ink-3' : 'cursor-pointer text-ink hover:bg-hover',
+            )}
+          >
             <span>
               Active
               <span className="block text-xs font-normal text-ink-3">
@@ -133,7 +152,7 @@ export function LiveStatusChip({
             </span>
             <Switch
               checked={isActive}
-              disabled={togglePending || gating}
+              disabled={togglePending || gating || switchLocked}
               onCheckedChange={onToggleActive}
               aria-label="Active"
             />

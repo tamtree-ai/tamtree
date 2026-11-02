@@ -1696,9 +1696,10 @@ export function FlowEditorPage() {
         driftItems.length
       : null;
   /* TB3: what the Active switch turns on — the live version's self-firing
-     triggers. Empty until the live version loads, which shows the quiet grey
-     chip for a moment rather than a warning that might not apply. */
-  const liveTriggers = liveTriggerNames(liveVersion.data?.definition, manifests);
+     triggers. `null` until the live version loads, which shows the quiet grey
+     chip for a moment rather than a warning — or a disabled switch — that
+     might not apply. */
+  const liveTriggers = liveVersion.data ? liveTriggerNames(liveVersion.data.definition, manifests) : null;
   /* TB7: and the ones the next publish puts live — the draft's. */
   const draftTriggers = liveTriggerNames(draftForCount, manifests);
 
@@ -1833,7 +1834,7 @@ export function FlowEditorPage() {
     publishedVersion: flow!.published_version,
     isActive: flow!.is_active,
     changeCount,
-    hasTriggers: liveTriggers.length > 0,
+    hasTriggers: liveTriggers === null ? null : liveTriggers.length > 0,
     canSaveRunAsCase,
     canRestoreVersion: viewingVersion && canWrite,
     canRunVersionTests:

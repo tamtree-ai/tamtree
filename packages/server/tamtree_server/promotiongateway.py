@@ -26,7 +26,7 @@ from tamtree_engine import PromotionGateItem, PromotionGateResult, PromotionOutc
 from tamtree_kernel import FlowDefinition
 from temporalio.client import Client
 
-from tamtree_server.triggers import register_flow_triggers
+from tamtree_server.triggers import rearm_published_triggers
 
 __all__ = ["PgPromotionGateway"]
 
@@ -129,7 +129,8 @@ class PgPromotionGateway:
         move `active_version_id`. Idempotent — a replay re-sets the same
         values. An already-active flow re-registers its triggers against the
         newly published definition (unchanged trigger config re-converges to
-        the same rows; a run resolves `active_version_id` live regardless)."""
+        the same rows; a run resolves `active_version_id` live regardless), and
+        is switched off when that definition has none left."""
         await conn.execute(
             text(
                 "UPDATE flow_versions SET status = 'published', eval_score = :score,"
@@ -157,7 +158,7 @@ class PgPromotionGateway:
         if defrow is None:
             return
         definition = FlowDefinition.model_validate(defrow.definition)
-        await register_flow_triggers(
+        await rearm_published_triggers(
             conn,
             workspace_id=workspace_id,
             flow_id=flow_id,

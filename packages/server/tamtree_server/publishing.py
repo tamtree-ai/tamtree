@@ -33,7 +33,7 @@ from tamtree_kernel.ids import uuid7
 from temporalio.client import Client as TemporalClient
 
 from tamtree_server.agent_pins import pin_agent_versions
-from tamtree_server.triggers import register_flow_triggers
+from tamtree_server.triggers import rearm_published_triggers
 
 __all__ = ["StagedPublish", "dispatch_promotion", "gate_suites", "stage_publish"]
 
@@ -217,7 +217,7 @@ async def stage_publish(
             {"version_id": version_id, "id": flow_id},
         )
         if flow.is_active:
-            await register_flow_triggers(
+            await rearm_published_triggers(
                 conn,
                 workspace_id=workspace_id,
                 flow_id=flow_id,

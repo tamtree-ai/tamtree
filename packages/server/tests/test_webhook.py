@@ -249,6 +249,57 @@ async def test_activation_registers_and_frees_the_path(
     assert hit.status_code == 404
 
 
+async def test_publishing_without_a_self_firing_trigger_switches_the_flow_off(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """Active gates only triggers that fire by themselves, so a publish that
+    removes the last of them clears it: left on, it would arm whatever trigger a
+    later publish adds without anyone switching it on."""
+    path = _path()
+    flow = await _activated_flow(api, path)
+    assert flow["is_active"] is True
+
+    manual_only = {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0], "params": {}},
+            {
+                "id": "greet",
+                "type": "tamtree.set",
+                "position": [1.0, 0.0],
+                "params": {"fields": {"greeting": "hello"}},
+            },
+        ],
+        "connections": [{"from_node": "start", "to_node": "greet"}],
+        "nodes_in_order": ["start", "greet"],
+    }
+    saved = await api.put(
+        f"/api/flows/{flow['id']}", json={"definition": manual_only}, headers=CSRF
+    )
+    assert saved.status_code == 200, saved.text
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    assert published.json()["is_active"] is False
+
+    async with admin_engine.begin() as conn:
+        triggers = (
+            await conn.execute(
+                text("SELECT count(*) FROM triggers WHERE flow_id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+    assert triggers == 0
+    assert (await api.post(f"/webhook/{path}", json={})).status_code == 404
+
+    # Putting the webhook back does not switch it on by itself.
+    saved = await api.put(
+        f"/api/flows/{flow['id']}", json={"definition": _definition(path)}, headers=CSRF
+    )
+    assert saved.status_code == 200, saved.text
+    republished = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert republished.json()["is_active"] is False
+    assert (await api.post(f"/webhook/{path}", json={})).status_code == 404
+
+
 async def test_duplicate_path_conflicts(api: httpx.AsyncClient) -> None:
     path = _path()
     await _activated_flow(api, path)

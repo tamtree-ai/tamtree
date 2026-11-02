@@ -624,6 +624,100 @@ export function crewLeadLimitLint(
   return issues;
 }
 
+export const SCHEDULE_TRIGGER_TYPE = 'tamtree.schedule_trigger';
+
+/** What a schedule trigger's cron and time zone must hold — the shapes
+ *  Temporal refuses at activation, said at the field instead of on Publish. */
+export const SCHEDULE_TRIGGER_COPY = {
+  cronFields: (count: number) =>
+    `A cron has five fields — minute hour day-of-month month day-of-week — this one has ${count}. ` +
+    'For example, 0 9 * * 1-5 is 9:00 on weekdays.',
+  cronCharacters: (token: string) =>
+    `“${token}” can’t go in a cron field — use numbers, * , - / or names like MON and JAN.`,
+  cronRange: (label: string, token: string, min: number, max: number) =>
+    `The ${label} field takes ${min}–${max}, so “${token}” never matches.`,
+  timezone: (zone: string) => `“${zone}” isn’t a time zone — use an IANA name, e.g. Europe/Berlin.`,
+} as const;
+
+export type ScheduleTriggerField = 'cron' | 'timezone';
+
+/** The five standard cron fields, in order, with their bounds. */
+const CRON_FIELDS = [
+  { label: 'minute', min: 0, max: 59 },
+  { label: 'hour', min: 0, max: 23 },
+  { label: 'day-of-month', min: 1, max: 31 },
+  { label: 'month', min: 1, max: 12 },
+  { label: 'day-of-week', min: 0, max: 7 },
+] as const;
+
+/** Deliberately conservative: a problem here blocks Publish, so it only names
+ *  what Temporal is certain to refuse — the field count, characters no field
+ *  can hold, and plain numbers outside a five-field cron's bounds. Anything
+ *  subtler is Temporal's to judge, and Next runs shows its answer. */
+function cronProblem(raw: string): string | null {
+  // `CRON_TZ=Europe/Berlin 0 9 * * *` — the zone prefix is not a field.
+  const tokens = raw.trim().split(/\s+/).filter((token) => !/^(CRON_)?TZ=/.test(token));
+  // `@daily`, `@every 1h` — Temporal's macros; it validates them itself.
+  if (tokens[0]?.startsWith('@')) return null;
+  if (tokens.length < 5 || tokens.length > 7) {
+    return SCHEDULE_TRIGGER_COPY.cronFields(tokens.length);
+  }
+  const bad = tokens.find((token) => !/^[0-9A-Za-z*?/,#-]+$/.test(token));
+  if (bad) return SCHEDULE_TRIGGER_COPY.cronCharacters(bad);
+  // A six- or seven-field cron shifts the columns; only bounds-check five.
+  if (tokens.length !== 5) return null;
+  for (const [index, token] of tokens.entries()) {
+    const { label, min, max } = CRON_FIELDS[index];
+    for (const part of token.split(',')) {
+      for (const piece of part.split('/')[0].split('-')) {
+        if (!/^\d+$/.test(piece)) continue;
+        const n = Number(piece);
+        if (n < min || n > max) return SCHEDULE_TRIGGER_COPY.cronRange(label, token, min, max);
+      }
+    }
+  }
+  return null;
+}
+
+function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A schedule trigger's cron and time zone that cannot work, by param. A blank
+ *  cron is not one of them — `requiredParamLint` already warns about that, and
+ *  a just-dropped trigger should not open in red. A blank zone means UTC. */
+export function scheduleTriggerProblems(
+  params: Record<string, unknown> | undefined,
+): Partial<Record<ScheduleTriggerField, string>> {
+  const problems: Partial<Record<ScheduleTriggerField, string>> = {};
+  const cron = typeof params?.cron === 'string' ? params.cron : '';
+  if (cron.trim()) {
+    const problem = cronProblem(cron);
+    if (problem) problems.cron = problem;
+  }
+  const zone = typeof params?.timezone === 'string' ? params.timezone.trim() : '';
+  if (zone && !isTimeZone(zone)) problems.timezone = SCHEDULE_TRIGGER_COPY.timezone(zone);
+  return problems;
+}
+
+/** One blocking issue per bad schedule param, for the tile chip and Publish —
+ *  activation would refuse the schedule anyway. */
+export function scheduleTriggerLint(nodes: LintNode[]): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.type !== SCHEDULE_TRIGGER_TYPE) continue;
+    for (const message of Object.values(scheduleTriggerProblems(node.params))) {
+      issues.push({ nodeId: node.id, message });
+    }
+  }
+  return issues;
+}
+
 /** Convenience over a full definition + manifest map (parity tests, and any
  *  caller holding a FlowDefinition rather than live canvas nodes). */
 export function crewLintDefinition(

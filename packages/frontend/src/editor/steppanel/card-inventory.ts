@@ -393,7 +393,7 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   /* D1a: the schedule, then when it would fire — on the draft, before
      anything is activated, so a wrong cron is caught by reading it. */
   'tamtree.schedule_trigger': [
-    { title: 'Schedule', icon: Timer, fields: ['cron', 'timezone'] },
+    { title: 'Schedule', icon: Timer, fields: ['cron', 'timezone', 'overlap'] },
     { title: 'Next runs', icon: CalendarClock, extra: 'next-runs' },
   ],
   'tamtree.if': [

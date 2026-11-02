@@ -15,7 +15,10 @@ export function CompactSettingsList({
   return (
     <div
       className={cn(
-        'divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
+        /* `shrink-0`: in a fixed-height flex column (the panel body) an
+           `overflow-hidden` item has no content minimum and is squeezed to a
+           sliver, rows and all. */
+        'shrink-0 divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface',
         className,
       )}
     >

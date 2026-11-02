@@ -948,18 +948,25 @@ describe('display_options gating', () => {
       it('writes a change to `overrides`, never to the agent', async () => {
         const { onChange } = withAgent({ agent_id: 'ag-1' });
         await screen.findByText('You lead research.');
-        fireEvent.click(screen.getByRole('button', { name: 'Change it in this crew' }));
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^Instructions:/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
         expect(onChange).toHaveBeenCalledWith('overrides', { instructions: 'You lead research.' });
       });
 
       it('adds to the changes already made, one patch at a time', async () => {
         const { onChange } = withAgent({ agent_id: 'ag-1', overrides: { instructions: 'Mine.' } });
         await screen.findByText('1 from Research Lead');
-        fireEvent.click(screen.getByRole('button', { name: 'Give the lead no tools' }));
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^Tools:/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
         expect(onChange).toHaveBeenCalledWith('overrides', {
           instructions: 'Mine.',
-          tool_ids: [],
-          tools: [],
+          tool_ids: ['t-1'],
         });
       });
     });

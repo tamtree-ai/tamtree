@@ -14,8 +14,13 @@
  * Two things the member panel used to get wrong are fixed here, for both:
  *
  * - **What is inherited is shown, not described.** The base agent's brief,
- *   model, tools and skills are drawn as they are, so "Same as base" points at
- *   something visible instead of a sentence about it.
+ *   model, tools and skills are drawn as they are, read-only, under a card
+ *   whose header says *Use base*.
+ * - **Inheriting and overriding are one explicit choice per card.** Each
+ *   card's header carries a *Use base | Override* switch. Override starts the
+ *   crew's own value from the base agent's and only then shows the editor;
+ *   Use base hands the field back. There is no way to edit a field by
+ *   accident while it still follows the agent.
  * - **Editing starts from what is there.** Adding a tool under a base agent
  *   keeps the agent's tools and adds one; removing one removes that one. It
  *   used to replace the whole inherited set with the single tool added.
@@ -54,6 +59,7 @@ import {
   Button,
   IconChip,
   Label,
+  SegmentedTabs,
   Select,
   SelectContent,
   SelectItem,
@@ -70,7 +76,6 @@ import {
   toggleBuiltinEntry,
 } from '../lib/builtin-tools';
 import { listTools } from '../lib/tools';
-import { cn } from '../lib/utils';
 import { useAgentName } from './AgentReferenceControl';
 import {
   attachPoliciesPatch,
@@ -85,7 +90,6 @@ import {
   memberPolicyIds,
   memberSkillIds,
   memberToolIds,
-  noSkillsPatch,
   noToolsPatch,
   resetFacetPatch,
   setPersonaPatch,
@@ -102,12 +106,11 @@ import type { MemberRecord } from './members-projection';
 import { ModelPickerControl } from './ModelPickerControl';
 import { StepCard } from './steppanel/StepCard';
 
-/* Radix Select has no empty-string value, so both "nothing" answers need a
-   sentinel — and there are two of them, which is the whole CF6 point in one
-   control. `SAME_AS_BASE` leaves the key off and lets the agent supply the
-   voice; `OWN_VOICE` writes the deliberate blank that stops it. */
+/* Radix Select has no empty-string value, so "no persona" needs a sentinel:
+   `OWN_VOICE` writes the deliberate blank that stops the agent's voice. The
+   other "nothing" — leave the key off and let the agent supply it — is the
+   card's *Use base* side, not a choice in this list. */
 const OWN_VOICE = '__none__';
-const SAME_AS_BASE = '__base__';
 
 /** Which picker is open, if any — one at a time, by the list it fills. */
 type OpenPicker = 'tools' | 'skills' | 'policies' | null;
@@ -129,57 +132,28 @@ export function Note({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-ink-3">{children}</p>;
 }
 
-/** An inline text action — brand ink, underline on hover, no button chrome.
- *  For a decline/reset affordance that reads better as part of the sentence
- *  beside it than as a boxed control (the "Setup guide" link's treatment). */
-function TextAction({
-  onClick,
-  className,
-  ariaLabel,
-  children,
-}: {
-  onClick: () => void;
-  className?: string;
-  /** Several cards share a visible label ("give it none") — this tells them
-   *  apart for assistive tech and `getByRole` alike. */
-  ariaLabel?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={ariaLabel}
-      className={cn('font-semibold text-brand hover:underline', className)}
-    >
-      {children}
-    </button>
-  );
-}
+/** The two sides of a card's switch, in the header's words. */
+type FacetMode = 'base' | 'own';
+
+const FACET_MODES = [
+  { value: 'base', label: 'Use base' },
+  { value: 'own', label: 'Override' },
+] as const;
 
 /**
- * Where this card's value comes from, in two words — a state label, never the
- * only signal (TC-D9). A record with no base agent gets no chip: a state with
- * one possible value is decoration.
+ * One card: the step panel's `StepCard` with the *Use base | Override* switch
+ * in its accessory slot. A record with no base agent gets no switch: a choice
+ * with one possible answer is decoration.
  */
-function InheritanceBadge({ origin }: { origin: MemberFacetOrigin }) {
-  if (origin === 'standalone') return null;
-  return origin === 'base' ? (
-    <Badge tone="neutral">Same as base</Badge>
-  ) : (
-    <Badge tone="brand">Changed here</Badge>
-  );
-}
-
-/** One card: the step panel's `StepCard` with the inheritance chip in its
- *  accessory slot and, once the value is this crew's own, the way back. */
 export function FacetCard({
   title,
   icon,
   hint,
   anchorId,
   origin,
-  onReset,
+  onUseBase,
+  onOverride,
+  disabled,
   children,
 }: {
   title: string;
@@ -188,9 +162,15 @@ export function FacetCard({
   anchorId?: string;
   /** Omit for a card with nothing to inherit (a member's Role). */
   origin?: MemberFacetOrigin;
-  onReset?: () => void;
+  /** Hand the field back to the base agent. */
+  onUseBase?: () => void;
+  /** Make the field this crew's, starting from the base agent's value. */
+  onOverride?: () => void;
+  /** Read-only, or the base agent has not loaded yet (nothing to start from). */
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
+  const switchable = origin && origin !== 'standalone' && onUseBase && onOverride;
   return (
     <StepCard
       title={title}
@@ -198,14 +178,25 @@ export function FacetCard({
       description={hint}
       id={anchorId}
       className="scroll-mt-2"
-      accessory={origin ? <InheritanceBadge origin={origin} /> : undefined}
+      accessory={
+        switchable ? (
+          <fieldset disabled={disabled} className="contents">
+            <SegmentedTabs<FacetMode>
+              size="sm"
+              aria-label={`${title}: use the base agent's or override it`}
+              value={origin === 'own' ? 'own' : 'base'}
+              options={FACET_MODES}
+              onChange={(mode) => {
+                if (mode === (origin === 'own' ? 'own' : 'base')) return;
+                if (mode === 'base') onUseBase();
+                else onOverride();
+              }}
+            />
+          </fieldset>
+        ) : undefined
+      }
     >
       {children}
-      {origin === 'own' && onReset && (
-        <TextAction className="self-start" onClick={onReset}>
-          Reset to base agent
-        </TextAction>
-      )}
     </StepCard>
   );
 }
@@ -220,26 +211,26 @@ function Attached({
   onRemove,
   icon,
   empty,
-  footer,
 }: {
   items: AttachmentItem[];
   summary: React.ReactNode;
-  addLabel: string;
-  onAdd: () => void;
+  /** Omit both for a read-only list (one the base agent supplies). */
+  addLabel?: string;
+  onAdd?: () => void;
   onRemove?: (id: string) => void;
   icon?: (item: AttachmentItem) => React.ReactNode;
   /** Shown in place of the rows when there are none. */
   empty: React.ReactNode;
-  /** A line under the rows, e.g. the way to refuse an inherited list. */
-  footer?: React.ReactNode;
 }) {
   return (
     <>
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm text-ink-3">{summary}</span>
-        <Button variant="ghost" size="sm" onClick={onAdd} icon={<Plus className="h-3.5 w-3.5" />}>
-          {addLabel}
-        </Button>
+        {onAdd && (
+          <Button variant="ghost" size="sm" onClick={onAdd} icon={<Plus className="h-3.5 w-3.5" />}>
+            {addLabel}
+          </Button>
+        )}
       </div>
       {items.length === 0 ? (
         <div className="text-sm text-ink-3">{empty}</div>
@@ -250,30 +241,7 @@ function Attached({
           ))}
         </div>
       )}
-      {footer}
     </>
-  );
-}
-
-/** Under an inherited list: editing it makes it this crew's, and refusing it
- *  outright is one click — not one removal per row. */
-function InheritedNote({
-  noun,
-  subject,
-  onNone,
-}: {
-  noun: 'tools' | 'skills';
-  subject: string;
-  onNone: () => void;
-}) {
-  return (
-    <Note>
-      Adding or removing one makes the list this crew's, or{' '}
-      <TextAction ariaLabel={`Give ${subject} no ${noun}`} onClick={onNone}>
-        give it none
-      </TextAction>
-      .
-    </Note>
   );
 }
 
@@ -318,7 +286,10 @@ export function AgentFacetCards({
   const { personas, policies, skills } = useAttachmentCatalogs();
   const [picking, setPicking] = useState<OpenPicker>(null);
   const [switching, setSwitching] = useState(false);
-  const [choosingModel, setChoosingModel] = useState(false);
+  /* Override on a base agent that uses the workspace default has no value to
+     start from — both keys absent IS "follow the agent" — so the picker is
+     open here until a model is chosen. */
+  const [overridingModel, setOverridingModel] = useState(false);
 
   const hasBase = baseId !== null;
   const base = useQuery({
@@ -333,6 +304,8 @@ export function AgentFacetCards({
 
   const origin = (facet: InheritableFacet) => facetOrigin(record, facet, hasBase);
   const reset = (facet: InheritableFacet) => () => commit(resetFacetPatch(facet));
+  /* Nothing to start an override from until the base agent has loaded. */
+  const switchDisabled = readOnly || (hasBase && !base);
 
   const skillItems = skills.data?.items ?? [];
   const personaItems = personas.data?.items ?? [];
@@ -382,8 +355,7 @@ export function AgentFacetCards({
 
   // -- voice & rules ----------------------------------------------------------
   const personaOrigin = origin('persona');
-  const personaValue =
-    personaOrigin === 'base' ? SAME_AS_BASE : (memberPersonaId(record) ?? OWN_VOICE);
+  const personaValue = memberPersonaId(record) ?? OWN_VOICE;
   const mandatoryPolicies = policyItems.filter((policy) => policy.enforcement === 'mandatory');
   const advisoryPolicies = policyItems.filter((policy) => policy.enforcement !== 'mandatory');
   /* Advisory only, matching `AgentConfigSections`: a mandatory policy binds
@@ -421,8 +393,7 @@ export function AgentFacetCards({
   }));
 
   const instructionsOrigin = origin('instructions');
-  const modelOrigin = origin('model');
-  const showModelPicker = modelOrigin !== 'base' || choosingModel;
+  const modelOrigin = overridingModel && origin('model') === 'base' ? 'own' : origin('model');
 
   return (
     <>
@@ -431,23 +402,17 @@ export function AgentFacetCards({
         icon={FileText}
         hint={`The brief ${subject} reads before every reply.`}
         origin={instructionsOrigin}
-        onReset={reset('instructions')}
+        disabled={switchDisabled}
+        onUseBase={reset('instructions')}
+        onOverride={() => commit({ instructions: base?.instructions ?? '' })}
       >
         {instructionsOrigin === 'base' ? (
-          <>
-            <p
-              className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2"
-              aria-label={`${baseLabel}'s brief`}
-            >
-              {base ? base.instructions || 'No brief yet.' : '…'}
-            </p>
-            <Note>
-              {baseLabel}'s brief.{' '}
-              <TextAction onClick={() => commit({ instructions: base?.instructions ?? '' })}>
-                Change it in this crew
-              </TextAction>
-            </Note>
-          </>
+          <p
+            className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-btn border border-line bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2"
+            aria-label={`${baseLabel}'s brief`}
+          >
+            {base ? base.instructions || 'No brief yet.' : '…'}
+          </p>
         ) : (
           <Textarea
             rows={4}
@@ -466,24 +431,26 @@ export function AgentFacetCards({
         hint={`Which model ${subject} thinks with.`}
         anchorId={anchors.model}
         origin={modelOrigin}
-        onReset={() => {
-          setChoosingModel(false);
+        disabled={switchDisabled}
+        onUseBase={() => {
+          setOverridingModel(false);
           commit(resetFacetPatch('model'));
         }}
+        onOverride={() => {
+          if (base?.model_profile_name) commit({ model_profile: base.model_profile_name });
+          else if (base?.model_tier) commit({ model_tier: base.model_tier });
+          else setOverridingModel(true);
+        }}
       >
-        {/* Under a base agent the picker is not shown until asked for: with
-            both keys absent it would decode to *Workspace default* (it has no
-            "inherit" choice), which is not what runs. */}
-        {modelOrigin === 'base' && (
+        {/* On *Use base* the picker is not shown: with both keys absent it
+            would decode to *Workspace default* (it has no "inherit" choice),
+            which is not what runs. The card names the model instead. */}
+        {modelOrigin === 'base' ? (
           <Note>
             Uses <span className="font-medium text-ink-2">{baseModelLabel(base)}</span>, from{' '}
-            {baseLabel}.{' '}
-            {!choosingModel && (
-              <TextAction onClick={() => setChoosingModel(true)}>Choose another</TextAction>
-            )}
+            {baseLabel}.
           </Note>
-        )}
-        {showModelPicker && (
+        ) : (
           <ModelPickerControl
             profileValue={record.model_profile}
             tierValue={record.model_tier}
@@ -498,14 +465,18 @@ export function AgentFacetCards({
         icon={Blocks}
         hint="Ready to use, with nothing to connect."
         origin={builtinOrigin}
-        onReset={() => commit({ builtin_tools: undefined })}
+        disabled={switchDisabled}
+        onUseBase={() => commit({ builtin_tools: undefined })}
+        onOverride={() =>
+          commit({ builtin_tools: memberBuiltinEntries(base?.builtin_tools ?? []) })
+        }
       >
         <BuiltinToolRows
           enabled={builtinEntries.map((entry) => entry.id)}
           allowAutonomous={Object.fromEntries(
             builtinEntries.map((entry) => [entry.id, entry.allow_autonomous]),
           )}
-          disabled={readOnly || (builtinOrigin === 'base' && !base)}
+          disabled={readOnly || builtinOrigin === 'base'}
           onToggle={(id) => commit({ builtin_tools: toggleBuiltinEntry(builtinEntries, id) })}
           onAllowAutonomous={(id, allowed) =>
             commit({ builtin_tools: setBuiltinAutonomy(builtinEntries, id, allowed) })
@@ -524,7 +495,12 @@ export function AgentFacetCards({
         hint={`What ${subject} is allowed to do.`}
         anchorId={anchors.tools}
         origin={toolsOrigin}
-        onReset={reset('tools')}
+        disabled={switchDisabled}
+        onUseBase={reset('tools')}
+        onOverride={() => {
+          const ids = base?.tool_ids ?? [];
+          commit(ids.length ? withToolsPatch(ids, []) : noToolsPatch());
+        }}
       >
         {legacyTools ? (
           <>
@@ -569,8 +545,8 @@ export function AgentFacetCards({
             items={toolRows}
             icon={toolIcon}
             addLabel="Add tool"
-            onAdd={() => setPicking('tools')}
-            onRemove={(id) => commit(withoutToolPatch(usingToolIds, id))}
+            onAdd={inheritsTools ? undefined : () => setPicking('tools')}
+            onRemove={inheritsTools ? undefined : (id) => commit(withoutToolPatch(usingToolIds, id))}
             summary={
               inheritsTools
                 ? `${toolRows.length} from ${baseLabel}`
@@ -580,12 +556,6 @@ export function AgentFacetCards({
             }
             empty={
               inheritsTools ? <p>{baseLabel} has no tools.</p> : <p>No tools attached.</p>
-            }
-            footer={
-              inheritsTools &&
-              toolRows.length > 0 && (
-                <InheritedNote noun="tools" subject={subject} onNone={() => commit(noToolsPatch())} />
-              )
             }
           />
         )}
@@ -597,7 +567,9 @@ export function AgentFacetCards({
         hint="Written know-how it follows."
         anchorId={anchors.skills}
         origin={skillsOrigin}
-        onReset={reset('skills')}
+        disabled={switchDisabled}
+        onUseBase={reset('skills')}
+        onOverride={() => commit({ skills: base?.skill_version_ids ?? [] })}
       >
         {unreadableSkills ? (
           <>
@@ -613,8 +585,10 @@ export function AgentFacetCards({
             items={skillRows}
             icon={skillIcon}
             addLabel="Add skill"
-            onAdd={() => setPicking('skills')}
-            onRemove={(id) => commit(withoutSkillPatch(usingSkillIds, id))}
+            onAdd={inheritsSkills ? undefined : () => setPicking('skills')}
+            onRemove={
+              inheritsSkills ? undefined : (id) => commit(withoutSkillPatch(usingSkillIds, id))
+            }
             summary={
               inheritsSkills
                 ? `${skillRows.length} from ${baseLabel}`
@@ -624,16 +598,6 @@ export function AgentFacetCards({
             }
             empty={
               inheritsSkills ? <p>{baseLabel} has no skills.</p> : <p>No skills attached.</p>
-            }
-            footer={
-              inheritsSkills &&
-              skillRows.length > 0 && (
-                <InheritedNote
-                  noun="skills"
-                  subject={subject}
-                  onNone={() => commit(noSkillsPatch())}
-                />
-              )
             }
           />
         )}
@@ -645,38 +609,45 @@ export function AgentFacetCards({
         hint="How it sounds, and which rules apply."
         anchorId={anchors.guardrails}
         origin={personaOrigin}
-        onReset={reset('persona')}
+        disabled={switchDisabled}
+        onUseBase={reset('persona')}
+        onOverride={() =>
+          commit(base?.persona_id ? setPersonaPatch(base.persona_id) : clearPersonaPatch())
+        }
       >
+        {/* The switch governs the persona only: policies never override (see
+            the note under them), so they stay editable either way. */}
         <div id={anchors.persona} className="flex scroll-mt-2 flex-col gap-1.5">
           <Label>Persona — how it sounds</Label>
-          <Select
-            value={personaValue}
-            onValueChange={(next) => {
-              if (next === SAME_AS_BASE) return commit(resetFacetPatch('persona'));
-              if (next === OWN_VOICE) return commit(clearPersonaPatch());
-              return commit(setPersonaPatch(next));
-            }}
-          >
-            <SelectTrigger aria-label={`Persona for ${subject}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {/* Offered only where it is true: `persona` inherits, so a record
-                  that names none speaks in its agent's voice. */}
-              {hasBase && (
-                <SelectItem value={SAME_AS_BASE}>
-                  Same as {baseLabel}
-                  {base?.persona_name ? ` (${base.persona_name})` : ''}
-                </SelectItem>
-              )}
-              <SelectItem value={OWN_VOICE}>Its own voice</SelectItem>
-              {personaItems.map((persona) => (
-                <SelectItem key={persona.id} value={persona.id}>
-                  {persona.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {personaOrigin === 'base' ? (
+            <Note>
+              Sounds like{' '}
+              <span className="font-medium text-ink-2">
+                {base ? (base.persona_name ?? 'its own voice') : '…'}
+              </span>
+              , from {baseLabel}.
+            </Note>
+          ) : (
+            <Select
+              value={personaValue}
+              onValueChange={(next) => {
+                if (next === OWN_VOICE) return commit(clearPersonaPatch());
+                return commit(setPersonaPatch(next));
+              }}
+            >
+              <SelectTrigger aria-label={`Persona for ${subject}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={OWN_VOICE}>Its own voice</SelectItem>
+                {personaItems.map((persona) => (
+                  <SelectItem key={persona.id} value={persona.id}>
+                    {persona.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
         </div>
 
         {mandatoryPolicies.length > 0 && (

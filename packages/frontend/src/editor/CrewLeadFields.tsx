@@ -75,9 +75,9 @@ export function CrewLeadAgentField({
       <p className="text-sm text-ink-3">
         {agentId ? (
           <>
-            <span className="font-medium text-ink-2">Same as base</span> settings come from{' '}
-            <span className="font-medium text-ink-2">{name}</span>; changes below apply only in
-            this crew.
+            Each setting below can <span className="font-medium text-ink-2">Use base</span>{' '}
+            (follow <span className="font-medium text-ink-2">{name}</span>) or{' '}
+            <span className="font-medium text-ink-2">Override</span> it for this crew only.
           </>
         ) : (
           'Pick the agent that leads this crew.'

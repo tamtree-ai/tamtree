@@ -304,9 +304,9 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
      copy has to make the blast radius of an edit obvious. */
   it('names the agent it is based on and scopes edits to this crew', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    const note = await screen.findByText(/changes apply only/);
+    const note = await screen.findByText(/for this crew only/);
     await waitFor(() => expect(note.textContent).toContain('Billing Specialist'));
-    expect(note.textContent).toContain('in this crew');
+    expect(note.textContent).toContain('Override');
   });
 });
 
@@ -499,20 +499,19 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
    places, false — and the fix is only worth anything if it stays true, so each
    test below names the harness rule it is standing in for. */
 describe('MemberInspector inheritance (CF6)', () => {
+  const mode = (title: string, label: 'Use base' | 'Override') =>
+    within(card(title)).getByRole('button', { name: label });
+
   it('says nothing about inheritance for a member with no base agent', async () => {
     setup({ name: 'Solo' });
     await screen.findByRole('button', { name: 'Add tool' });
-    expect(screen.queryByText('Same as base')).not.toBeInTheDocument();
-    expect(screen.queryByText('Changed here')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reset to base agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use base' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Override' })).not.toBeInTheDocument();
   });
 
-  it('marks every untouched facet as the base agent’s', async () => {
+  it('puts every untouched facet on Use base', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    await screen.findByRole('button', { name: 'Add tool' });
-    /* Scoped per card rather than counted: Role's note quotes the chip's own
-       words back ("everything below that says Same as base comes from …"), so a
-       global count would be asserting the prose as well as the state. */
+    await screen.findByText('1 from Billing Specialist');
     for (const title of [
       'Instructions',
       'Model',
@@ -521,86 +520,75 @@ describe('MemberInspector inheritance (CF6)', () => {
       'Skills',
       'Voice & rules',
     ]) {
-      expect(within(card(title)).getByText('Same as base')).toBeInTheDocument();
+      expect(mode(title, 'Use base')).toHaveAttribute('aria-pressed', 'true');
+      expect(mode(title, 'Override')).toHaveAttribute('aria-pressed', 'false');
     }
-    expect(screen.queryByText('Changed here')).not.toBeInTheDocument();
   });
 
   /* `_resolve_member_tool_ids` skips a member whose `tool_ids` is EMPTY, so the
      inherited tools survive. "Nothing attached" over that was wrong about what
      the run would bind — the lie this task was opened for. */
-  it('shows the inherited tools, never "nothing attached"', async () => {
+  it('shows the inherited tools, never "nothing attached", and read-only', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
     expect(await screen.findByText('1 from Billing Specialist')).toBeInTheDocument();
     const tools = card('Tools');
     expect(within(tools).getByText('Order lookup')).toBeInTheDocument();
     expect(within(tools).queryByText('Nothing attached')).not.toBeInTheDocument();
+    // Use base shows what the agent brings; editing it needs Override first.
+    expect(within(tools).queryByRole('button', { name: 'Add tool' })).not.toBeInTheDocument();
     // Policies keep it, and correctly: that list really can be empty.
     expect(screen.getByText('Nothing attached')).toBeInTheDocument();
   });
 
-  /* And the way to actually mean it. `tool_ids: []` alone is not a refusal —
-     the explicit empty `tools` is what `model_fields_set` reads as one. */
-  it('offers a real refusal, which takes both keys', async () => {
+  /* Override starts from the agent's tools, so adding one afterwards keeps
+     them — it used to replace the whole inherited set with the one added. */
+  it("overrides the tools starting from the agent's", async () => {
     const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Give this member no tools' }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
+    await screen.findByText('1 from Billing Specialist');
+    fireEvent.click(mode('Tools', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha'] });
   });
 
-  /* The picker stays shut under a base agent: an empty pair decodes to
-     *Workspace default*, which is not what runs. The card names the model. */
-  it('names the model it follows, and opens the picker only when asked', async () => {
-    setup({ name: 'Billing', agent_id: 'ag-1' });
+  /* The picker stays shut on Use base: an empty pair decodes to *Workspace
+     default*, which is not what runs. The card names the model. */
+  it('names the model it follows, and overrides from it', async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
     await screen.findByText('prod sonnet');
     const model = card('Model');
     expect(model.textContent).toContain('from Billing Specialist');
-    expect(within(model).getByText('Same as base')).toBeInTheDocument();
     expect(within(model).queryByRole('combobox')).not.toBeInTheDocument();
-    fireEvent.click(within(model).getByRole('button', { name: 'Choose another' }));
-    expect(within(model).getAllByRole('combobox').length).toBeGreaterThan(0);
+    fireEvent.click(mode('Model', 'Override'));
+    expect(onCommitPatch).toHaveBeenCalledWith({ model_profile: 'prod sonnet' });
   });
 
   it("shows the base agent's brief, and starts a crew brief from it", async () => {
     const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
     expect(await screen.findByText('You handle billing.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Change it in this crew' }));
+    expect(within(card('Instructions')).queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.click(mode('Instructions', 'Override'));
     expect(onCommitPatch).toHaveBeenCalledWith({ instructions: 'You handle billing.' });
   });
 
-  /* Adding one tool used to replace the whole inherited set with it. */
-  it('adds to the inherited tools rather than replacing them', async () => {
+  it('shows the agent’s built-ins read-only, and overrides from them', async () => {
     const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
     await screen.findByText('1 from Billing Specialist');
-    fireEvent.click(screen.getByRole('button', { name: 'Add tool' }));
-    const picker = await screen.findByRole('dialog', { name: 'Add tools' });
-    fireEvent.click(await within(picker).findByRole('button', { name: /Built-in/ }));
-    fireEvent.click(await within(picker).findByRole('checkbox', { name: /Issue refund/ }));
-    fireEvent.click(within(picker).getByRole('button', { name: 'Add 1 tool' }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: ['t-alpha', 't-beta'] });
-  });
-
-  it('gives a member with a base agent its built-ins, starting from the agent’s', async () => {
-    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
-    await screen.findByText('1 from Billing Specialist');
-    expect(within(card('Built-in tools')).getByText('Same as base')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('switch', { name: /Check the date and time/ }));
+    expect(await screen.findByRole('switch', { name: /Check the date and time/ })).toBeDisabled();
+    fireEvent.click(mode('Built-in tools', 'Override'));
     expect(onCommitPatch).toHaveBeenCalledWith({
-      builtin_tools: [
-        { id: 'web_fetch', allow_autonomous: false },
-        { id: 'current_datetime', allow_autonomous: false },
-      ],
+      builtin_tools: [{ id: 'web_fetch', allow_autonomous: false }],
     });
   });
 
-  it('flips to overridden, and hands the facet back on reset', async () => {
+  it('shows an overridden facet on Override, and hands it back on Use base', async () => {
     const { onCommitPatch } = setup({
       name: 'Billing',
       agent_id: 'ag-1',
       instructions: 'Only handle refunds.',
     });
-    expect(await screen.findByText('Changed here')).toBeInTheDocument();
+    await screen.findByDisplayValue('Only handle refunds.');
+    expect(mode('Instructions', 'Override')).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset to base agent' }));
+    fireEvent.click(mode('Instructions', 'Use base'));
     // `undefined` is a DELETE (see `applyMemberEdit`): the runtime decides
     // inheritance on key presence, so writing '' here would be the opposite of
     // what the button says.

@@ -263,9 +263,10 @@ export function MemberInspector({
               />
               {basedOnId ? (
                 <Note>
-                  <span className="font-medium text-ink-2">Same as base</span> fields come from{' '}
-                  <span className="font-medium text-ink-2">{baseLabel}</span>; changes apply only
-                  in this crew.
+                  Each setting below can{' '}
+                  <span className="font-medium text-ink-2">Use base</span> (follow{' '}
+                  <span className="font-medium text-ink-2">{baseLabel}</span>) or{' '}
+                  <span className="font-medium text-ink-2">Override</span> it for this crew only.
                 </Note>
               ) : (
                 <Note>Optional — reuse a published agent, or configure below.</Note>

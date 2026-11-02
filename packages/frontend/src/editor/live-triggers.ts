@@ -56,8 +56,8 @@ export function joinAnd(names: readonly string[]): string {
  * when the switch cannot be used at all. `triggerNames` is `null` while the
  * live version loads.
  *
- * With nothing that fires by itself the switch is disabled while off, so the
- * line says what would enable it. It stays usable while on (a workflow
+ * With nothing that fires by itself there is no switch while off: the line
+ * sits under "Runs by hand" and says what would change that. It stays usable while on (a workflow
  * switched on before its last trigger was removed), so it can be turned off.
  */
 export function activeLine(
@@ -70,7 +70,7 @@ export function activeLine(
   if (triggerNames.length === 0) {
     return isActive
       ? 'Nothing here fires by itself, so this has no effect'
-      : 'Runs by hand. Add a trigger like Schedule or Webhook to run it automatically';
+      : 'Add a Schedule or Webhook trigger to run it on its own';
   }
   return isActive
     ? `Triggers run v${publishedVersion} · ${triggerNames.join(', ')}`

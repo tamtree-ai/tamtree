@@ -50,16 +50,16 @@ describe('LiveStatusChip', () => {
     expect(props.onToggleActive).toHaveBeenCalledWith(true);
   });
 
-  it('nothing fires by itself: vN live with no on/off word, and the switch locked off', () => {
+  it('nothing fires by itself: vN live with no on/off word, and Runs by hand instead of a switch', () => {
     mount({ isActive: false, triggerNames: [] });
     expect(screen.getByTestId('live-status-chip')).toHaveAttribute('data-status', 'manual');
     expect(screen.getByRole('button', { name: 'v3 live. Open live status' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
     openMenu();
-    expect(screen.getByRole('switch', { name: 'Active' })).toBeDisabled();
-    expect(
-      screen.getByText('Runs by hand. Add a trigger like Schedule or Webhook to run it automatically'),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Active' })).toBeNull();
+    expect(screen.getByTestId('runs-by-hand')).toHaveTextContent(
+      'Runs by handAdd a Schedule or Webhook trigger to run it on its own',
+    );
   });
 
   it('nothing fires by itself but switched on: no Active claim, and it can still be turned off', () => {

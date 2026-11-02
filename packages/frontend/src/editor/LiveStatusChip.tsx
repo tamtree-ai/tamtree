@@ -16,8 +16,9 @@
  * - **Nothing fires by itself** — `vN live ▾`, grey, and no Active/Inactive
  *   word: the live version has only a manual or sub-workflow trigger, which
  *   `is_active` does not gate, so either word would claim something untrue.
- *   The switch is disabled while off; while on (switched on before the last
- *   trigger was removed) it stays usable, so it can be turned off.
+ *   While off, the menu shows a "Runs by hand" row instead of the switch;
+ *   while on (switched on before the last trigger was removed) the switch
+ *   stays, so it can be turned off.
  * - **Inactive, still loading** — `vN live · Inactive ▾`, grey, until the live
  *   version says whether it has triggers.
  *
@@ -26,7 +27,7 @@
  * Draft changes show only as the count on Publish.
  */
 
-import { AlertTriangle, ChevronDown, History, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Hand, History, RotateCcw } from 'lucide-react';
 
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
@@ -85,7 +86,8 @@ export function LiveStatusChip({
   /* The chip's name: no on/off word when nothing would be switched. */
   const title = manual ? live : `${live} · ${word}`;
   const amber = status === 'inactive-triggers';
-  /* Nothing to switch on; switching off stays possible. */
+  /* Nothing to switch on, so the menu shows how it runs instead of a switch;
+     while on, the switch stays, so the flag can be turned off. */
   const switchLocked = manual && !isActive;
   /* Nothing to discard when the draft is the live version; an unknown count
      (still loading) still offers it — the confirm says what it does. */
@@ -135,28 +137,38 @@ export function LiveStatusChip({
             )}
           </div>
           <MenuSeparator />
-          {/* Not a MenuItem: selecting a menu item closes the menu, and a
-              toggle that dismisses its own container gives you no chance to
-              see what it did. The row is a label wrapping the switch instead. */}
-          <label
-            className={cn(
-              'flex items-center justify-between gap-3 px-4 py-2 text-sm font-medium',
-              switchLocked ? 'cursor-default text-ink-3' : 'cursor-pointer text-ink hover:bg-hover',
-            )}
-          >
-            <span>
-              Active
-              <span className="block text-xs font-normal text-ink-3">
-                {activeLine(publishedVersion, isActive, triggerNames)}
+          {switchLocked ? (
+            /* Nothing to switch on, so no switch: a greyed-out one reads as
+               broken. The row says how the workflow runs, laid out like the
+               menu items under it. */
+            <div className="flex items-start gap-3 px-4 py-2" data-testid="runs-by-hand">
+              <Hand className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
+              <span className="text-sm font-medium text-ink">
+                Runs by hand
+                <span className="block text-xs font-normal leading-snug text-ink-3">
+                  {activeLine(publishedVersion, isActive, triggerNames)}
+                </span>
               </span>
-            </span>
-            <Switch
-              checked={isActive}
-              disabled={togglePending || gating || switchLocked}
-              onCheckedChange={onToggleActive}
-              aria-label="Active"
-            />
-          </label>
+            </div>
+          ) : (
+            /* Not a MenuItem: selecting a menu item closes the menu, and a
+               toggle that dismisses its own container gives you no chance to
+               see what it did. The row is a label wrapping the switch instead. */
+            <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm font-medium text-ink hover:bg-hover">
+              <span>
+                Active
+                <span className="block text-xs font-normal text-ink-3">
+                  {activeLine(publishedVersion, isActive, triggerNames)}
+                </span>
+              </span>
+              <Switch
+                checked={isActive}
+                disabled={togglePending || gating}
+                onCheckedChange={onToggleActive}
+                aria-label="Active"
+              />
+            </label>
+          )}
           {(onOpenHistory || canDiscard) && <MenuSeparator />}
           {onOpenHistory && (
             <MenuItem icon={<History className="h-4 w-4" />} onSelect={() => onOpenHistory()}>

@@ -106,7 +106,7 @@ export function StepPanelFooter({
         // S7: the count is also where the dim is asked for in the workbench,
         // which has no Run button to hover: the same statement, drawn.
         <span
-          className={cn('inline-flex items-center gap-1', onScopeHover && !onRunFrom && 'cursor-default')}
+          className={cn('inline-flex items-center gap-1 whitespace-nowrap', onScopeHover && !onRunFrom && 'cursor-default')}
           onMouseEnter={onRunFrom ? undefined : () => onScopeHover?.(true)}
           onMouseLeave={onRunFrom ? undefined : () => onScopeHover?.(false)}
         >
@@ -116,7 +116,7 @@ export function StepPanelFooter({
       )}
       {scope && upstreamName && <span aria-hidden>·</span>}
       {upstreamName && (
-        <span>
+        <span className="whitespace-nowrap">
           input from <span className="font-[650] text-ink-2">{upstreamName}</span>
         </span>
       )}
@@ -149,7 +149,9 @@ export function StepPanelFooter({
             the right. */}
         {requiredNote !== undefined && <DraftSaveLine />}
         {legend}
-        <div className={cn('min-w-0 flex-1', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
+        {/* `basis-64`: below 16rem the line drops to a row of its own instead of
+            being squeezed into a column one word wide beside the legend. */}
+        <div className={cn('min-w-0 flex-1 basis-64', requiredNote !== undefined && 'flex justify-end text-right')}>{meta}</div>
         {onSettingsHistory && (
           <Button
             variant="icon"

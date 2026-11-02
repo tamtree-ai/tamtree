@@ -25,7 +25,6 @@ import {
   canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
-  hasRightDock,
   insertPickerDockInsetPx,
   inspectorDragMaxPx,
   inspectorWidthFromDrag,
@@ -38,18 +37,11 @@ import {
 const tokens = readFileSync(resolve(process.cwd(), 'src/editor/tokens.css'), 'utf8');
 
 const base: SidePanelState = {
-  configFacet: false,
   selectedMember: false,
   selectedNode: false,
 };
 
 describe('sidePanelOccupant', () => {
-  it('gives the cell to a config facet ahead of everything else', () => {
-    expect(
-      sidePanelOccupant({ ...base, configFacet: true, selectedMember: true, selectedNode: true }),
-    ).toBe('config');
-  });
-
   it('gives a selected member the cell ahead of a selected node', () => {
     expect(sidePanelOccupant({ ...base, selectedMember: true, selectedNode: true })).toBe('member');
   });
@@ -71,19 +63,6 @@ describe('isStepInspector', () => {
     expect(isStepInspector('node')).toBe(true);
     expect(isStepInspector('none')).toBe(false);
     expect(isStepInspector('member')).toBe(false);
-    expect(isStepInspector('config')).toBe(false);
-  });
-});
-
-describe('hasRightDock', () => {
-  it('is the lead config facet, and only that', () => {
-    // The step panel floats; a reserved band down the right is what made it
-    // read as a section of the app rather than a card on the workflow. A
-    // member now opens in a workbench drawer over the canvas, as its lead does.
-    expect(hasRightDock('member')).toBe(false);
-    expect(hasRightDock('config')).toBe(true);
-    expect(hasRightDock('node')).toBe(false);
-    expect(hasRightDock('none')).toBe(false);
   });
 });
 

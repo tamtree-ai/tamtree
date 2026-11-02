@@ -485,7 +485,6 @@ const ALLOW: Record<string, string[]> = {
   'loading-text': [
     'src/components/knowledge/KnowledgeGraph.tsx',
     'src/components/runs/AgentTracePanel.tsx',
-    'src/editor/AgentConfigDrawer.tsx',
     'src/editor/VersionHistoryDialog.tsx',
     'src/pages/DashboardPage.tsx',
     'src/pages/FlowEditorPage.tsx',

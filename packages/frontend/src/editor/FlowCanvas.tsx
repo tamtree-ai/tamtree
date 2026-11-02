@@ -226,18 +226,14 @@ import {
   addMember,
   applyMemberEdit,
   isSyntheticMemberId,
-  LEAD_OVERRIDES_PARAM,
   removeMember,
   type MemberRecord,
 } from './members-projection';
-import { focusMemberFacet } from './inspector-focus';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
-import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentDriftContext } from './AgentReferenceControl';
 import type { AgentDrift } from '../lib/flows';
 
 const NO_DRIFT: readonly AgentDrift[] = [];
-import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
 import { CrewChatPanel } from './CrewChatPanel';
 import { EASE_STANDARD } from './easing';
@@ -251,7 +247,6 @@ import {
   clampInspectorWidth,
   editorGridColumns,
   editorLeftTrackPx,
-  hasRightDock,
   inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
@@ -260,8 +255,6 @@ import {
 import { MemberInspector } from './MemberInspector';
 import { MemberWorkbench } from './MemberWorkbench';
 import { MemberGhostNode, MemberNode } from './MemberNode';
-import { MemberReadthrough } from './MemberReadthrough';
-import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
 import { StepWorkbench } from './steppanel/StepWorkbench';
 import { stripViewport } from './steppanel/workbench-layout';
@@ -300,7 +293,6 @@ import type {
   PortType,
   VariableSpec,
 } from './types';
-import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
 import { cn } from '../lib/utils';
 import { CaseScopeBand } from './CaseScopeBand';
@@ -366,45 +358,6 @@ const FRAME_FIT = { maxZoom: 1, padding: 0.3 } as const;
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
-
-/** The canvas toolbar cluster's rendered width (Add/Undo/Redo/Move-into-loop,
- *  below) — measured live (Playwright `boundingBox()`), not derived from CSS:
- *  its buttons are icon-only and fixed per `flow_type`, so a documented
- *  constant is the same trade `CanvasFurniture.tsx`'s own `MINIMAP_W`/
- *  `CANVAS_TOP_PAD` already make for their neighbouring floating chrome.
- *  Re-measure if a button is added/removed from the cluster.
- *
- *  Still keyed on `flow_type`, but for a much smaller reason than before.
- *  `crew` was **70** — Undo and Redo alone — because a crew had no add button:
- *  it built from a palette column. CF1.2 gives it the same standing pill a
- *  pipeline has, so the two clusters now differ by exactly **Move into a loop**
- *  and its divider, which are genuinely pipeline-only (a crew has no steps to
- *  put in a loop) — and by the label, where "Add member" runs wider than
- *  "Add step".
- *
- *  **Measured (CF4.1), not derived.** It was 196, arrived at by subtracting the
- *  loop button from the pipeline's number and guessing the label delta; the
- *  guess was 11px short, which is 11px of the read-through strip sitting under
- *  the pill in focus mode. Chrome, both 1280 and 1920 (the cluster is fixed
- *  width — it does not move with the viewport), rendering this file's own
- *  cluster markup against the built stylesheet: **223.4** for a pipeline and
- *  **206.9** for a crew. The pipeline's 222 above is the in-app measurement and
- *  stays; that the harness read it 1.4px wider is the harness's own error bar,
- *  so the crew number carries ≤1.5px of slack in the safe direction (too much
- *  clearance, never too little). Re-measure if a button joins or leaves the
- *  cluster, or if the label changes. */
-const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 207 } as const;
-
-/** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
- *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
- *  capability strip needs to stay clear of that corner. Same measured-not-
- *  derived trade as `TOOLBAR_CLUSTER_WIDTH_PX`. */
-const FURNITURE_ROW_WIDTH_PX = 188;
-
-/** Breathing room between the capability strip and whichever neighbour
- *  (toolbar cluster or `CanvasFurniture`) it's centred against — the same
- *  scale the strip's own tiles use for their internal `gap-1.5`. */
-const READTHROUGH_NEIGHBOUR_GAP_PX = 8;
 
 /** How often a pinned run's record is re-read while the run is still going.
  *  Same 1 s `RunDetailPage` uses on the same `['run', id]` key — the two
@@ -627,13 +580,6 @@ export interface EditorSidePanelProps {
   /** A selected synthetic crew-member node (Task 2.2) — takes the panel cell,
    *  ahead of chat/inspector, and renders the member editor. */
   selectedMember?: MemberCanvasNode | null;
-  /** Task 3.2/issues-manual #4: a read-through tile's "configure this facet"
-   *  click. Takes the panel cell ahead of everything else here, the same way
-   *  `selectedMember` does — an in-column swap rather than `AgentConfigDrawer`'s
-   *  old `SlidePanel` overlay, which covered the test-chat panel instead of
-   *  coexisting with it. */
-  configFacet?: { agentId: string; facet: AgentFacet | null } | null;
-  onCloseConfigFacet?: () => void;
   upstreamNames: string[];
   upstreamSteps: UpstreamRef[];
   runId?: string;
@@ -665,9 +611,6 @@ export interface EditorSidePanelProps {
   onMemberClose?: () => void;
   /** The crew's published version, for the member drawer's test chat badge. */
   publishedVersion?: number;
-  /** A member capability tile was clicked — focus that facet in the inspector
-   *  (Task 3.3). */
-  memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   /** Why "Run from here" is unavailable, when it is. A child's step is run by
    *  its parent, and saying so beats a control that is simply missing. */
@@ -1244,8 +1187,6 @@ export function EditorSidePanel({
   selected,
   selectedId,
   selectedMember,
-  configFacet,
-  onCloseConfigFacet,
   upstreamNames,
   upstreamSteps,
   runId,
@@ -1263,7 +1204,6 @@ export function EditorSidePanel({
   onMemberTest,
   onMemberClose,
   publishedVersion,
-  memberFocus,
   onRunFrom,
   runFromDisabledReason,
   sendPlanSteps,
@@ -1311,7 +1251,6 @@ export function EditorSidePanel({
   onRefreshInput,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
-    configFacet: Boolean(configFacet),
     selectedMember: Boolean(selectedMember),
     selectedNode: Boolean(selected),
   });
@@ -1498,25 +1437,14 @@ export function EditorSidePanel({
   );
 
   // A selected member owns this cell: its inspector edits the lead's
-  // `params.members`, pre-empting the node inspector. `configFacet` pre-empts
-  // everything the same way — issues-manual #4: it used to open as a
-  // fixed-overlay `SlidePanel` covering the whole editor; now it is just another
-  // occupant of this cell, and closing it returns you to whatever the cell was
-  // already showing. Neither of them touches the Composer any more: that is a
-  // dock on the far edge of the grid, and it stays put through all of this.
+  // `params.members`, pre-empting the node inspector. It does not touch the
+  // Composer: that is a dock on the far edge of the grid, and it stays put.
   return (
     <>
-      {configFacet && (
-        <AgentConfigDrawer
-          agentId={configFacet.agentId}
-          facet={configFacet.facet}
-          onClose={onCloseConfigFacet ?? (() => {})}
-        />
-      )}
-      {!configFacet && selectedMember && memberPanelOpen && (
+      {selectedMember && memberPanelOpen && (
         /* A member opens the way its lead does: in a workbench drawer that
            slides over the canvas at the step workbench's width, not in a grid
-           track beside it (`hasRightDock`). Above the focus-mode pills, as the
+           track beside it. Above the focus-mode pills, as the
            step drawer is. */
         <div
           data-testid="member-drawer"
@@ -1552,7 +1480,6 @@ export function EditorSidePanel({
                 onCommitPatch={onMemberCommitPatch}
                 onRemove={onMemberRemove ?? (() => {})}
                 onTest={onMemberTest ? () => setMemberChatFocus((n) => n + 1) : undefined}
-                focusFacet={memberFocus}
                 readOnly={composerBusy}
                 history={stepHistory}
                 inWorkbench
@@ -1561,7 +1488,7 @@ export function EditorSidePanel({
           </div>
         </div>
       )}
-      {!configFacet && selectedMember && !memberPanelOpen && (
+      {selectedMember && !memberPanelOpen && (
         <button
           type="button"
           onClick={() => setMemberPanelOpen(true)}
@@ -2017,19 +1944,6 @@ function FlowCanvasInner({
      keystroke, which is the churn `docRegistryRef` exists to avoid. */
   const crewLeadRef = useRef<CanvasNode | null>(null);
   crewLeadRef.current = crewLeadCanvasNode(nodes);
-  /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
-     agent to configure and the facet whose section to scroll to — null when the
-     drawer is closed, so the editor route (and the crew chat) never unmounts. */
-  const [configFacet, setConfigFacet] = useState<{
-    agentId: string;
-    facet: AgentFacet | null;
-  } | null>(null);
-  /* Task 3.3: the member facet a strip tile asked the inspector to focus. The
-     nonce (not the facet) is the effect key, so clicking the same tile twice
-     re-focuses rather than looking like an unchanged prop. */
-  const [memberFocus, setMemberFocus] = useState<{ facet: MemberFacet; nonce: number } | null>(
-    null,
-  );
   /* §20.3 soft freeze: true while a composer turn is in flight. The agent works
      on the snapshot it was sent, so letting the user edit underneath it would
      silently lose one side of the change (rebase-on-conflict is a named wave-2
@@ -5689,67 +5603,8 @@ function FlowCanvasInner({
     onTestChat?.();
   }, [selectedMember, onTestChat]);
 
-  /* Task 2.3 / W3: the read-through capability strip targets the crew lead
-     (crew canvases only) or an `agent_step` (any canvas — it's an ordinary
-     pipeline node, not crew-gated). `undefined` means "don't show it" (no
-     selection, or the selected node is neither); `null` means the node is
-     selected but has no agent configured yet (empty-state tile); a string is
-     the referenced agent id.
-     Deliberately NOT expressed as "widen CREW_LEAD_TYPES" — that set is also
-     used to *exclude* lead types from the pipeline Add-Step palette
-     (`palette-mode.ts`'s `pipelineSections`, this file's `excludeTypes`
-     prop below); adding `tamtree.agent_step` to it would make "Agent step"
-     disappear from every pipeline's own node picker. */
-  const readthroughAgentId = useMemo<string | null | undefined>(() => {
-    if (!selected) return undefined;
-    const type = selected.data.instance.type;
-    const isCrewLead = definition.flow_type === 'crew' && CREW_LEAD_TYPES.has(type);
-    const isAgentStep = type === 'tamtree.agent_step';
-    if (!isCrewLead && !isAgentStep) return undefined;
-    const id = selected.data.instance.params.agent_id;
-    return typeof id === 'string' && id.trim() ? id : null;
-  }, [definition.flow_type, selected]);
-
-  /* CE16/CE17: the crew lead as a member-shaped record — its `overrides` with
-     its own `agent_id` as the base — for the member strip. Null for a lead
-     with no agent yet and for a pipeline Agent step. */
-  const leadReadthrough = useMemo<MemberRecord | null>(() => {
-    if (!selected || !readthroughAgentId) return null;
-    if (!(definition.flow_type === 'crew' && CREW_LEAD_TYPES.has(selected.data.instance.type)))
-      return null;
-    const overrides = selected.data.instance.params[LEAD_OVERRIDES_PARAM];
-    const own =
-      overrides && typeof overrides === 'object' && !Array.isArray(overrides)
-        ? (overrides as MemberRecord)
-        : {};
-    return { ...own, agent_id: readthroughAgentId };
-  }, [definition.flow_type, selected, readthroughAgentId]);
-
-  /* The capability strip centres between the canvas toolbar cluster and
-     `CanvasFurniture`'s zoom/minimap cluster, not across the full canvas
-     width — see `ReadthroughStrip.tsx`'s `StripShell` doc. The toolbar only
-     joins the bottom row in focus mode (otherwise it docks at the top, same
-     as the ternary at its own render site below); when it's not there,
-     `leftInset` falls back to `StripShell`'s own default (no reservation). */
-  const readthroughLeftInset = focusMode
-    ? `${FLOAT_INSET_PX + TOOLBAR_CLUSTER_WIDTH_PX[definition.flow_type === 'pipeline' ? 'pipeline' : 'crew'] + READTHROUGH_NEIGHBOUR_GAP_PX}px`
-    : undefined;
-  const readthroughRightInset = `calc(${panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`} + ${FURNITURE_ROW_WIDTH_PX + READTHROUGH_NEIGHBOUR_GAP_PX}px)`;
-
   const showCrewChat = isCrew;
 
-  /* With a step selected the inspector floats over the canvas rather than
-     taking a track beside it, so the grid must not reserve one — a reserved
-     band down the right of the page is the thing that made the panel read as a
-     section of the app rather than a card on the workflow. Same helper the
-     panel itself reads, so the two can never disagree about who holds the
-     cell. */
-  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
-  const rightOccupant = sidePanelOccupant({
-    configFacet: Boolean(configFacet),
-    selectedMember: Boolean(selectedMember) && memberPanelOpen,
-    selectedNode: Boolean(selected),
-  });
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
      `commit:false` and record one history entry on blur; discrete edits (model
@@ -7038,7 +6893,9 @@ function FlowCanvasInner({
           '--editor-cols': editorGridColumns({
             chatDockOpen: dockOpen,
             crew: showCrewChat,
-            rightDock: hasRightDock(rightOccupant),
+            /* Nothing docks right any more: the step panel and the member
+               drawer float, and the agent drawer that did dock was removed. */
+            rightDock: false,
             // `EditorChatDock` renders nothing with neither chat to show.
             noDock: readOnly && !showCrewChat,
           }),
@@ -7598,54 +7455,6 @@ function FlowCanvasInner({
             W3's collision with the read-through strip by removing one of the
             two things that were competing for this corner — the strip keeps it
             outright, and the output has a home of its own. */}
-        {/* CE17: a crew lead based on an agent reads as a member does — its
-            base agent with this crew's changes over it — so the strip and the
-            panel's cards cannot disagree. An own tile scrolls the lead's
-            panel; an inherited one opens the agent drawer. */}
-        {leadReadthrough && selected && (
-          <MemberReadthrough
-            member={leadReadthrough}
-            onFocusFacet={(tile) => {
-              openNodePanel(selected.id);
-              window.setTimeout(() => focusMemberFacet(tile.kind), 0);
-            }}
-            onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
-            leftInset={readthroughLeftInset}
-            rightInset={readthroughRightInset}
-          />
-        )}
-        {readthroughAgentId !== undefined && !leadReadthrough && (
-          <AgentReadthrough
-            agentId={readthroughAgentId}
-            onOpenFacet={
-              readthroughAgentId
-                ? (facet) => setConfigFacet({ agentId: readthroughAgentId, facet })
-                : undefined
-            }
-            // Centres between the toolbar cluster and CanvasFurniture — see
-            // `readthroughLeftInset`/`readthroughRightInset` above.
-            leftInset={readthroughLeftInset}
-            rightInset={readthroughRightInset}
-          />
-        )}
-        {/* Task 3.3: a selected member gets the same strip. The two can never
-            collide — a member node and the lead node are different selections,
-            and `readthroughAgentId` is undefined unless the LEAD is selected. */}
-        {selectedMember && (
-          <MemberReadthrough
-            member={selectedMember.data.member.member}
-            onFocusFacet={(tile) => {
-              openNodePanel(selectedMember.id);
-              setMemberFocus((current) => ({
-                facet: tile.kind,
-                nonce: (current?.nonce ?? 0) + 1,
-              }));
-            }}
-            onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
-            leftInset={readthroughLeftInset}
-            rightInset={readthroughRightInset}
-          />
-        )}
         </div>
         {/* Docked or collapsed: a real row of the canvas column, so the graph
             shrinks to make room rather than hiding under a sheet — and one
@@ -7752,8 +7561,6 @@ function FlowCanvasInner({
         selected={selected}
         selectedId={panelId}
         selectedMember={selectedMember}
-        configFacet={configFacet}
-        onCloseConfigFacet={() => setConfigFacet(null)}
         upstreamNames={upstreamNames}
         upstreamSteps={upstreamSteps}
         runId={pinnedRunId ?? undefined}
@@ -7774,7 +7581,6 @@ function FlowCanvasInner({
            chat stops offering the verb rather than offering a dead one. */
         onMemberTest={showCrewChat ? onMemberTest : undefined}
         onMemberClose={closePanelNow}
-        memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         /* A child is run *by its parent*, never from here — and the call would
            post a `sub:` id to the run API, which names no step the server has
@@ -7871,7 +7677,6 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
-        onMemberPanelOpenChange={setMemberPanelOpen}
         publishedVersion={publishedVersion}
         onInspectorWidthChange={setInspectorWidth}
       />

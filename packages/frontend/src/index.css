@@ -294,6 +294,10 @@
   --t-sm: 13px; /*      dense cells, secondary   */
   --t-micro: 11px; /*   the micro-label             */
 
+  /* The brand mark's tree, drawn on the mark's own fill in either theme — the
+     identity colour, so it does not follow --surface into dark mode. */
+  --mark-paper: #fdfcfb;
+
   /* ── Space: 8pt rhythm, 4pt inside a component ───────────────────────────── */
   --s1: 4px;
   --s2: 8px;
@@ -384,6 +388,7 @@
   :root:not([data-theme='light']) {
     --page: #0b1120;
     --surface: #0f172a;
+    --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
     --surface-2: #1e293b;
     --nested: #0b1120;
     --popover: #1e293b;
@@ -530,6 +535,7 @@
 :root[data-theme='dark'] {
   --page: #0b1120;
   --surface: #0f172a;
+  --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
   --surface-2: #1e293b;
   --nested: #0b1120;
   --popover: #1e293b;

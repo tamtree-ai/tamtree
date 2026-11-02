@@ -560,18 +560,14 @@ function CredentialSlotRow({
     requirement.type;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>
-        {label}
-        {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
-      </Label>
+    <PanelField label={label} required={requirement.required ?? true}>
       <CredentialControl
         value={value}
         onChange={(next) => onChange(String(next))}
         credentialType={requirement.type}
         label={label}
       />
-    </div>
+    </PanelField>
   );
 }
 
@@ -593,8 +589,7 @@ function AssetPickerRow({
   const selectedId = value == null ? '' : String(value);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField label={field.label} required={field.required}>
       <Select value={selectedId || undefined} onValueChange={(next) => onChange('asset_id', next)}>
         <SelectTrigger aria-label={field.label}>
           <SelectValue placeholder="Choose an asset" />
@@ -613,7 +608,7 @@ function AssetPickerRow({
           Open the Asset Library →
         </Link>
       </p>
-    </div>
+    </PanelField>
   );
 }
 
@@ -667,10 +662,10 @@ function AppPinRows({
     }
   };
 
+  /* Three rows of the card, not one: each picker is a param of its own. */
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5">
-        <Label>App</Label>
+    <>
+      <PanelField label="App">
         <Select value={appId || undefined} onValueChange={chooseApp}>
           <SelectTrigger aria-label="App">
             <SelectValue placeholder="Choose an App" />
@@ -690,10 +685,9 @@ function AppPinRows({
             its entrypoints.
           </p>
         )}
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <Label>Version</Label>
+      <PanelField label="Version">
         <Select
           value={pinned || undefined}
           onValueChange={chooseVersion}
@@ -746,10 +740,9 @@ function AppPinRows({
             </button>
           </p>
         )}
-      </div>
+      </PanelField>
 
-      <div className="flex flex-col gap-1.5">
-        <Label>Entrypoint</Label>
+      <PanelField label="Entrypoint">
         <Select
           value={entrypoint || undefined}
           onValueChange={(next) => onChange('entrypoint', next)}
@@ -772,8 +765,8 @@ function AppPinRows({
             {offered.join(', ')}.
           </p>
         )}
-      </div>
-    </div>
+      </PanelField>
+    </>
   );
 }
 
@@ -925,11 +918,10 @@ function PackagesControl({
     status?.packages.find((p) => p.name === name)?.resolved_version ?? null;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
-        <Label>{field.label}</Label>
-        {rows.length > 0 && status && <PackageStatusChip status={status.status} />}
-      </div>
+    <PanelField
+      label={field.label}
+      accessory={rows.length > 0 && status && <PackageStatusChip status={status.status} />}
+    >
 
       {rows.length === 0 && (
         <p className="text-sm text-ink-3">
@@ -1009,7 +1001,7 @@ function PackagesControl({
         <p className="text-sm text-danger-ink">{status.error}</p>
       )}
       {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1062,8 +1054,7 @@ function NetworkControl({
   const inAppRuntime = runtime.data?.tier === 'app_runtime';
   const note = inAppRuntime ? runtime.data?.egress_note : null;
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField label={field.label}>
       <SelectControl
         field={field}
         value={level || 'off'}
@@ -1131,7 +1122,7 @@ function NetworkControl({
       {level !== 'full' && field.description && (
         <p className="text-sm text-ink-3">{field.description}</p>
       )}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1188,20 +1179,21 @@ function ModelPickerRow({
   onChange: (name: string, value: unknown) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>{field.label}</Label>
+    <PanelField
+      label={field.label}
+      hint={
+        hasTier
+          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
+          : (field.description ?? 'Blank uses the workspace default.')
+      }
+    >
       <ModelPickerControl
         profileValue={profileValue}
         tierValue={tierValue}
         hasTier={hasTier}
         onChange={onChange}
       />
-      <p className="text-sm text-ink-3">
-        {hasTier
-          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
-          : (field.description ?? 'Blank uses the workspace default.')}
-      </p>
-    </div>
+    </PanelField>
   );
 }
 
@@ -1231,10 +1223,11 @@ function AlphaSliderRow({
 }) {
   const alpha = typeof value === 'number' ? value : null;
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2">
-        <Label>{field.label}</Label>
-        {alpha !== null && (
+    <PanelField
+      label={field.label}
+      hint={field.description}
+      accessory={
+        alpha !== null && (
           <button
             type="button"
             onClick={() => {
@@ -1245,8 +1238,9 @@ function AlphaSliderRow({
           >
             Use the knowledge base&rsquo;s balance
           </button>
-        )}
-      </div>
+        )
+      }
+    >
       <Slider
         aria-label="Keywords to Meaning"
         min={0}
@@ -1268,8 +1262,7 @@ function AlphaSliderRow({
         </span>
         <span>Meaning</span>
       </div>
-      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1302,9 +1295,10 @@ function FiltersRow({
       : {};
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <Label>{field.label}</Label>
+    <PanelField
+      label={field.label}
+      hint={field.description}
+      accessory={
         <button
           type="button"
           onClick={() => onChange('filters', asExpression ? {} : '')}
@@ -1312,7 +1306,8 @@ function FiltersRow({
         >
           {asExpression ? 'Use the filter builder' : 'Use an expression'}
         </button>
-      </div>
+      }
+    >
       {asExpression ? (
         <JsonControl field={field} value={value} onChange={(next) => onChange('filters', next)} />
       ) : (
@@ -1327,8 +1322,7 @@ function FiltersRow({
           idPrefix="node-filter"
         />
       )}
-      {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
-    </div>
+    </PanelField>
   );
 }
 
@@ -1630,10 +1624,33 @@ function SettingFieldRow(props: FieldControlProps & { error?: string | null }) {
  *  them bare rather than as a card row. */
 const SELF_FRAMED_TYPES = new Set(['notice', 'code']);
 
+/** The panel's bespoke params that render as card rows (`PanelField` /
+ *  `CompactSettingRow`) and so belong inside a card, not between two. A
+ *  function, not a constant: some of these are declared further down. */
+const cardRowComponents = (): ReadonlySet<unknown> =>
+  new Set<unknown>([
+    SettingFieldRow,
+    CredentialSlotRow,
+    CloudConnectionRow,
+    CrewLeadAgentField,
+    ModelPickerRow,
+    FiltersRow,
+    AlphaSliderRow,
+    AppPinRows,
+    AssetPickerRow,
+    LambdaFunctionRow,
+    NetworkControl,
+    PackagesControl,
+    RecordsListRow,
+    RecordColumnRow,
+    RecordConditionsRow,
+    RecordOrderRow,
+  ]);
+
 function isCardRow(node: ReactNode): boolean {
-  if (!isValidElement<{ field: ParamField }>(node)) return false;
-  if (node.type === SettingFieldRow) return true;
-  return node.type === FieldRow && !SELF_FRAMED_TYPES.has(node.props.field.type);
+  if (!isValidElement<{ field?: ParamField }>(node)) return false;
+  if (node.type === FieldRow) return !SELF_FRAMED_TYPES.has(node.props.field!.type);
+  return cardRowComponents().has(node.type);
 }
 
 /** One card per run of param rows. Every section reads the same way as the
@@ -2989,25 +3006,27 @@ export function ParamPanel({
             />
           )}
 
-          {isCloudFunction ? (
-            !cloudConnectionInCard && cloudConnectionRow
-          ) : googleSlotTypes.length > 0 ? (
-            <CloudConnectionRow
-              key={`${instance.id}:credential:google`}
-              types={googleSlotTypes}
-              menuOrder={googleSlotTypes}
-              bound={instance.credentials}
-              onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
-            />
-          ) : (
-            slots.map((requirement) => (
-              <CredentialSlotRow
-                key={`${instance.id}:credential:${requirement.type}`}
-                requirement={requirement}
-                value={instance.credentials[requirement.type] ?? null}
-                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-              />
-            ))
+          {cardRuns(
+            isCloudFunction
+              ? [!cloudConnectionInCard && cloudConnectionRow]
+              : googleSlotTypes.length > 0
+                ? [
+                    <CloudConnectionRow
+                      key={`${instance.id}:credential:google`}
+                      types={googleSlotTypes}
+                      menuOrder={googleSlotTypes}
+                      bound={instance.credentials}
+                      onChange={(type, credentialId) => onCredentialChange?.(type, credentialId)}
+                    />,
+                  ]
+                : slots.map((requirement) => (
+                    <CredentialSlotRow
+                      key={`${instance.id}:credential:${requirement.type}`}
+                      requirement={requirement}
+                      value={instance.credentials[requirement.type] ?? null}
+                      onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+                    />
+                  )),
           )}
           {isAppNode && <AppTierNotice />}
           {isKnowledgeBoundNode && (
@@ -3298,24 +3317,26 @@ export function ParamPanel({
                     <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
                   )}
               {onNoteInput && (
-                <PanelField
-                  label="Note"
-                  htmlFor="node-note"
-                  hint="Shown on the tile as a badge — for the next person, not the engine."
-                >
-                  <textarea
-                    id="node-note"
-                    rows={3}
-                    className={cn(CONTROL_CLASS, 'leading-relaxed')}
-                    placeholder="Why this step exists, what to check before changing it…"
-                    value={instance.note ?? ''}
-                    onChange={(event) =>
-                      onNoteInput(event.target.value === '' ? null : event.target.value)
-                    }
-                    onBlur={onNoteCommit}
-                    disabled={readOnly}
-                  />
-                </PanelField>
+                <CompactSettingsList>
+                  <PanelField
+                    label="Note"
+                    htmlFor="node-note"
+                    hint="Shown on the tile as a badge — for the next person, not the engine."
+                  >
+                    <textarea
+                      id="node-note"
+                      rows={3}
+                      className={cn(CONTROL_CLASS, 'leading-relaxed')}
+                      placeholder="Why this step exists, what to check before changing it…"
+                      value={instance.note ?? ''}
+                      onChange={(event) =>
+                        onNoteInput(event.target.value === '' ? null : event.target.value)
+                      }
+                      onBlur={onNoteCommit}
+                      disabled={readOnly}
+                    />
+                  </PanelField>
+                </CompactSettingsList>
               )}
             </StepCard>
           )}

@@ -19,7 +19,6 @@ import { useRef, useState } from 'react';
 import {
   IconChip,
   Input,
-  Label,
   Row,
   RowAddButton,
   RowList,
@@ -45,6 +44,7 @@ import {
   patchRecord,
 } from './member-capabilities';
 import { memberNodeId, projectMembers, type MemberRecord } from './members-projection';
+import { PanelField } from './PanelField';
 import { SchemaBuilder } from './SchemaBuilder';
 import type { NodeInstance } from './types';
 
@@ -63,8 +63,7 @@ export function CrewLeadAgentField({
 }) {
   const agentId = value == null || value === '' ? null : String(value);
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label>Based on</Label>
+    <PanelField label="Based on">
       <AgentReferenceControl
         value={value}
         label="Based on agent"
@@ -74,7 +73,7 @@ export function CrewLeadAgentField({
       {/* With an agent picked, the Settings card below says how it is used
           (Use base or Override, CE23). */}
       {!agentId && <p className="text-sm text-ink-3">Pick the agent that leads this crew.</p>}
-    </div>
+    </PanelField>
   );
 }
 

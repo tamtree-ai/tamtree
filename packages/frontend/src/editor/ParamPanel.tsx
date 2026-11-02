@@ -45,7 +45,8 @@ import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import { RECORD_SOURCE_CONNECTIONS } from '../lib/records';
 import type { FieldPreview, StepContract, TriggerHealth } from '../lib/flows';
-import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
+import { AgentReferenceControl, NewAgentDefaultsContext, useAgentName } from './AgentReferenceControl';
+import { NEUTRAL_AGENT_INSTRUCTIONS } from './create-agent-in-place';
 import { CompactSettingRow, CompactSettingsList } from './CompactSettingsList';
 import {
   AnswerShapeField,
@@ -1787,11 +1788,15 @@ export interface ParamPanelProps {
   /** B2: a pending composer proposal would change *this* step. Undefined
    *  otherwise, which is almost always. */
   proposedEdit?: NodeEdit;
+  /** LA3: the workflow's name, so "＋ New agent…" on a crew lead names the
+   *  agent "<crew> lead". */
+  flowName?: string;
 }
 
 export function ParamPanel({
   instance,
   proposedEdit,
+  flowName,
   manifest,
   health,
   flowId,
@@ -2247,6 +2252,11 @@ export function ParamPanel({
      you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
   const isCrewLead = CREW_LEAD_TYPES.has(manifest.name);
+  // LA3: a lead's new agent is "<crew> lead" on the server's lead sentence;
+  // an Agent step's is named after the step, on a neutral one.
+  const newAgentDefaults = isCrewLead
+    ? { name: `${flowName?.trim() || 'Crew'} lead` }
+    : { name: instance.id, instructions: NEUTRAL_AGENT_INSTRUCTIONS };
   // The same bounds the engine refuses at load, shown at the field.
   const limitProblems = isCrewLead ? crewLeadLimitProblems(values) : {};
   /* Pulled out of the field list above and rendered as its own card below Test
@@ -2827,6 +2837,7 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <ReadOnlyProvider readOnly={!!readOnly}>
+      <NewAgentDefaultsContext.Provider value={newAgentDefaults}>
       <InsertTargetProvider resetKey={instance.id}>
       {/* One dock at a time. A Set card has an Insert data per row, so
           without this a second open picker stacks a second identical column on
@@ -3278,6 +3289,7 @@ export function ParamPanel({
         </div>
       </InsertDockSlotProvider>
       </InsertTargetProvider>
+      </NewAgentDefaultsContext.Provider>
       </ReadOnlyProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a

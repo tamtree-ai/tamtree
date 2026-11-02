@@ -1341,6 +1341,7 @@ export function EditorSidePanel({
   const ignoreEdit = () => {};
   const inspector = (
     <ParamPanel
+      flowName={flowName}
       readOnly={composerBusy || Boolean(casePin)}
       readOnlyNote={(!composerBusy && casePin?.note) || readOnlyNote}
       /* K9 / H3: in the workbench the case chip in its bar says when the case

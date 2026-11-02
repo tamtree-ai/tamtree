@@ -73,7 +73,7 @@ export function CrewLeadAgentField({
       />
       {/* With an agent picked, the Settings card below says how it is used
           (Use base or Override, CE23). */}
-      {!agentId && <p className="text-sm text-ink-3">Pick the agent that leads this crew.</p>}
+      {!agentId && <p className="text-sm text-ink-3">Pick the agent that leads this crew, or create one.</p>}
     </div>
   );
 }

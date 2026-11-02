@@ -309,8 +309,8 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
      copy has to make the blast radius of an edit obvious. */
   it('names the agent it is based on and scopes edits to this crew', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(await screen.findByText(/^Run Billing Specialist as it is/)).toBeInTheDocument();
-    expect(screen.getByText(/what to change for this crew/)).toBeInTheDocument();
+    expect(await screen.findByText(/Follows Billing Specialist/)).toBeInTheDocument();
+    expect(screen.getByText('Edit Billing Specialist')).toBeInTheDocument();
   });
 });
 
@@ -503,9 +503,9 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
    places, false — and the fix is only worth anything if it stays true, so each
    test below names the harness rule it is standing in for. */
 describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
-  const settings = () => screen.getByRole('radiogroup', { name: /^How this crew uses/ });
+  const settings = () => screen.getByRole('group', { name: /^How this crew uses/ });
   const radio = (name: 'Use base' | 'Override') =>
-    within(settings()).getByRole('radio', { name: new RegExp(`^${name}`) });
+    within(settings()).getByRole('button', { name });
   const sectionSwitch = (title: string) =>
     screen.queryByRole('group', { name: new RegExp(`^${title}:`) });
   const mode = (title: string, label: 'Use base' | 'Override') =>
@@ -514,15 +514,15 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
   it('says nothing about inheritance for a member with no base agent', async () => {
     setup({ name: 'Solo' });
     await screen.findByRole('button', { name: 'Add tool' });
-    expect(screen.queryByRole('radio', { name: /^Use base/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /^How this crew uses/ })).not.toBeInTheDocument();
     expect(sectionSwitch('Instructions')).not.toBeInTheDocument();
   });
 
   it('starts on Use base: everything read-only, no section switches', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
     await screen.findByText('1 from Billing Specialist');
-    expect(radio('Use base')).toHaveAttribute('aria-checked', 'true');
-    expect(radio('Override')).toHaveAttribute('aria-checked', 'false');
+    expect(radio('Use base')).toHaveAttribute('aria-pressed', 'true');
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'false');
     for (const title of ['Instructions', 'Model', 'Built-in tools', 'Tools', 'Skills']) {
       expect(sectionSwitch(title)).not.toBeInTheDocument();
     }
@@ -548,7 +548,7 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
     const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
     await screen.findByText('1 from Billing Specialist');
     fireEvent.click(radio('Override'));
-    expect(radio('Override')).toHaveAttribute('aria-checked', 'true');
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'true');
     for (const title of ['Instructions', 'Model', 'Built-in tools', 'Tools', 'Skills']) {
       expect(mode(title, 'Use base')).toHaveAttribute('aria-pressed', 'true');
     }
@@ -560,7 +560,7 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
     await screen.findByText('1 from Billing Specialist');
     fireEvent.click(radio('Override'));
     fireEvent.click(radio('Use base'));
-    expect(radio('Use base')).toHaveAttribute('aria-checked', 'true');
+    expect(radio('Use base')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText(/^Go back to/)).not.toBeInTheDocument();
     expect(sectionSwitch('Instructions')).not.toBeInTheDocument();
   });
@@ -608,7 +608,7 @@ describe('MemberInspector inheritance (CF6, CE22–CE24)', () => {
       override_base_versions: { instructions: 3 },
     });
     await screen.findByDisplayValue('Only handle refunds.');
-    expect(radio('Override')).toHaveAttribute('aria-checked', 'true');
+    expect(radio('Override')).toHaveAttribute('aria-pressed', 'true');
     expect(mode('Instructions', 'Override')).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(mode('Instructions', 'Use base'));

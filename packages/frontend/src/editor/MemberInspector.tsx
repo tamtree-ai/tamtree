@@ -254,35 +254,42 @@ export function MemberInspector({
           )}
         >
           <FacetCard title="Role" icon={UserRound} hint="Who this member is in the crew.">
+            {/* Name and description share a row once there is room: two short
+                fields need not cost two full-width rows. Based on comes last,
+                right above the Use base | Override switch it governs. */}
+            <div className="@container/role">
+              <div className="grid gap-3 @md/role:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                <Field label="Name">
+                  <Input
+                    value={str(record.name)}
+                    aria-label="Member name"
+                    placeholder="e.g. Researcher"
+                    onChange={(event) => onInput({ name: event.target.value })}
+                    onBlur={onCommit}
+                  />
+                </Field>
+
+                <Field label="Description">
+                  <Input
+                    value={str(record.description)}
+                    aria-label="Member description"
+                    placeholder="What this member is for"
+                    onChange={(event) => onInput({ description: event.target.value })}
+                    onBlur={onCommit}
+                  />
+                </Field>
+              </div>
+            </div>
+
             <Field label="Based on">
               <AgentReferenceControl
                 value={basedOnId ?? ''}
                 label="Based on agent"
                 onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
               />
-              {/* With a base agent, the Settings card says how it is used
+              {/* With a base agent, the switch below says how it is used
                   (Use base or Override, CE23). */}
               {!basedOnId && <Note>Optional — reuse a published agent, or configure below.</Note>}
-            </Field>
-
-            <Field label="Name">
-              <Input
-                value={str(record.name)}
-                aria-label="Member name"
-                placeholder="e.g. Researcher"
-                onChange={(event) => onInput({ name: event.target.value })}
-                onBlur={onCommit}
-              />
-            </Field>
-
-            <Field label="Description">
-              <Input
-                value={str(record.description)}
-                aria-label="Member description"
-                placeholder="What this member is for"
-                onChange={(event) => onInput({ description: event.target.value })}
-                onBlur={onCommit}
-              />
             </Field>
           </FacetCard>
 

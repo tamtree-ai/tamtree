@@ -950,7 +950,11 @@ describe('display_options gating', () => {
         await screen.findByText('You lead research.');
         // Use base first: nothing to edit until the whole agent is on Override.
         expect(screen.queryByRole('group', { name: /^Instructions:/ })).not.toBeInTheDocument();
-        fireEvent.click(screen.getByRole('radio', { name: /^Override/ }));
+        fireEvent.click(
+          within(screen.getByRole('group', { name: /^How this crew uses/ })).getByRole('button', {
+            name: 'Override',
+          }),
+        );
         fireEvent.click(
           within(screen.getByRole('group', { name: /^Instructions:/ })).getByRole('button', {
             name: 'Override',

@@ -819,7 +819,7 @@ const FxHighlight = forwardRef<HTMLDivElement, { text: string; className?: strin
               key={index}
               data-unclosed={part.endsWith('}}') ? undefined : true}
               className={cn(
-                'rounded-[3px] text-transparent',
+                'rounded-sm text-transparent',
                 part.endsWith('}}') ? 'bg-brand-soft' : 'bg-warn-soft',
               )}
             >

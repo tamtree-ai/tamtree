@@ -397,7 +397,6 @@ const ALLOW: Record<string, string[]> = {
     'src/components/templates/ImportSourceDialog.tsx',
     'src/components/upload/Dropzone.tsx',
     'src/editor/CommandPalette.tsx',
-    'src/editor/CrewChatPanel.tsx',
     'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
     'src/editor/NodeSettingsSection.tsx',
@@ -444,7 +443,6 @@ const ALLOW: Record<string, string[]> = {
          legally can't be altered at all — see that file's header). */
   'raw-hex': [
     'src/components/auth/AuthLayout.tsx',
-    'src/layouts/AppShell.tsx',
     'src/editor/brand-marks/aws.tsx',
     'src/editor/brand-marks/github.tsx',
     'src/editor/brand-marks/gmail.tsx',

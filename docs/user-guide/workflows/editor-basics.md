@@ -166,7 +166,7 @@ A draft does not run on its own. To let its trigger start runs:
 
 The chip on the left of the toolbar shows the live version and whether it is **Active**. Its menu holds the **Active** switch, with a line naming the triggers it runs or pauses. When a workflow with triggers is switched off, the chip turns amber and offers **Activate**, because its triggers won't fire until you do.
 
-**Active** only matters for triggers that start runs by themselves, such as Schedule, Webhook and polling triggers. If the live version has only a manual trigger, there is nothing to switch on: the chip just says *v3 live*, and its menu says **Runs by hand** instead of showing the switch. Add such a trigger and publish, and **Activate after publishing** switches it on.
+**Active** only matters for triggers that start runs by themselves, such as Schedule, Webhook and polling triggers. If the live version has only a manual trigger, there is nothing to switch on: the chip just says *v3 live*, and its menu says **Runs by hand** instead of showing the switch. Add such a trigger and publish, and **Activate after publishing** switches it on. If you remove the last such trigger and publish, the workflow is switched off; putting a trigger back later doesn't switch it on again until you say so.
 
 You can keep editing the draft after you publish. Changes reach the running workflow only when you publish again.
 
